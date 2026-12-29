@@ -61,6 +61,24 @@ fn spin(word x) returns word steps infer {
 
 
 def syntax(path):
+    # A generated ten-digit unsigned value has the same interpretation as
+    # a word, a decimal repeat count and a resource amount.
+    path.write_text("""
+comptime full = ~0;
+comptime zero = @full + 1;
+fn echo(word x) returns word steps at_most @full {
+  repeat @full { break; }
+  return x;
+}
+pool steps @full cells 2 frames @zero delivers ([@full]) {
+  array out;
+  push out echo(@full);
+  drop out;
+}
+""")
+    expect("@full=4294967295", invoke("comptime", path))
+    expect("drops=[[4294967295]]", invoke("check", path))
+
     # Repeated use costs a literal each time. Names are hygienic, and only
     # an explicit @ reference changes a token.
     path.write_text("""

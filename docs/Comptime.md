@@ -88,6 +88,8 @@ It examines declarations, leaving pool admission to `v check`.
 
 A stage records the expression and a proof of its exact result and
 debit for every environment. `Stage.literal` establishes equality
-with the literal's value. `File.exactWork` and `File.paid` bound the sum
+with the literal's value. `File.expand_reference` proves that the emitted
+token reads back as that value under all three numeric grammars for
+words, counts and amounts. `File.exactWork` and `File.paid` bound the sum
 of the actual debits. These are bounds on expression evaluation. Parsing,
 other compiler work, host memory and elapsed time are outside that meter.

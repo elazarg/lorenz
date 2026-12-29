@@ -51,12 +51,24 @@ private theorem independentArgs (xs : Args) (h : closedArgs xs) (s t : Env) :
     simp only [Args.run, independent x h.1 s t, independentArgs xs h.2 s t]
 end
 
+/-- All three literal readers used by expressions, loop counts and
+resource amounts must recover exactly the original word. -/
+abbrev Represents (t : String) (w : Word) : Prop :=
+  word? t = some w ∧ decimal? t = some w.toNat ∧
+    decimal? t (separators := true) = some w.toNat
+
+private def render (w : Word) : Except String {t : String // Represents t w} :=
+  let t := toString w.toNat
+  if ok : Represents t w then .ok ⟨t,ok⟩
+  else .error "inconclusive: cannot represent comptime word as a decimal literal"
+
 /-- An unnamed stage is a checked assertion. -/
 structure Stage where
   name : Option String
   expr : Expr
   value : Word
   steps : Nat
+  token : {t : String // Represents t value}
   exactRun : ∀ env, expr.run env = (value, steps)
   assertion : name = none → value ≠ 0
 
@@ -79,7 +91,7 @@ private def evaluate (f : File) (name : Option String) (e : Expr) : Except Strin
     | some (v,k) =>
       if ok : name = none → v ≠ 0 then
         let eq := Expr.runWithin_sound run
-        let entry : Stage := ⟨name,e,v,k,fun env => (independent e hc env _).trans eq,ok⟩
+        let entry : Stage := ⟨name,e,v,k,← render v,fun env => (independent e hc env _).trans eq,ok⟩
         return ⟨entry :: f.entries, f.used + k, by
           simp only [List.map_cons, List.sum_cons, f.exactWork]
           exact Nat.add_comm k f.used, by
@@ -106,16 +118,26 @@ def declaration (f : File) (words : List Helper) : Parse.Parser File := do
 ordinary binders and references to other constants are untouched. -/
 def File.expand (f : File) (tail : List String) : List String :=
   match f.entries with
-  | {name := some key, value := v, ..} :: _ =>
-    let token := "@" ++ key
-    let literal := toString v.toNat
-    tail.map fun t => if t == token then literal else t
-  | _ => tail
+  | [] => tail
+  | s :: _ =>
+    match s.name with
+    | none => tail
+    | some key =>
+      let token := "@" ++ key
+      tail.map fun t => if t == token then s.token.val else t
 
 theorem File.expand_length (f : File) (tail : List String) :
     (f.expand tail).length = tail.length := by
   unfold expand
-  split <;> simp
+  split <;> first | rfl | split <;> simp
+
+theorem File.expand_reference (f : File) (s : Stage) (earlier : List Stage) (key : String)
+    (current : f.entries = s :: earlier) (named : s.name = some key) (env : Env) :
+    ∃ t, f.expand ["@" ++ key] = [t] ∧ Represents t (s.expr.eval env) := by
+  refine ⟨s.token.val,?_,?_⟩
+  · simp [File.expand, current, named]
+  · rw [← s.literal env]
+    exact s.token.property
 
 def File.report (f : File) : String :=
   let lines := f.entries.reverse.map fun s =>
