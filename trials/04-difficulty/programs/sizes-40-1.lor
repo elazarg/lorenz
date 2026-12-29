@@ -1,0 +1,86 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = 12 * len(a1);
+  repeat 2 {
+    trim a2;
+  }
+  array a4;
+  issue a2 2;
+  match a2 {
+    left { fill a2 len(a4); }
+    right {
+      push a2 4 + len(a1);
+    }
+  }
+  repeat 4 {
+    trim a4;
+  }
+  drop a4;
+  push a2 len(a2);
+  issue a2 4;
+  match a2 {
+    left { cancel a2; }
+    right {
+      push a1 len(a2) * len(a1);
+    }
+  }
+  push a1 len(a2) + 27;
+  issue a1 4;
+  match a1 {
+    left { cancel a1; }
+    right {
+      push a1 len(a1) + len(a1);
+      set w3 = len(a1);
+    }
+  }
+  set w3 = len(a2);
+  issue a1 2;
+  match a1 {
+    left { fill a1 15; }
+    right {
+      set w3 = len(a1);
+      set w3 = len(a1) * 27;
+    }
+  }
+  repeat 4 {
+    push a2 len(a2) * len(a2);
+  }
+  repeat 3 {
+    push a2 len(a2) + len(a2);
+  }
+  for x in a2 upto 2 { set w3 = w3 + x; }
+  issue a2 4;
+  match a2 {
+    left { fill a2 w3 - len(a1); }
+    right {
+      push a1 14;
+    }
+  }
+  for x in a2 upto 2 { set w3 = w3 + x; }
+  push a1 len(a2) - w3;
+  if w3 == 11 {
+    set w3 = 27 + 27;
+  } else {
+    push a2 w3 * w3;
+    push a2 24;
+  }
+  issue a2 2;
+  match a2 {
+    left { fill a2 w3; }
+    right {
+      push a1 len(a2) - 13;
+    }
+  }
+  issue a2 1;
+  match a2 {
+    left { fill a2 6; }
+    right {
+      push a1 len(a2);
+      trim a2;
+    }
+  }
+  drop a1;
+  drop a2;
+  drop w3;
+}

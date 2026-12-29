@@ -1,0 +1,18 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = 29 * len(a2);
+  if len(a1) < 10 {
+    push a1 len(a2);
+  } else {
+    push a1 3;
+    trim a2;
+  }
+  repeat 3 {
+    set w3 = len(a1) * len(a1);
+    push a2 w3 - len(a1);
+  }
+  drop a1;
+  drop a2;
+  drop w3;
+}

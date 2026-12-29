@@ -1,0 +1,18 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a2) * len(a2);
+  for x in a1 upto 4 { set w3 = w3 + x; }
+  if len(a1) > 6 {
+    push a2 len(a1);
+  } else {
+    trim a2;
+  }
+  repeat 3 {
+    trim a2;
+    push a1 11;
+  }
+  drop w3;
+  drop a1;
+  drop a2;
+}

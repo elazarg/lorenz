@@ -1,0 +1,123 @@
+pool {
+  array a1;
+  array a2;
+  array a3;
+  word w4 = len(a1);
+  push a3 len(a2);
+  repeat 4 {
+    push a3 len(a3);
+    set w4 = len(a3);
+  }
+  if len(a1) < 15 {
+    set w4 = w4 - w4;
+  } else {
+    set w4 = len(a2);
+    set w4 = len(a2) * len(a2);
+  }
+  issue a1 1;
+  match a1 {
+    left { fill a1 len(a2) + 15; }
+    right {
+      trim a1;
+      push a1 15 * len(a3);
+    }
+  }
+  if len(a2) * len(a2) == 13 {
+    push a3 len(a3) + 26;
+    trim a2;
+  } else {
+    set w4 = 1 * w4;
+    push a1 w4;
+  }
+  word w5 = w4;
+  repeat 2 {
+    trim a3;
+    push a1 len(a1) + w5;
+  }
+  array a6;
+  word w7 = w4 - len(a3);
+  push a2 w4;
+  if w7 < 13 {
+    push a2 w7 - len(a3);
+    trim a6;
+  } else {
+    push a6 w4 * w5;
+    push a2 w4 - w4;
+  }
+  trim a6;
+  if len(a1) > 9 {
+    push a2 len(a2) + w7;
+    push a1 1 - w7;
+  } else {
+    push a3 len(a2) * len(a6);
+  }
+  set w5 = len(a3);
+  push a2 w4;
+  set w7 = len(a6);
+  if w5 * len(a2) > 10 {
+    push a6 len(a2) - len(a3);
+  } else {
+    push a6 len(a3) - len(a3);
+    trim a3;
+  }
+  push a2 w5;
+  if 19 < 14 {
+    trim a3;
+    push a2 len(a6) + len(a3);
+  } else {
+    push a3 w7;
+    push a1 2;
+  }
+  if len(a1) == 4 {
+    trim a6;
+    push a3 len(a1);
+  } else {
+    set w4 = len(a3) + len(a2);
+  }
+  push a1 20 * len(a6);
+  push a1 w5;
+  issue a3 4;
+  match a3 {
+    left { fill a3 w5 - 28; }
+    right {
+      push a1 9 * len(a1);
+      push a2 w4 - w5;
+    }
+  }
+  push a2 9;
+  if w4 + len(a1) == 12 {
+    trim a2;
+    push a6 len(a6) + len(a6);
+  } else {
+    set w7 = len(a1);
+    push a2 18 * 18;
+  }
+  push a1 len(a2) - len(a2);
+  drop a2;
+  issue a1 1;
+  match a1 {
+    left { fill a1 w7; }
+    right {
+      push a6 w5;
+    }
+  }
+  drop a1;
+  push a3 w5;
+  push a3 w5 - w4;
+  repeat 3 {
+    push a3 len(a3) - 23;
+  }
+  repeat 2 {
+    push a6 len(a6);
+    trim a6;
+  }
+  set w5 = w4;
+  repeat 3 {
+    set w5 = w4 + 21;
+  }
+  drop w5;
+  drop w4;
+  drop w7;
+  drop a3;
+  drop a6;
+}

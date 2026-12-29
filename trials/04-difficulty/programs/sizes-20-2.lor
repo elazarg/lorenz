@@ -1,0 +1,40 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a2);
+  if 25 == 13 {
+    trim a1;
+  } else {
+    push a2 len(a1);
+  }
+  word w4 = len(a1);
+  if w3 * w3 < 5 {
+    set w3 = w3;
+  } else {
+    set w4 = len(a1);
+  }
+  repeat 4 {
+    set w4 = w3 + len(a2);
+    push a2 23;
+  }
+  if len(a2) * w3 < 1 {
+    push a1 len(a1) * len(a2);
+    push a1 25 - 25;
+  } else {
+    push a1 w3 - 20;
+  }
+  array a5;
+  set w3 = len(a5);
+  issue a1 2;
+  match a1 {
+    left { fill a1 w4 * len(a5); }
+    right {
+      push a5 w3 * w4;
+    }
+  }
+  drop w3;
+  drop a5;
+  drop w4;
+  drop a1;
+  drop a2;
+}

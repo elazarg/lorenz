@@ -1,0 +1,291 @@
+pool {
+  array a1;
+  array a2;
+  array a3;
+  word w4 = len(a2);
+  issue a1 4;
+  match a1 {
+    left { fill a1 len(a2) + len(a3); }
+    right {
+      trim a1;
+      set w4 = len(a3);
+    }
+  }
+  if w4 * 16 > 6 {
+    push a2 len(a1) + len(a3);
+  } else {
+    trim a3;
+  }
+  issue a1 4;
+  match a1 {
+    left { fill a1 len(a3) + len(a2); }
+    right {
+      push a1 len(a3);
+      push a2 len(a2);
+    }
+  }
+  trim a2;
+  issue a2 3;
+  match a2 {
+    left { fill a2 len(a3); }
+    right {
+      push a3 len(a2);
+    }
+  }
+  push a2 len(a3) + w4;
+  set w4 = len(a2);
+  push a3 len(a2);
+  set w4 = len(a3);
+  array a5;
+  issue a2 3;
+  match a2 {
+    left { fill a2 len(a1) - 11; }
+    right {
+      push a5 len(a1);
+      set w4 = 8 * len(a3);
+    }
+  }
+  issue a5 4;
+  match a5 {
+    left { fill a5 w4 - len(a3); }
+    right {
+      trim a2;
+      set w4 = len(a5) + w4;
+    }
+  }
+  if len(a1) < 15 {
+    set w4 = len(a5) * len(a1);
+    push a2 13 - 13;
+  } else {
+    trim a1;
+    trim a2;
+  }
+  push a1 19 * len(a2);
+  push a1 len(a1);
+  issue a1 1;
+  match a1 {
+    left { cancel a1; }
+    right {
+      push a1 21;
+      trim a3;
+    }
+  }
+  if len(a5) == 7 {
+    push a1 len(a5);
+    push a2 w4 - len(a5);
+  } else {
+    push a1 27 * len(a5);
+  }
+  if 18 < 4 {
+    push a3 len(a3) * w4;
+  } else {
+    push a1 w4 - len(a3);
+    push a2 len(a5) + 17;
+  }
+  word w6 = 6;
+  issue a5 1;
+  match a5 {
+    left { fill a5 w6 + len(a3); }
+    right {
+      trim a2;
+    }
+  }
+  drop a3;
+  drop a2;
+  repeat 3 {
+    trim a5;
+  }
+  if len(a1) * w6 < 8 {
+    push a1 w6;
+  } else {
+    push a1 len(a5) * w6;
+  }
+  for x in a5 upto 2 { set w4 = w4 + x; }
+  issue a1 3;
+  match a1 {
+    left { fill a1 len(a5) * 17; }
+    right {
+      push a1 len(a5) + len(a1);
+      push a1 w4;
+    }
+  }
+  push a1 w6 + w6;
+  repeat 3 {
+    push a5 4;
+    trim a5;
+  }
+  if len(a1) < 8 {
+    set w6 = w6;
+  } else {
+    set w6 = 1 - len(a1);
+    trim a5;
+  }
+  push a5 10 + 10;
+  word w7 = len(a1);
+  set w7 = len(a5);
+  if w4 * w4 < 1 {
+    push a5 len(a5);
+    push a5 w6;
+  } else {
+    trim a1;
+    push a1 w7 - w7;
+  }
+  issue a5 1;
+  match a5 {
+    left { cancel a5; }
+    right {
+      set w6 = w4;
+    }
+  }
+  repeat 2 {
+    push a1 1;
+  }
+  if w6 + len(a5) < 15 {
+    set w6 = len(a1) + w4;
+    set w6 = len(a5) - w4;
+  } else {
+    push a1 w6;
+    push a1 w4 + w7;
+  }
+  repeat 4 {
+    push a5 w6;
+    push a5 len(a5);
+  }
+  push a1 w7 * len(a1);
+  if len(a5) * 18 > 15 {
+    trim a1;
+  } else {
+    push a1 w7 * w4;
+  }
+  repeat 3 {
+    push a1 w4;
+    push a5 len(a5) * len(a5);
+  }
+  repeat 4 {
+    push a1 w6;
+    push a1 len(a5);
+  }
+  repeat 3 {
+    push a5 w4 - len(a1);
+    push a5 w4 + w4;
+  }
+  if w6 == 4 {
+    set w7 = len(a1);
+  } else {
+    push a5 22 - 22;
+    push a1 w4;
+  }
+  array a8;
+  repeat 2 {
+    push a1 w4;
+  }
+  issue a8 1;
+  match a8 {
+    left { fill a8 w6 * w6; }
+    right {
+      push a1 len(a8);
+    }
+  }
+  issue a8 4;
+  match a8 {
+    left { fill a8 w7; }
+    right {
+      push a8 len(a1);
+      set w6 = w6;
+    }
+  }
+  if 5 > 1 {
+    trim a8;
+  } else {
+    set w4 = len(a5);
+    push a1 len(a5);
+  }
+  repeat 4 {
+    set w4 = len(a5) * len(a5);
+    push a1 3;
+  }
+  trim a8;
+  for x in a5 upto 3 { set w7 = w7 + x; }
+  issue a8 3;
+  match a8 {
+    left { fill a8 len(a1); }
+    right {
+      trim a5;
+    }
+  }
+  array a9;
+  repeat 3 {
+    trim a1;
+  }
+  issue a1 3;
+  match a1 {
+    left { fill a1 len(a5) - w4; }
+    right {
+      set w4 = w6 + 22;
+      set w7 = w4 + w4;
+    }
+  }
+  if w4 < 12 {
+    push a1 w7 - 13;
+  } else {
+    trim a1;
+  }
+  repeat 4 {
+    push a9 len(a1);
+    push a9 w4 + len(a9);
+  }
+  issue a5 2;
+  match a5 {
+    left { fill a5 len(a1); }
+    right {
+      push a9 len(a1) - len(a9);
+      set w7 = len(a9) + w6;
+    }
+  }
+  push a1 len(a9) - len(a8);
+  if len(a5) == 9 {
+    push a5 w7;
+    set w6 = 8;
+  } else {
+    trim a8;
+  }
+  push a9 len(a9) - w4;
+  trim a8;
+  set w6 = 21;
+  drop a1;
+  issue a5 2;
+  match a5 {
+    left { fill a5 len(a8) - w7; }
+    right {
+      push a9 26 * len(a5);
+      set w6 = len(a9) * w7;
+    }
+  }
+  drop a5;
+  repeat 4 {
+    trim a9;
+    push a9 12;
+  }
+  issue a8 1;
+  match a8 {
+    left { fill a8 len(a9); }
+    right {
+      set w4 = w6 * w7;
+      push a8 len(a9) - w4;
+    }
+  }
+  push a8 w4;
+  issue a9 4;
+  match a9 {
+    left { fill a9 len(a8); }
+    right {
+      push a9 len(a9) * w4;
+      push a8 30 - 30;
+    }
+  }
+  drop w7;
+  drop a9;
+  drop a8;
+  drop w4;
+  drop w6;
+}

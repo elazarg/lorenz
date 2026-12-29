@@ -1,0 +1,29 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a1);
+  word w4 = w3 * len(a2);
+  push a2 w4;
+  array a5;
+  word w6 = 12;
+  issue a5 2;
+  match a5 {
+    left { fill a5 w3; }
+    right {
+      push a5 len(a2);
+    }
+  }
+  issue a2 2;
+  match a2 {
+    left { fill a2 w4 + w6; }
+    right {
+      push a1 w4 * w6;
+    }
+  }
+  drop w6;
+  drop w4;
+  drop a1;
+  drop a5;
+  drop a2;
+  drop w3;
+}

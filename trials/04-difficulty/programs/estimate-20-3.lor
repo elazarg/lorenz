@@ -1,0 +1,33 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a2);
+  push a1 len(a2);
+  repeat 4 {
+    push a2 len(a1) + len(a2);
+    push a2 len(a2);
+  }
+  repeat 3 {
+    push a1 18 + len(a2);
+    push a2 2;
+  }
+  repeat 2 {
+    push a2 len(a2);
+    set w3 = 23;
+  }
+  push a2 w3;
+  push a2 len(a2);
+  word w4 = w3 * len(a1);
+  array a5;
+  drop a1;
+  if w4 == 4 {
+    set w3 = len(a2) + len(a2);
+  } else {
+    push a2 25;
+    push a5 len(a5) + len(a5);
+  }
+  drop a2;
+  drop a5;
+  drop w3;
+  drop w4;
+}

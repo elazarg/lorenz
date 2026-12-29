@@ -1,0 +1,21 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = 30 + 30;
+  array a4;
+  push a2 len(a2);
+  for x in a4 upto 3 { set w3 = w3 + x; }
+  issue a1 2;
+  match a1 {
+    left { fill a1 w3 + w3; }
+    right {
+      push a4 len(a4) - w3;
+      trim a4;
+    }
+  }
+  push a4 w3;
+  drop a1;
+  drop w3;
+  drop a4;
+  drop a2;
+}

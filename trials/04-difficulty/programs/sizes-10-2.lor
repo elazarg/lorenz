@@ -1,0 +1,21 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a2) + len(a1);
+  repeat 3 {
+    push a1 30 + 30;
+    set w3 = len(a2);
+  }
+  push a2 w3 * w3;
+  issue a1 3;
+  match a1 {
+    left { fill a1 16; }
+    right {
+      set w3 = w3;
+      set w3 = len(a2);
+    }
+  }
+  drop a2;
+  drop a1;
+  drop w3;
+}

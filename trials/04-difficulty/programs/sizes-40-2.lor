@@ -1,0 +1,79 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a1);
+  push a1 w3;
+  array a4;
+  repeat 3 {
+    push a2 len(a2) + 11;
+    trim a4;
+  }
+  push a1 len(a4) - 19;
+  set w3 = w3 * 16;
+  push a2 len(a2) - len(a4);
+  issue a2 3;
+  match a2 {
+    left { fill a2 4 + w3; }
+    right {
+      push a1 29;
+      push a4 len(a2) - w3;
+    }
+  }
+  array a5;
+  issue a5 3;
+  match a5 {
+    left { fill a5 len(a4) - 16; }
+    right {
+      push a5 len(a2) * len(a5);
+      push a4 len(a2);
+    }
+  }
+  issue a4 1;
+  match a4 {
+    left { fill a4 len(a5); }
+    right {
+      set w3 = len(a2) + len(a1);
+      trim a5;
+    }
+  }
+  set w3 = 21;
+  push a2 len(a5) - w3;
+  push a5 len(a2) - len(a4);
+  push a5 w3;
+  issue a4 2;
+  match a4 {
+    left { fill a4 w3 - len(a1); }
+    right {
+      push a4 len(a4) - len(a4);
+    }
+  }
+  issue a5 1;
+  match a5 {
+    left { fill a5 len(a4); }
+    right {
+      set w3 = len(a4);
+      push a4 w3 - len(a5);
+    }
+  }
+  set w3 = 17 * len(a2);
+  push a5 len(a5);
+  issue a2 2;
+  match a2 {
+    left { cancel a2; }
+    right {
+      set w3 = len(a1) + len(a4);
+      trim a4;
+    }
+  }
+  set w3 = 22 - len(a5);
+  word w6 = len(a2) - len(a2);
+  set w6 = len(a5);
+  push a4 w6 - w3;
+  for x in a1 upto 4 { set w3 = w3 + x; }
+  drop w6;
+  drop a2;
+  drop a4;
+  drop a5;
+  drop w3;
+  drop a1;
+}

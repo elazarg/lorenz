@@ -1,0 +1,128 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a1);
+  for x in a2 upto 5 { set w3 = w3 + x; }
+  push a2 23 - len(a2);
+  repeat 2 {
+    trim a2;
+  }
+  array a4;
+  drop a4;
+  issue a1 1;
+  match a1 {
+    left { fill a1 w3 + w3; }
+    right {
+      set w3 = len(a1);
+    }
+  }
+  word w5 = len(a2) + len(a1);
+  issue a1 4;
+  match a1 {
+    left { cancel a1; }
+    right {
+      push a1 len(a1);
+      set w5 = w3 * len(a2);
+    }
+  }
+  word w6 = len(a2) * len(a2);
+  push a2 len(a2) - len(a2);
+  repeat 3 {
+    push a1 19 + w6;
+  }
+  set w6 = len(a1) + len(a1);
+  push a2 len(a2) + w5;
+  array a7;
+  drop a1;
+  repeat 3 {
+    push a2 len(a2) - w6;
+    push a7 w6 + w6;
+  }
+  array a8;
+  trim a2;
+  issue a7 4;
+  match a7 {
+    left { fill a7 w3; }
+    right {
+      push a2 w3 * len(a8);
+      set w6 = len(a2) - len(a8);
+    }
+  }
+  if len(a2) < 4 {
+    push a2 len(a8);
+    push a7 len(a2) - w5;
+  } else {
+    trim a2;
+  }
+  array a9;
+  issue a9 2;
+  match a9 {
+    left { cancel a9; }
+    right {
+      set w3 = w6 * w6;
+    }
+  }
+  for x in a7 upto 2 { set w5 = w5 + x; }
+  drop a9;
+  drop a2;
+  array a10;
+  push a8 len(a10) + len(a10);
+  drop a8;
+  for x in a10 upto 4 { set w5 = w5 + x; }
+  repeat 4 {
+    push a7 8;
+  }
+  push a10 w3;
+  if w3 == 18 {
+    push a7 w3;
+  } else {
+    set w5 = len(a7) * len(a10);
+  }
+  repeat 4 {
+    push a7 len(a10) - len(a7);
+    push a10 w5 + w5;
+  }
+  issue a7 3;
+  match a7 {
+    left { fill a7 w6; }
+    right {
+      push a10 len(a7);
+      set w3 = 19 * len(a10);
+    }
+  }
+  set w3 = len(a10) - len(a7);
+  repeat 4 {
+    set w5 = w5 - 5;
+  }
+  repeat 2 {
+    set w5 = w3;
+    push a7 w5;
+  }
+  repeat 3 {
+    push a10 27 * w3;
+    push a10 w5 * w6;
+  }
+  repeat 3 {
+    set w6 = 3 + w3;
+  }
+  repeat 3 {
+    push a7 len(a10) - len(a7);
+  }
+  push a7 w6;
+  array a11;
+  push a7 len(a11);
+  drop a7;
+  push a11 w3 - 8;
+  repeat 2 {
+    trim a10;
+    push a10 len(a11);
+  }
+  repeat 3 {
+    set w3 = len(a10) + w6;
+  }
+  drop w6;
+  drop a11;
+  drop w5;
+  drop w3;
+  drop a10;
+}

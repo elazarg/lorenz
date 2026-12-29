@@ -1,0 +1,22 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = 24 + 24;
+  repeat 4 {
+    set w3 = len(a1) + len(a2);
+    push a2 len(a1);
+  }
+  issue a2 3;
+  match a2 {
+    left { fill a2 w3; }
+    right {
+      trim a1;
+      push a1 20;
+    }
+  }
+  array a4;
+  drop a4;
+  drop a1;
+  drop w3;
+  drop a2;
+}

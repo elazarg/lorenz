@@ -1,0 +1,144 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = len(a1) + len(a1);
+  repeat 2 {
+    set w3 = len(a1) + len(a2);
+  }
+  push a1 w3 + len(a1);
+  push a2 21;
+  trim a2;
+  if 26 < 3 {
+    push a2 len(a1) + 13;
+    set w3 = len(a1) + len(a1);
+  } else {
+    push a2 len(a1) - w3;
+    trim a2;
+  }
+  repeat 3 {
+    set w3 = len(a2);
+    push a1 len(a2);
+  }
+  array a4;
+  word w5 = len(a1) * len(a4);
+  if w5 == 10 {
+    push a2 len(a4);
+  } else {
+    push a1 len(a4) - w3;
+  }
+  issue a2 4;
+  match a2 {
+    left { fill a2 w3 + 3; }
+    right {
+      push a2 w3 * len(a2);
+      push a2 len(a4) - len(a1);
+    }
+  }
+  push a2 len(a2);
+  trim a1;
+  array a6;
+  word w7 = 18;
+  if w5 > 9 {
+    push a6 w5;
+  } else {
+    push a6 len(a4) + len(a1);
+  }
+  repeat 2 {
+    push a2 len(a4);
+    push a4 len(a4) * w3;
+  }
+  drop a6;
+  set w3 = len(a4);
+  if len(a4) == 2 {
+    push a2 len(a4) - 21;
+    push a2 25;
+  } else {
+    trim a4;
+    push a1 len(a2);
+  }
+  issue a2 1;
+  match a2 {
+    left { fill a2 w7 + w5; }
+    right {
+      push a4 12;
+      push a1 16 + len(a4);
+    }
+  }
+  repeat 3 {
+    set w7 = len(a1);
+  }
+  drop a1;
+  push a2 w7 - 28;
+  issue a4 2;
+  match a4 {
+    left { fill a4 len(a2) * w5; }
+    right {
+      push a2 w7;
+      set w3 = 17;
+    }
+  }
+  issue a4 2;
+  match a4 {
+    left { fill a4 w3 * 24; }
+    right {
+      push a2 w7 * len(a4);
+      push a4 len(a4) + w7;
+    }
+  }
+  issue a4 4;
+  match a4 {
+    left { cancel a4; }
+    right {
+      trim a4;
+      set w5 = w7;
+    }
+  }
+  trim a4;
+  trim a2;
+  repeat 3 {
+    push a2 8;
+    push a2 w3 + w7;
+  }
+  repeat 3 {
+    push a4 w5 + len(a4);
+  }
+  repeat 3 {
+    set w3 = w3;
+    push a4 w3 + w5;
+  }
+  repeat 3 {
+    set w3 = w5;
+  }
+  array a8;
+  repeat 2 {
+    set w7 = 15 * len(a8);
+  }
+  issue a8 2;
+  match a8 {
+    left { fill a8 w3 + len(a4); }
+    right {
+      trim a4;
+      set w5 = w7 + 8;
+    }
+  }
+  drop a8;
+  issue a4 3;
+  match a4 {
+    left { cancel a4; }
+    right {
+      push a4 w3 - len(a4);
+    }
+  }
+  issue a2 2;
+  match a2 {
+    left { fill a2 17 + w7; }
+    right {
+      push a4 w5 * w7;
+    }
+  }
+  drop w7;
+  drop a4;
+  drop a2;
+  drop w3;
+  drop w5;
+}

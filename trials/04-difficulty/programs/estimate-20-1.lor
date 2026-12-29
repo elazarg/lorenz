@@ -1,0 +1,51 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = 30 + 30;
+  array a4;
+  issue a2 2;
+  match a2 {
+    left { fill a2 len(a1); }
+    right {
+      set w3 = len(a4);
+      push a1 29 - len(a4);
+    }
+  }
+  array a5;
+  push a1 len(a5) + 22;
+  issue a1 2;
+  match a1 {
+    left { cancel a1; }
+    right {
+      push a1 w3;
+    }
+  }
+  drop a2;
+  issue a5 4;
+  match a5 {
+    left { cancel a5; }
+    right {
+      set w3 = len(a1);
+    }
+  }
+  issue a5 3;
+  match a5 {
+    left { fill a5 len(a4); }
+    right {
+      trim a5;
+      push a4 len(a5) - w3;
+    }
+  }
+  drop a1;
+  set w3 = len(a4);
+  issue a4 3;
+  match a4 {
+    left { fill a4 w3 - 23; }
+    right {
+      push a4 w3 * len(a5);
+    }
+  }
+  drop w3;
+  drop a5;
+  drop a4;
+}

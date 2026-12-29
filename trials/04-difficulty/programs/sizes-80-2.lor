@@ -1,0 +1,147 @@
+pool {
+  array a1;
+  array a2;
+  word w3 = 29;
+  array a4;
+  repeat 4 {
+    push a2 w3 - len(a4);
+    push a2 w3;
+  }
+  drop a1;
+  push a4 w3;
+  issue a2 2;
+  match a2 {
+    left { fill a2 len(a4); }
+    right {
+      set w3 = len(a4) * w3;
+      set w3 = len(a2);
+    }
+  }
+  word w5 = len(a2) * 3;
+  repeat 3 {
+    push a2 len(a4) - 15;
+    push a4 w5;
+  }
+  if len(a4) * w3 > 14 {
+    trim a2;
+  } else {
+    set w5 = w3;
+  }
+  issue a4 3;
+  match a4 {
+    left { fill a4 w5; }
+    right {
+      set w5 = len(a2);
+      push a4 len(a4);
+    }
+  }
+  repeat 3 {
+    set w3 = len(a4) * len(a2);
+  }
+  push a4 w5;
+  if len(a2) > 8 {
+    set w5 = w3 * len(a4);
+  } else {
+    trim a2;
+    set w5 = w3;
+  }
+  repeat 4 {
+    push a2 len(a2) + len(a2);
+    push a4 len(a2);
+  }
+  for x in a4 upto 5 { set w5 = w5 + x; }
+  for x in a2 upto 3 { set w5 = w5 + x; }
+  push a2 25 - 25;
+  push a2 len(a4) * len(a2);
+  for x in a2 upto 4 { set w5 = w5 + x; }
+  repeat 3 {
+    push a4 len(a4) + w3;
+  }
+  repeat 4 {
+    set w3 = 1 - len(a2);
+  }
+  for x in a4 upto 3 { set w5 = w5 + x; }
+  issue a2 2;
+  match a2 {
+    left { fill a2 w5; }
+    right {
+      trim a4;
+    }
+  }
+  push a4 len(a2);
+  set w5 = len(a4) + 10;
+  push a2 w5;
+  issue a2 4;
+  match a2 {
+    left { cancel a2; }
+    right {
+      trim a4;
+    }
+  }
+  issue a2 4;
+  match a2 {
+    left { cancel a2; }
+    right {
+      push a2 w5 - len(a2);
+    }
+  }
+  word w6 = len(a4) - len(a4);
+  if w6 > 19 {
+    push a2 w6;
+    set w6 = len(a2);
+  } else {
+    push a2 22 - len(a4);
+  }
+  set w6 = w6 * len(a4);
+  push a4 23 - w5;
+  push a2 len(a4);
+  issue a2 2;
+  match a2 {
+    left { cancel a2; }
+    right {
+      push a4 14;
+      set w5 = w6;
+    }
+  }
+  issue a2 3;
+  match a2 {
+    left { fill a2 len(a4); }
+    right {
+      set w6 = w5 + w5;
+    }
+  }
+  repeat 3 {
+    push a4 12;
+  }
+  repeat 2 {
+    push a4 w3;
+    push a2 len(a2) + w5;
+  }
+  push a2 w6;
+  trim a4;
+  for x in a4 upto 3 { set w3 = w3 + x; }
+  array a7;
+  issue a7 3;
+  match a7 {
+    left { fill a7 w6; }
+    right {
+      push a4 len(a2) * w6;
+      push a2 1;
+    }
+  }
+  drop a7;
+  array a8;
+  issue a2 4;
+  match a2 {
+    left { cancel a2; }
+    right {
+      trim a8;
+    }
+  }
+  drop a2;
+  drop a8;
+  drop w5;
+  drop w6;
+  drop a4;
+  drop w3;
+}
