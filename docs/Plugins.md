@@ -179,7 +179,9 @@ starts with a length and a flat memory. On admission only the input
 prefix must be initialized. Every load stays within that prefix and
 every store stays within the output actually produced by this pass,
 even for a rejected frame. Denial needs no initialized words. Old
-scratch data cannot influence the result.
+scratch data cannot influence the result. The [path cost proof](../Lorenz/Plugin/MemoryMeter.lean)
+uses those same loads, stores and control decisions. It accounts for
+each back edge and final exit test and proves agreement with `trace`.
 
 The correspondence between that model and a real
 Wasm implementation is tested separately. Run

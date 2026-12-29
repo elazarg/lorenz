@@ -12,7 +12,8 @@ namespace Lorenz.Plugin
 
 open Wasm
 
-private def appendCost (a b : Cost) : Cost :=
+/-- Sequence two statement blocks that both preserve stack height. -/
+def appendCost (a b : Cost) : Cost :=
   ⟨a.ops + b.ops, max a.stack b.stack, max a.control b.control⟩
 
 /-- Keep the address on the stack while evaluating the stored value.

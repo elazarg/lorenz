@@ -11,22 +11,23 @@ has a separate budget.
 namespace Lorenz.Plugin
 open Wasm
 
-private def total (a b body : Cost) (base : Nat) : Cost :=
+/-- Combine the two prices with the body and fixed instruction count. -/
+def totalCost (a b body : Cost) (base : Nat) : Cost :=
   ⟨base + a.ops + b.ops + body.ops, max (max 2 body.stack) (max (a.stack+1) (b.stack+1)),
    max (max 1 body.control) (max a.control b.control)⟩
 
 /-- The gates cost 4 + 3 + 3 + 3 operations plus both prices.
 The full terminal sequence costs 3 + 3 + 6. -/
 def Plan.bound (p : Plan) (n : Nat) : Cost :=
-  total p.steps.cost p.cells.cost (p.body.cost n) 25
+  totalCost p.steps.cost p.cells.cost (p.body.cost n) 25
 
 private def empty : Cost := ⟨0,0,0⟩
 
 private theorem empty_le (c : Cost) : empty.Le c := by simp [Cost.Le, empty]
 
 private theorem total_le {a b c x y z : Cost} {k : Nat} (left : a.Le x) (right : b.Le y)
-    (body : c.Le z) (ops : k ≤ 25) : (total a b c k).Le (total x y z 25) := by
-  simp only [total,Cost.Le] at *
+    (body : c.Le z) (ops : k ≤ 25) : (totalCost a b c k).Le (totalCost x y z 25) := by
+  simp only [totalCost,Cost.Le] at *
   omega
 
 /-- Count gates, statements and the path taken through settlement.
@@ -34,16 +35,16 @@ private theorem total_le {a b c x y z : Cost} {k : Nat} (left : a.Le x) (right :
 and `Prepared.pass` exclude such paths for checked runs. -/
 def Plan.tally (p : Plan) (xs args : List Word) (steps cells frames calls : Word) : Cost :=
   let s := initial xs args steps cells frames calls
-  if p.limit < xs.length then total empty empty empty 6 else
+  if p.limit < xs.length then totalCost empty empty empty 6 else
   let a := p.steps.spent s.env
-  if steps < (p.steps.eval s.env).getD 0 then total a empty empty 9 else
+  if steps < (p.steps.eval s.env).getD 0 then totalCost a empty empty 9 else
   let b := p.cells.spent s.env
-  if cells < (p.cells.eval s.env).getD 0 then total a b empty 12 else
-  if frames = 0 then total a b empty 15 else
+  if cells < (p.cells.eval s.env).getD 0 then totalCost a b empty 12 else
+  if frames = 0 then totalCost a b empty 15 else
   let pass := p.body.meter xs s
   let flag := (pass.1.getD s).env p.result
   let tail := if flag = 0 then 5 else if calls = 0 then 8 else 12
-  total a b pass.2 (13 + tail)
+  totalCost a b pass.2 (13 + tail)
 
 theorem Plan.tally_le (p : Plan) (xs args : List Word) (steps cells frames calls : Word)
     {n : Nat} (le : xs.length ≤ n ∨ p.limit < xs.length) :

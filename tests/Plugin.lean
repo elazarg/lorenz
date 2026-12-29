@@ -46,10 +46,13 @@ private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit :
           (BitVec.ofNat 32 f) (BitVec.ofNat 32 q) (fun _ => reply)
         check (decide (y = some r)) "source and decoded module disagree"
         let memory : Memory.Words := fun i => xs[i]?.getD 0xdecafbad
-        let z := Memory.invoke p bytes memory (BitVec.ofNat 32 xs.length)
+        let (z,measured) := Memory.invokeMeter p bytes memory (BitVec.ofNat 32 xs.length)
           (BitVec.ofNat 32 a) (BitVec.ofNat 32 b) (BitVec.ofNat 32 f) (BitVec.ofNat 32 q)
           [] (fun _ => reply) (Memory.regions p xs.length (provider.run [xs] []).1.length)
         check (decide (z = y)) "flat and logical executions disagree"
+        let expected := p.tally xs [] (BitVec.ofNat 32 a) (BitVec.ofNat 32 b)
+          (BitVec.ofNat 32 f) (BitVec.ofNat 32 q)
+        check (decide (measured = expected)) "flat and logical instruction counts disagree"
   else throw (IO.userError "invalid frame provider")
 
 private def checkDeployment {src bytes cap} (r : Replay src bytes cap) : IO Unit := do
