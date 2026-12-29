@@ -163,7 +163,7 @@ private theorem reserve_same (b : Buffer) (w : Nat) (le : s ≤ t)
     intro _ base
     simp only [Option.toList_some,List.map_cons,List.map_nil,Event.anchor,Buffer.required,spare,
       ite_false,List.cons.injEq,Event.refused.injEq]
-    exact ⟨⟨trivial, by omega⟩,rfl⟩
+    exact ⟨⟨trivial, by omega⟩,trivial⟩
 
 private theorem remaining (x : Demand) (le : s ≤ t) :
     x.remaining s ≤ x.remaining t ∧ x.remaining t - x.remaining s ≤ t - s := by
