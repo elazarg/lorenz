@@ -232,9 +232,8 @@ private def evalBlock (mode : String) (block : Static.Block Static.unitSize Stat
   if mode == "funding" then
     let [cells] := args | throw usage
     let n ← CLI.natural "cell count" cells
-    let r ← Evaluate.run block.code () n none Evaluate.allowance
+    let r ← Evaluate.funding block.code n
     let u := r.out.2
-    if u.cells.peak > n then throw s!"need {u.cells.peak} cells, only {n} available"
     let cost := s!"minimum draw={u.steps.peak} work={u.steps.net} cells={u.cells.peak} frames={u.frames.peak}"
     let quotas := (Named.Grant.funding grants r.log).map fun (tag,d) =>
       s!"quota {tag} peak={d.peak} net={d.net} returned={d.remaining d.peak}"
@@ -242,8 +241,7 @@ private def evalBlock (mode : String) (block : Static.Block Static.unitSize Stat
   if mode == "verify" then return ← verify block.code args
   if mode == "require" then return ← storage block.code args
   let b ← readBudget args
-  let receipt ← Evaluate.run block.code () b.cells (some b.steps) Evaluate.allowance
-  let _ ← (Evaluate.fits receipt b).mapError CLI.explain
+  let receipt ← Evaluate.runBudget block.code b
   let u := receipt.out.2
   let totals := s!"grant={u.steps.peak} work={u.steps.net} cells={u.cells.peak} frames={u.frames.peak}"
 
@@ -509,28 +507,20 @@ private def uniform (rs : List Profile.Row) :=
 private def explore (rows : List Profile.Row) (n : Nat) : String :=
   let header := if Profile.enough rows then s!"minimum for cells>={n} {uniform rows}"
     else s!"no uniform budget for cells>={n}"
-  -- A reservation may change the path while the same earlier allocation
-  -- still rules out admission. Keep the proof rows intact and merge only
-  -- adjacent denials with an identical required peak for display.
-  let spans := rows.foldl (init := ([] : List (Nat × Option Nat × String))) fun acc r =>
+  -- A larger pool can take a cheaper branch before a hypothetical peak
+  -- is reached. Display each hole between funded intervals with the
+  -- first cell count that actually admits a path.
+  let (_, lines) := rows.foldl (init := (n, [header])) fun (next, lines) r =>
     let stop := r.gap.map (fun g => r.start + g - 1)
     let u := r.charge
-    let peak := u.cells.peak
-    let acc := if r.start ≥ peak then acc else
-      let deny := s!"need {peak} cells"
-      let hi := some (min (peak - 1) (stop.getD (peak - 1)))
-      match acc with
-      | (lo, some last, msg) :: rest =>
-        if last + 1 == r.start && msg == deny then (lo, hi, deny) :: rest
-        else (r.start, hi, deny) :: acc
-      | _ => (r.start, hi, deny) :: acc
-    if stop.any (· < peak) then acc else
-      let ok := s!"draw={u.steps.peak} work={u.steps.net} peak={peak} " ++
+    let lo := max r.start u.cells.peak
+    if stop.any (· < lo) then (next, lines) else
+      let lines := if next < lo then s!"cells={next}..{lo-1} need {lo} cells" :: lines else lines
+      let msg := s!"draw={u.steps.peak} work={u.steps.net} peak={u.cells.peak} " ++
         s!"frames={u.frames.peak} {reportOutputs r}"
-      (max r.start peak, stop, ok) :: acc
-  let lines := spans.reverse.map fun (lo, stop, msg) =>
-    s!"cells={lo}..{(stop.map toString).getD "inf"} {msg}"
-  String.intercalate "\n" (header :: lines)
+      let line := s!"cells={lo}..{(stop.map toString).getD "inf"} {msg}"
+      (r.start + r.gap.getD 0, line :: lines)
+  String.intercalate "\n" lines.reverse
 
 private def comparePrograms (left right : List Profile.Row) (n : Nat) : Except String String := do
   unless Profile.enough left do throw s!"left program lacks storage for some cells>={n}"

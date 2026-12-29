@@ -48,6 +48,74 @@ def bounds(p):
     invoke("run", p, reject=True)
 
 
+def gates(p):
+    # The refusal arm would later exhaust the draw. Its first push already
+    # lacks storage. With one more cell we cancel and skip both pushes.
+    p.write_text("""pool {
+        array a;
+        reserve a 1 { cancel a; } else { push a 1; push a 2; }
+        drop a;
+    }""")
+    for command in ("run", "trace", "verify", "funding"):
+        budget = (1,) if command == "funding" else (7, 1, 0)
+        denied = invoke(command, p, *budget, reject=True)
+        expect("need 1 cell, only 0 available", denied)
+        expect("need 2 cells, only 1 available", denied)
+        assert "steps" not in denied and "need 4 cells" not in denied, denied
+    expect("cells=0..1 need 2 cells", invoke("explore", p, 0))
+    expect("minimum cells=2", invoke("require", p, 5, 0))
+    expect("grant=5", invoke("run", p, 5, 2, 0))
+
+    # Even the denied prefix can cost more than the next funded path.
+    p.write_text("""pool {
+        array a; push a 1; push a 2; array b;
+        reserve b 1 { cancel b; } else { push a 3; }
+        drop b; drop a;
+    }""")
+    expect("need 4 cells, only 0 available", invoke("funding", p, 4, reject=True))
+    expect("cells=0..4 need 5 cells", invoke("explore", p, 0))
+    expect("minimum draw=14", invoke("funding", p, 5))
+
+    # A paid first probe can still have a denied successor. The sweep
+    # must report the first failing size after replaying its cached prefix.
+    p.write_text("""pool {
+        array a;
+        reserve a 3 { cancel a; word ok=1; } else { word ok=0; }
+        push a ok; drop ok; drop a;
+    }""")
+    invoke("run", p, 11, 3, 0)
+    denied = invoke("verify", p, 11, 3, 0, reject=True)
+    expect("at 4 cells", denied)
+    expect("need 1 cell, only 0 available", denied)
+    expect("cells=4..4 need 5 cells", invoke("explore", p, 3))
+    invoke("verify", p, 10, 5, 0)
+
+    # A rejected gate must prevent an expensive suffix from consuming
+    # checker work. The same suffix is inconclusive once the gate is paid.
+    slow = """fn slow(word x) returns word steps infer {
+        repeat 300000 {} return x;
+    }
+    """
+    for source, cells, why in [
+        ("pool { array a; push a slow(1); drop a; }", 0, "1 cell"),
+        ("proc f() { word y = slow(1); drop y; } pool { call f(); }", 2, "1 frame"),
+        ("""pool with (quota(Calls) q = 1) {
+            if split q 1 as part { spend part; word y = slow(1); drop y; } else {}
+        }""", 1, "1 cell"),
+    ]:
+        p.write_text(slow + source)
+        for command in ("run", "trace", "verify"):
+            denied = invoke(command, p, 500000, cells, 0, reject=True)
+            expect(f"need {why}, only 0 available", denied)
+            assert "inconclusive" not in denied, denied
+        if why == "1 cell":
+            expect("need 1 cell", invoke("funding", p, cells, reject=True))
+        expect("inconclusive", invoke("run", p, 500000, 2, 1, reject=True))
+        short = invoke("run", p, 20, 2, 1, reject=True)
+        expect("word evaluation exceeds", short)
+        assert "inconclusive" not in short, short
+
+
 def diagnostics(p):
     p.write_text("proc mk() returns (word array out) { array out; push out 5; }")
     invoke("check", p, reject=True)
@@ -107,7 +175,11 @@ def linked(folder, client):
     client.write_text((log / "client.lor").read_text().replace("steps 34", "steps 31"))
     invoke("check", client)
     expect("checked by relink", invoke("check", new, "--against", ref))
-    expect("need 37 steps, only 31", invoke("relink", client, ref, new, reject=True))
+    # The first unfunded gate costs one step. The full price is checked
+    # separately after installing the replacement.
+    denied = invoke("relink", client, ref, new, reject=True)
+    expect("need 1 step, only 0 available", denied)
+    expect("need 32 steps, only 31 available", denied)
     # A portable quote accounts for either success price through submit.
     error = invoke("portable", client, reject=True)
     expect("portable estimate exceeds step limit 31", error)
@@ -116,6 +188,7 @@ def linked(folder, client):
     limits = price.groups()
     invoke("portable", client, *limits)
     ref.write_text(new.read_text())
+    expect("minimum draw=37", invoke("funding", client, 10))
     invoke("portable", client, *limits)
     invoke("run", client, *limits)
 
@@ -137,6 +210,7 @@ if __name__ == "__main__":
         folder = Path(temp)
         file = folder / "case.lor"
         bounds(file)
+        gates(file)
         diagnostics(file)
         linked(folder, file)
         shared(file)

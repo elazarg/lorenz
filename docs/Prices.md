@@ -140,6 +140,20 @@ conforming providers. See the hand calculations for a
 [batch](Portable.md#price-a-batch) and a
 [production line](Portable.md#price-a-production-line).
 
+## Diagnosing a denial
+
+`run` and `trace` stop at the first operation that cannot be paid.
+The message gives its local need and available balance. A second
+amount in parentheses accounts for the prefix that reached it. For an
+expensive word expression, a bounded check can establish a shortfall
+before the exact charge is known.
+
+A different initial pool can change earlier decisions. Use `explore`
+to see the first usable size after each gap, or `require` for a
+threshold covering every larger pool. The [reference
+proof](Verification.md#what-a-refusal-establishes) distinguishes a
+denial from an ordinary reservation refusal.
+
 ## Checker limits
 
 - [Evaluation](../Lorenz/Evaluate.lean) starts with 6,000,000 work units per

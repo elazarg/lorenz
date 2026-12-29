@@ -182,13 +182,32 @@ Both frontends use the same typed block and receipt checks.
 | --- | --- |
 | `check` estimate | [`Block.quote_sound`](../Lorenz/Check.lean) bounds usage at every cell count. `Parsed.check_sound` needs `block.check b = true` and gives admission at that budget. A larger estimate can leave a cheaper run possible. |
 | `check` with a header | `Parsed.header_sound` needs the parsed claim and a successful sweep for its goal. It proves admission and the requested observation at every size from the declared minimum. [`Claim.sound`](../Lorenz/Claims.lean) adds cell, frame and step settlement. The estimate and header are separate checks. |
-| `run`, `trace` | [`Evaluate.run`](../Lorenz/Evaluate.lean) returns a receipt with the exact run and event history on success. Given a successful `Evaluate.fits` at that size, `Parsed.run_sound` proves admission, history and settlement. |
+| `run`, `trace` | [`Evaluate.runBudget`](../Lorenz/Scan.lean) returns a funded receipt. `Funded.admitted` proves agreement with the reference admission. The underlying receipt supplies the exact result, charge and event history. |
 | `funding` | With the same receipt, `Parsed.funding_iff` characterizes admission by all three peaks. At fixed adequate storage and depth, the step peak is the minimum draw. `Parsed.funding_quotas` identifies each quota peak and net. |
-| `verify` | A successful sweep gives `Parsed.verify_sound` at every size from the start. [`Verify.Holds`](../Lorenz/Verify.lean) requires admission plus any requested observation, which can be a prefix of the first drop, the exact list or a suffix of whole dropped arrays, plus selected spending bounds. |
+| `verify` | A successful sweep gives `Parsed.verify_sound` at every size from the start. [`Verify.Holds`](../Lorenz/Verify.lean) requires admission plus any requested observation, which can be a prefix of the first drop, the exact list or a suffix of whole dropped arrays, or the exact list of published arrays, plus selected spending bounds. |
 | `explore` | A completed [`Evaluate.table`](../Lorenz/Scan.lean) gives the reference table. [`Profile.complete` and `exact_row`](../Lorenz/Profile.lean) cover every larger size. `Parsed.explore_iff` characterizes uniform funding, including inadequate storage. |
 | `require` | A table starting at zero gives `Parsed.require_iff` via [`Profile.least_storage`](../Lorenz/Require.lean). It identifies the least sufficient threshold or proves none exists for the goal. |
 | `compare` | Both tables must complete from the same start. The CLI also checks storage on both sides. No conflicts gives identical ordered drop data and per-name spending by `Parsed.compare_delivery`. [`Profile.changed_delivery`](../Lorenz/Profile.lean) gives a witness for a conflicting pair. Each program needs its own funding. |
 | `portable` | [`Block.portable_bound`](../Lorenz/Check.lean) and [`Parsed.portable_sound`](../Lorenz/Portable.lean) bound the same compiled client under every typed procedure environment. A passing portable budget buys admission at that size and above. Optional `--spends` checks spending bounds from public clauses. Add `--published`, `--drops` or `--suffix` to [require data](#portable-releases) too. `--header` requires the complete declared promise. |
+
+### What a refusal establishes
+
+A failed reservation is an ordinary result with its own charge. Running
+out of budget at a gate instead prevents the program from reaching the
+next operation. [`Deficit.Evidence`](../Lorenz/Gates.lean) ties each
+budget diagnostic to the first error from `Prog.attempt`. A word
+preflight can prove that the current allowance is too small without
+computing an expensive expression in full. A cell deficit in `funding`
+rules out every step and frame allowance at that exact pool size.
+
+[`Evaluate.verifyChecked`](../Lorenz/Scan.lean) also carries evidence for
+the first failure in the reference sweep. Exhausting the checker's work
+allowance remains inconclusive. A shortfall on a particular prefix can
+disappear when the pool changes. [The gate tests](../tests/Gates.lean)
+cover a run that would reach a peak of four at size one if execution
+continued through unpaid gates. At size two the first reservation
+succeeds, taking a different path whose peak is only two. `explore`
+reports the next size with an affordable path.
 
 ## Portable releases
 
