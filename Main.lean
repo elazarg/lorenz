@@ -7,11 +7,13 @@ import Lorenz.Gpu.Command
 open Lorenz
 
 private def usage : String := String.intercalate "\n" [
-  "lorenz check FILE [STEPS CELLS FRAMES]     infer a sufficient budget across all branches",
+  "lorenz check FILE                          verify a declared header and show a static estimate",
+  "lorenz check FILE STEPS CELLS FRAMES       also require the static estimate to fit",
   "lorenz interface LIBRARY [--resources]     show public signatures, prices and guarantees",
   "                                           optionally include storage and quota names of sealed types",
   "lorenz check FILE --against LIBRARY        check signatures, prices and declared facts",
   "lorenz portable FILE [STEPS CELLS FRAMES]  cover all conforming procedure providers",
+  "lorenz portable FILE --header              prove the entire pool header for every provider",
   "lorenz relink CLIENT OLD NEW               check a replacement and replay client promises",
   "lorenz comptime FILE                       show staged values and interpreter steps",
   "lorenz next FILE HANDLE N                  quote resume and cancel at handle size N",
@@ -19,7 +21,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz require FILE STEPS FRAMES [FIRST_PREFIX_CSV | --drops CSV ...]",
   "                                           find the least sufficient storage",
   "lorenz explore FILE MIN_CELLS              find exact funding across all larger pools",
-  "lorenz compare LEFT RIGHT MIN_CELLS        compare drops and spending across those pools",
+  "lorenz compare LEFT RIGHT MIN_CELLS        compare releases, publications and spending",
   "lorenz funding FILE [CELLS]                compute draw and per-quota peak and net",
   "lorenz run FILE [STEPS CELLS FRAMES]       check each gate on one concrete path",
   "lorenz trace FILE [STEPS CELLS FRAMES]     show reservations, quota transfers and drops",
@@ -27,6 +29,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz verify FILE STEPS MIN_CELLS FRAMES --drops [CSV ...]",
   "                                           check every drop in every larger pool",
   "Use --drops [CSV ...] or --suffix CSV ... on portable, verify and require.",
+  "Use --published [CSV ...] for all and only the arrays marked by publish.",
   "A suffix matches whole releases in order, allowing earlier private drops.",
   "Add --spends TAG=N,TAG=LOW..HIGH to verify, require or portable for spending bounds.",
   "Portable reports header spending separately. Use --spends to require a proof.",
@@ -61,6 +64,7 @@ private def event : Store.Event → String
   | .ready width => s!"reserve {width} -> ready"
   | .refused width gap => s!"reserve {width} -> refused (short by {gap})"
   | .drop b => s!"drop length={b.data.length} capacity={b.cap} words={CLI.words b}"
+  | .publish b => s!"publish length={b.data.length} capacity={b.cap} words={CLI.words b}"
 
 private def showDrops (buffers : List Buffer) :=
   "[" ++ String.intercalate "," (buffers.map CLI.words) ++ "]"
@@ -69,6 +73,7 @@ private def describeGoal (observation : Verify.Observation) :=
   match observation with
   | .any => ""
   | .exact arrays => s!" drops={showDrops (arrays.map Buffer.ofList)}"
+  | .published arrays => s!" published={showDrops (arrays.map Buffer.ofList)}"
   | .suffix arrays => s!" suffix={showDrops (arrays.map Buffer.ofList)}"
   | .first words => s!" first_prefix={CLI.words (.ofList words)}"
 
@@ -78,6 +83,12 @@ private def showAmounts [ToString α] (xs : List (String × α)) : String :=
 private def showSpending [ToString α] (xs : List (String × α)) : String :=
   if xs.isEmpty then "" else s!" spends=[{showAmounts xs}]"
 
+private def reportOutputs (r : Profile.Row) (includeEmpty := false) :=
+  let audit := s!"drops={showDrops (r.outputs.map Buffer.ofList)}"
+  let visible := if !includeEmpty && r.published.isEmpty then ""
+    else s!" published={showDrops (r.published.map Buffer.ofList)}"
+  audit ++ visible ++ showSpending r.spent
+
 private def describeClaim (g : Verify.Goal) := describeGoal g.observation ++ showSpending g.spends
 
 private def explainFailure (g : Verify.Goal) (start : Nat) (why : Verify.Failure) : String :=
@@ -86,6 +97,7 @@ private def explainFailure (g : Verify.Goal) (start : Nat) (why : Verify.Failure
   | .mismatch cells bs costs =>
     let got := match g.observation with
       | .exact _ | .suffix _ => "drops=" ++ showDrops bs
+      | .published _ => "published=" ++ showDrops bs
       | .first _ => bs.head?.elim "no drop" (fun buf => s!"first drop {CLI.words buf}")
       | .any => ""
     let paid := if costs.isEmpty && !g.spends.isEmpty then " spends=[]" else showSpending costs
@@ -96,6 +108,7 @@ private def explainFailure (g : Verify.Goal) (start : Nat) (why : Verify.Failure
 private def observe : List String → Except String Verify.Observation
   | [] => pure .any
   | "--drops" :: csv => do return .exact ((← csv.mapM CLI.parseArray).map Buffer.data)
+  | "--published" :: csv => do return .published ((← csv.mapM CLI.parseArray).map Buffer.data)
   | ["--suffix"] => throw "expected at least one array after --suffix"
   | "--suffix" :: csv => do return .suffix ((← csv.mapM CLI.parseArray).map Buffer.data)
   | [csv] => do return .first (← CLI.parseArray csv).data
@@ -167,27 +180,37 @@ private def storage (p : Verify.Program) (args : List String) : Except String St
   let rows ← makeTable p 0
   let some n := Profile.required goal rows | do
     let some last := rows.getLast? | throw "empty profile"
-    let drops := showDrops (last.outputs.map Buffer.ofList)
+    let results := reportOutputs last (goal.observation.channel == Store.Channel.published)
     throw (s!"no sufficient minimum storage, cells>={last.start} need draw={last.charge.steps.peak} " ++
-      s!"frames={last.charge.frames.peak} and produce drops={drops}{showSpending last.spent} when funded")
+      s!"frames={last.charge.frames.peak} and produce {results} when funded")
   return s!"minimum cells={n} for all larger pools steps={goal.steps} frames={goal.frames}" ++
     describeClaim goal
 
-private def beforeDrops (s : String) := s != "--drops" && s != "--suffix"
+private def beforeDrops (s : String) := !["--drops", "--published", "--suffix"].contains s
 
-private def portableResult (block : Static.Block Static.unitSize Static.unitSize)
-    (args : List String) : Except String String := do
-  if args.isEmpty then return " (delivery checked by relink)"
-  let o ← observe args
-  let exits := block.outputs
-  unless exits.all (·.proves o) do
-    let detail := match exits.find? (fun x => !(x.proves o)) with
-      | none => ""
-      | some r =>
-        let label := if r.complete then "drops" else "known suffix"
-        s!"\none symbolic exit has {label}={showDrops (r.arrays.map Buffer.ofList)}"
-    throw s!"cannot prove{describeGoal o} across procedure changes{detail}"
-  return s!"\nportable{describeGoal o} proved"
+private def portableResult (block : Named.Program) (o : Verify.Observation) :
+    Except String { _msg : String // (block.outputsFor o.channel).all (·.proves o) = true } := do
+  if h : o = .any then
+    return ⟨"", by subst o; exact List.all_eq_true.mpr (fun _ _ => rfl)⟩
+  let exits := block.outputsFor o.channel
+  if ok : exits.all (·.proves o) = true then
+    return ⟨s!"\nportable{describeGoal o} proved",ok⟩
+  let detail := match exits.find? (fun x => !(x.proves o)) with
+    | none => ""
+    | some r =>
+      let label := if !r.complete then "known suffix"
+        else if o.channel == Store.Channel.published then "published" else "drops"
+      s!"\none symbolic exit has {label}={showDrops (r.arrays.map Buffer.ofList)}"
+  throw s!"cannot prove{describeGoal o} across procedure changes{detail}"
+
+private def estimate (u : Usage) :=
+  s!"steps<={u.steps.peak} cells<={u.cells.peak} frames<={u.frames.peak}"
+
+private def exceeds (which : String) (u : Usage) (b : Budget) :=
+  let reason := if u.steps.peak > b.steps then s!"step limit {b.steps}"
+    else if u.cells.peak > b.cells then s!"cell limit {b.cells}"
+    else s!"frame limit {b.frames}"
+  s!"{which} estimate exceeds {reason}\n{estimate u}"
 
 private def evalBlock (mode : String) (block : Static.Block Static.unitSize Static.unitSize)
     (args : List String) (grants : List Named.Grant := []) :
@@ -197,18 +220,14 @@ private def evalBlock (mode : String) (block : Static.Block Static.unitSize Stat
     let portable := mode == "portable"
     let (args,outputs) := if portable then args.span beforeDrops else (args,[])
     let u := if portable then block.portableQuote else block.quote
-    let cost := s!"steps<={u.steps.peak} cells<={u.cells.peak} frames<={u.frames.peak}"
     if !args.isEmpty then
       let b ← readBudget args
       unless (if portable then block.portableCheck b else block.check b) do
-        let reason := if u.steps.peak > b.steps then s!"step limit {b.steps}"
-          else if u.cells.peak > b.cells then s!"cell limit {b.cells}"
-          else s!"frame limit {b.frames}"
-        let which := if portable then "portable" else "static"
-        throw s!"{which} estimate exceeds {reason}\n{cost}"
+        throw (exceeds (if portable then "portable" else "static") u b)
     if portable then
-      return cost ++ "\nportable admission across procedure changes" ++ (← portableResult block outputs)
-    return cost
+      let result ← portableResult block (← observe outputs)
+      return estimate u ++ "\nportable admission across procedure changes" ++ result.val
+    return estimate u
   if mode == "funding" then
     let [cells] := args | throw usage
     let n ← CLI.natural "cell count" cells
@@ -254,7 +273,8 @@ private def checkPool {root : Modules.Project} (p : Named.Parsed root) (args : L
       contradiction⟩
   | some c =>
     let proof ← certifyGoal p.block.code c.goal c.budget.cells
-    let cost ← evalBlock "check" p.block args
+    let cost ← (evalBlock "check" p.block args).mapError fun msg =>
+      s!"{proof.val}\n{msg}"
     return ⟨cost ++ "\n" ++ proof.val, by
       intro other h
       cases Option.some.inj (declared.symm.trans h)
@@ -272,7 +292,28 @@ private def describeNext (root : Modules.Project) (tag : String) (n : Nat) : Exc
       ++ sig.clauses.map (fun x => "  ensures " ++ x.describe)
   return String.intercalate "\n" lines
 
+/-- The strict command returns the same proposition as the linked header
+check, quantified over every provider satisfying the interfaces. -/
+private def portableHeader {root} (p : Named.Parsed root) (c : Named.Claim) :
+    Except String { _msg : String // ∀ env s, c.budget.cells ≤ s →
+      Verify.Holds (p.block.link env) c.goal s } := do
+  if budget : p.block.portableCheck c.budget = true then
+    let output ← portableResult p.block c.observation
+    let bounds := p.pool.ranges
+    if paid : Named.coversSpending bounds c.spends = true then
+      let msg := estimate p.block.portableQuote ++ "\nportable header proved" ++
+        describeClaim c.goal
+      return ⟨msg,p.portable_output c.budget budget paid output.property⟩
+    throw (s!"cannot prove{showSpending c.spends} across procedure changes\n" ++
+      s!"portable spending=[{showAmounts bounds}]")
+  throw (exceeds "portable" p.block.portableQuote c.budget)
+
 private def portablePool {root} (p : Named.Parsed root) (args : List String) : Except String String := do
+  if args.contains "--header" then
+    unless args == ["--header"] do
+      throw "--header takes all limits and observations from the pool header"
+    let some c := p.claim | throw "--header requires a declared pool budget"
+    return (← portableHeader p c).val
   let (limits,asked) ← spendingArgs args
   let budget := match limits.head?.map beforeDrops, p.claim with
     | none, some c | some false, some c =>
@@ -283,6 +324,10 @@ private def portablePool {root} (p : Named.Parsed root) (args : List String) : E
   let detail := s!"portable spending=[{showAmounts bounds}]"
   unless Named.coversSpending bounds asked do
     throw s!"cannot prove{showSpending asked} across procedure changes\n{detail}"
+  let cost := match p.claim with
+    | some c => if c.observation == .any then cost
+      else cost ++ "\nuse --header to require every header clause"
+    | none => cost
   let header := (p.claim.map Named.Claim.spends).getD []
   if bounds.isEmpty && header.isEmpty then return cost
   let summary := cost ++ "\n" ++ detail
@@ -480,7 +525,7 @@ private def explore (rows : List Profile.Row) (n : Nat) : String :=
       | _ => (r.start, hi, deny) :: acc
     if stop.any (· < peak) then acc else
       let ok := s!"draw={u.steps.peak} work={u.steps.net} peak={peak} " ++
-        s!"frames={u.frames.peak} drops={showDrops (r.outputs.map Buffer.ofList)}{showSpending r.spent}"
+        s!"frames={u.frames.peak} {reportOutputs r}"
       (max r.start peak, stop, ok) :: acc
   let lines := spans.reverse.map fun (lo, stop, msg) =>
     s!"cells={lo}..{(stop.map toString).getD "inf"} {msg}"
@@ -490,9 +535,11 @@ private def comparePrograms (left right : List Profile.Row) (n : Nat) : Except S
   unless Profile.enough left do throw s!"left program lacks storage for some cells>={n}"
   unless Profile.enough right do throw s!"right program lacks storage for some cells>={n}"
   if let (a,b) :: _ := Profile.conflicts left right then
-    throw (s!"at {max a.start b.start} cells, left drops={showDrops (a.outputs.map Buffer.ofList)}{showSpending a.spent} " ++
-      s!"right drops={showDrops (b.outputs.map Buffer.ofList)}{showSpending b.spent}")
-  let note := if left.any (!·.spent.isEmpty) then " and spending" else ""
+    let visible := a.published != b.published
+    throw (s!"at {max a.start b.start} cells, left {reportOutputs a visible} " ++
+      s!"right {reportOutputs b visible}")
+  let note := (if left.any (!·.published.isEmpty) then " and publications" else "") ++
+    (if left.any (!·.spent.isEmpty) then " and spending" else "")
   return s!"same drops{note} for cells>={n}\nleft minimum {uniform left}\nright minimum {uniform right}"
 
 private def profiles (left : String) (right : Option String) (cells : String) (limits : Limits) :

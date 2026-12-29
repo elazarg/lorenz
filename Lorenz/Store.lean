@@ -189,6 +189,8 @@ inductive Op : Type → Type → Type where
   | write : Op (Pending × (Nat → Word)) Buffer
   | newBuffer : Op Unit Buffer
   | drop : Op Buffer Unit
+  /-- Release a buffer and include it in the pool's ordered results. -/
+  | publish : Op Buffer Unit
   | push (x : Word) : Op Buffer Buffer
   | trim : Op Buffer Buffer
   | testLen (n : Nat) : Op Buffer (Sum Buffer Buffer)
@@ -235,7 +237,7 @@ def sem : Sem Op
     (b.reserve w s, b.reserveUsage w s)
   | _, _, .write, (p, f), _ => (write p f, .zero)
   | _, _, .newBuffer, (), _ => (.empty, allocate)
-  | _, _, .drop, b, _ => ((), release b.cells)
+  | _, _, .drop, b, _ | _, _, .publish, b, _ => ((), release b.cells)
   | _, _, .push x, b, _ => push b x
   | _, _, .trim, b, _ => (trim b, .tick 3)
   | _, _, .testLen n, b, _ => (if b.data.length = n then .inl b else .inr b, .tick 2)

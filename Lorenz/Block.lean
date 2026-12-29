@@ -72,10 +72,15 @@ structure Block (i : Account α) (j : Account β) where
   effects : Effects link
   releases : Releases i j link
   /-- Cache the authority check to avoid expanding shared callees. -/
-  internal : Bool
-  internal_ok : ∀ env, (link env).internal = internal
+  allowed : Authority → Bool
+  allowed_ok : ∀ env scope, (link env).allowed scope = allowed scope
 
 namespace Block
+
+abbrev internal (p : Block i j) := p.allowed .procedure
+
+theorem internal_ok (p : Block i j) (env : Providers) :
+    (p.link env).internal = p.internal := p.allowed_ok env .procedure
 
 def flow (p : Block i j) : Fact.Flow := p.summarize Fact.Analysis.allowance
 

@@ -48,7 +48,7 @@ private def fixed (u : Usage) : Estimate := ⟨0, fun n => ⟨u,u,n⟩⟩
 can retain all of the input size so the first rule below retains its bound. -/
 private def afterPrimitive (n : Nat) (op : Op α β) : Nat :=
   match op with
-  | .drop | .release | .spend _ | .settle _ => 0
+  | .drop | .publish | .release | .spend _ | .settle _ => 0
   | _ => n + (primitive op).growth
 
 /-- One traversal computes both estimates at every cut. A loop evaluates
@@ -176,7 +176,7 @@ theorem sound {p : Prog Op α β} (h : Shape i j p) (a : α) (s n : Nat)
     have c := combine (next := afterPrimitive n op) size pot plain.1 (primitive_storage op a s).1
       plain.2 (price_sound op a s n size)
     cases op
-    case drop | release | spend | settle => exact ⟨c, Nat.le_refl _, Nat.le_refl _⟩
+    case drop | publish | release | spend | settle => exact ⟨c, Nat.le_refl _, Nat.le_refl _⟩
     all_goals exact propagate size pot c rfl
   | @seq _ _ _ x y _ _ _ _ _ ih ik =>
     have l := ih a s n size pot

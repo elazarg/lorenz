@@ -19,7 +19,7 @@ def withFlow (p : Block i j) (f : Fact.Flow)
     link := fun _ => p.code
     original := rfl
     calls := .closed p.code
-    internal_ok := fun _ => p.original ▸ p.internal_ok .original
+    allowed_ok := fun _ scope => p.original ▸ p.allowed_ok .original scope
     view := .closed p.code
     releases := .closed p.code f h
     effects := ⟨p.effects.maySpend, fun t no _ a s => by
@@ -38,7 +38,7 @@ def leaf (p : Prog Op α β) (h : Shape i j p)
   ⟨p, h, (infer p).growth, offer p, 1, rfl, rfl, 1, Fact.Analysis.single f,
     fun _ => p, rfl, costOf p, fun _ => h, fun _ => .ofShape h,
     fun _ n a s => Fact.Describes.single (describes a s) n, .closed p, .closed p,
-    .closed p, .closed p f describes, p.internal, fun _ => rfl⟩
+    .closed p, .closed p f describes, p.allowed, fun _ _ => rfl⟩
 
 def skip : Block i i :=
   leaf .skip .skip Fact.Flow.same fun _ _ => Fact.Describes.same _
@@ -71,7 +71,8 @@ def seq (x : Block i j) (y : Block j k) : Block i k :=
       funext a s
       simp only [Prog.run, h, k]),
     x.effects.seq y.effects, x.releases.seq y.releases x.flowWeight y.flowWeight,
-    x.internal && y.internal, fun env => by rw [Prog.internal, x.internal_ok, y.internal_ok]⟩
+    fun scope => x.allowed scope && y.allowed scope,
+    fun env scope => by rw [Prog.allowed, x.allowed_ok, y.allowed_ok]⟩
 
 def first (x : Block i j) : Block (pair i k) (pair j k) :=
   ⟨.first x.code, .first x.shape, x.growth, x.plan, 1 + x.weight,
@@ -86,7 +87,7 @@ def first (x : Block i j) : Block (pair i k) (pair j k) :=
       intro p q h
       funext a s
       simp only [Prog.run, h]),
-    x.effects.first, x.releases.first, x.internal, x.internal_ok⟩
+    x.effects.first, x.releases.first, x.allowed, x.allowed_ok⟩
 
 def swap : Block (pair i j) (pair j i) :=
   leaf .swap .swap Fact.Flow.swap fun _ _ => Fact.Describes.swap _ _
@@ -136,7 +137,8 @@ def branch (x : Block i k) (y : Block j k) : Block (sum i j) k :=
       funext a s
       simp only [Prog.run, h, k]),
     x.effects.branch y.effects, x.releases.branch y.releases x.flowWeight y.flowWeight,
-    x.internal && y.internal, fun env => by rw [Prog.internal, x.internal_ok, y.internal_ok]⟩
+    fun scope => x.allowed scope && y.allowed scope,
+    fun env scope => by rw [Prog.allowed, x.allowed_ok, y.allowed_ok]⟩
 
 def loop (n : Nat) (x : Block i i) : Block i i :=
   ⟨.loop n x.code, .loop x.shape, n * x.growth, x.plan.times n, 1 + x.weight,
@@ -151,7 +153,7 @@ def loop (n : Nat) (x : Block i i) : Block i i :=
       intro p q h
       funext a s
       simp only [Prog.run, h]),
-    x.effects.loop n, x.releases.loop n x.flowWeight, x.internal, x.internal_ok⟩
+    x.effects.loop n, x.releases.loop n x.flowWeight, x.allowed, x.allowed_ok⟩
 
 /-- Named loops have a type that bounds changes in the fixed cells. -/
 def counted {t : Kind} (n : Nat) (x : Block t.measure t.measure) : Block t.measure t.measure :=
@@ -171,7 +173,7 @@ def call (x : Block i j) : Block i j :=
       intro p q h
       funext a s
       simp only [Prog.run, h]),
-    x.effects.call, x.releases.call, x.internal, x.internal_ok⟩
+    x.effects.call, x.releases.call, x.allowed, x.allowed_ok⟩
 
 end Block
 

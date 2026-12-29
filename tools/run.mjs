@@ -16,9 +16,9 @@ function readReceipt(bytes, start, cells) {
     if (pos >= bytes.length) throw new Error('truncated receipt')
     return bytes[pos++]
   }
-  function nat() {
+  function nat(bits = 224n) {
     let n = 0n
-    for (let shift = 0n; shift < 224n; shift += 7n) {
+    for (let shift = 0n; shift < bits; shift += 7n) {
       const b = byte()
       n |= BigInt(b & 127) << shift
       if (b < 128) return n
@@ -34,38 +34,50 @@ function readReceipt(bytes, start, cells) {
     const peak = nat(), k = nat()
     return {peak, net: k & 1n ? -(k / 2n) - 1n : k / 2n}
   }
+  function scalar() {
+    const n = Number(nat(32n))
+    if (n >= 0xd800 && n <= 0xdfff) throw new Error('invalid character')
+    return String.fromCodePoint(n)
+  }
+  function buffer(kind) {
+    const capacity = nat()
+    const words = sequence(() => u32(Number(nat(32n))))
+    if (words.length > capacity) throw new Error(`invalid ${kind}`)
+    return {kind, capacity, words}
+  }
   function event() {
     switch (byte()) {
       case 0: {
-        const name = sequence(() => String.fromCodePoint(Number(nat()))).join('')
+        const name = sequence(scalar).join('')
         const kind = ['grant', 'split', 'short', 'merge', 'spend', 'return'][byte()]
         if (kind === undefined) throw new Error('unknown quota movement')
         return {kind, name, amount: nat(), gap: kind === 'short' ? nat() : 0n}
       }
-      case 1: {
-        const capacity = nat()
-        const words = sequence(() => u32(Number(nat())))
-        if (words.length > capacity) throw new Error('invalid drop')
-        return {kind: 'drop', capacity, words}
-      }
+      case 1: return buffer('drop')
       case 2: return {kind: 'ready', width: nat()}
       case 3: {
         const width = nat(), gap = nat() - BigInt(cells)
         if (gap <= 0n) throw new Error('invalid refusal')
         return {kind: 'refused', width, gap}
       }
+      case 4: return buffer('publish')
       default: throw new Error('unknown event')
     }
   }
   if (start < 4 || bytes[0] !== 86 || bytes[1] !== 82 || bytes[2] !== 1 || bytes[3] !== 0) {
     throw new Error('expected a Lorenz pool receipt')
   }
-  return {steps: demand(), cells: demand(), frames: demand(), trace: sequence(event)}
+  const receipt = {steps: demand(), cells: demand(), frames: demand(), trace: sequence(event)}
+  // Preserve the release audit and the result shape of older programs.
+  const published = receipt.trace.filter(e => e.kind === 'publish')
+  if (published.length) receipt.published = published.map(({capacity, words}) => ({capacity, words}))
+  return receipt
 }
 
 function describe(e) {
   switch (e.kind) {
-    case 'drop': return `drop length=${e.words.length} capacity=${e.capacity} words=[${e.words}]`
+    case 'drop':
+    case 'publish': return `${e.kind} length=${e.words.length} capacity=${e.capacity} words=[${e.words}]`
     case 'ready': return `reserve ${e.width} -> ready`
     case 'refused': return `reserve ${e.width} -> refused (short by ${e.gap})`
     case 'short': return `quota ${e.name} split ${e.amount} -> refused (short by ${e.gap})`

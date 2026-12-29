@@ -1,0 +1,14 @@
+use "exact.lorlib";
+
+// Return two independent receipts. Each one frees its storage immediately.
+pool steps 26 cells 10 frames 1 publishes ([17], [23]) spends (Calls = 2)
+  with (quota(Calls) q = 3) {
+  call process(q);
+  array first;
+  push first 17;
+  publish first;
+  call process(q);
+  array second;
+  push second 23;
+  publish second;
+}

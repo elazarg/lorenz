@@ -13,7 +13,7 @@ open Store Verify
 
 private def works (g : Goal) (r : Row) :=
   decide (r.charge.steps.peak ≤ g.steps ∧ r.charge.frames.peak ≤ g.frames) &&
-    g.accepts (r.outputs.map Buffer.ofList) r.spent
+    g.accepts ((r.selected g.observation.channel).map Buffer.ofList) r.spent
 
 def Row.need (g : Goal) (r : Row) : Option Nat :=
   if r.gap == some 0 then some 0 else
@@ -68,7 +68,13 @@ private theorem holds_iff (p : Program) (g : Goal) (r : Row) (t : Nat)
     Holds p g t ↔ works g r = true ∧ r.charge.cells.peak ≤ t := by
   obtain ⟨cost,words⟩ := exact_row p r.start t (eq ▸ inside)
   rw [← eq] at cost words
-  obtain ⟨arrays,spent⟩ := Prod.mk.inj words
+  obtain ⟨audit,other⟩ := Prod.mk.inj words
+  obtain ⟨published,spent⟩ := Prod.mk.inj other
+  have arrays : (observations g.observation.channel p t).map Buffer.data =
+      r.selected g.observation.channel := by
+    cases g.observation.channel
+    · exact audit
+    · exact published
   simp only [Holds, Prog.admit_iff Store.valid, Goal.budget, Usage.Fits, cost,
     works, Bool.and_eq_true, decide_eq_true_eq, ← arrays, ← spent, accepts]
   exact ⟨fun h => ⟨⟨⟨h.1.2.1,h.1.2.2.2⟩,h.2⟩,h.1.2.2.1⟩,

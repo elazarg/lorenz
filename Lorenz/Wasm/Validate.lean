@@ -158,7 +158,7 @@ theorem refines (c : Certificate (spec p) bytes) (funded : c.bill.Fits limit)
 
 def Delivers (bytes : ByteArray) (limit : Bill) (g : Goal) (cells : Nat) :=
   ∃ r, run bytes (inputs (g.budget cells)) limit = some (some r) ∧
-    g.accepts (r.trace.filterMap Store.Event.buffer?) (Store.Ledger.report r.trace) = true
+    g.accepts (r.trace.filterMap g.observation.channel.buffer?) (Store.Ledger.report r.trace) = true
 
 /-- Either side can discharge the same delivery obligation. The target
 allowance and Lorenz opening credit remain independently quantified. -/
@@ -169,6 +169,6 @@ theorem delivers_iff (c : Certificate (spec p) bytes) (funded : c.bill.Fits limi
   by_cases h : (p.run Store.sem () cells).2.Fits (g.budget cells)
   all_goals
     unfold Goal.budget at h
-    simp [Goal.budget,Store.drops,Store.spending,Store.events_eq,h]
+    simp [Goal.budget,Store.observations,Store.spending,Store.events_eq,h]
 
 end Lorenz.Wasm.Pool

@@ -15,15 +15,22 @@ structure Row where
   gap : Option Nat
   charge : Usage
   outputs : List (List Word)
+  published : List (List Word)
   spent : Spending
 
-def Row.delivery (r : Row) := (r.outputs,r.spent)
+def Row.selected (r : Row) : Channel → List (List Word)
+  | .audit => r.outputs
+  | .published => r.published
 
-def delivery (p : Program) (s : Nat) := ((drops p s).map Buffer.data,spending p s)
+def Row.delivery (r : Row) := (r.outputs,r.published,r.spent)
+
+def delivery (p : Program) (s : Nat) :=
+  ((drops p s).map Buffer.data,(publications p s).map Buffer.data,spending p s)
 
 def row (p : Program) (s : Nat) : Row :=
   let (r,es) := p.trace sem observe () s
-  ⟨s, jump es, r.2, (es.filterMap Event.buffer?).map Buffer.data, Ledger.report es⟩
+  ⟨s, jump es, r.2, (es.filterMap Event.buffer?).map Buffer.data,
+    (es.filterMap Channel.published.buffer?).map Buffer.data, Ledger.report es⟩
 
 def Row.contains (r : Row) (n : Nat) : Prop :=
   r.start ≤ n ∧ ∀ g, r.gap = some g → n < r.start + g
@@ -39,7 +46,9 @@ theorem exact_row (p : Program) (s t : Nat) (mem : (row p s).contains t) :
       have small := mem.2 g eq
       exact jump_some eq (by have := mem.1; omega)
   obtain ⟨run,words,cost⟩ := interval p () mem.1 safe
-  simp only [run, delivery, Row.delivery, drops_eq, words, spending, events_eq, cost, and_self]
+  have published := (interval_in .published p () mem.1 safe).2.1
+  simp only [run, delivery, Row.delivery, publications, observations_eq, words,
+    published, spending, events_eq, cost, and_self]
 
 def table (p : Program) (s : Nat) (fuel : Nat) : Option (List Row) :=
   let r := row p s
@@ -172,6 +181,11 @@ theorem same_outputs (a : table p s fuel = some rs) (b : table q s fuel = some t
     (ok : conflicts rs ts = []) (n : Nat) (le : s ≤ n) :
     (drops p n).map Buffer.data = (drops q n).map Buffer.data :=
   congrArg Prod.fst (same_delivery a b ok n le)
+
+theorem same_publications (a : table p s fuel = some rs) (b : table q s fuel = some ts)
+    (ok : conflicts rs ts = []) (n : Nat) (le : s ≤ n) :
+    (publications p n).map Buffer.data = (publications q n).map Buffer.data :=
+  congrArg (fun x => x.2.1) (same_delivery a b ok n le)
 
 theorem changed_delivery (a : table p s fuel = some rs) (b : table q s fuel = some ts)
     {x y : Row} (bad : (x,y) ∈ conflicts rs ts) :

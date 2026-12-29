@@ -11,6 +11,9 @@ threshold. The consumer subtracts its input cell count to recover the
 reported shortfall. All fields in a record use unsigned LEB128. A signed
 net debit uses even numbers for nonnegative values and odd for negatives.
 The reader checks actual bytes, independently of this writer.
+Tag 4 publishes a buffer using the same payload as a drop. A consumer
+can recover the public sequence without losing the complete release order.
+The header and all pre-existing event encodings stay unchanged.
 -/
 namespace Lorenz.Wasm
 
@@ -45,14 +48,16 @@ private def putMove (out : ByteArray) : Store.Movement → ByteArray
   | .spend n => putNat (out.push 4) n
   | .settle n => putNat (out.push 5) n
 
+private def putBuffer (out : ByteArray) (b : Buffer) : ByteArray :=
+  b.data.foldl (fun acc w => putNat acc w.toNat) (putNat (putNat out b.cap) b.data.length)
+
 private def putEvent (out : ByteArray) : Store.Event → ByteArray
   | .quota tag movement =>
     let chars := tag.toList
     putMove (chars.foldl (fun acc c => putNat acc c.toNat)
       (putNat (out.push 0) chars.length)) movement
-  | .drop b =>
-    b.data.foldl (fun acc w => putNat acc w.toNat)
-      (putNat (putNat (out.push 1) b.cap) b.data.length)
+  | .drop b => putBuffer (out.push 1) b
+  | .publish b => putBuffer (out.push 4) b
   | .ready width => putNat (out.push 2) width
   | .refused width threshold => putNat (putNat (out.push 3) width) threshold
 
@@ -104,14 +109,17 @@ private def scalar : Parser Char := do
   need (c.toNat == n) "invalid character"
   return c
 
+private def buffer (action : String) : Parser Buffer := do
+  let cap ← amount
+  let ws ← sequence (do return BitVec.ofNat 32 (← unsigned))
+  if h : ws.length ≤ cap then return ⟨ws,cap,h⟩
+  reject s!"{action} exceeds capacity"
+
 private def event : Parser Store.Event := do
   match ← byte with
   | 0 => return .quota (String.ofList (← sequence scalar)) (← movement)
-  | 1 =>
-    let cap ← amount
-    let ws ← sequence (do return BitVec.ofNat 32 (← unsigned))
-    if h : ws.length ≤ cap then return .drop ⟨ws,cap,h⟩
-    reject "drop exceeds capacity"
+  | 1 => return .drop (← buffer "drop")
+  | 4 => return .publish (← buffer "publish")
   | 2 => return .ready (← amount)
   | 3 => return .refused (← amount) (← amount)
   | _ => reject "unknown storage event"

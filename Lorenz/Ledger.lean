@@ -49,7 +49,7 @@ theorem Enclosed.transfers (p : Enclosed) (env : Providers) (s : Nat) (tag : Str
     total returned tag es = (layout (Grant.fields p.grants)).measure.units y tag := by
   have inside (x : Value (Grant.fields p.grants)) (t : Nat) :=
     ((p.body.shaped env).accounts x t tag).localOnly
-      ((p.body.internal_ok env).trans p.internal)
+      ((p.body.allowed_ok env .pool).trans p.internal)
   obtain ⟨_ | ⟨g,gs⟩,body,ok⟩ := p
   · exact inside () s
   · have first := Grant.supply_totals (g :: gs) env s tag
@@ -91,7 +91,7 @@ theorem Enclosed.caller_demand (p : Enclosed) (env : Providers) (s : Nat) (tag :
     exact ⟨given,by omega⟩
   have inside (x : Value (Grant.fields p.grants)) (t : Nat) :=
     ((p.body.shaped env).accounts x t tag).localOnly
-      ((p.body.internal_ok env).trans p.internal)
+      ((p.body.allowed_ok env .pool).trans p.internal)
   unfold es
   obtain ⟨_ | ⟨g,gs⟩,body,ok⟩ := p
   · exact caller_phase tag _ (.inl (inside () s).1)

@@ -178,15 +178,16 @@ def Procedure.invoke (p : Procedure) : Code (layout p.params) (layout p.body.ys)
   let call := Block.call p.body.code
   let choose := p.binding
   { call with
-    internal := true
-    internal_ok := fun env => (choose env).internal
+    allowed := fun _ => true
+    allowed_ok := fun env => Prog.allowed_of_internal (choose env).internal
     flowWeight := 1
     summarize := Fact.Analysis.single (Fact.publish (layout p.body.ys) p.clauses)
     link := fun env => (choose env).code
     view := .invoke p.signature (fun env => (choose env).code)
     effects := .invoke (b := p.signature) choose
-    releases := .transfer (Fact.publish (layout p.body.ys) p.clauses)
+    releases := .provider (Fact.publish (layout p.body.ys) p.clauses)
       (fun env x s => Fact.publish_sound _ _ ((choose env).facts x s))
+      (fun env => (choose env).internal)
     calls := .single ⟨p.signature, fun env => (choose env).code, by
       intro env f yes
       simp [choose, binding, yes]⟩
@@ -289,6 +290,7 @@ private inductive Cmd where
   | word (key : String) (e : Scalar.Expr)
   | set (key : String) (e : Scalar.Expr)
   | drop (key : String)
+  | publish (key : String)
   | trim (key : String)
   | push (key : String) (e : Scalar.Expr)
   | close (key : String) (value : Option Scalar.Expr)
@@ -448,6 +450,7 @@ private def command (ts : Types) (ps : List Procedure) (lib : Library) (xs : Fie
       | "push" => pure (.push key (← expr lib xs))
       | "trim" => pure (.trim key)
       | "drop" => pure (.drop key)
+      | "publish" => pure (.publish key)
       | "fill" => pure (.close key (some (← expr lib xs)))
       | _ => throw s!"unknown pool command '{op}'"
     expect ";"
@@ -523,6 +526,7 @@ private def step (ts : Types) (ps : List Procedure) (build : Build) (xs : Fields
     let save ← updateWord xs key
     return ⟨xs, .seq (word xs e) (.seq (.tick 1) save), 1, 0⟩
   | .drop key => remove xs key
+  | .publish key => return removePicked (← pick key .buffer xs) (.prim .publish)
   | .push key e => return ⟨xs, ← pushExpr xs key e, 1, 1⟩
   | .trim key =>
     let p ← pick key .buffer xs
@@ -641,7 +645,7 @@ def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []
           if h : inferred.covers b = true then pure (checked b h)
           else throw s!"cannot prove budget for '{key}'\ninferred {inferred.describe}\nlimit {b.describe}"
       | some gap => throw (site.report input s!"in '{key}', {gap.explain}")
-    else throw "only a pool may supply or recover a quota"
+    else throw (site.report input s!"in '{key}', only a pool may publish results or supply or recover a quota")
     ps := proc :: ps
     input := rest
   throw "more than 128 procedures"
@@ -665,14 +669,14 @@ theorem Procedure.sound (p : Procedure) (a : Value p.params) (s n : Nat)
 private def poolBody (lib : Library) (ps : List Procedure) (ts : Types) (site : Site)
     (grants : List Grant) (input : Tokens) :
     Except String {p : Code (layout (Grant.fields grants)) (layout (Grant.fields grants)) //
-      p.internal = true} := do
+      p.allowed .pool = true} := do
   let ⟨body,tail⟩ ← up (block.run input)
   unless tail.isEmpty do throw s!"unexpected token after pool '{tail.headD ""}'"
   let xs := Grant.fields grants
   let p ← build ts lib ps 32 site xs body
   if xs.isEmpty && !p.ys.isEmpty then throw s!"pool leaks live owners {p.ys.map Prod.fst}"
   let code ← (p.to xs).mapError fun msg => site.report input s!"pool must return its grants, {msg}"
-  if h : code.internal = true then return ⟨code,h⟩
+  if h : code.allowed .pool = true then return ⟨code,h⟩
   throw "only a pool may supply or recover a quota"
 
 def enclose (lib : Library) (ps : List Procedure) (tokens : Tokens) (ts : Types := {})

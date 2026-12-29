@@ -20,7 +20,7 @@ def price (n : Nat) : Price Op
   | _, _, .splitQuota _ => splitCost
   | _, _, .write => .zero
   | _, _, .newBuffer | _, _, .save _ => allocate
-  | _, _, .drop | _, _, .release | _, _, .fillSaved => release 1
+  | _, _, .drop | _, _, .publish | _, _, .release | _, _, .fillSaved => release 1
   | _, _, .fill _ | _, _, .cancel => .zero
   | _, _, .trim => .tick 3
   | _, _, .testLen _ => .tick 2

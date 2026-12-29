@@ -61,12 +61,30 @@ def binary (out : Option String) : IO Unit := do
     if let .ok _ := decode bad then throw (IO.userError "accepted malformed module")
 
 def receipts : IO Unit := do
+  -- The zero charge and the old release payload have a fixed wire image.
+  -- Publishing changes exactly one event tag.
+  let held : Lorenz.Buffer := ⟨[127,128],257,by decide⟩
+  let start := header ++ ByteArray.mk #[0,0,0,0,0,0,1]
+  for (tag,e) in [(1,Lorenz.Store.Event.drop held),(4,.publish held)] do
+    let wire := start ++ ByteArray.mk #[tag,129,2,2,127,128,1]
+    let r : Receipt := ⟨.zero,[e]⟩
+    unless r.write header == wire do throw (IO.userError "changed buffer encoding")
+    let .ok (some decoded) := output wire 4 0 | throw (IO.userError "unreadable release")
+    unless decoded = r do throw (IO.userError "changed release channel")
+    for bad in [#[tag,0,1,42],#[tag,1,1,128,128,128,128,16],#[tag,1,1,128,128,128,128,128,0]] do
+      if let .ok _ := output (start ++ ByteArray.mk bad) 4 0 then
+        throw (IO.userError "accepted an invalid capacity or word")
+  let scratch : Lorenz.Buffer := ⟨[0,127,128,4294967295],2^33,by decide⟩
   let sample : Receipt := ⟨⟨⟨2^70,-2^32⟩,⟨3,2⟩,⟨1,0⟩⟩,
     [.quota "α" (.grant 0),.quota "α" (.short 255 255),.ready 128,.refused 5 2,
-      .drop ⟨[0,127,128,4294967295],2^33,by decide⟩]⟩
+      .publish held,.drop scratch,.publish .empty]⟩
   let bytes := (sample.anchor 10).write header
   let .ok (some recovered) := output bytes 4 10 | throw (IO.userError "reading receipt")
   unless sample = recovered do throw (IO.userError "lossy record")
+  let audit := recovered.trace.filterMap Lorenz.Store.Event.buffer?
+  let publicOnly := recovered.trace.filterMap Lorenz.Store.Channel.published.buffer?
+  unless audit == [held,scratch,.empty] && publicOnly == [held,.empty] do
+    throw (IO.userError "lost release order")
   for n in [:bytes.size] do
     if let .ok _ := output (bytes.extract 0 n) 4 10 then
       throw (IO.userError "accepted a truncated receipt")

@@ -94,10 +94,120 @@ def scan(code):
     return jumps, Count(ops, stack, control)
 
 
+class _Reader:
+    """Read initialized data only. Memory padding cannot complete a record."""
+
+    def __init__(self, data, pos=0):
+        self.data = data
+        self.pos = pos
+
+    def take(self, n):
+        start = self.pos
+        self.pos += n
+        if self.pos > len(self.data):
+            raise ValueError("truncated data")
+        return self.data[start:self.pos]
+
+    def byte(self):
+        return self.take(1)[0]
+
+    def nat(self, bits=224):
+        value = 0
+        for shift in range(0, bits, 7):
+            b = self.byte()
+            value += (b & 127) << shift
+            if b < 128:
+                if value >= 1 << bits:
+                    raise ValueError("integer overflow")
+                return value
+        raise ValueError("overlong integer")
+
+    def sequence(self, read):
+        n = self.nat()
+        if n > len(self.data) - self.pos:
+            raise ValueError("truncated sequence")
+        return [read() for _ in range(n)]
+
+    def demand(self):
+        peak, net = self.nat(), self.nat()
+        return {"peak": peak, "net": (net >> 1) ^ -(net & 1)}
+
+    def char(self):
+        n = self.nat(32)
+        if 0xd800 <= n <= 0xdfff or n > 0x10ffff:
+            raise ValueError("invalid character")
+        return chr(n)
+
+    def event(self, cells):
+        tag = self.byte()
+        if tag == 0:
+            label = "".join(self.sequence(self.char))
+            kinds = ("grant", "split", "short", "merge", "spend", "return")
+            action = self.byte()
+            if action >= len(kinds):
+                raise ValueError("unknown quota movement")
+            return dict(kind=kinds[action], name=label, amount=self.nat(),
+                        gap=self.nat() if action == 2 else 0)
+        if tag in (1, 4):
+            cap = self.nat()
+            words = self.sequence(lambda: self.nat(32))
+            if len(words) > cap:
+                raise ValueError("release exceeds capacity")
+            return dict(kind="drop" if tag == 1 else "publish", capacity=cap, words=words)
+        if tag == 2:
+            return dict(kind="ready", width=self.nat())
+        if tag == 3:
+            width, gap = self.nat(), self.nat() - cells
+            if gap <= 0:
+                raise ValueError("invalid refusal")
+            return dict(kind="refused", width=width, gap=gap)
+        raise ValueError("unknown storage event")
+
+
+def data_segment(module):
+    """Extract the single active segment at zero in a certified pool."""
+    sections = _Reader(module, 8)
+    while sections.pos < len(module):
+        tag = sections.byte()
+        payload = sections.take(sections.nat(32))
+        if tag == 11:
+            data = _Reader(payload)
+            if data.take(5) != b"\x01\x00\x41\x00\x0b":
+                raise ValueError("expected a single segment at zero")
+            image = data.take(data.nat(32))
+            if data.pos != len(payload):
+                raise ValueError("trailing data")
+            return image
+    raise ValueError("missing data segment")
+
+
+def decode_receipt(image, ptr, cells):
+    if ptr == 0:
+        return None
+    if ptr < 4 or not image.startswith(b"VR\x01\x00"):
+        raise ValueError("invalid receipt pointer or header")
+    r = _Reader(image, ptr)
+    result = {k: r.demand() for k in ("steps", "cells", "frames")}
+    result["trace"] = r.sequence(lambda: r.event(cells))
+    published = [dict(capacity=e["capacity"], words=e["words"])
+                 for e in result["trace"] if e["kind"] == "publish"]
+    if published:
+        result["published"] = published
+    return result
+
+
 class Machine:
     def __init__(self, path: Path):
         self.arity, self.fixed, self.code = disassemble(path)
         self.jumps, self.structural = scan(self.code)
+        self.image = data_segment(path.read_bytes()) if self.fixed["pages"] else None
+
+    def receipt(self, args):
+        """Keep the raw result and metering API of run() available separately."""
+        if self.image is None or self.arity != 3:
+            raise ValueError("expected a pool module")
+        ptr, _ = self.run(args)
+        return decode_receipt(self.image, ptr, args[1])
 
     def run(self, args):
         assert len(args) == self.arity and all(0 <= x <= MASK for x in args)

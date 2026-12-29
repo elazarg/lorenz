@@ -20,6 +20,12 @@ inductive Observation where
   | first (words : List Word)
   | exact (words : List (List Word))
   | suffix (words : List (List Word))
+  | published (words : List (List Word))
+  deriving DecidableEq
+
+def Observation.channel : Observation → Channel
+  | .published _ => .published
+  | _ => .audit
 
 structure Goal where
   steps : Nat
@@ -34,17 +40,17 @@ def Observation.accepts (o : Observation) (bs : List Buffer) : Bool :=
   | .any, _ => true
   | .first _, [] => false
   | .first words, b :: _ => words.isPrefixOf b.data
-  | .exact words, drops => decide (drops.map Buffer.data = words)
+  | .exact words, drops | .published words, drops => decide (drops.map Buffer.data = words)
   | .suffix words, drops => words.isSuffixOf (drops.map Buffer.data)
 
 def Goal.accepts (g : Goal) (bs : List Buffer) (actual : Spending) : Bool :=
   (g.spends.all fun (tag,r) => r.accepts (actual.lookup tag)) && g.observation.accepts bs
 
-/-- The data observation is made at drop. A successful execution includes
-the rest of the program and its cleanup, even after the requested drop. -/
+/-- A public result observes only publications. Every other array goal
+observes all releases. Either way, admission covers the entire cleanup. -/
 def Holds (p : Program) (g : Goal) (s : Nat) : Prop :=
   p.admit sem () (g.budget s) = some (p.run sem () s) ∧
-    g.accepts (drops p s) (spending p s) = true
+    g.accepts (observations g.observation.channel p s) (spending p s) = true
 
 inductive Failure where
   | denied (cells : Nat) (reason : Prog.Denied)
@@ -56,7 +62,7 @@ def probe (p : Program) (g : Goal) (s : Nat) : Except Failure (Option Nat) :=
   | .error why => .error (.denied s why)
   | .ok _ =>
     let es := events p s
-    let bs := es.filterMap Event.buffer?
+    let bs := es.filterMap g.observation.channel.buffer?
     let spent := Ledger.report es
     if g.accepts bs spent then .ok (jump es)
     else .error (.mismatch s bs spent)
@@ -139,7 +145,8 @@ private theorem extend {r : Except Failure Nat}
       · exact after.2.2 n (by omega) hi
 
 private theorem unchanged (h : Holds p g s) (le : s ≤ t)
-    (same : p.run sem () t = p.run sem () s) (words : drops p t = drops p s)
+    (same : p.run sem () t = p.run sem () s)
+    (words : observations g.observation.channel p t = observations g.observation.channel p s)
     (paid : spending p t = spending p s) :
     Holds p g t := by
   obtain ⟨_, steps, cells, frames⟩ := (Prog.admit_iff Store.valid _ _ _ _).mp h.1
@@ -156,7 +163,7 @@ private theorem tail (h : probe p g s = .ok none) : Correct p g s (.ok s) := by
   refine ⟨fun t le => ?_, Nat.le_refl _, clear⟩
   rw [events_eq] at clear
   obtain ⟨same, history⟩ := stable p () le clear
-  exact unchanged holds le same (by rw [drops_eq, history, ← drops_eq])
+  exact unchanged holds le same (by rw [observations_eq, history, ← observations_eq])
     (by simp only [spending, events_eq, history])
 
 theorem sweep_correct (p : Program) (g : Goal) (s fuel : Nat) :
@@ -186,8 +193,8 @@ theorem sweep_correct (p : Program) (g : Goal) (s fuel : Nat) :
         obtain ⟨holds, eq⟩ := probe_sound h
         have safe := jump_some eq (show t-s < gap by omega)
         rw [events_eq] at safe
-        obtain ⟨same, words, spent⟩ := interval p () lo safe
-        exact unchanged holds lo same (by rw [drops_eq, words, ← drops_eq])
+        obtain ⟨same, words, spent⟩ := interval_in g.observation.channel p () lo safe
+        exact unchanged holds lo same (by rw [observations_eq, words, ← observations_eq])
           (by simp only [spending, events_eq, spent])
 
 theorem sweep_sound {fuel : Nat} (ok : sweep p g s fuel = .ok last) :
@@ -212,6 +219,11 @@ theorem all_drops {fuel steps frames : Nat} {expected : List (List Word)}
       (drops p t).map Buffer.data = expected := by
   have h := sweep_sound ok t le
   exact ⟨h.1, of_decide_eq_true h.2⟩
+
+theorem Holds.published {steps frames : Nat} {expected : List (List Word)} {costs : SpendingGoals}
+    (h : Holds p ⟨steps,frames,.published expected,costs⟩ s) :
+    (publications p s).map Buffer.data = expected :=
+  of_decide_eq_true (Bool.and_eq_true_iff.mp h.2).2
 
 theorem Holds.suffix {steps frames : Nat} {expected : List (List Word)} {costs : SpendingGoals}
     (h : Holds p ⟨steps,frames,.suffix expected,costs⟩ s) :

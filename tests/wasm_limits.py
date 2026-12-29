@@ -1,10 +1,16 @@
 """Boundary tests for the word and pool compilers. Run after lake build lorenz."""
 
+import json
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from wasm import MAX, NODE, WABT, call, compile_pool, engine, price, reference
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from experiments.compiler.machine import Machine, decode_receipt
 
 GET = b"\x20"
 SET = b"\x21"
@@ -169,6 +175,136 @@ def receipts(root):
     candidate(bytes(6), "unexpected end")
 
 
+def publications(root):
+    """Both hosts must keep all releases and select only public buffers."""
+    path = root / "releases.wasm"
+    args = (130, 9, 2)
+    cap = (1 << 40) + 7
+    header = b"VR\x01\x00" + leb(130) + leb(256) + bytes([9, 3, 2, 0])
+    js = """
+    import {readFileSync} from 'node:fs';
+    import {load, format} from './tools/run.mjs';
+    const receipt = load(readFileSync(process.argv[1]))(130, 9, 2);
+    if (receipt.published && typeof receipt.published[0].capacity !== 'bigint')
+      throw new Error('publication lost precision');
+    console.log(JSON.stringify([receipt, format(receipt)],
+      (_, n) => typeof n === 'bigint' ? Number(n) : n));
+    """
+    for tag, kind in [(1, "drop"), (4, "publish")]:
+        image = (header + bytes([6, 1, 2, 1, 5, tag]) + leb(cap) + bytes([2, 0]) + leb(MAX)
+                 + bytes([3, 1, 12, 0, 1]) + leb(ord("α")) + bytes([2, 5, 2, tag, 0, 0, 2, 7]))
+        path.write_bytes(kernel(CONST + b"\x04", arity=3, image=image))
+        expected = dict(steps=dict(peak=130, net=128), cells=dict(peak=9, net=-2),
+                        frames=dict(peak=2, net=0), trace=[
+                            dict(kind="drop", capacity=2, words=[5]),
+                            dict(kind=kind, capacity=cap, words=[0, MAX]),
+                            dict(kind="refused", width=1, gap=3),
+                            dict(kind="short", name="α", amount=5, gap=2),
+                            dict(kind=kind, capacity=0, words=[]),
+                            dict(kind="ready", width=7)])
+        if tag == 4:
+            expected["published"] = [dict(capacity=cap, words=[0, MAX]), dict(capacity=0, words=[])]
+        assert decode_receipt(image, 0, args[1]) is None
+        assert decode_receipt(image, 4, args[1]) == expected
+        if shutil.which("wasm2wat"):
+            assert Machine(path).receipt(args) == expected
+        if NODE:
+            result = subprocess.check_output([NODE, "--input-type=module", "-e", js, path],
+                                             text=True, timeout=10)
+            record, trace = json.loads(result)
+            assert record == expected
+            assert f"{kind} length=2 capacity={cap} words=[0,{MAX}]" in trace
+            assert f"{kind} length=0 capacity=0 words=[]" in trace
+
+    # The interpreter reads initialized data, so zero padding cannot hide truncation.
+    invalid = [image[:i] for i in range(len(image))]
+    for payload in [bytes([0, 1, 5]), bytes([1, 1]) + leb(MAX + 1),
+                    bytes([1, 1]) + b"\x80" * 5 + b"\0"]:
+        bad = header + bytes([1, 4]) + payload
+        invalid.append(bad)
+        if NODE:
+            path.write_bytes(kernel(CONST + b"\x04", arity=3, image=bad))
+            p = subprocess.run([NODE, "tools/run.mjs", path, *map(str, args)],
+                               capture_output=True, timeout=10)
+            assert p.returncode == 2 and p.stderr and not p.stdout
+    for bad in invalid:
+        try:
+            decode_receipt(bad, 4, args[1])
+        except ValueError:
+            continue
+        raise AssertionError("accepted malformed receipt")
+
+
+def result_contract(root):
+    """Publication is a consuming, pool-only operation with a distinct wire tag."""
+    src = root / "results.lor"
+    for code, reason in [
+        ("proc leak() { repeat 0 { array a; publish a; } } pool {}", "only a pool may publish"),
+        ("fn leak() { new; publish; } fn main() {}", "only main may publish"),
+        ("pool { array a; publish a; drop a; }", "unknown or consumed"),
+        ("pool { word w = 1; publish w; }", "expected array"),
+        ("pool { array a; reserve a 1 { publish a; } else { drop a; } }", "type pending"),
+        ("pool steps 1 cells 1 frames 0 publishes () delivers () {}", "found 'delivers'"),
+    ]:
+        src.write_text(code)
+        call("check", src, error=reason)
+
+    src.write_text("pool steps 2 cells 1 frames 0 publishes () { array a; drop a; }")
+    call("portable", src, "--header", "--allow", "-")
+    call("portable", src, "--published")
+    call("portable", src, "--header", "--published", error="takes all limits")
+    call("verify", src, 2, 1, 0, "--published", "-", error="expected published=[[]]")
+    call("verify", src, 2, 1, 0, "--drops", "-")
+
+    public = root / "public.lor"
+    private = root / "private.lor"
+    a, b = root / "public.wasm", root / "private.wasm"
+    public.write_text("pool { array a; publish a; }")
+    private.write_text("pool { array a; drop a; }")
+    call("portable", public, "--header", error="requires a declared pool budget")
+    assert compile_pool(public, a) == compile_pool(private, b)
+    assert a.read_bytes() != b.read_bytes()
+    call("certify", public, b, error="wrong admission, usage or events")
+    call("certify", private, a, error="wrong admission, usage or events")
+    diff = call("compare", public, private, 1, error="published=[[]]")
+    assert "published=[]" in diff and diff.count("drops=[[]]") == 2
+    assert "minimum cells=1" in call("require", public, 2, 0, "--published", "-")
+    call("require", private, 2, 0, "--published", "-", error="published=[]")
+    src.write_text("fn main() { new; publish; }")
+    call("certify", src, a)
+    call("portable", src, "--published", "-")
+
+
+def publication_replay(root):
+    """Replay actual dispatch, including denial and a cell-sensitive publication."""
+    if not shutil.which("wasm2wat"):
+        return
+    src, out = root / "mixed.lor", root / "mixed.wasm"
+    src.write_text("""
+pool {
+  array scratch; push scratch 5;
+  array result; push result 42;
+  reserve result 3 { cancel result; } else {}
+  publish result;
+  drop scratch;
+  array tail; publish tail;
+}
+""")
+    compile_pool(src, out)
+    machine = Machine(out)
+    assert machine.receipt((0, MAX, 0)) is None
+    assert machine.receipt((MAX, 3, 0)) is None
+    for cells in [4, 7, 8, MAX]:
+        row = machine.receipt((MAX, cells, 0))
+        status = (dict(kind="ready", width=3) if cells >= 8 else
+                  dict(kind="refused", width=3, gap=8 - cells))
+        first = dict(capacity=4 if cells >= 8 else 1, words=[42])
+        last = dict(capacity=0, words=[])
+        assert row["published"] == [first, last]
+        assert row["trace"] == [status, dict(kind="publish", **first),
+                                dict(kind="drop", capacity=1, words=[5]), dict(kind="publish", **last)]
+
+
 def staging(root):
     src = root / "staged.lorlib"
     count = "9" * 20
@@ -267,6 +403,9 @@ if __name__ == "__main__":
         code_limit(root)
         reconstruction(root)
         receipts(root)
+        publications(root)
+        result_contract(root)
+        publication_replay(root)
         staging(root)
         refusals(root)
     print("Checked WebAssembly decoding, symbolic work, staging and refusal boundaries")

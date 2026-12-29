@@ -266,7 +266,13 @@ new source exports conflicting during a rebuild. Use `check` for the
 linked header and `relink` for the effect of replacing a file, including
 its data promises.
 
-To prove a result without choosing a provider, ask for
+For exact results across several calls, use `publish a;` in the pool
+and give the header a `publishes` clause. A provider cannot publish,
+including in an unreachable arm. `portable FILE --header` requires the
+entire declared promise across provider changes. Use `portable FILE
+--published 17 23` to ask for two specific public results independently.
+
+To check the end of the release history instead, ask for
 [`portable FILE --suffix 17,23`](Quotas.md#which-drops-count).
 This requires the last released array to be exactly `[17,23]`.
 An imported procedure can release private buffers. A call therefore
@@ -292,7 +298,7 @@ and the original program. It uses the replacement's actual exports,
 rebuilds dependent modules and checks the new program against the same
 pool header. An added export can conflict with an importer even when
 the provider alone passes `--against`. No file is modified. For a concrete data guarantee, give the
-pool a `delivers` clause as in [the sample log](Log.md). A `spends` clause
+pool a `publishes` clause or a `delivers` clause as in [the sample log](Log.md). A `spends` clause
 can require exact consumption or an inclusive range, even with no array drops.
 Without a header,
 relinking checks elaboration and reports the new inferred budget.
@@ -309,7 +315,7 @@ The [relink certificate](../Lorenz/SourceClaims.lean) records the original
 registry, the source substitution, the rebuilt registry and compatibility
 of the provider selected from that rebuilt registry. The client path and pool tokens must match. `Parsed.relink_sound`
 then gives the original header guarantee for both programs at every
-allowed storage size. A header without `delivers` permits different data.
+allowed storage size. A header without either array claim permits different data.
 
 A lower worst-case ceiling can still increase the cost of a particular
 exit. The [regression test](../tests/review.py) replaces a costly refusal

@@ -5,7 +5,8 @@ import Lorenz.Verify
 # Checked, source-level client promises
 
 A header gives a minimum cell count and fixes the available steps and
-frames. An optional list of arrays describes the complete drop history.
+frames. A result claim describes either the complete release history
+or the ordered list of explicit publications.
 A spending promise describes inclusive debit bounds for selected names.
 The same verification rule applies after any relink.
 -/
@@ -15,11 +16,11 @@ open Scalar.Parse (Parser pop accept expect amount)
 
 structure Claim where
   budget : Budget
-  drops : Option (List (List Word))
+  observation : Verify.Observation := .any
   spends : SpendingGoals := []
 
 def Claim.goal (c : Claim) : Verify.Goal :=
-  ⟨c.budget.steps, c.budget.frames, c.drops.elim .any .exact, c.spends⟩
+  ⟨c.budget.steps, c.budget.frames, c.observation, c.spends⟩
 
 def Claim.check (c : Claim) (p : Program) (fuel : Nat) :=
   Verify.sweep p.code c.goal c.budget.cells fuel
@@ -29,7 +30,8 @@ theorem Claim.sound {c : Claim} {p : Program} {fuel stable : Nat}
     let b := {c.budget with cells := cells}
     let r := p.code.run sem () cells
     let final := r.2.remaining b
-    p.code.admit sem () b = some r ∧ c.goal.accepts (Store.drops p.code cells) (spending p.code cells) = true ∧
+    p.code.admit sem () b = some r ∧
+      c.goal.accepts (observations c.observation.channel p.code cells) (spending p.code cells) = true ∧
       final.cells = cells ∧ final.frames = c.budget.frames ∧ final.steps ≤ c.budget.steps ∧
       (final.steps : Int) + r.2.steps.net = c.budget.steps := by
   have h := Verify.sweep_sound ok cells room
@@ -85,7 +87,10 @@ private def header : Parser (Option Claim) := do
   if ← accept "slots" then expect "0"
   expect "frames"
   let frames ← amount
-  let expected ← if ← accept "delivers" then pure (some (← outputs)) else pure none
+  let expected : Verify.Observation ←
+    if ← accept "delivers" then pure (.exact (← outputs))
+    else if ← accept "publishes" then pure (.published (← outputs))
+    else pure .any
   return some ⟨⟨steps,cells,frames⟩,expected,← expenses⟩
 
 def headerAndBody (tokens : Tokens) : Except String (Option Claim × Tokens) := do

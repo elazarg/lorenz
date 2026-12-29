@@ -166,7 +166,8 @@ command line, the header line refers to the original source promise.
 | What will this linked program spend at every size from C up? | `verify FILE S C F --spends Calls=1`. Combine with `--drops` or a first-drop prefix. |
 | What is the least sufficient C? | `require FILE S F --spends Calls=1`. |
 | What can a conforming procedure spend? | `portable FILE [S C F]` reports conservative intervals from public contracts. Add `--spends Calls=1` to require proof of an exact amount. |
-| What result survives replacement? | `portable FILE --suffix 17,23` proves that the last array is `[17,23]`. Use `--drops` for the whole list. |
+| Which results does the client publish? | `portable FILE --published 17 23` proves the complete ordered list `[[17],[23]]`. `portable FILE --header` also enforces every declared spending bound. |
+| Which releases survive replacement? | `portable FILE --suffix 17,23` proves that the last array is `[17,23]`. Use `--drops` for the whole list. |
 | Do two linked programs agree? | `compare LEFT RIGHT C` compares all dropped words in order and total spending per granted name, given sufficient funding. It ignores how payments were subdivided and when they occurred. |
 
 In a header, write `spends (Calls = 1, Slots = 0)` after the budget and
@@ -458,6 +459,35 @@ returned buffer. They make no claim about an external transport.
 
 ## Which drops count?
 
+Use `publish a;` for a client result. It consumes the array at the
+same cost as `drop a;` and marks the release in the audit trace.
+Only a pool can publish. The checker enforces this rule inside every
+procedure, including untaken arms and zero-visit loops.
+
+In [results.lor](../examples/quotas/results.lor), a second call separates
+the two publications. A provider may use temporary storage during that
+call. The client can still prove the complete result and payment.
+
+```sh
+lorenz=.lake/build/bin/lorenz
+file=examples/quotas/results.lor
+"$lorenz" portable "$file" --header --allow Calls=3
+"$lorenz" require "$file" 22 1 --published 17 23 --spends Calls=2
+"$lorenz" trace "$file" 22 3 1
+```
+
+The linked minimum is three cells. Each output is released before the
+next call. Publication records words in a receipt. Lorenz counts the live
+array storage, and the WebAssembly bill separately counts the compiled
+receipt image. The complete trace still exposes private releases to its
+reader. A publication boundary provides no confidentiality.
+
+For example, a pool publishes `[99]` and then `[23]`. Between them, a
+procedure drops `[17]`. The full audit is `[[99],[17],[23]]` and the
+suffix `17 23` matches. The claim `--published 17 23` fails. The
+[experiment](../experiments/review/publication.py) checks this case
+against two compatible providers.
+
 `drop` makes an array's initialized words observable. A call can drop a
 private temporary before returning a perfectly good result. The caller
 can decide which part of the sequence matters.
@@ -473,7 +503,7 @@ Use these options with `portable`, `verify` and `require`. The argument
 `-` means one empty array. A bare `--drops` requires no arrays at all.
 A suffix needs at least one array. A header's `delivers` clause still
 refers to the entire list with the linked providers. A portable query
-uses only the observations explicitly requested.
+uses only the observations explicitly requested, or every clause with `--header`.
 
 ```sh
 "$lorenz" portable "$q/pair.lor" --suffix 17,23 --spends Calls=2

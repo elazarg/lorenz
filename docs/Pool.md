@@ -43,16 +43,25 @@ pool steps 71 cells 13 frames 2 delivers ([4,0,8,15], [4,8,15], [4,0]) {
 ## Questions you can ask
 
 Use `pool { ... }` to start without a declared budget. A header gives
-`steps S cells C frames F`. It optionally adds `delivers ([...], ...)`
-for the exact contents of **every array dropped, in order**, including
-empty and temporary arrays. Use `delivers ()` for no array drops. Saved
-words, private state at earlier points and array capacities are outside
-this observation. To publish a saved word, append it to a report array.
+`steps S cells C frames F`. Choose at most one ordered array claim.
+
+* `publishes ([17], [23])` requires exactly two public results. Use
+  `publish a;` in the pool to release an array and return its words.
+  Private drops do not count. A procedure cannot publish. See the
+  [two receipts](../examples/quotas/results.lor) and
+  [provider replacement example](Quotas.md#which-drops-count).
+* `delivers ([17], [23])` observes **all** arrays released by `drop`
+  or `publish`, including empty arrays and private temporaries.
+
+`publishes ()` means no public results. `publishes ([])` means one empty
+result. Neither form inspects capacity. Both `drop` and `publish` consume
+the array and return its storage at the same cost. Append a saved word to
+an array to publish it.
 
 A [quota grant](Quotas.md) gives a pool an initial owner. Use
 `pool with (quota(Calls) q = 5) { ... }`, or add the grant list after a
 budget and its optional delivery clauses. A budget can include
-`spends (Calls = 1)` or `spends (Calls = 1..2)` after any `delivers` clause.
+`spends (Calls = 1)` or `spends (Calls = 1..2)` after the optional array claim.
 The pool must return the grant owner under its original name. Lorenz settles
 its final balance.
 On a pool command, `--allow Calls=5` permits up to five calls and
@@ -65,6 +74,7 @@ See [caller allowances](Quotas.md#who-chooses-the-grant).
 | `check FILE` | What unconditional budget covers every branch? Does the declared header also hold? |
 | `check FILE S C F` | Does the unconditional estimate fit these limits? |
 | [`portable FILE [S C F]`](Modules.md#portable-admission) | Does the budget guarantee admission through conforming procedure changes? A bare pool yields an estimate. |
+| `portable FILE --header` | Do all conforming procedure providers satisfy the declared budget, array claim and spending bounds? |
 | [`next FILE TYPE N`](Resumption.md) | What do resume and cancel require for a handle of size N? |
 | `price FILE NAME N` | What does this library definition cost at size N? |
 | `run FILE S C F` | Does this one run pass every gate? |
@@ -73,7 +83,7 @@ See [caller allowances](Quotas.md#who-chooses-the-grant).
 | `explore FILE C` | Where do the price and results change, and what minimum draw and depth cover every size from C up? |
 | `verify FILE S C F` | Do these steps and frames work for every pool with at least C cells? |
 | `require FILE S F` | What is the least cell threshold guaranteeing admission at all larger sizes? |
-| `compare LEFT RIGHT C` | Given enough steps and frames, do both programs agree on drops and spending for every size from C up? |
+| `compare LEFT RIGHT C` | Given enough steps and frames, do both programs agree on releases, publications and spending for every size from C up? |
 | `check NEW --against OLD` | Does the replacement preserve signatures, public observations, ceilings, word formulas and procedure promises? |
 | `relink CLIENT OLD NEW` | After that check, does the original client with this replacement still satisfy its header? |
 
@@ -88,8 +98,8 @@ opening brace are accepted for compatibility with earlier Lorenz pools.
 
 For `verify` or `require`, append one comma-separated list to require
 a prefix of the first array dropped. On `verify`, `require` or `portable`,
-use `--drops` followed by one list per array to require the entire
-sequence. Use `--suffix` with one or more lists for the
+use `--published` followed by one list per result to check the public
+sequence. Use `--drops` for the entire release history. Use `--suffix` with one or more lists for the
 [final arrays](Quotas.md#which-drops-count), allowing earlier releases.
 The argument `-` means an empty array.
 Use `--spends Calls=1,Slots=0` with any form or on its

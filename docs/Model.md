@@ -132,6 +132,14 @@ least threshold     the smallest C satisfying the linked statement, if any
 
 A returned sequence and the entire trace are different observations.
 A provider could return the right log and drop another array internally.
+The projection `publications(P[E],s)` retains only events created by
+`publish`. Every conforming procedure is checked to have no such effect.
+The observation therefore composes by concatenation across a call even
+when that call releases private storage. A full public claim is an
+equality, including length and order. For the [receipts
+example](../examples/quotas/results.lor), it is
+`publications(P[E],s) = [[17],[23]]`.
+
 The linked goal can check every drop. Use `--suffix` to
 require a final sequence of whole arrays. For the two-message example
 the [source certificate](../Proofs/SendPair.lean) proves the following

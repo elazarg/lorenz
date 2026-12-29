@@ -37,7 +37,8 @@ private def bindBody (a : Procedure) (xs ys : Fields) (bill : Bill) (cs : List F
   refine ⟨.call a.body.code.code, .call a.body.code.shape, ?_, ?_, post⟩
   · have bound := (Bill.dispatch a.body.code .original a.paid).declare (Bill.refines paid)
     rwa [a.body.code.original] at bound
-  · rw [Prog.internal, ← a.body.code.original, a.body.code.internal_ok, a.internal]
+  · change a.body.code.code.internal = true
+    rw [← a.body.code.original, a.body.code.internal_ok, a.internal]
 
 def bind (b : Signature) (a : Procedure) (ok : b.accepts a = true) : b.Implementation := by
   rcases b with ⟨key,xs,ys,bill,cs⟩

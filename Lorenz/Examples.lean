@@ -33,7 +33,7 @@ def report (src : String) (cells frames : Nat) : Except String (Report src cells
     if valid : r.out.2.cells.peak ≤ cells ∧ r.out.2.frames.peak ≤ frames then
       return ⟨r.out.2.steps.peak,(r.log.filterMap Event.buffer?).map Buffer.data, by
         refine ⟨p.code, by rw [Source.compile,parsed]; rfl, ?_, ?_⟩
-        · rw [drops,events_eq,r.exactLog]
+        · rw [drops_eq,r.exactLog]
         · intro n
           simp only [Prog.admit_iff Store.valid, r.exactRun, Usage.Fits, valid.1, valid.2,
             eq_self, true_and, and_true]⟩

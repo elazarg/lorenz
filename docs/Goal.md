@@ -13,9 +13,10 @@ per-name conservation and the quantifiers in a delivery claim.
 Start with the [sample log](Log.md). Check the cost of admission, then
 ask whether **every** sufficiently large pool delivers the requested
 records. A provider that always refuses can meet an upper bound. Exact
-delivery needs an explicit goal. A [portable suffix](Quotas.md#which-drops-count)
-can fix the final arrays across replacement. The linked check can
-inspect the entire release history.
+delivery needs an explicit goal. The [public results](Quotas.md#which-drops-count)
+can be fixed across replacement, even when the client releases each
+array before starting the next call. The linked check can also inspect
+the entire release history.
 
 ## Five commitments for 0.1
 

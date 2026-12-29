@@ -16,13 +16,31 @@ calculates a uniform size bound once for all of its visits.
 
 namespace Lorenz
 
-/-- Grants and returns are confined to the outer pool. Check both arms
-and even the bodies of zero-visit loops. -/
-def Prog.internal : {α β : Type} → Prog Store.Op α β → Bool
+/-- The pool body may publish. The outer wrapper alone can introduce
+or return grants. Check both arms and the bodies of zero-visit loops. -/
+inductive Authority where
+  | procedure
+  | pool
+  deriving DecidableEq
+
+def Prog.allowed (scope : Authority) : {α β : Type} → Prog Store.Op α β → Bool
   | _, _, .prim (.grant ..) | _, _, .prim (.settle _) => false
-  | _, _, .seq p q | _, _, .branch p q => p.internal && q.internal
-  | _, _, .first p | _, _, .loop _ p | _, _, .call p => p.internal
+  | _, _, .prim .publish => decide (scope = .pool)
+  | _, _, .seq p q | _, _, .branch p q => p.allowed scope && q.allowed scope
+  | _, _, .first p | _, _, .loop _ p | _, _, .call p => p.allowed scope
   | _, _, _ => true
+
+abbrev Prog.internal {α β : Type} (p : Prog Store.Op α β) := p.allowed .procedure
+
+theorem Prog.allowed_of_internal {α β : Type} {p : Prog Store.Op α β}
+    (ok : p.internal = true) (scope : Authority) : p.allowed scope = true := by
+  induction p with
+  | prim op => cases op <;> first | rfl | contradiction
+  | seq x y hx hy | branch x y hx hy =>
+    obtain ⟨l,r⟩ := Bool.and_eq_true_iff.mp ok
+    exact Bool.and_eq_true_iff.mpr ⟨hx l,hy r⟩
+  | loop _ _ h | first _ h | call _ h => exact h ok
+  | _ => rfl
 
 end Lorenz
 
@@ -68,7 +86,7 @@ def primitive : {α β : Type} → Op α β → Estimate
   | _, _, .request w => ⟨w, fun n =>
       ⟨.ofGate (2+w+n) 0, .ofGate (2*(n+w)) 0, .zero⟩⟩
   | _, _, .newBuffer | _, _, .save _ => fixed allocate
-  | _, _, .drop | _, _, .release | _, _, .fillSaved => fixed (release 1)
+  | _, _, .drop | _, _, .publish | _, _, .release | _, _, .fillSaved => fixed (release 1)
   | _, _, .fill _ | _, _, .cancel => fixed .zero
   | _, _, .trim => fixed (.tick 3)
   | _, _, .testLen _ => fixed (.tick 2)

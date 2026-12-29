@@ -14,7 +14,7 @@ namespace Lorenz.Store
 
 def Event.clear : Event → Bool
   | .refused _ _ => false
-  | .drop _ | .ready _ | .quota .. => true
+  | .drop _ | .publish _ | .ready _ | .quota .. => true
 
 def Clear (es : List Event) : Prop := es.all Event.clear = true
 
@@ -32,11 +32,11 @@ theorem clear_iff (es : List Event) : Clear es ↔ ∀ k d, Event.refused k d �
   · intro h e mem
     cases e with
     | refused k d => exact (h k d mem).elim
-    | ready | drop | quota => rfl
+    | ready | drop | publish | quota => rfl
 
 def Event.safe (extra : Nat) : Event → Bool
   | .refused _ d => decide (extra < d)
-  | .drop _ | .ready _ | .quota .. => true
+  | .drop _ | .publish _ | .ready _ | .quota .. => true
 
 def SafeUntil (es : List Event) (extra : Nat) : Prop := es.all (Event.safe extra) = true
 
@@ -56,7 +56,7 @@ theorem safe_iff (es : List Event) (extra : Nat) :
   · intro h e mem
     cases e with
     | refused k d => exact decide_eq_true (h k d mem)
-    | ready | drop | quota => rfl
+    | ready | drop | publish | quota => rfl
 
 theorem SafeUntil.mono {es : List Event} {m n : Nat} (h : SafeUntil es n) (le : m ≤ n) :
     SafeUntil es m :=
@@ -78,7 +78,7 @@ theorem jump_none {es : List Event} (h : jump es = none) : Clear es := by
   | cons e es ih =>
     cases e with
     | refused => contradiction
-    | ready | drop | quota => exact ih h
+    | ready | drop | publish | quota => exact ih h
 
 theorem jump_some {es : List Event} {n extra : Nat} (h : jump es = some n) (lt : extra < n) :
     SafeUntil es extra := by
@@ -86,7 +86,7 @@ theorem jump_some {es : List Event} {n extra : Nat} (h : jump es = some n) (lt :
   | nil => contradiction
   | cons e es ih =>
     cases e with
-    | ready | drop | quota => exact ih h lt
+    | ready | drop | publish | quota => exact ih h lt
     | refused k d =>
       simp only [jump, Option.some.injEq] at h
       subst n
@@ -115,21 +115,22 @@ def Event.restore (cells : Nat) : Event → Event
 /-- Saturating subtraction can absorb extra cells on a denied path.
 Exact shortfalls only transport if the prefix can actually run. -/
 private structure Same (s t : Nat) (d : Demand) (ys xs : List Event) : Prop where
-  drops : ys.filterMap Event.buffer? = xs.filterMap Event.buffer?
+  observations : ∀ ch : Channel, ys.filterMap ch.buffer? = xs.filterMap ch.buffer?
   charges : ys.filterMap Event.charge? = xs.filterMap Event.charge?
   clear : Clear xs → ys = xs
   exact : d.peak ≤ s → ∀ base, ys.map (Event.anchor (base + (t-s))) = xs.map (Event.anchor base)
 
 private theorem Same.fixed {d : Demand} (xs : List Event)
     (h : ∀ n m, xs.map (Event.anchor n) = xs.map (Event.anchor m)) :
-    Same s t d xs xs := ⟨rfl, rfl, fun _ => rfl, fun _ _ => h _ _⟩
+    Same s t d xs xs := ⟨fun _ => rfl, rfl, fun _ => rfl, fun _ _ => h _ _⟩
 
 private theorem Same.append {ys xs vs us : List Event} {d e : Demand}
     (a : Same s t d ys xs)
     (b : Same (d.remaining s) (d.remaining t) e vs us) (le : s ≤ t) :
     Same s t (d.seq e) (ys ++ vs) (xs ++ us) := by
   constructor
-  · rw [List.filterMap_append, List.filterMap_append, a.drops, b.drops]
+  · intro ch
+    rw [List.filterMap_append, List.filterMap_append, a.observations, b.observations]
   · rw [List.filterMap_append, List.filterMap_append, a.charges, b.charges]
   · intro h
     obtain ⟨l, r⟩ := (clear_append _ _).mp h
@@ -159,7 +160,7 @@ private theorem reserve_same (b : Buffer) (w : Nat) (le : s ≤ t)
     have small : ¬ max (b.data.length + w) (2*b.cap) ≤ t := by omega
     simp only [Prog.history, observe, sem, Buffer.reserve, Buffer.reserveUsage, spare, room,
       small, dite_false, ite_false, Sum.elim_inr]
-    refine ⟨trivial, rfl, rfl, by intro h; contradiction, ?_⟩
+    refine ⟨trivial, fun _ => rfl, rfl, by intro h; contradiction, ?_⟩
     intro _ base
     simp only [Option.toList_some,List.map_cons,List.map_nil,Event.anchor,Buffer.required,spare,
       ite_false,List.cons.injEq,Event.refused.injEq]
@@ -215,14 +216,22 @@ private theorem same_path (p : Prog Op α β) (a : α) {s t : Nat} (le : s ≤ t
 
 /-- Below the earliest possible change, the exact usage, result and
 dropped buffers and spending match the run at the lower endpoint. -/
+theorem interval_in (ch : Channel) (p : Prog Op α β) (a : α) {s t : Nat} (le : s ≤ t)
+    (ok : SafeUntil (p.history sem observe a s) (t-s)) :
+    p.run sem a t = p.run sem a s ∧
+      (p.history sem observe a t).filterMap ch.buffer? =
+      (p.history sem observe a s).filterMap ch.buffer? ∧
+    Ledger.report (p.history sem observe a t) = Ledger.report (p.history sem observe a s) := by
+  obtain ⟨run, events⟩ := same_path p a le ok
+  exact ⟨run, events.observations ch, by simp only [Ledger.report, events.charges]⟩
+
 theorem interval (p : Prog Op α β) (a : α) {s t : Nat} (le : s ≤ t)
     (ok : SafeUntil (p.history sem observe a s) (t-s)) :
     p.run sem a t = p.run sem a s ∧
       (p.history sem observe a t).filterMap Event.buffer? =
       (p.history sem observe a s).filterMap Event.buffer? ∧
-    Ledger.report (p.history sem observe a t) = Ledger.report (p.history sem observe a s) := by
-  obtain ⟨run, events⟩ := same_path p a le ok
-  exact ⟨run, events.drops, by simp only [Ledger.report, events.charges]⟩
+    Ledger.report (p.history sem observe a t) = Ledger.report (p.history sem observe a s) :=
+  interval_in .audit p a le ok
 
 theorem interval_events (p : Prog Op α β) (a : α) {s t : Nat} (le : s ≤ t)
     (ok : SafeUntil (p.history sem observe a s) (t-s))

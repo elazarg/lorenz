@@ -22,7 +22,7 @@ abbrev inputSize : {α β : Type} → Op α β → Account α
   | _, _, .pushWord | _, _, .request _ => pair bufferSize wordSize
   | _, _, .write => pair pendingSize (free _)
   | _, _, .newBuffer | _, _, .save _ => unitSize
-  | _, _, .drop | _, _, .push _ | _, _, .trim | _, _, .testLen _ | _, _, .reserve _
+  | _, _, .drop | _, _, .publish | _, _, .push _ | _, _, .trim | _, _, .testLen _ | _, _, .reserve _
   | _, _, .loanGate _ | _, _, .gate _ _ => bufferSize
   | _, _, .fill _ | _, _, .cancel => pendingSize
   | _, _, .fillSaved => pair pendingSize savedSize
@@ -37,7 +37,7 @@ abbrev outputSize : {α β : Type} → Op α β → Account β
   | _, _, .request _ => sum pendingSize bufferSize
   | _, _, .newBuffer | _, _, .push _ | _, _, .trim | _, _, .fill _ | _, _, .cancel
   | _, _, .fillSaved | _, _, .loanGate _ | _, _, .gate _ _ => bufferSize
-  | _, _, .drop | _, _, .release => unitSize
+  | _, _, .drop | _, _, .publish | _, _, .release => unitSize
   | _, _, .save _ => savedSize
   | _, _, .testLen _ => sum bufferSize bufferSize
   | _, _, .reserve _ => sum pendingSize bufferSize
@@ -197,7 +197,7 @@ def primitive : {α β : Type} → Op α β → Flow
   | _, _, .splitQuota _ => splitQuota
   | _, _, .mergeQuota _ => fun m => [recombine m.fst m.snd]
   | _, _, .newBuffer => fun _ => [.pair (.known (.lit 0)) (.words (.known (.lit 0)) none)]
-  | _, _, .drop | _, _, .release => literal 0
+  | _, _, .drop | _, _, .publish | _, _, .release => literal 0
   | _, _, .save w => literal w.toNat
   | _, _, .push x => fun m => [pushOne m (.known (.lit x.toNat))]
   | _, _, .pushWord => fun m => [pushOne m.fst m.snd]
@@ -225,7 +225,7 @@ theorem primitive_ok (op : Op α β) (a : α) (s : Nat) :
   | newBuffer =>
     exact fun _ _ _ => ⟨_, List.mem_singleton_self _, (known_ok rfl),
       known_ok rfl, untracked _ _⟩
-  | drop | release => exact literal_ok _ 0
+  | drop | publish | release => exact literal_ok _ 0
   | save x => exact literal_ok _ x.toNat
   | push x => exact fun _ _ h => ⟨_, List.mem_singleton_self _, push_ok x h (known_ok rfl)⟩
   | pushWord =>

@@ -82,7 +82,7 @@ Private releases before the result are allowed under substitution. -/
 def client : Source := ⟨"pair.lor",
   files.files ++ [("pair.lor", include_str "../examples/quotas/pair.lor")]⟩
 
-def bill : Claim := ⟨⟨53,16,2⟩,some [[17,23]],[("Calls",.exact 2)]⟩
+def bill : Claim := ⟨⟨53,16,2⟩,.exact [[17,23]],[("Calls",.exact 2)]⟩
 
 theorem delivered : ∃ x : client.Client,
     Source.Guarantees x [("Calls",2)] bill (.suffix [[17,23]]) := by

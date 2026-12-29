@@ -91,7 +91,7 @@ The cached check includes the selected implementations of calls. -/
 structure Enclosed where
   grants : List Grant
   body : Code (layout (Grant.fields grants)) (layout (Grant.fields grants))
-  internal : body.internal = true
+  internal : body.allowed .pool = true
 
 def Enclosed.program : Enclosed → Block unitSize unitSize
   | ⟨[],body,_⟩ => body

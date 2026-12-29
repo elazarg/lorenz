@@ -3,9 +3,9 @@ import Lorenz.QuotaNames
 /-!
 # Portable delivery under arbitrary procedure replacement
 
-A complete release list starts at the empty stack. A known suffix
-may start later, for instance after a call with private releases.
-Both describe the very same observations as the linked verifier.
+Select the same observation channel as the linked verifier. The audit
+stack may lose an earlier prefix after a call with private releases.
+The published stack remains exact across such a call.
 -/
 namespace Lorenz.Static
 open Store Fact
@@ -111,11 +111,11 @@ private theorem read_ok {m : Mark} (ys : List (List Word))
         obtain ⟨earlier,eq,full⟩ := ih h.2
         exact ⟨earlier,by simp [← List.append_assoc,eq,same],full⟩
 
-theorem read_record {m : Mark} {es : List Event}
-    (h : Holds (.atom 0) m (Releases.record (.atom 0) es)) :
-    (read m).Describes ((es.filterMap Event.buffer?).map Buffer.data) := by
-  let ys := (es.filterMap Event.buffer?).map Buffer.data
-  have eq : stack ys.reverse = Releases.record (.atom 0) es := by
+theorem read_record {ch : Channel} {m : Mark} {es : List Event}
+    (h : Holds (.atom 0) m (Releases.record ch (.atom 0) es)) :
+    (read m).Describes ((es.filterMap ch.buffer?).map Buffer.data) := by
+  let ys := (es.filterMap ch.buffer?).map Buffer.data
+  have eq : stack ys.reverse = Releases.record ch (.atom 0) es := by
     simp [stack,ys,List.foldr_reverse,List.foldl_map,Releases.record]
   rw [← eq] at h
   simpa using read_ok ys.reverse h
@@ -135,7 +135,7 @@ theorem proves_sound {r : Output} {o : Verify.Observation} {bs : List Buffer}
     obtain ⟨tail,ht⟩ := List.isSuffixOf_iff_suffix.mp
       (show ys.isSuffixOf r.arrays = true from ok)
     exact List.isSuffixOf_iff_suffix.mpr ⟨earlier ++ tail, by rw [List.append_assoc,ht,same]⟩
-  | first | exact =>
+  | first | exact | published =>
     simp only [proves] at ok
     obtain ⟨yes,proved⟩ := Bool.and_eq_true_iff.mp ok
     rw [full yes,List.nil_append] at same
@@ -146,24 +146,38 @@ end Output
 
 namespace Block
 
-def outputs (p : Block unitSize unitSize) : List Output :=
+def outputsFor (p : Block unitSize unitSize) (ch : Channel) : List Output :=
   let initial := Mark.known (.lit 0)
-  let exits := p.releases.analysis Analysis.allowance (.pair initial initial)
+  let exits := p.releases.analysis ch Analysis.allowance (.pair initial initial)
   exits.map fun m => Output.read m.snd
 
-theorem outputs_cover (p : Block unitSize unitSize) (e : Providers) (s : Nat) :
-    ∃ r ∈ p.outputs, r.Describes ((drops (p.link e) s).map Buffer.data) := by
+def outputs (p : Block unitSize unitSize) := p.outputsFor .audit
+
+theorem outputsFor_cover (p : Block unitSize unitSize) (ch : Channel) (e : Providers) (s : Nat) :
+    ∃ r ∈ p.outputsFor ch, r.Describes ((observations ch (p.link e) s).map Buffer.data) := by
   let initial := Mark.known (.lit 0)
-  obtain ⟨m,mem,ok⟩ := p.releases.sound e Analysis.allowance () s (.atom 0) (.atom 0)
+  obtain ⟨m,mem,ok⟩ := p.releases.sound ch e Analysis.allowance () s (.atom 0) (.atom 0)
     (.pair initial initial) ⟨known_ok rfl,known_ok rfl⟩
-  rw [drops_eq]
+  rw [observations_eq]
   exact ⟨_,List.mem_map.mpr ⟨m,mem,rfl⟩,Output.read_record ok.snd⟩
 
+theorem outputs_cover (p : Block unitSize unitSize) (e : Providers) (s : Nat) :
+    ∃ r ∈ p.outputs, r.Describes ((drops (p.link e) s).map Buffer.data) :=
+  p.outputsFor_cover .audit e s
+
 theorem proves_output {p : Block unitSize unitSize} {o : Verify.Observation}
-    (ok : p.outputs.all (·.proves o) = true) (e : Providers) (s : Nat) :
-    o.accepts (drops (p.link e) s) = true := by
-  obtain ⟨_,mem,facts⟩ := p.outputs_cover e s
+    (ok : (p.outputsFor o.channel).all (·.proves o) = true) (e : Providers) (s : Nat) :
+    o.accepts (observations o.channel (p.link e) s) = true := by
+  obtain ⟨_,mem,facts⟩ := p.outputsFor_cover o.channel e s
   exact Output.proves_sound (List.all_eq_true.mp ok _ mem) facts
+
+/-- The entire published list, including its order and length, is fixed
+across conforming calls even when private releases vary. -/
+theorem published_eq {p : Block unitSize unitSize} {ys : List (List Word)}
+    (ok : (p.outputsFor .published).all (·.proves (.published ys)) = true)
+    (e : Providers) (s : Nat) :
+    (publications (p.link e) s).map Buffer.data = ys :=
+  of_decide_eq_true (proves_output (o := .published ys) ok e s)
 
 end Block
 end Lorenz.Static
@@ -174,7 +188,7 @@ open Store Static
 theorem Parsed.portable_output {root : Modules.Project} (p : Parsed root) (b : Budget)
     (budget : p.block.portableCheck b = true) {costs : SpendingGoals}
     (paid : coversSpending p.pool.ranges costs = true) {o : Verify.Observation}
-    (result : p.block.outputs.all (·.proves o) = true) (env : Providers)
+    (result : (p.block.outputsFor o.channel).all (·.proves o) = true) (env : Providers)
     (s : Nat) (more : b.cells ≤ s) :
     Verify.Holds (p.block.link env) ⟨b.steps,b.frames,o,costs⟩ s := by
   have ok := p.portable_goal b budget paid env s more

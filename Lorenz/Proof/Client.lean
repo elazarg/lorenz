@@ -59,7 +59,7 @@ def checkPool (src : Source) (limits : Spending) (c : Claim)
     (Grant.checkLimits p.pool.grants limits).toOption.isSome &&
     p.block.portableCheck c.budget &&
     coversSpending p.pool.ranges c.spends &&
-    p.block.outputs.all (·.proves result) &&
+    (p.block.outputsFor result.channel).all (·.proves result) &&
     (c.check p.block Evaluate.changes).toOption.isSome
 
 /-- All the conclusions hold for the same client. The actual loaded

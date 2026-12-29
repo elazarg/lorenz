@@ -171,14 +171,17 @@ Both frontends use the same typed block and receipt checks.
 | `explore` | A completed [`Evaluate.table`](../Lorenz/Scan.lean) gives the reference table. [`Profile.complete` and `exact_row`](../Lorenz/Profile.lean) cover every larger size. `Parsed.explore_iff` characterizes uniform funding, including inadequate storage. |
 | `require` | A table starting at zero gives `Parsed.require_iff` via [`Profile.least_storage`](../Lorenz/Require.lean). It identifies the least sufficient threshold or proves none exists for the goal. |
 | `compare` | Both tables must complete from the same start. The CLI also checks storage on both sides. No conflicts gives identical ordered drop data and per-name spending by `Parsed.compare_delivery`. [`Profile.changed_delivery`](../Lorenz/Profile.lean) gives a witness for a conflicting pair. Each program needs its own funding. |
-| `portable` | [`Block.portable_bound`](../Lorenz/Check.lean) and [`Parsed.portable_sound`](../Lorenz/Portable.lean) bound the same compiled client under every typed procedure environment. A passing portable budget buys admission at that size and above. Optional `--spends` checks spending bounds from public clauses. Add `--drops` or `--suffix` to [require data](#portable-releases) too. |
+| `portable` | [`Block.portable_bound`](../Lorenz/Check.lean) and [`Parsed.portable_sound`](../Lorenz/Portable.lean) bound the same compiled client under every typed procedure environment. A passing portable budget buys admission at that size and above. Optional `--spends` checks spending bounds from public clauses. Add `--published`, `--drops` or `--suffix` to [require data](#portable-releases) too. `--header` requires the complete declared promise. |
 
 ## Portable releases
 
 [`Releases.sound`](../Lorenz/Releases.lean) pairs a value description with
-a second component for the history. A drop records the released array
-at the front of this stack. A replaceable call forgets the stack. Its
-returned values still satisfy the public clauses. The analysis reuses
+a stack for one projection of the history. Both `drop` and `publish`
+record an array on the audit stack. Only `publish` affects the public
+stack. The [authority check](../Lorenz/Interface.lean) excludes that
+operation from any conforming procedure. A replaceable call can forget
+the audit stack and preserve the whole public stack. Its returned values
+still satisfy the public clauses. The analysis reuses
 the same sequence, choice and iteration rules as other facts. A local
 release after the call can establish a suffix. Forgetting arrays on an
 analysis limit discards any claim of completeness.
@@ -196,9 +199,10 @@ nothing about future writes. A positive length lets
 before popping a word. [`Output.expand_ok`](../Lorenz/Output.lean) justifies
 reconstruction when the length is exact and the result fits the limit.
 
-[`Block.outputs_cover`](../Lorenz/Output.lean) relates those descriptions to
-the actual `Store.drops` in execution order for every environment and
-cell count. `Output.proves_sound` checks one description. `Parsed.portable_output`
+[`Block.outputsFor_cover`](../Lorenz/Output.lean) relates those descriptions to
+the selected projection in execution order for every environment and
+cell count. `Block.published_eq` proves exact agreement on all public
+results. `Output.proves_sound` checks one description. `Parsed.portable_output`
 combines all exits with admission and spending. Its conclusion is the
 same `Verify.Holds` as a successful linked check, universally quantified
 over providers. For `--suffix`, [`Verify.Holds.suffix`](../Lorenz/Verify.lean)

@@ -203,6 +203,7 @@ private def simple (a : Ty) (t : Token) : Result a :=
   | "trim" => useAs t a .buffer ⟨.buffer, .prim .trim, 1, 0⟩
   | "cancel" => useAs t a .pending ⟨.buffer, .prim .cancel, 1, 0⟩
   | "drop" => useAs t a .buffer ⟨.unit, .prim .drop, 1, 0⟩
+  | "publish" => useAs t a .buffer ⟨.unit, .prim .publish, 1, 0⟩
   | "fillSaved" => useAs t a (.pair .pending .saved) ⟨.buffer, .prim .fillSaved, 1, 0⟩
   | "release" => useAs t a .saved ⟨.unit, .prim .release, 1, 0⟩
   | "unit" => .ok ⟨.pair a .unit, .unit, 1, 0⟩
@@ -289,6 +290,8 @@ private def link (fns : List Decl) : Except String (Code .unit .unit) := do
       throw (d.name.error "duplicate declaration")
     if d.input.size > 256 then throw (d.name.error "input exceeds 256 type nodes")
     let body ← build table 32 d.input d.body
+    if d.name.text != "main" && !body.code.internal then
+      throw (d.name.error "only main may publish structural results")
     table := ⟨d.name, d.input, body⟩ :: table
   let some main := table.find? (·.name.text == "main") | throw "missing main"
   let p ← useAs main.name .unit main.input main.body

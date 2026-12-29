@@ -40,7 +40,7 @@ open Store Ledger
 variable {α β : Type} {i : Account α} {j : Account β}
 
 private theorem primitive_local (op : Op α β) (a : α) (s : Nat) (tag : String)
-    (inside : (Prog.prim op).internal = true) :
+    (inside : (Prog.prim op).allowed .pool = true) :
     Local tag ((inputSize op).owners a tag) ((outputSize op).owners (sem op a s).1 tag)
       ((Prog.prim op).history sem observe a s) := by
   cases op
@@ -69,7 +69,7 @@ private theorem primitive_local (op : Op α β) (a : α) (s : Nat) (tag : String
     simp [Local,inputSize,outputSize,pair,bufferSize,wordSize,pendingSize,
       unitSize,savedSize,free,sem,Prog.history,observe]
 
-theorem Shape.locality {p : Prog Op α β} (h : Shape i j p) (inside : p.internal = true)
+theorem Shape.locality {p : Prog Op α β} (h : Shape i j p) (inside : p.allowed .pool = true)
     (a : α) (s : Nat) (tag : String) :
     Local tag (i.owners a tag) (j.owners (p.run sem a s).1 tag) (p.history sem observe a s) := by
   induction h generalizing s with
@@ -94,7 +94,7 @@ theorem Shape.locality {p : Prog Op α β} (h : Shape i j p) (inside : p.interna
     | inl x => exact ih l x s
     | inr x => exact ik r x s
   | @loop _ body n _ _ ih =>
-    simp only [Prog.run,Prog.history,Prog.internal] at inside ⊢
+    simp only [Prog.run,Prog.history,Prog.allowed] at inside ⊢
     induction n generalizing a s with
     | zero => exact .nil _
     | succ n hk =>
@@ -112,7 +112,7 @@ theorem Signature.Implementation.locality {b : Signature} (f : b.Implementation)
     (none : (layout b.params).measure.owners x tag = 0) :
     (layout b.results).measure.owners (f.code.run sem x s).1 tag = 0 ∧
       ∀ m, Event.quota tag m ∉ f.code.history sem observe x s :=
-  f.shaped.locality f.internal x s tag none
+  f.shaped.locality (Prog.allowed_of_internal f.internal .pool) x s tag none
 
 namespace Grant
 
@@ -158,7 +158,7 @@ theorem Enclosed.unlisted (p : Enclosed) (env : Providers) (s : Nat) {tag : Stri
     (absent : tag ∉ p.grants.map Grant.tag) (m : Movement) :
     Event.quota tag m ∉ (p.program.link env).history sem observe () s := by
   have inside (x : Value (Grant.fields p.grants)) (t : Nat) :=
-    ((p.body.shaped env).locality ((p.body.internal_ok env).trans p.internal)
+    ((p.body.shaped env).locality ((p.body.allowed_ok env .pool).trans p.internal)
       x t tag (Grant.unlisted absent x)).2 m
   obtain ⟨_ | ⟨g,gs⟩,body,ok⟩ := p
   · exact inside () s
@@ -217,10 +217,11 @@ namespace Parsed
 variable {root other : Modules.Project} (p : Parsed root) (q : Parsed other)
 
 /-- Comparing programs ignores the order of grants and the subdivision of
-payments. It observes every dropped array, the set of granted names and
+payments. It observes every release, the public results, grant names and
 the total spent under each name. -/
 def SameDelivery (s : Nat) : Prop :=
   (drops p.block.code s).map Buffer.data = (drops q.block.code s).map Buffer.data ∧
+  (publications p.block.code s).map Buffer.data = (publications q.block.code s).map Buffer.data ∧
     ∀ tag, (tag ∈ p.pool.grants.map Grant.tag ↔ tag ∈ q.pool.grants.map Grant.tag) ∧
       total spend tag (events p.block.code s) = total spend tag (events q.block.code s)
 
@@ -234,7 +235,7 @@ private theorem observed (s : Nat) (tag : String) :
 theorem delivery_iff (s : Nat) :
     Profile.delivery p.block.code s = Profile.delivery q.block.code s ↔ p.SameDelivery q s := by
   simp only [SameDelivery, Profile.delivery, spending, Prod.mk.injEq,report_eq]
-  refine and_congr_right fun _ => forall_congr' fun tag => ?_
+  refine and_congr_right fun _ => and_congr_right fun _ => forall_congr' fun tag => ?_
   constructor
   · intro equal
     constructor

@@ -129,6 +129,7 @@ inductive Movement where
 inductive Event where
   | quota (tag : String) (movement : Movement)
   | drop (b : Buffer)
+  | publish (b : Buffer)
   | ready (width : Nat)
   /-- Extra cells needed to turn this refusal into a successful reservation
   for this input while holding all earlier choices fixed. -/
@@ -137,6 +138,7 @@ inductive Event where
 
 def observe : Observer Op Event
   | _, _, .drop, b, _, _ => some (.drop b)
+  | _, _, .publish, b, _, _ => some (.publish b)
   | _, _, .grant tag n, _, _, _ => some (.quota tag (.grant n))
   | _, _, .settle tag, q, _, _ => some (.quota tag (.settle q.balance))
   | _, _, .spend tag, q, _, _ => some (.quota tag (.spend q.balance))
@@ -154,19 +156,36 @@ def observe : Observer Op Event
 def events (p : Prog Op Unit Unit) (cells : Nat) : List Event :=
   (p.trace sem observe () cells).2
 
-def Event.buffer? : Event → Option Buffer
-  | .drop b => some b
-  | _ => none
+/-- Audit observes every buffer release. Only the pool may mark a release
+as a public result. Both projections read the same ordered trace. -/
+inductive Channel where
+  | audit
+  | published
+  deriving Repr, DecidableEq
 
-def drops (p : Prog Op Unit Unit) (cells : Nat) : List Buffer :=
-  (events p cells).filterMap Event.buffer?
+def Channel.buffer? : Channel → Event → Option Buffer
+  | _, .publish b | .audit, .drop b => some b
+  | _, _ => none
+
+abbrev Event.buffer? := Channel.audit.buffer?
+
+def observations (ch : Channel) (p : Prog Op Unit Unit) (cells : Nat) : List Buffer :=
+  (events p cells).filterMap ch.buffer?
+
+abbrev drops := observations .audit
+
+abbrev publications := observations .published
 
 theorem events_eq (p : Prog Op Unit Unit) (cells : Nat) :
     events p cells = p.history sem observe () cells := by rw [events, Prog.trace_eq]
 
+theorem observations_eq (ch : Channel) (p : Prog Op Unit Unit) (cells : Nat) :
+    observations ch p cells = (p.history sem observe () cells).filterMap ch.buffer? := by
+  rw [observations,events_eq]
+
 theorem drops_eq (p : Prog Op Unit Unit) (cells : Nat) :
     drops p cells = (p.history sem observe () cells).filterMap Event.buffer? := by
-  rw [drops, events_eq]
+  exact observations_eq .audit p cells
 
 end Store
 end Lorenz

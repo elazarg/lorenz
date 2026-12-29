@@ -85,7 +85,7 @@ variable {α β : Type} {i : Account α} {j : Account β}
 
 private theorem primitive_accounts (op : Op α β) (a : α) (s : Nat) (tag : String) :
     Accounts tag ((inputSize op).units a tag) ((outputSize op).units (sem op a s).1 tag)
-      ((Prog.prim op).history sem observe a s) (Prog.prim op).internal := by
+      ((Prog.prim op).history sem observe a s) ((Prog.prim op).allowed .pool) := by
   cases op
   case edit e =>
     have same := congrArg (fun t => t.units tag) (e.same a)
@@ -109,7 +109,7 @@ private theorem primitive_accounts (op : Op α β) (a : α) (s : Nat) (tag : Str
   case grant t n | settle t | spend t =>
     by_cases same : t = tag <;> constructor <;>
       simp [same,inputSize,outputSize,unitSize,quotaSize,Prog.history,sem,observe,
-        Prog.internal,gates,programGate,Demand.replay,units,grant,returned]
+        Prog.allowed,gates,programGate,Demand.replay,units,grant,returned]
   case testLen =>
     simp only [sem]
     split <;> exact .nil _ _
@@ -119,7 +119,7 @@ private theorem primitive_accounts (op : Op α β) (a : α) (s : Nat) (tag : Str
 
 theorem Shape.accounts {p : Prog Op α β} (h : Shape i j p) (a : α) (s : Nat) (tag : String) :
     Accounts tag (i.units a tag) (j.units (p.run sem a s).1 tag)
-      (p.history sem observe a s) p.internal := by
+      (p.history sem observe a s) (p.allowed .pool) := by
   induction h generalizing s with
   | skip | tick | unit | ununit | inl | inr => exact .nil _ _
   | swap =>
@@ -139,7 +139,7 @@ theorem Shape.accounts {p : Prog Op α β} (h : Shape i j p) (a : α) (s : Nat) 
     | inl x => exact (ih x s).weaken fun ok => (Bool.and_eq_true_iff.mp ok).1
     | inr x => exact (ik x s).weaken fun ok => (Bool.and_eq_true_iff.mp ok).2
   | @loop _ body n _ _ ih =>
-    simp only [Prog.run,Prog.history,Prog.internal]
+    simp only [Prog.run,Prog.history,Prog.allowed]
     induction n generalizing a s with
     | zero => exact .nil _ _
     | succ n hk =>
@@ -158,7 +158,7 @@ theorem Signature.Implementation.conserves {b : Signature} (f : b.Implementation
     (x : b.Input) (s : Nat) (tag : String) :
     (layout b.results).measure.units (f.code.run sem x s).1 tag +
       total spend tag (f.code.history sem observe x s) = (layout b.params).measure.units x tag :=
-  (f.shaped.accounts x s tag).spent f.internal
+  (f.shaped.accounts x s tag).spent (Prog.allowed_of_internal f.internal .pool)
 
 /-- A procedure can fund every local movement, including temporary
 shares, from its input. The final aggregate equals the returned units. -/

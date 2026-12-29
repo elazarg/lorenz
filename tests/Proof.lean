@@ -171,7 +171,7 @@ def sample : Source := .single
      with (quota(Credit) q = 1) {}"
 
 def allowed : Spending := [("Credit",1)]
-def want : Claim := ⟨⟨2,1,0⟩,some [],[("Credit",.exact 0)]⟩
+def want : Claim := ⟨⟨2,1,0⟩,.exact [],[("Credit",.exact 0)]⟩
 
 example : sample.checkPool allowed want = true := by decide +kernel
 example : sample.checkPool [] want = false := by decide +kernel
@@ -200,7 +200,7 @@ example : weak.checkPool allowed weakGoal = false := by decide +kernel
 def missing : Source := .single
   "pool steps 2 cells 1 frames 0 delivers ([7]) spends (Credit = 0)
      with (quota(Credit) q = 1) {}"
-example : missing.checkPool allowed { want with drops := some [[7]] } = false := by decide +kernel
+example : missing.checkPool allowed { want with observation := .exact [[7]] } = false := by decide +kernel
 
 def hidden : Source := .single
   "proc keep(array a) ensures a.contents == a.contents { array b; drop b; }
@@ -208,7 +208,7 @@ def hidden : Source := .single
      array a; push a 7; call keep(a); push a 9; drop a;
    }"
 
-def answer : Claim := ⟨⟨40,20,1⟩,some [[],[7,9]],[]⟩
+def answer : Claim := ⟨⟨40,20,1⟩,.exact [[],[7,9]],[]⟩
 
 example : ∃ x : hidden.Client, Source.Guarantees x [] answer (.suffix [[7,9]]) := by
   apply Source.checkPool_sound
@@ -220,7 +220,7 @@ example : hidden.checkPool [] answer (.first []) = false := by decide +kernel
 def closed : Source := .single
   "pool steps 20 cells 12 frames 0 delivers ([7,9]) { array a; push a 7; push a 9; drop a; }"
 
-def localOnly : Claim := ⟨⟨20,12,0⟩,some [[7,9]],[]⟩
+def localOnly : Claim := ⟨⟨20,12,0⟩,.exact [[7,9]],[]⟩
 example : closed.checkPool [] localOnly (.exact [[7,9]]) = true := by decide +kernel
 example : closed.checkPool [] localOnly (.first [7]) = true := by decide +kernel
 example : closed.checkPool [] localOnly (.first [9]) = false := by decide +kernel
@@ -230,11 +230,34 @@ example : closed.checkPool [] localOnly (.first [9]) = false := by decide +kerne
 def repeated : Source := .single
   "pool steps 500 cells 300 frames 0 { array a; repeat 65 { push a 7; } drop a; }"
 
-def series : Claim := ⟨⟨500,300,0⟩,none,[]⟩
+def series : Claim := ⟨⟨500,300,0⟩,.any,[]⟩
 example : repeated.checkPool [] series (.suffix [List.replicate 65 7]) = true := by
   decide +kernel
 example : repeated.checkPool [] series (.suffix [List.replicate 64 7]) = false := by
   decide +kernel
+
+-- A provider releases a private buffer between the two public results.
+-- The complete audit is linked. Only the public order is fixed by the API.
+def visible : Source := .single
+  "proc scratch() { array tmp; push tmp 17; drop tmp; }
+   pool steps 40 cells 20 frames 1 publishes ([99],[23]) {
+     array a; push a 99; publish a; call scratch();
+     array b; push b 23; publish b;
+   }"
+
+def results : Claim := ⟨⟨40,20,1⟩,.published [[99],[23]],[]⟩
+
+example : ∃ x : visible.Client, Source.Guarantees x [] results results.observation := by
+  apply Source.checkPool_sound
+  decide +kernel
+
+example : visible.checkPool [] results (.published [[17],[23]]) = false := by decide +kernel
+example : visible.checkPool [] results (.exact [[99],[17],[23]]) = false := by decide +kernel
+example : visible.checkMinimum results.goal (some 2) = true := by decide +kernel
+example : visible.checkMinimum { results.goal with observation := .suffix [[17],[23]] }
+    (some 2) = true := by decide +kernel
+example : visible.checkMinimum { results.goal with observation := .published [[17],[23]] }
+    none = true := by decide +kernel
 
 end ClientCheck
 

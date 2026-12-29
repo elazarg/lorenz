@@ -11,7 +11,7 @@ def source : Lorenz.Named.Source :=
 
 def caps : Spending := [("Calls", 5)]
 
-def expected : Claim := ⟨⟨11,3,1⟩, none, [("Calls", .exact 1)]⟩
+def expected : Claim := ⟨⟨11,3,1⟩, .any, [("Calls", .exact 1)]⟩
 
 def limit : Wasm.Bill := ⟨⟨12,2,2⟩,3,1,153⟩
 

@@ -19,7 +19,7 @@ def source : Source :=
 def permitted : Spending := [("Boards",3), ("Chips",5), ("Calls",4)]
 
 def expected : Claim :=
-  ⟨⟨120,25,1⟩, some [[17,17]], [("Boards",.exact 2), ("Chips",.exact 4), ("Calls",.exact 2)]⟩
+  ⟨⟨120,25,1⟩, .exact [[17,17]], [("Boards",.exact 2), ("Chips",.exact 4), ("Calls",.exact 2)]⟩
 
 def delivery : Verify.Observation := .suffix [[17,17]]
 

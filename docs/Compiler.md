@@ -84,8 +84,12 @@ at the required peak. The compiler retains the step and frame gates.
 
 The resulting module implements `run(i32, i32, i32) -> i32`. It returns
 zero for denial or an offset into the exported `memory`. Each complete
-receipt contains all three peaks and signed net debits, each drop with
-its capacity and words, reservation decisions and all quota movements.
+receipt contains all three peaks and signed net debits, each array
+release with its capacity and words, reservation decisions and all quota
+movements. Release tag 1 denotes `drop` and tag 4 denotes `publish`.
+The payloads have identical layouts. Substituting one tag for the other
+fails certification. The JavaScript reader includes a `published` list
+of buffers when one or more publications occurred.
 The host [reader](../tools/run.mjs) restores distances and renders the
 trace. It does no Lorenz evaluation. All records are visible to the host.
 Do not put secrets in a compiled pool.
