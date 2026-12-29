@@ -1,4 +1,4 @@
-import Lorenz.Stream.Sound
+import Lorenz.Stream.Fast
 import Lorenz.Store
 
 /-!

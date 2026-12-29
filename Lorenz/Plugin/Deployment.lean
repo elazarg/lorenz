@@ -26,7 +26,7 @@ separate reference to the source input or its list representation. -/
 def invoke (p : Plan) (bytes : ByteArray) (mem : Words) (n steps cells frames calls : Word)
     (args : List Word) (host : List Word → Bool) (access : Access := {}) : Option Outcome := do
   let .ok () := read p bytes | none
-  let m : Machine := ⟨Scalar.values ([n,steps,cells,frames,calls] ++ args),mem⟩
+  let m : Machine := ⟨Scalar.values ([n,steps,cells,frames,calls] ++ args),mem,false⟩
   if ← p.gates m.env then
     return finish p (← run p m access) host
   else return ⟨0,none⟩

@@ -16,6 +16,7 @@ structure State where
   params : Wasm.Env
   sink : Stream.Sink := .empty
   locals : Std.HashMap Nat Wasm.Word := {}
+  stopped : Bool := false
 
 def State.output (s : State) : List Wasm.Word := s.sink.data
 
@@ -38,8 +39,12 @@ def State.write (s : State) (i : Nat) (w : Wasm.Word) : State :=
 @[simp] theorem State.output_env (s : State) (out : Stream.Sink) :
     {s with sink := out}.env = s.env := rfl
 
+@[simp] theorem State.stopped_env (s : State) (flag : Bool) :
+    {s with stopped := flag}.env = s.env := rfl
+
 inductive Code where
   | skip
+  | stop
   | set (i : Nat) (e : Wasm.Expr)
   | emit (e : Wasm.Expr)
   | finish (e : Wasm.Expr)
@@ -50,22 +55,31 @@ inductive Code where
 
 /-- Reserve a checkpoint local only for a pass that can finish a segment. -/
 def Code.needsMark : Code → Bool
-  | .skip | .set .. | .emit .. => false
+  | .skip | .stop | .set .. | .emit .. => false
   | .finish .. => true
   | .seq a b | .branch _ a b => a.needsMark || b.needsMark
   | .scan _ b => b.needsMark
 
+/-- An exit in a nested scan ends that scan alone. -/
+def Code.exits : Code → Bool
+  | .stop => true
+  | .seq a b | .branch _ a b => a.exits || b.exits
+  | .skip | .set .. | .emit .. | .finish .. | .scan .. => false
+
 def visits (i : Nat) (body : State → Option State) :
     List Wasm.Word → State → Option State
   | [], s => some s
-  | x :: xs, s => (body (s.write i x)).bind (visits i body xs)
+  | x :: xs, s => (body (s.write i x)).bind fun t =>
+    if t.stopped then some { t with stopped := false } else visits i body xs t
 
 def Code.eval (xs : List Wasm.Word) : Code → State → Option State
   | .skip, s => some s
+  | .stop, s => some { s with stopped := true }
   | .set i e, s => (e.eval s.env).map (s.write i)
   | .emit e, s => (e.eval s.env).map fun v => {s with sink := s.sink.push v}
   | .finish e, s => (e.eval s.env).map fun v => {s with sink := s.sink.finish v}
-  | .seq a b, s => (a.eval xs s).bind (b.eval xs)
+  | .seq a b, s => (a.eval xs s).bind fun t =>
+    if t.stopped then some t else b.eval xs t
   | .branch t y n, s => do
     if (← t.eval s.env) = 0 then n.eval xs s else y.eval xs s
   | .scan i body, s => visits i (body.eval xs) xs s

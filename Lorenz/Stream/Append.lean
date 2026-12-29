@@ -26,6 +26,14 @@ private theorem Preserves.seq {p q : Prog Op Frame Frame} (a : Preserves p) (b :
     Preserves (.seq p q) :=
   fun prior f k h => b prior _ ((p.run sem f k).2.cells.remaining k) (a prior f k h)
 
+private theorem Preserves.guarded {p : Prog Op Frame Frame} (a : Preserves p) (exits : Bool) :
+    Preserves (guardRunning exits p) := by
+  intro prior f k h
+  rw [guardRunning_run]
+  split
+  · exact h
+  · exact a prior f k h
+
 private theorem Preserves.loop {p : Prog Op Frame Frame} (a : Preserves p) (n : Nat) :
     Preserves (.loop n p) := by
   induction n with
@@ -58,9 +66,9 @@ private theorem keeps {b : Block} (ok : b.appends = true) (rs : Readers) :
       change max f.sink.high (f.sink.size + 1) = max prior (f.sink.size + 1)
       rw [show f.sink.high = _ from h, Nat.max_assoc, Nat.max_eq_right (Nat.le_succ _)]
     | _ => exact fun _ _ _ h => h
-  | seq _ _ a b =>
+  | seq left _ a b =>
     obtain ⟨x,y⟩ := Bool.and_eq_true_iff.mp ok
-    exact (a x).seq (b y)
+    exact (a x).seq ((b y).guarded left.exits)
   | branch g _ _ a b =>
     obtain ⟨x,y⟩ := Bool.and_eq_true_iff.mp ok
     intro prior f k h
@@ -74,10 +82,11 @@ private theorem keeps {b : Block} (ok : b.appends = true) (rs : Readers) :
     | inr s =>
       rw [he] at chosen
       exact b y prior s ((Usage.tick g.cost).cells.remaining k) chosen
-  | scan s _ body =>
+  | scan s b body =>
     have entry : Preserves (.prim (.step (.enter (s.inputs rs)))) := fun _ _ _ h => h
     have leave : Preserves (.prim (.step .leave)) := fun _ _ _ h => h
-    exact entry.seq ((((advance s).seq (body ok)).loop (s.visits rs)).seq leave)
+    have visit := ((advance s).seq (body ok)).guarded b.exits
+    exact entry.seq ((visit.loop (s.visits rs)).seq leave)
 
 /-- An append-only block may follow a rollback. The earlier peak remains
 visible until the new output grows past it. -/

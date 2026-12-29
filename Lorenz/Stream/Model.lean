@@ -23,6 +23,7 @@ structure Frame where
   vars : List (String × Word)
   sink : Sink := .empty
   cursors : List (List Word × List Word) := []
+  stopped : Bool := false
 
 def Frame.output (f : Frame) : List Word := f.sink.data
 
@@ -85,6 +86,7 @@ inductive Act where
   | enter (inputs : List Word × List Word)
   | advance (scan : Scan)
   | leave
+  | stop
 
 def Act.apply (f : Frame) : Act → Frame
   | .assign key e => f.write key (e.eval f.env)
@@ -92,11 +94,12 @@ def Act.apply (f : Frame) : Act → Frame
   | .finish e => { f with sink := f.sink.finish (e.eval f.env) }
   | .enter inputs => { f with cursors := inputs :: f.cursors }
   | .advance scan => scan.advance f
-  | .leave => { f with cursors := f.cursors.tail }
+  | .leave => { f with cursors := f.cursors.tail, stopped := false }
+  | .stop => { f with stopped := true }
 
 def Act.cost : Act → Nat
   | .assign _ e | .emit e | .finish e => e.cost + 1
-  | .enter .. => 1
+  | .enter .. | .stop => 1
   | .advance scan => scan.stepCost
   | .leave => 0
 
@@ -105,10 +108,12 @@ def Act.count : Act → Nat
   | _ => 0
 
 inductive Test where
+  | running
   | cond (e : Expr)
   | probe (i : Nat) (e : Expr) (key : String)
 
 def Test.choose (rs : Readers) (f : Frame) : Test → Sum Frame Frame
+  | .running => if !f.stopped then .inl f else .inr f
   | .cond e => if e.eval f.env != 0 then .inl f else .inr f
   | .probe i e key =>
     match (readAt rs i)[(e.eval f.env).toNat]? with
@@ -116,6 +121,7 @@ def Test.choose (rs : Readers) (f : Frame) : Test → Sum Frame Frame
     | none => .inr f
 
 def Test.cost : Test → Nat
+  | .running => 0
   | .cond e => WordCode.guardCost e e.cost
   | .probe _ e _ => e.cost + 2
 
@@ -134,14 +140,44 @@ inductive Block where
   | branch (g : Test) (yes no : Block)
   | scan (source : Scan) (body : Block)
 
+/-- A scan consumes its own breaks. Only a break aimed at an enclosing
+scan needs a guard on the continuation of this block. -/
+def Block.exits : Block → Bool
+  | .step .stop => true
+  | .seq a b | .branch _ a b => a.exits || b.exits
+  | .skip | .step _ | .scan .. => false
+
+/-- Keep the original program when the preceding block cannot break. -/
+def guardRunning (exits : Bool) (p : Prog Op Frame Frame) : Prog Op Frame Frame :=
+  if exits then .seq (.prim (.test [] .running)) (.branch p .skip) else p
+
+theorem guardRunning_run (exits : Bool) (p : Prog Op Frame Frame) (f : Frame) (k : Nat) :
+    (guardRunning exits p).run sem f k =
+      if exits && f.stopped then (f, .zero) else p.run sem f k := by
+  cases exits
+  · rfl
+  cases h : f.stopped <;>
+    simp [guardRunning, Prog.run, Prog.thenRun, sem, Test.choose, Test.cost, h,
+      show Usage.zero.cells.remaining k = k from rfl]
+
+/-- After a break, all remaining visits preserve the frame and cost zero,
+including the advance that would otherwise consume the next input. -/
+theorem iter_stopped {exits : Bool} {f : Frame} (enabled : exits = true)
+    (halt : f.stopped = true) (p : Prog Op Frame Frame) (n k : Nat) :
+    Prog.iter ((guardRunning exits p).run sem) n f k = (f, .zero) := by
+  apply Meter.iter_inactive
+  intro s
+  simp [guardRunning_run, enabled, halt]
+
 def Block.code (rs : Readers) : Block → Prog Op Frame Frame
   | .skip => .skip
   | .step a => .prim (.step a)
-  | .seq a b => .seq (code rs a) (code rs b)
+  | .seq a b => .seq (code rs a) (guardRunning a.exits (code rs b))
   | .branch g yes no => .seq (.prim (.test rs g)) (.branch (code rs yes) (code rs no))
   | .scan s body =>
     .seq (.prim (.step (.enter (s.inputs rs))))
-      (.seq (.loop (s.visits rs) (.seq (.prim (.step (.advance s))) (code rs body)))
+      (.seq (.loop (s.visits rs)
+        (guardRunning body.exits (.seq (.prim (.step (.advance s))) (code rs body))))
         (.prim (.step .leave)))
 
 def Block.bound (work : Bool) : Block → Formula

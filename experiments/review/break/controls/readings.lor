@@ -1,0 +1,16 @@
+// Release a batch only if every reading is in [lo, hi] and the values
+// never decrease. Starting at lo checks the lower bound on the first visit.
+stream readings(mut array out, array input, word lo, word hi) returns word steps infer {
+  let previous = lo;
+  let valid = 1;
+  for value in input {
+    if (value < previous) | (value > hi) {
+      set valid = 0;
+    }
+    emit out value;
+    set previous = value;
+  }
+  return valid;
+}
+
+plugin readings upto 4096 budget steps 30*n + 20 width n publish with quota(Calls);

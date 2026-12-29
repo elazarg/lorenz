@@ -1,0 +1,17 @@
+// Publishes a batch of samples only if every value lies in [lo, hi]
+// and the batch never decreases. Samples are emitted unchanged.
+stream readings(mut array dst, array wire, word lo, word hi) returns word budget steps 30*n + 20 width n {
+  let ok = 1;
+  let prev = 0;
+  for x in wire {
+    if x < lo { set ok = 0; }
+    if x > hi { set ok = 0; }
+    if x < prev { set ok = 0; }
+    set prev = x;
+    emit dst x;
+  }
+  return ok;
+}
+
+plugin readings upto 4096 budget steps 30*n + 20 width n
+  publish with quota(Calls);

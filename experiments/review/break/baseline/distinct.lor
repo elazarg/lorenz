@@ -1,0 +1,17 @@
+stream distinct(mut array dst, array wire) returns word budget steps 15*n*n + 13*n + 5 width n {
+  let pos = 0;
+  for x in wire {
+    set pos = pos + 1;
+    let seen = 0;
+    let j = 0;
+    for y in wire {
+      set j = j + 1;
+      if (j < pos) & (y == x) { set seen = 1; }
+    }
+    if seen == 0 { emit dst x; }
+  }
+  return 1;
+}
+
+plugin distinct upto 256 budget steps 15*n*n + 13*n + 5 width n
+  publish with quota(Calls);

@@ -53,8 +53,10 @@ The caller's `upto` still limits the requested output allocation.
   branches are checked.
 - Combine tests with `&` and `|`, as in `if (x == 1) & (len(a) > 3) { ... }`.
   Comparisons produce zero or one. Both sides are always evaluated and charged.
-- Streams have no `&&`, `break`, early `return` or counted `repeat`. Keep a
-  flag to ignore the rest of a rejected input.
+- `break;` leaves the innermost scan immediately, including a zip or
+  merge. The next statement after that scan sees the current state
+  and output checkpoint. Use `finish` explicitly to discard a segment.
+  The stream result still comes from its final `return`.
 - `for x in a { ... }` visits each word, in order. Consecutive scans
   concatenate results. Nested scans restart each inner reader.
 - `for x in a, y in b { emit dst x + y; }` zips to the shorter length.
@@ -78,6 +80,9 @@ takes their maximum after charging its test. A scan costs one step to open.
 Each visit adds one step for a single reader, two for a zip, or two plus
 the comparison expression for a merge. At most `n` visits occur in a scan
 or zip and at most `2*n` in a merge. Nested scans multiply visit bounds.
+A `break` costs one step. No later statement in that visit or subsequent
+visit of the same scan is executed. The structural ceiling still allows
+the full scan.
 
 A local write, return, emission or `finish` costs the expression price plus one.
 A register equality or inequality with a literal takes one step. Other
@@ -134,6 +139,10 @@ selected path. For streams without `finish`, `Func.peak_eq` in
 These results hold whenever each reader has length at most `n`. The price
 and width are monotone. `Formula.simplify_eval` proves that the simplification
 used for display preserves the numeric value.
+
+[The executable pass](../Lorenz/Stream/Fast.lean) and the fuel meter
+skip inactive visits. `iter_stopped` proves that the remaining reference
+iterations would leave the frame unchanged at zero cost.
 
 These are abstract Lorenz charges. The reference pass materializes a Lean list,
 and its interpreter uses list lookups for word slots and reader indexing.

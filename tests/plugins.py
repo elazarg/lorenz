@@ -248,6 +248,58 @@ def prices(tmp):
         trace(src, wasm, rows[:24] + rows[-12:])
 
 
+def exits(tmp):
+    """Branch past two if labels and one loop, leaving the enclosing scan active."""
+    source = tmp / "exit.lor"
+    source.write_text("""stream until(mut array dst, array xs) returns word steps infer {
+  for x in xs {
+    for y in xs {
+      if y == 42 { emit dst 7; } else if x == y { break; }
+      emit dst y;
+    }
+    emit dst x;
+    if x == 1 { break; }
+  }
+  return 1;
+}
+plugin until upto 32 publish with quota(Calls);
+""")
+    wasm = tmp / "exit.wasm"
+    quote = invoke("compile", source, wasm)
+    assert invoke("certify", source, wasm) == quote
+    meter = Module(wasm.read_bytes()) if WABT else None
+    cases = [
+        ([], [], 0),
+        ([1, 2, 3], [1], 2),
+        ([5, 1, 8], [5, 5, 1], 5),
+        ([42, 1, 1], [7, 42, 1, 1, 42, 7, 42, 1], 7),
+    ]
+    rows = []
+    for xs, payload, loads in cases:
+        args = [MASK, MASK, 1, 1]
+        rows.append((xs, args, True))
+        text = cli_run(source, xs, args, True)
+        encoded = json.dumps(payload, separators=(",", ":"))
+        expect(f"status=4 sent={encoded}", text)
+        if meter:
+            r = meter.run(xs, [len(xs), *args], limit=report(quote)["ops"])
+            assert (r.loads, r.stores, r.sent) == (loads, len(payload), payload)
+            expect(f"ops={r.ops} stack={r.stack} control={r.control}", text)
+    if NODE:
+        assert [r["sent"] for r in engine(wasm, rows)] == [p for _, p, _ in cases]
+
+    # This is a well-typed branch that lands one label too far out.
+    code = wasm.read_bytes()
+    assert b"\x0c\x03" in code
+    wrong = tmp / "wrong-label.wasm"
+    wrong.write_bytes(code.replace(b"\x0c\x03", b"\x0c\x04", 1))
+    if shutil.which("wasm-validate"):
+        subprocess.run(["wasm-validate", wrong], check=True)
+    invoke("certify", source, wrong, reject=True)
+    source.write_text(source.read_text().replace("return 1;", "break; return 1;"))
+    expect("break outside", invoke("compile", source, tmp / "outside.wasm", reject=True))
+
+
 def independent(tmp):
     """A different plugin, a word argument, linked helpers and nested scans."""
     src, wasm = tmp / "grid.lor", tmp / "grid.wasm"
@@ -291,3 +343,4 @@ if __name__ == "__main__":
         framing(Path(folder))
         independent(Path(folder))
         prices(Path(folder))
+        exits(Path(folder))

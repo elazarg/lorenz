@@ -79,7 +79,8 @@ private def Implements (key : String) (body : Block) (step : Registers → Word 
     observe key result = step (observe key f) x ∧ result.cursors = f.cursors
 
 private theorem scanned {key : String} {body : Block} {step : Registers → Word → Registers}
-    (h : Implements key body step) (xs : List Word) (f : Frame) (k : Nat) :
+    (h : Implements key body step) (noBreak : body.exits = false)
+    (xs : List Word) (f : Frame) (k : Nat) :
     observe key (((Block.scan (.each 0 "x") body).code [xs]).run sem f k).1 =
       xs.foldl step (observe key f) := by
   let visit : Code := .seq (.prim (.step (.advance (.each 0 "x")))) (body.code [xs])
@@ -98,6 +99,7 @@ private theorem scanned {key : String} {body : Block} {step : Registers → Word
         exact one
       simp only [List.length_cons, Prog.iter, Prog.thenRun, List.foldl_cons]
       rw [ih _ _ visit_eq.2, visit_eq.1]
+  rw [Block.code, noBreak]
   exact go xs {f with cursors := (xs,[]) :: f.cursors} ((Usage.tick 1).cells.remaining k) rfl
 
 private theorem read_write (f : Frame) (key name : String) (x : Word) :
@@ -121,11 +123,11 @@ private theorem test_eq (rs : Readers) (f : Frame) (key : String) (x : Word) :
       if f.env key = x then .inl f else .inr f := by
   by_cases h : f.env key = x <;> simp [Test.choose, eq, Expr.eval, Expr.run, Bin.eval, flag, h]
 
-private theorem read_stack (f : Frame) o c :
-    Frame.env ⟨f.vars, o, c⟩ = f.env := rfl
+private theorem read_stack (f : Frame) o c stopped :
+    Frame.env ⟨f.vars, o, c, stopped⟩ = f.env := rfl
 
-private theorem pushed (f : Frame) (x : Word) vars cursors :
-    Frame.output ⟨vars, f.sink.push x, cursors⟩ = x :: f.output := rfl
+private theorem pushed (f : Frame) (x : Word) vars cursors stopped :
+    Frame.output ⟨vars, f.sink.push x, cursors, stopped⟩ = x :: f.output := rfl
 
 private def stuff (s : Registers) (x : Word) : Registers :=
   (s.1 + 1, if x = 0 then 0 :: 0 :: s.2 else x :: s.2)
@@ -140,7 +142,8 @@ private def consume (s : Registers) (x : Word) : Registers :=
 private theorem stuff_step : Implements "frame.raw" encoderStep stuff := by
   intro rs f x k
   by_cases zero : x = 0#32 <;>
-    simp [encoderStep, set, emit, Block.code, Prog.run, Prog.thenRun, sem, test_eq,
+    simp [encoderStep, set, emit, Block.code, Block.exits, guardRunning, Prog.run,
+      Prog.thenRun, sem, test_eq,
       Act.apply, Expr.eval, Expr.run, Bin.eval, observe, read_write, read_stack, pushed, stuff, zero] <;>
     exact ⟨rfl, rfl⟩
 
@@ -150,7 +153,8 @@ private theorem write_cursor (f : Frame) k x : (f.write k x).cursors = f.cursors
 private theorem consume_step (order : Bool) : Implements "phase" (decoderStep order) consume := by
   intro rs f x k
   cases order <;>
-    simp [decoderStep, arm, phase, set, emit, Block.code, Prog.run, Prog.thenRun, sem, test_eq,
+    simp [decoderStep, arm, phase, set, emit, Block.code, Block.exits, guardRunning, Prog.run,
+      Prog.thenRun, sem, test_eq,
       Act.apply, Expr.eval, Expr.run, observe, read_write, consume]
   all_goals
     repeat' (split <;> simp [*, read_write, read_stack, pushed, write_output, write_cursor])
@@ -166,14 +170,14 @@ private theorem encoder_run (f : Func) (body : f.body = encoderBody) (xs : List 
   unfold Func.run Func.pass
   rw [body]
   let start := (f.start [xs] []).write "frame.raw" 0
-  exact congrArg encoded (scanned stuff_step xs start 0)
+  exact congrArg encoded (scanned stuff_step rfl xs start 0)
 
 private theorem decoder_run (f : Func) (order : Bool) (body : f.body = decoderBody order)
     (xs : List Word) : f.run [xs] [] = decoded (xs.foldl consume (0,[])) := by
   unfold Func.run Func.pass
   rw [body]
   let start := (f.start [xs] []).write "phase" 0
-  exact congrArg decoded (scanned (consume_step order) xs start 0)
+  exact congrArg decoded (scanned (consume_step order) (by cases order <;> rfl) xs start 0)
 
 /-- A payload zero takes two wire words. Every other word takes one. -/
 def escape (x : Word) : List Word := if x = 0 then [0,0] else [x]

@@ -132,6 +132,24 @@ It rejects split records, malformed lengths and truncated input before
 calling the host. Both examples accept up to 8,192 bytes in one Wasm
 page. [Reproduce the comparison with rescanning](../experiments/review/FINISH.md).
 
+## Leave a scan as soon as the decision is known
+
+The [readings validator](../examples/plugins/readings.lor) stops on
+the first decrease or range violation. The [distinct filter](../examples/plugins/distinct.lor)
+ends the inner search at its first match and continues the outer scan.
+Each `break;` becomes a single `br` to the nearest enclosing scan exit.
+The certifier checks that label, including any intervening conditionals.
+
+```sh
+"$l" trace examples/plugins/readings.lor 1,2,3 114 6 1 1 2 6
+"$l" trace examples/plugins/distinct.lor 5,9,5,0,9 449 10 1 1
+```
+
+The first call rejects after one load. The second publishes `[5,9,0]`.
+The admission check still reserves for the whole input before reading
+it. See the [load and instruction counts](../experiments/review/break/README.md)
+on valid, invalid and repeated inputs.
+
 ## Set a portable price
 
 ```text
@@ -256,7 +274,8 @@ instruction grammar guided by the prepared plan. It reads operands
 and section sizes from the submitted bytes. It can reject equivalent
 binaries using a different loop structure. [The proof](../Lorenz/Plugin/Certificate.lean)
 uses the semantics of those instruction sequences and the existing
-scalar machine. [The memory proof](../Lorenz/Plugin/Deployment.lean)
+scalar machine. [The memory proof](../Lorenz/Plugin/Memory.lean) relates the result,
+access restrictions and bill in one simulation. [Deployment](../Lorenz/Plugin/Deployment.lean)
 starts with a length and a flat memory. On admission only the input
 prefix must be initialized. Every load stays within that prefix and
 every store stays within the largest scratch prefix the source pass
@@ -264,7 +283,7 @@ writes, including discarded segments. Without `finish` the prefix is
 exactly the output, even for a rejected frame. Denial needs no initialized words. Old
 scratch data cannot influence the result. The [path cost proof](../Lorenz/Plugin/MemoryMeter.lean)
 uses those same loads, stores and control decisions. It accounts for
-each back edge and final exit test and proves agreement with `trace`.
+each back edge and exit test actually reached and proves agreement with `trace`.
 
 The correspondence between that model and a real
 Wasm implementation is tested separately. Run

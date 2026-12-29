@@ -26,7 +26,7 @@ private def bindings : Stream.Block → List String → List String
   | .branch test yes no, rest =>
     let tail := bindings yes (bindings no rest)
     match test with
-    | .cond _ => tail
+    | .cond _ | .running => tail
     | .probe _ _ x => x :: tail
   | .scan scan body, rest => scanNames scan (bindings body rest)
 

@@ -84,7 +84,59 @@ theorem branch (rs : Readers) (g : Test) (hp : Valid p u c) (hq : Valid q v d) :
     rw [← ht]
     exact ⟨Usage.seq_mono (.refl _) k.1, k.2⟩
 
+theorem guarded (hp : Valid p u c) (exits : Bool) : Valid (guardRunning exits p) u c := by
+  intro f s
+  rw [guardRunning_run]
+  split
+  · have skip : Valid .skip 0 0 := fun _ _ => ⟨.refl _, Nat.le_refl _⟩
+    exact skip.weaken (Nat.zero_le u) (Nat.zero_le c) f s
+  · exact hp f s
+
 end Valid
+
+/-- If no break can escape a block, a running frame remains live.
+In particular, a nested scan handles its own break on leaving. -/
+theorem Block.running_of_no_exit (b : Block) (rs : Readers) (f : Frame) (k : Nat)
+    (running : f.stopped = false) (closed : b.exits = false) :
+    ((b.code rs).run sem f k).1.stopped = false := by
+  induction b generalizing f k with
+  | skip => exact running
+  | step a =>
+    cases a with
+    | stop => contradiction
+    | leave => rfl
+    | advance scan =>
+      change (scan.advance f).stopped = false
+      unfold Scan.advance
+      split
+      · cases scan <;> simp [Frame.write, running]
+        split <;> rfl
+      · exact running
+    | _ => exact running
+  | seq a b ha hb =>
+    obtain ⟨left, right⟩ := Bool.or_eq_false_iff.mp closed
+    rw [code, left]
+    exact hb _ _ (ha f k running left) right
+  | branch g y n hy hn =>
+    obtain ⟨left, right⟩ := Bool.or_eq_false_iff.mp closed
+    have active : ((g.choose rs f).elim id id).stopped = false := by
+      cases g <;> simp only [Test.choose] <;> split <;> exact running
+    simp only [code, Prog.run, Prog.thenRun, sem]
+    cases he : g.choose rs f with
+    | inl s =>
+      rw [he] at active
+      exact hy s _ active left
+    | inr s =>
+      rw [he] at active
+      exact hn s _ active right
+  | scan => rfl
+
+theorem Block.exits_of_stopped (b : Block) (rs : Readers) (f : Frame) (k : Nat)
+    (running : f.stopped = false) (halt : ((b.code rs).run sem f k).1.stopped = true) :
+    b.exits = true := by
+  cases h : b.exits with
+  | true => rfl
+  | false => rw [b.running_of_no_exit rs f k running h] at halt; contradiction
 
 theorem Block.valid (b : Block) (rs : Readers) (n : Nat)
     (h : ∀ xs ∈ rs, xs.length ≤ n) :
@@ -97,14 +149,14 @@ theorem Block.valid (b : Block) (rs : Readers) (n : Nat)
   | step a =>
     simp only [bound, constant]
     exact Valid.step a
-  | seq _ _ ih ik => exact ih.seq ik
+  | seq a _ ih ik => exact ih.seq (ik.guarded a.exits)
   | branch g _ _ ih ik =>
     simp only [bound, Formula.eval, constant]
     exact Valid.branch rs g ih ik
-  | scan s _ ih =>
+  | scan s body ih =>
     simp only [bound, Formula.eval, constant]
     have le := s.visits_le rs n h
-    have loopOK := ((Valid.step (.advance s)).seq ih).loop (s.visits rs)
+    have loopOK := (((Valid.step (.advance s)).seq ih).guarded body.exits).loop (s.visits rs)
     have full := loopOK.weaken (Nat.mul_le_mul_right _ le) (Nat.mul_le_mul_right _ le)
     exact (Valid.step (.enter (s.inputs rs))).seq (full.seq (Valid.step .leave))
 

@@ -1,6 +1,6 @@
 import Lorenz.Replace
 import Lorenz.Scope
-import Lorenz.Stream.Sound
+import Lorenz.Stream.Fast
 import Lorenz.Loan
 import Lorenz.Loan.Meter
 import Lorenz.Stream.Meter

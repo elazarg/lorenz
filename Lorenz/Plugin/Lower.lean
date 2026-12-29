@@ -18,6 +18,7 @@ private def localSlot (slot : String → Option Nat) (name : String) : Except St
 
 def lower (slot : String → Option Nat) : Stream.Block → Except String Code
   | .skip => .ok .skip
+  | .step .stop => .ok .stop
   | .step (.assign key e) => do return .set (← localSlot slot key) (← lowerExpr slot e)
   | .step (.emit e) => do return .emit (← lowerExpr slot e)
   | .step (.finish e) => do return .finish (← lowerExpr slot e)
@@ -25,6 +26,7 @@ def lower (slot : String → Option Nat) : Stream.Block → Except String Code
   | .seq a b => do return .seq (← lower slot a) (← lower slot b)
   | .branch (.cond e) y n => do
     return .branch (← lowerExpr slot e) (← lower slot y) (← lower slot n)
+  | .branch .running _ _ => .error "stream plugin does not support explicit running tests"
   | .branch (.probe ..) _ _ => .error "stream plugin does not support indexed probes"
   | .scan (.each 0 key) b => do return .scan (← localSlot slot key) (← lower slot b)
   | .scan _ _ => .error "stream plugin scans require reader 0 and a single loop variable"
@@ -32,7 +34,8 @@ def lower (slot : String → Option Nat) : Stream.Block → Except String Code
 /-- Only mapped names are observable. Assignment to any of these names
 must change precisely its corresponding WebAssembly local. -/
 def Models (slot : String → Option Nat) (s : State) (f : Stream.Frame) : Prop :=
-  s.sink = f.sink ∧ ∀ name i, slot name = some i → s.env i = f.env name
+  s.sink = f.sink ∧ (∀ name i, slot name = some i → s.env i = f.env name) ∧
+    s.stopped = f.stopped
 
 variable {slot : String → Option Nat}
 
@@ -52,7 +55,7 @@ private theorem Models.write {s : State} {f : Stream.Frame} (h : Models slot s f
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
     {name : String} {i : Nat} (atSlot : slot name = some i) (v : Wasm.Word) :
     Models slot (s.write i v) (f.write name v) := by
-  refine ⟨h.1,?_⟩
+  refine ⟨h.1,?_,h.2.2⟩
   intro other j hj
   by_cases same : other = name
   · subst other
@@ -63,31 +66,35 @@ private theorem Models.write {s : State} {f : Stream.Frame} (h : Models slot s f
       exact same (inj _ _ _ hj atSlot)
     simp [Wasm.store,diff,Stream.Frame.write,Stream.Frame.env,
       List.lookup_cons,beq_eq_false_iff_ne.mpr same,lookup_others same]
-    exact h.2 _ _ hj
+    exact h.2.1 _ _ hj
 
 private def Simulates (slot : String → Option Nat) (xs : List Wasm.Word)
     (b : Stream.Block) (c : Code) : Prop :=
-  ∀ (s : State) (f : Stream.Frame), Models slot s f → ∀ k,
+  ∀ (s : State) (f : Stream.Frame), Models slot s f → ∀ k, s.stopped = false →
     ∃ r, c.eval xs s = some r ∧ Models slot r ((b.code [xs]).run Stream.sem f k).1 ∧
-      ((b.code [xs]).run Stream.sem f k).1.cursors = f.cursors
+      ((b.code [xs]).run Stream.sem f k).1.cursors = f.cursors ∧
+      (r.stopped = true → b.exits = true)
 
 private def visit (xs : List Wasm.Word) (key : String) (b : Stream.Block) : Stream.Code :=
   .seq (.prim (.step (.advance (.each 0 key)))) (b.code [xs])
 
-/-- The plugin consumes the suffix at the top of the source cursor stack.
-The full reader remains available to any nested scan in the body. -/
+/-- On an early exit the remaining guarded source steps leave the frame
+unchanged. The plugin drops the unread suffix and clears the flag as the
+source will do when leaving this scan. All enclosing cursors survive. -/
 private theorem visits_sound {xs : List Wasm.Word} {key : String} {i : Nat}
     {b : Stream.Block} {c : Code}
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
     (atSlot : slot key = some i) (body : Simulates slot xs b c)
     (rest : List Wasm.Word) (s : State) (f : Stream.Frame)
-    (known : Models slot s f) (outer : List (List Wasm.Word × List Wasm.Word))
+    (known : Models slot s f) (running : s.stopped = false)
+    (outer : List (List Wasm.Word × List Wasm.Word))
     (cursor : f.cursors = (rest,[]) :: outer) (k : Nat) :
-    let out := (Prog.iter ((visit xs key b).run Stream.sem) rest.length f k).1
-    ∃ r, visits i (c.eval xs) rest s = some r ∧ Models slot r out ∧
-      out.cursors = ([],[]) :: outer := by
+    let step := Stream.guardRunning b.exits (visit xs key b)
+    let out := (Prog.iter (step.run Stream.sem) rest.length f k).1
+    ∃ r, visits i (c.eval xs) rest s = some r ∧ Models slot r {out with stopped := false} ∧
+      out.cursors.tail = outer ∧ r.stopped = false := by
   induction rest generalizing s f k with
-  | nil => exact ⟨s,rfl,known,cursor⟩
+  | nil => exact ⟨s,rfl,⟨known.1,known.2.1,running⟩,congrArg List.tail cursor,running⟩
   | cons v vs ih =>
     let next := (Stream.Scan.each 0 key).advance f
     have advance : next = { f.write key v with cursors := (vs,[]) :: outer } := by
@@ -97,23 +104,29 @@ private theorem visits_sound {xs : List Wasm.Word} {key : String} {i : Nat}
       rw [advance]
       exact known.write inj atSlot v
     let step := (visit xs key b).run Stream.sem f k
-    obtain ⟨t,run,ht,ct⟩ := body _ _ ready ((Usage.tick 1).cells.remaining k)
+    obtain ⟨t,run,ht,ct,exit⟩ := body _ _ ready ((Usage.tick 1).cells.remaining k) running
     have cur : step.1.cursors = (vs,[]) :: outer := by
       exact ct.trans (by rw [advance])
-    obtain ⟨r,done,hr,cr⟩ := ih t step.1 ht cur (step.2.cells.remaining k)
-    exact ⟨r, by rw [visits,run,Option.bind_some,done], hr, cr⟩
+    have active := known.2.2.symm.trans running
+    simp only [List.length_cons,Prog.iter,Prog.thenRun,Stream.guardRunning_run,active,
+      Bool.and_false,Bool.false_eq_true,ite_false,visits,run,Option.bind_some]
+    cases stop : t.stopped with
+    | false => exact ih t step.1 ht stop cur (step.2.cells.remaining k)
+    | true =>
+      have halted : step.1.stopped = true := ht.2.2.symm.trans stop
+      rw [Stream.iter_stopped (exit stop) halted]
+      exact ⟨_,rfl,⟨ht.1,ht.2.1,rfl⟩,congrArg List.tail cur,rfl⟩
 
 private theorem scan_sound {xs : List Wasm.Word} {key : String} {i : Nat}
     {b : Stream.Block} {c : Code}
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
     (atSlot : slot key = some i) (body : Simulates slot xs b c) :
     Simulates slot xs (.scan (.each 0 key) b) (.scan i c) := by
-  intro s f known k
+  intro s f known k running
   let start := { f with cursors := (xs,[]) :: f.cursors }
-  obtain ⟨r,run,hr,cr⟩ := visits_sound inj atSlot body xs s start known f.cursors rfl
-    ((Usage.tick 1).cells.remaining k)
-  refine ⟨r,run,hr,?_⟩
-  exact congrArg List.tail cr
+  obtain ⟨r,run,hr,cr,active⟩ := visits_sound inj atSlot body xs s start known running
+    f.cursors rfl ((Usage.tick 1).cells.remaining k)
+  exact ⟨r,run,hr,cr,by simp [active]⟩
 
 private theorem localSlot_ok {name : String} {i : Nat} (ok : localSlot slot name = .ok i) :
     slot name = some i := by
@@ -133,23 +146,28 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
   induction b generalizing code with
   | skip =>
     cases ok
-    exact fun s _ h _ => ⟨s,rfl,h,rfl⟩
+    exact fun s _ h _ active => ⟨s,rfl,h,rfl,by simp [active]⟩
   | step a =>
     cases a <;> rw [lower] at ok
+    case stop =>
+      cases ok
+      intro s f known k _
+      exact ⟨{s with stopped := true},rfl,⟨known.1,known.2.1,rfl⟩,rfl,fun _ => rfl⟩
     case assign key e =>
       obtain ⟨i,hs,tail⟩ := passed ok
       obtain ⟨t,he,done⟩ := passed tail
       cases done
-      intro s f known k
-      refine ⟨s.write i (e.eval f.env),?_,known.write inj (localSlot_ok hs) _,rfl⟩
-      rw [Code.eval,lowerExpr_sound he _ _ known.2]
-      rfl
+      intro s f known k active
+      refine ⟨s.write i (e.eval f.env),?_,known.write inj (localSlot_ok hs) _,rfl,?_⟩
+      · rw [Code.eval,lowerExpr_sound he _ _ known.2.1]
+        rfl
+      · simp [State.write,active]
     case emit e | finish e =>
       obtain ⟨t,he,done⟩ := passed ok
       cases done
-      intro s f known k
-      rw [Code.eval,lowerExpr_sound he _ _ known.2,Option.map_some]
-      refine ⟨_,rfl,⟨?_,known.2⟩,rfl⟩
+      intro s f known k active
+      rw [Code.eval,lowerExpr_sound he _ _ known.2.1,Option.map_some]
+      refine ⟨_,rfl,⟨?_,known.2⟩,rfl,by simp [active]⟩
       simp only [Stream.Block.code,Prog.run,Stream.sem,Stream.Act.apply,known.1]
     all_goals contradiction
   | seq a b ha hb =>
@@ -157,28 +175,41 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
     obtain ⟨p,hp,tail⟩ := passed ok
     obtain ⟨q,hq,done⟩ := passed tail
     cases done
-    intro s f known k
+    intro s f known k active
     let step := (a.code [xs]).run Stream.sem f k
-    obtain ⟨t,run,ht,ct⟩ := ha hp _ _ known k
-    obtain ⟨r,finish,hr,cr⟩ := hb hq t step.1 ht (step.2.cells.remaining k)
-    exact ⟨r,by rw [Code.eval,run,Option.bind_some,finish],hr,cr.trans ct⟩
+    obtain ⟨t,run,ht,ct,exit⟩ := ha hp _ _ known k active
+    simp only [Code.eval,run,Option.bind_some,Stream.Block.code,Prog.run,Prog.thenRun,
+      Stream.guardRunning_run,← ht.2.2]
+    cases stop : t.stopped with
+    | true =>
+      have enabled := exit stop
+      rw [enabled]
+      exact ⟨t,rfl,ht,ct,fun _ => by simp [Stream.Block.exits,enabled]⟩
+    | false =>
+      obtain ⟨r,finish,hr,cr,hExit⟩ := hb hq t step.1 ht (step.2.cells.remaining k) stop
+      simp only [Bool.and_false,Bool.false_eq_true,ite_false]
+      exact ⟨r,finish,hr,cr.trans ct,fun h => by simp [Stream.Block.exits,hExit h]⟩
   | branch g y n hy hn =>
     cases g with
-    | probe => contradiction
+    | probe | running => contradiction
     | cond e =>
       rw [lower] at ok
       obtain ⟨t,he,tail⟩ := passed ok
       obtain ⟨p,hp,tail⟩ := passed tail
       obtain ⟨q,hq,done⟩ := passed tail
       cases done
-      intro s f known k
+      intro s f known k active
       simp only [Stream.Block.code,Prog.run,Prog.thenRun,Stream.sem,Stream.Test.choose,
-        Code.eval,lowerExpr_sound he f.env s.env known.2,bind,Option.bind_some]
+        Code.eval,lowerExpr_sound he f.env s.env known.2.1,bind,Option.bind_some]
       by_cases zero : e.eval f.env = 0
       · simp only [zero,bne_self_eq_false,Bool.false_eq_true,ite_false,ite_true,Sum.elim_inr]
-        exact hn hq s f known _
+        obtain ⟨r,run,hr,cr,exit⟩ := hn hq s f known
+          ((Usage.tick (Stream.Test.cond e).cost).cells.remaining k) active
+        exact ⟨r,run,hr,cr,fun h => by simp [Stream.Block.exits,exit h]⟩
       · simp only [bne_iff_ne.mpr zero,zero,ite_true,ite_false,Sum.elim_inl]
-        exact hy hp s f known _
+        obtain ⟨r,run,hr,cr,exit⟩ := hy hp s f known
+          ((Usage.tick (Stream.Test.cond e).cost).cells.remaining k) active
+        exact ⟨r,run,hr,cr,fun h => by simp [Stream.Block.exits,exit h]⟩
   | scan scan b ih =>
     cases scan with
     | each index key =>
@@ -193,12 +224,15 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
     | zip | merge => contradiction
 
 /-- Executing a successfully lowered block preserves the complete sink
-and all mapped locals for every input and any initial source store allowance. -/
+and all mapped locals for every input and any initial source store allowance.
+Only a syntactically reachable exit may leave the block stopped. -/
 theorem lower_sound {b : Stream.Block} {code : Code} (ok : lower slot b = .ok code)
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
-    (xs : List Wasm.Word) (s : State) (f : Stream.Frame) (known : Models slot s f) (k : Nat) :
-    ∃ r, code.eval xs s = some r ∧ Models slot r ((b.code [xs]).run Stream.sem f k).1 := by
-  obtain ⟨r,run,hr,_⟩ := simulates ok inj xs s f known k
-  exact ⟨r,run,hr⟩
+    (xs : List Wasm.Word) (s : State) (f : Stream.Frame) (known : Models slot s f) (k : Nat)
+    (running : s.stopped = false) :
+    ∃ r, code.eval xs s = some r ∧ Models slot r ((b.code [xs]).run Stream.sem f k).1 ∧
+      (r.stopped = true → b.exits = true) := by
+  obtain ⟨r,run,hr,_,exit⟩ := simulates ok inj xs s f known k running
+  exact ⟨r,run,hr,exit⟩
 
 end Lorenz.Plugin

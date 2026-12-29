@@ -1,0 +1,17 @@
+// Publish each word once, in the order of its first occurrence.
+stream distinct(mut array out, array input) returns word steps infer {
+  let position = 0;
+  for x in input {
+    // This search always finds x, at the latest at position.
+    let first = 0;
+    for y in input {
+      if y == x { break; }
+      set first = first + 1;
+    }
+    if position == first { emit out x; }
+    set position = position + 1;
+  }
+  return 1;
+}
+
+plugin distinct upto 256 budget steps 15*n*n + 13*n + 5 width n publish with quota(Calls);

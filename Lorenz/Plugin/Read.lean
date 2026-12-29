@@ -80,8 +80,12 @@ private def increment (i : Nat) : Parser Unit := do
   tag 0x6a
   localSet i
 
-private def commands (p : Plan) (cursor : Nat) : Code → Parser Unit
+private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
   | .skip => pure ()
+  | .stop => do
+    need (p.first < cursor) "branch outside a plugin scan"
+    tag 0x0c
+    count exit
   | .set i e => do expression e; localSet i
   | .emit e => do
     address p.slots
@@ -99,13 +103,13 @@ private def commands (p : Plan) (cursor : Nat) : Code → Parser Unit
     localGet (p.slots+1)
     localSet p.slots
     tag 0x0b
-  | .seq a b => do commands p cursor a; commands p cursor b
+  | .seq a b => do commands p cursor exit a; commands p cursor exit b
   | .branch t y n => do
     expression t
     literal [0x04,0x40]
-    commands p cursor y
+    commands p cursor (exit+1) y
     tag 0x05
-    commands p cursor n
+    commands p cursor (exit+1) n
     tag 0x0b
   | .scan i b => do
     constant 0
@@ -120,7 +124,7 @@ private def commands (p : Plan) (cursor : Nat) : Code → Parser Unit
     count 2
     count 0
     localSet i
-    commands p (cursor+1) b
+    commands p (cursor+1) 1 b
     increment cursor
     tag 0x0c
     count 0
@@ -150,7 +154,7 @@ private def function (p : Plan) : Parser Unit := do
   localGet 3
   tag 0x45
   returnIf 0
-  commands p p.first p.body
+  commands p p.first 0 p.body
   localGet p.result
   tag 0x45
   returnIf 1

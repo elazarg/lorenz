@@ -80,7 +80,24 @@ private def prices : IO Unit := do
   let bulky := (List.range 16).foldl (fun b _ => Loan.Bound.join b .depth) line
   check (price bulky |>.isSome) "dominance collapsed the nested gate"
 
+private def early : IO Unit := do
+  let files ← IO.ofExcept (← Modules.graph "examples/plugins/readings.lor")
+  let .ok project := Modules.elaborate files | throw (IO.userError "loading readings")
+  let e ← IO.ofExcept (Plugin.parse project)
+  let c ← IO.ofExcept (prepare e)
+  let p := c.plan
+  let bytes := Emit.module p
+  let _ ← IO.ofExcept (certify c bytes)
+  -- Admit 4,096 words but trap on every access except the first load.
+  let attempt := fun reads => Memory.invokeMeter p bytes (fun _ => 0) 4096
+    122904 8192 1 1 [10,5000] (fun _ => true) (Memory.regions p reads 0)
+  check ((attempt 0).1.isNone) "missing first load"
+  let (result,cost) := attempt 1
+  check (decide (result = some ⟨1,none⟩)) "read or wrote after break"
+  check (cost.ops == 56) "charged the back edge of a terminated scan"
+
 def main : IO Unit := do
+  early
   prices
   checkDeployment Library.Receive.original
   checkDeployment Library.Receive.replacement

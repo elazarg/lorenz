@@ -18,8 +18,11 @@ private def inc (out : ByteArray) (i : Nat) :=
   localSet ((lit (getLocal out i) 1).push 0x6a) i
 private def address (out : ByteArray) (i : Nat) := (lit (getLocal out i) 2).push 0x74
 
-private def body (p : Plan) : Code → Nat → ByteArray → ByteArray
+/-- A scan's exit label lies immediately outside its loop label.
+Every enclosing conditional within the scan adds one to its index. -/
+private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteArray
   | .skip, _, out => out
+  | .stop, _, out => putNat (out.push 0x0c) exit
   | .set i e, _, out => localSet (e.encode out) i
   | .emit e, _, out =>
     let push := e.encode (address out p.slots)
@@ -30,17 +33,17 @@ private def body (p : Plan) : Code → Nat → ByteArray → ByteArray
     let saved := localSet (getLocal start p.slots) (p.slots+1)
     let restored := localSet (getLocal (saved.push 0x05) (p.slots+1)) p.slots
     restored.push 0x0b
-  | .seq a b, cur, out => body p b cur (body p a cur out)
+  | .seq a b, cur, out => body p exit b cur (body p exit a cur out)
   | .branch test yes no, cur, out =>
     let start := ((test.encode out).push 0x04).push 0x40
-    let other := (body p yes cur start).push 0x05
-    (body p no cur other).push 0x0b
+    let other := (body p (exit+1) yes cur start).push 0x05
+    (body p (exit+1) no cur other).push 0x0b
   | .scan i b, cur, out =>
     let init := localSet (lit out 0) cur
     let start := init ++ ByteArray.mk #[0x02,0x40,0x03,0x40]
     let test := getLocal (getLocal start cur) 0 ++ ByteArray.mk #[0x4f,0x0d,1]
     let read := address test cur ++ ByteArray.mk #[0x28,2,0]
-    let visit := body p b (cur+1) (localSet read i)
+    let visit := body p 1 b (cur+1) (localSet read i)
     inc visit cur ++ ByteArray.mk #[0x0c,0,0x0b,0x0b]
 
 private def exitIf (out : ByteArray) (status : Nat) :=
@@ -52,7 +55,7 @@ private def function (p : Plan) :=
   let steps := exitIf ((p.steps.encode (getLocal input 1)).push 0x49) 0
   let cells := exitIf ((p.cells.encode (getLocal steps 2)).push 0x49) 0
   let frames := exitIf ((getLocal cells 3).push 0x45) 0
-  let pass := body p p.body p.first frames
+  let pass := body p 0 p.body p.first frames
   let valid := exitIf ((getLocal pass p.result).push 0x45) 1
   let funded := exitIf ((getLocal valid 4).push 0x45) 2
   let args := getLocal (lit funded (4 * p.limit)) p.slots

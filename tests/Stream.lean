@@ -1,4 +1,5 @@
 import Lorenz.Stream
+import Lorenz.Stream.Meter
 import Lorenz.Project
 
 open Lorenz
@@ -37,6 +38,29 @@ private def reject (s : String) : IO Unit := do
   if let .ok _ := readStream s then throw (IO.userError s!"accepted invalid program {s}")
 
 def main : IO Unit := do
+  let stop ← inlineStream "stream untilZero(mut array d, array a) steps infer {
+    for x in a { if x == 0 { break; } emit d x; }
+    emit d 7;
+  }"
+  checkPass stop [[5,0,8]] [] [5,7] 0 4 18
+  unless stop.fitsSteps [[5,0,8]] [] 10 && !stop.fitsSteps [[5,0,8]] [] 9 do
+    throw (IO.userError "early exit changed the fuel threshold")
+  let nestedStop ← inlineStream "stream nestedStop(mut array d, array a) steps infer {
+    for x in a {
+      for y in a { if y == x { break; } emit d y; }
+      if x == 3 { break; } else if x == 1 { emit d 8; }
+    }
+    emit d 9;
+  }"
+  unless (nestedStop.run [[1,3,4]] []).1 == [8,1,9] do
+    throw (IO.userError "break escaped its nearest scan")
+  let pairs ← inlineStream "stream pairs(mut array d, array a, array b) steps infer {
+    for x in a, y in b { if x == y { break; } emit d x; }
+    for x in a, y in b prefer x < y as z { if z > 2 { break; } emit d z; }
+  }"
+  unless (pairs.run [[1,3,4],[2,3,5]] []).1 == [1,1,2] do
+    throw (IO.userError "zip or merge continued after break")
+  reject "stream invalid(mut array d) steps infer { if 1 { break; } }"
   let segments ← inlineStream "stream parts(mut array d, array a) steps infer {
     for x in a { emit d x; finish d x; }
     emit d 7; emit d 8; finish d 0;

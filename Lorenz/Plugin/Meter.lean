@@ -4,9 +4,10 @@ import Lorenz.Plugin.Code
 # WebAssembly costs for plugin statements
 
 A statement leaves the value stack unchanged. A scan pays four instructions
-for the cursor and the two labels, then four for the final exit test. Each
-visit pays for a test, a load into the binding and the back edge (4 + 5 + 5).
-A jump to the loop label resumes inside the loop. Delimiters are free.
+for the cursor and the two labels, then four for the first exit test. Each
+visit pays five for the load into the binding. Continuing pays five for the
+back edge and four for the next test. A break pays just its own branch and
+skips both the back edge and that test. Delimiters are free.
 Both arms of a checkpoint use one local.get and one local.set.
 -/
 namespace Lorenz.Plugin
@@ -28,6 +29,7 @@ private def scanCost (n : Nat) (b : Cost) : Cost :=
 /-- The same input bound applies to every scan, including nested scans. -/
 def Code.cost (n : Nat) : Code → Cost
   | .skip => ⟨0,0,0⟩
+  | .stop => ⟨1,0,0⟩
   | .set _ e => e.cost.unary
   | .emit e => emitCost e.cost
   | .finish e => e.cost.enter ⟨2,1,0⟩
@@ -35,27 +37,36 @@ def Code.cost (n : Nat) : Code → Cost
   | .branch t y z => t.cost.branch (y.cost n) (z.cost n)
   | .scan _ b => scanCost n (b.cost n)
 
-private abbrev Run := Option State × Cost
-
-private def chain (combine : Cost → Cost → Cost) (a : Run) (next : State → Run) : Run :=
-  match a.1 with
-  | none => a
-  | some s =>
-    let b := next s
-    (b.1, combine a.2 b.2)
-
-private def visit (i : Nat) (body : State → Run) (a : Run) (x : Word) : Run :=
-  chain (fun c b => appendCost c ⟨14 + b.ops, b.stack, b.control + 2⟩)
-    a (fun s => body (s.write i x))
+/-- The accumulated cost includes the exit test before this visit.
+Only the scan that observes a break resets the flag. -/
+def meterVisits (i : Nat) (body : State → Option State × Cost) :
+    List Word → State → Cost → Option State × Cost
+  | [], s, c => (some s, c)
+  | x :: xs, s, c =>
+    let r := body (s.write i x)
+    let done := appendCost c ⟨5 + r.2.ops, r.2.stack, r.2.control + 2⟩
+    match r.1 with
+    | none => (none, done)
+    | some t =>
+      if t.stopped then (some {t with stopped := false}, done)
+      else meterVisits i body xs t (appendCost c ⟨14 + r.2.ops, r.2.stack, r.2.control + 2⟩)
 
 /-- Carry the evaluated state and cost together so sequences and scans
 never have to re-evaluate a prefix to find the next environment. -/
 def Code.meter (xs : List Word) : Code → State → Option State × Cost
   | .skip, s => (some s, ⟨0,0,0⟩)
+  | .stop, s => (some {s with stopped := true}, ⟨1,0,0⟩)
   | .set i e, s => ((Code.set i e).eval xs s, (e.spent s.env).unary)
   | .emit e, s => ((Code.emit e).eval xs s, emitCost (e.spent s.env))
   | .finish e, s => ((Code.finish e).eval xs s, (e.spent s.env).enter ⟨2,1,0⟩)
-  | .seq a b, s => chain appendCost (meter xs a s) (meter xs b)
+  | .seq a b, s =>
+    let r := meter xs a s
+    match r.1 with
+    | none => r
+    | some t =>
+      if t.stopped then r else
+        let u := meter xs b t
+        (u.1, appendCost r.2 u.2)
   | .branch t y z, s =>
     let c := t.spent s.env
     match t.eval s.env with
@@ -63,28 +74,34 @@ def Code.meter (xs : List Word) : Code → State → Option State × Cost
     | some w =>
       let r := if w = 0 then meter xs z s else meter xs y s
       (r.1, c.enter r.2)
-  | .scan i b, s => xs.foldl (visit i (meter xs b)) (some s, ⟨8,2,2⟩)
+  | .scan i b, s => meterVisits i (meter xs b) xs s ⟨8,2,2⟩
 
 /-- Path cost for nontrapping evaluation from `s`. -/
 def Code.spent (xs : List Word) (p : Code) (s : State) : Cost := (p.meter xs s).2
 
-private theorem chain_state (f : Cost → Cost → Cost) (a : Run) (k : State → Run) :
-    (chain f a k).1 = a.1.bind (fun s => (k s).1) := by
-  cases h : a.1 <;> simp [chain, h]
-
-private theorem visits_state (i : Nat) (body : State → Run) (ys : List Word) (a : Run) :
-    (ys.foldl (visit i body) a).1 = a.1.bind (visits i (fun s => (body s).1) ys) := by
-  induction ys generalizing a with
-  | nil => cases h : a.1 <;> simp [visits, h]
+private theorem visits_state (i : Nat) (body : State → Option State × Cost) (ys : List Word)
+    (s : State) (c : Cost) :
+    (meterVisits i body ys s c).1 = visits i (fun t => (body t).1) ys s := by
+  induction ys generalizing s c with
+  | nil => rfl
   | cons x xs ih =>
-    rw [List.foldl_cons, ih]
-    cases h : a.1 <;> simp [visit, chain_state, h, visits]
+    simp only [meterVisits, visits]
+    cases h : (body (s.write i x)).1 with
+    | none => rfl
+    | some t =>
+      simp only [Option.bind_some]
+      split
+      · rfl
+      · exact ih _ _
 
 theorem Code.meter_eval (xs : List Word) (p : Code) (s : State) :
     (p.meter xs s).1 = p.eval xs s := by
   induction p generalizing s with
-  | skip | set | emit | finish => rfl
-  | seq a b ha hb => simp [meter, chain_state, ha, hb, Code.eval]
+  | skip | stop | set | emit | finish => rfl
+  | seq a b ha hb =>
+    cases h : a.eval xs s with
+    | none => simp [meter, Code.eval, ha, h]
+    | some t => cases hs : t.stopped <;> simp [meter, Code.eval, ha, hb, h, hs]
   | branch t y z hy hz =>
     cases h : t.eval s.env with
     | none => simp [meter, Code.eval, h]
@@ -93,33 +110,39 @@ theorem Code.meter_eval (xs : List Word) (p : Code) (s : State) :
       split <;> simp [hy, hz]
   | scan i b hb => simp [meter, visits_state, hb, Code.eval]
 
-private theorem visits_le (i : Nat) (body : State → Run) (b : Cost)
-    (hb : ∀ s, (body s).2.Le b) (ys : List Word) (a : Run) (m n : Nat)
-    (ha : a.2.Le (scanCost m b)) (len : m + ys.length ≤ n) :
-    (ys.foldl (visit i body) a).2.Le (scanCost n b) := by
-  induction ys generalizing a m with
-  | nil =>
-    apply ha.trans
-    have le := Nat.mul_le_mul_right (14 + b.ops) (show m ≤ n by omega)
-    simp only [Cost.Le, scanCost]
-    omega
+private theorem scanCost_mono (b : Cost) {m n : Nat} (le : m ≤ n) :
+    (scanCost m b).Le (scanCost n b) := by
+  have := Nat.mul_le_mul_right (14 + b.ops) le
+  simp only [Cost.Le, scanCost]
+  omega
+
+private theorem visits_le (i : Nat) (body : State → Option State × Cost) (b : Cost)
+    (hb : ∀ s, (body s).2.Le b) (ys : List Word) (s : State) (c : Cost) (m n : Nat)
+    (hc : c.Le (scanCost m b)) (len : m + ys.length ≤ n) :
+    (meterVisits i body ys s c).2.Le (scanCost n b) := by
+  induction ys generalizing s c m with
+  | nil => exact hc.trans (scanCost_mono b (by omega))
   | cons x ys ih =>
-    rw [List.foldl_cons]
-    apply ih _ (m + 1) _ (by simp at len; omega)
-    unfold visit chain
+    rw [List.length_cons] at len
+    let v := (body (s.write i x)).2
+    have step (k : Nat) (small : k ≤ 14) :
+        (appendCost c ⟨k + v.ops,v.stack,v.control + 2⟩).Le (scanCost (m + 1) b) := by
+      have h : v.Le b := hb _
+      simp only [Cost.Le, scanCost, appendCost, Nat.succ_mul] at hc h ⊢
+      omega
+    have done := (step 5 (by decide)).trans (scanCost_mono b (show m + 1 ≤ n by omega))
+    simp only [meterVisits]
     split
-    · simp only [Cost.Le, scanCost, Nat.succ_mul] at ha ⊢
-      omega
-    · rename_i s _
-      have h := hb (s.write i x)
-      simp only [Cost.Le, scanCost, appendCost, Nat.succ_mul] at ha h ⊢
-      omega
+    · exact done
+    · split
+      · exact done
+      · exact ih _ _ (m + 1) (step 14 (by decide)) (by omega)
 
 theorem Code.spent_le (xs : List Word) (p : Code) (s : State) {n : Nat} (le : xs.length ≤ n) :
     (p.spent xs s).Le (p.cost n) := by
   unfold spent
   induction p generalizing s with
-  | skip => exact Cost.Le.refl _
+  | skip | stop => exact Cost.Le.refl _
   | set i e => exact (e.spent_le s.env).unary
   | emit e =>
     have h := e.spent_le s.env
@@ -128,14 +151,18 @@ theorem Code.spent_le (xs : List Word) (p : Code) (s : State) {n : Nat} (le : xs
   | finish e => exact (e.spent_le s.env).enter (Cost.Le.refl _)
   | seq a b ha hb =>
     have h := ha s
-    simp only [meter, chain, cost]
+    have done : (a.meter xs s).2.Le (appendCost (a.cost n) (b.cost n)) := by
+      simp only [appendCost, Cost.Le] at h ⊢
+      omega
+    simp only [meter, cost]
     split
-    · simp only [appendCost, Cost.Le] at h ⊢
-      omega
+    · exact done
     · rename_i t _
-      have k := hb t
-      simp only [appendCost, Cost.Le] at h k ⊢
-      omega
+      split
+      · exact done
+      · have k := hb t
+        simp only [appendCost, Cost.Le] at h k ⊢
+        omega
   | branch t y z hy hz =>
     have h := t.spent_le s.env
     simp only [meter, cost]
@@ -146,7 +173,7 @@ theorem Code.spent_le (xs : List Word) (p : Code) (s : State) {n : Nat} (le : xs
       · exact h.enter ((hz s).right _)
       · exact h.enter ((hy s).left _)
   | scan i b hb =>
-    exact visits_le i (meter xs b) (b.cost n) hb xs (some s, ⟨8,2,2⟩) 0 n
+    exact visits_le i (meter xs b) (b.cost n) hb xs s ⟨8,2,2⟩ 0 n
       (by simp [Cost.Le, scanCost, Nat.le_max_left]) (by simpa)
 
 end Lorenz.Plugin

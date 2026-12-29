@@ -38,7 +38,7 @@ theorem Code.eval_scoped {slots : Nat} {xs : List Word} {s t : State} {p : Code}
     (safe : p.scoped slots = true) (before : s.Scoped slots) (run : p.eval xs s = some t) :
     t.Scoped slots := by
   induction p generalizing s t with
-  | skip => cases run; exact before
+  | skip | stop => cases run; exact before
   | set i e =>
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
     obtain ⟨v,_,rfl⟩ := Option.map_eq_some_iff.mp run
@@ -49,7 +49,10 @@ theorem Code.eval_scoped {slots : Nat} {xs : List Word} {s t : State} {p : Code}
   | seq a b ha hb =>
     simp only [Code.scoped,Bool.and_eq_true] at safe
     obtain ⟨u,left,right⟩ := Option.bind_eq_some_iff.mp run
-    exact hb safe.2 (ha safe.1 before left) right
+    have middle := ha safe.1 before left
+    split at right
+    · cases right; exact middle
+    exact hb safe.2 middle right
   | branch e a b ha hb =>
     simp only [Code.scoped,Bool.and_eq_true] at safe
     simp only [Code.eval,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
@@ -65,7 +68,10 @@ theorem Code.eval_scoped {slots : Nat} {xs : List Word} {s t : State} {p : Code}
       | nil => cases exec; exact ok
       | cons v vs ih =>
         obtain ⟨u,head,tail⟩ := Option.bind_eq_some_iff.mp exec
-        exact ih u (body safe.2 (ok.write safe.1 v) head) tail
+        have middle := body safe.2 (ok.write safe.1 v) head
+        split at tail
+        · cases tail; exact middle
+        exact ih u middle tail
     exact loop xs s before run
 
 theorem Prepared.meter_slots {e : Entry} (c : Prepared e) (xs args : List Word)

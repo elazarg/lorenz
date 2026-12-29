@@ -13,11 +13,47 @@ private theorem rate_exact : ProgramMeter.Exact sem rate := by
   intro A B op a s
   cases op <;> rfl
 
+private abbrev Checked (p : Prog Op Frame Frame) := ProgramMeter.Metered rate_exact p
+
+private def guarded {p : Prog Op Frame Frame} :
+    (exits : Bool) → Checked p → Checked (guardRunning exits p)
+  | false, x => x
+  | true, x =>
+    ⟨fun f k fuel => if f.stopped then some (f, .zero) else x.exec f k fuel, by
+      intro f k fuel
+      rw [guardRunning_run, Bool.true_and]
+      split
+      · simp [Meter.cap, Usage.zero, Demand.zero]
+      · exact x.spec f k fuel⟩
+
+private def visits {p : Prog Op Frame Frame} (exits : Bool) (n : Nat) (x : Checked p) :
+    Checked (.loop n (guardRunning exits p)) :=
+  (guarded exits x).loop n (fun f => !(exits && f.stopped)) (by
+    intro f idle k
+    have stop : (exits && f.stopped) = true := by simpa using idle
+    rw [guardRunning_run, ite_eq_left stop])
+
+/-- Install the early exit at the source scan, where we know which
+breaks it handles. The ordinary primitive meter checks each expression
+before evaluating it. -/
+private def compile (rs : Readers) : (b : Block) → Checked (b.code rs)
+  | .skip => .standard rate_exact .skip
+  | .step a => .standard rate_exact (.prim (.step a))
+  | .seq a b => (compile rs a).seq (guarded a.exits (compile rs b))
+  | .branch g y n =>
+    (ProgramMeter.Metered.standard rate_exact (.prim (.test rs g))).seq
+      ((compile rs y).branch (compile rs n))
+  | .scan s b =>
+    let enter := ProgramMeter.Metered.standard rate_exact (.prim (.step (.enter (s.inputs rs))))
+    let advance := ProgramMeter.Metered.standard rate_exact (.prim (.step (.advance s)))
+    let leave := ProgramMeter.Metered.standard rate_exact (.prim (.step .leave))
+    enter.seq ((visits b.exits (s.visits rs) (advance.seq (compile rs b))).seq leave)
+
 def Func.fitsSteps (f : Func) (rs : Readers) (args : List Word) (fuel : Nat) : Bool :=
-  (ProgramMeter.run sem rate (f.body.code rs) (f.start rs args) 0 fuel).isSome
+  ((compile rs f.body).exec (f.start rs args) 0 fuel).isSome
 
 theorem Func.fitsSteps_iff (f : Func) (rs args fuel) :
     f.fitsSteps rs args fuel = true ↔ (f.pass rs args).2.steps.peak ≤ fuel :=
-  ProgramMeter.fits rate_exact _ _ _ _
+  (compile rs f.body).fits (f.start rs args) 0 fuel
 
 end Lorenz.Stream

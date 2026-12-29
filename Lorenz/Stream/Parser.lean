@@ -14,6 +14,7 @@ private structure Scope where
   names : List String
   mutableWords : List String := []
   records : List String := []
+  inScan : Bool := false
 
 private def Scope.fresh (s : Scope) (key : String) : Parser Unit := do
   if s.target == key || s.readers.contains key || s.names.contains key || s.records.contains key then
@@ -113,9 +114,13 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
         let e ← scope.expr
         expect ";"
         body := .seq body (.step (if op == "emit" then .emit e else .finish e))
+      | "break" =>
+        unless scope.inScan do throw "stream break outside a scan"
+        expect ";"
+        body := .seq body (.step .stop)
       | "for" =>
         let (source,inner) ← scope.scan
-        let loop ← block depth inner false .braced
+        let loop ← block depth { inner with inScan := true } false .braced
         body := .seq body (.scan source loop)
       | "if" =>
         let (g,inner) ← scope.test

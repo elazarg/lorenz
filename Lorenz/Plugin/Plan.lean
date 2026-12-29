@@ -12,7 +12,7 @@ use the next local for the mark. Each active scan has one cursor.
 namespace Lorenz.Plugin
 
 def Code.scans : Code → Nat
-  | .skip | .set .. | .emit .. | .finish .. => 0
+  | .skip | .stop | .set .. | .emit .. | .finish .. => 0
   | .seq a b | .branch _ a b => max a.scans b.scans
   | .scan _ b => b.scans + 1
 

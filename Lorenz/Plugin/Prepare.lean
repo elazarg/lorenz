@@ -9,7 +9,7 @@ namespace Lorenz.Plugin
 /-- Hold the budgets and input length read-only. Cursors and the
 output count and checkpoint are invisible to the stream. -/
 def Code.scoped (slots : Nat) : Code → Bool
-  | .skip => true
+  | .skip | .stop => true
   | .set i e => decide (5 ≤ i ∧ i < slots) && readsBelow slots e
   | .emit e | .finish e => readsBelow slots e
   | .seq a b => a.scoped slots && b.scoped slots
@@ -24,6 +24,7 @@ structure Prepared (e : Entry) where
   regs : plan.arity ≤ plan.slots ∧ plan.locals ≤ Wasm.maxLocals
   result : slot (names e.provider) "$result" = some plan.result
   safe : plan.body.scoped plan.slots = true
+  closed : plan.body.exits = false
   code : lower (slot (names e.provider)) e.provider.body = .ok plan.body
   reader : String
   one : e.provider.readers = [reader]
@@ -63,6 +64,7 @@ def prepare (e : Entry) : Except String (Prepared e) := do
   let ⟨locals⟩ ← requireProof (p.arity ≤ p.slots ∧ p.locals ≤ Wasm.maxLocals)
     s!"plugin requires {p.locals} locals (maximum {Wasm.maxLocals})"
   let ⟨safe⟩ ← requireProof (p.body.scoped p.slots = true) "invalid plugin local access"
-  return ⟨p,rfl,rfl,rfl,locals,found,safe,body.property,reader,h,valid,ts,cs,clock,length,space⟩
+  let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
+  return ⟨p,rfl,rfl,rfl,locals,found,safe,closed,body.property,reader,h,valid,ts,cs,clock,length,space⟩
 
 end Lorenz.Plugin

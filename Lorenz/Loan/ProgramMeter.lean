@@ -6,8 +6,7 @@ import Lorenz.ScalarMeter
 Loans and streams select a path at run time, but the step price of each
 primitive on that path is known before any of its expressions run.
 Check that price first and pass only the remaining steps to the next
-command. Both compilers begin every loop iteration with a charged probe
-or cursor advance.
+command. A proven idle loop needs no further visits.
 -/
 
 namespace Lorenz.ProgramMeter
@@ -62,6 +61,50 @@ private theorem invoke_peak (u : Usage) : u.invoke.steps.peak = u.steps.peak + 1
   simp [Usage.invoke, Demand.seq, Demand.ofGate]
   omega
 
+/-- A meter may specialize the way it visits a program if it computes
+the same result at every fuel level. Programs and proofs are indices,
+so only the bounded evaluator is needed at run time. -/
+structure Metered (ok : Exact sem rate) (p : Prog Op α β) where
+  exec : α → Nat → Nat → Option (β × Usage)
+  spec : ∀ a s fuel, exec a s fuel = cap fuel (p.run sem a s)
+
+namespace Metered
+
+variable {γ : Type} {ok : Exact sem rate}
+
+def seq {p : Prog Op α β} {q : Prog Op β γ} (x : Metered ok p) (y : Metered ok q) :
+    Metered ok (.seq p q) where
+  exec a s fuel := Scalar.Meter.seq (x.exec a s fuel) y.exec s fuel
+  spec a s fuel := by
+    have eq : y.exec = fun b t n => cap n (q.run sem b t) :=
+      funext fun b => funext fun t => funext (y.spec b t)
+    rw [x.spec, eq, Prog.run]
+    exact seq_spec _ _ _ _ (straight ok ..)
+
+def branch {p : Prog Op α γ} {q : Prog Op β γ} (x : Metered ok p) (y : Metered ok q) :
+    Metered ok (.branch p q) where
+  exec choice s fuel := choice.elim (fun a => x.exec a s fuel) (fun b => y.exec b s fuel)
+  spec choice s fuel := by
+    cases choice with
+    | inl a => exact x.spec a s fuel
+    | inr b => exact y.spec b s fuel
+
+/-- Stop checking a loop when every remaining visit would return the
+same state at zero cost, regardless of the current cell balance. -/
+def loop {p : Prog Op α α} (x : Metered ok p) (n : Nat) (active : α → Bool)
+    (idle : ∀ a, active a = false → ∀ s, p.run sem a s = (a, .zero)) :
+    Metered ok (.loop n p) where
+  exec a s fuel := iterWithin active x.exec n a s fuel .zero
+  spec a s fuel := by
+    rw [Prog.run, iterWithin_spec _ _ _ (straight ok p) idle x.spec]
+    simp
+
+theorem fits {p : Prog Op α β} (x : Metered ok p) (a : α) (s fuel : Nat) :
+    (x.exec a s fuel).isSome = true ↔ (p.run sem a s).2.steps.peak ≤ fuel := by
+  simp [x.spec, cap]
+
+end Metered
+
 theorem run_spec (ok : Exact sem rate) (p : Prog Op α β) (a : α) (s fuel : Nat) :
     run sem rate p a s fuel = cap fuel (p.run sem a s) := by
   induction p generalizing s fuel with
@@ -69,19 +112,19 @@ theorem run_spec (ok : Exact sem rate) (p : Prog Op α β) (a : α) (s fuel : Na
     rw [run, Prog.run, cap, ok op a s]
     rfl
   | seq p q hp hq =>
-    have eq : run sem rate q = fun a t n => cap n (q.run sem a t) :=
-      funext fun b => funext fun t => funext (hq b t)
-    simp only [run, hp, eq, Prog.run]
-    exact seq_spec _ _ _ _ (straight ok ..)
+    let x : Metered ok p := ⟨run sem rate p, hp⟩
+    let y : Metered ok q := ⟨run sem rate q, hq⟩
+    exact (x.seq y).spec a s fuel
   | first p ih =>
     obtain ⟨a,b⟩ := a
     by_cases h : (p.run sem a s).2.steps.peak ≤ fuel <;> simp [run, ih, Prog.run, cap, h]
-  | branch p q hp hq => cases a with
-    | inl x => exact hp x s fuel
-    | inr y => exact hq y s fuel
+  | branch p q hp hq =>
+    let x : Metered ok p := ⟨run sem rate p, hp⟩
+    let y : Metered ok q := ⟨run sem rate q, hq⟩
+    exact (x.branch y).spec a s fuel
   | loop n p ih =>
-    rw [run, Prog.run, iterWithin_spec _ _ _ (straight ok p) (by simp) ih]
-    simp
+    let x : Metered ok p := ⟨run sem rate p, ih⟩
+    exact (x.loop n (fun _ => true) (by simp)).spec a s fuel
   | call p ih =>
     cases fuel with
     | zero => simp [run, Prog.run, cap, invoke_peak]
@@ -90,8 +133,11 @@ theorem run_spec (ok : Exact sem rate) (p : Prog Op α β) (a : α) (s fuel : Na
         simp [run, ih, Prog.run, cap, invoke_peak, h]
   | _ => rfl
 
+def Metered.standard (ok : Exact sem rate) (p : Prog Op α β) : Metered ok p :=
+  ⟨run sem rate p, run_spec ok p⟩
+
 theorem fits (ok : Exact sem rate) (p : Prog Op α β) (a : α) (s fuel : Nat) :
-    (run sem rate p a s fuel).isSome = true ↔ (p.run sem a s).2.steps.peak ≤ fuel := by
-  simp [run_spec ok, cap]
+    (run sem rate p a s fuel).isSome = true ↔ (p.run sem a s).2.steps.peak ≤ fuel :=
+  (Metered.standard ok p).fits a s fuel
 
 end Lorenz.ProgramMeter
