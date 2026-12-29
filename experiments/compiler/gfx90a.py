@@ -90,27 +90,47 @@ def fields(key):
     return tuple(key[0] + str(i) for i in range(lo, hi + 1))
 
 
+PENDING = object()
+
+
 def read(regs, key):
-    try:
-        if "[" not in key:
-            return regs[key]
-        return sum(regs[k] << (32*i) for i, k in enumerate(fields(key)))
-    except KeyError as e:
-        raise ValueError(f"read of uninitialized or pending {key}") from e
+    result = 0
+    for i, k in enumerate(fields(key)):
+        val = regs.get(k)
+        if val is None or val is PENDING:
+            raise ValueError(f"read of uninitialized or pending {k}")
+        result |= val << (32*i)
+    return result
+
+
+def writable(regs, key):
+    # A high half may be dead as a result but still clobber a live load.
+    for k in fields(key):
+        if regs.get(k) is PENDING:
+            raise ValueError(f"overwrite of pending {k}")
 
 
 def write(regs, key, value):
+    writable(regs, key)
     for i, k in enumerate(fields(key)):
         regs[k] = (value >> (32*i)) & WORD
 
 
 def enqueue(queue, writes):
-    # Model delayed visibility. A premature dependent read must fail,
-    # including when the register previously held an address.
+    # Reserve each destination until the wait guarantees completion.
     for regs, key, _ in writes:
+        writable(regs, key)
         for k in fields(key):
-            regs.pop(k, None)
+            regs[k] = PENDING
     queue.append(writes)
+
+
+def retire(writes):
+    for regs, key, value in writes:
+        for i, k in enumerate(fields(key)):
+            if regs.get(k) is not PENDING:
+                raise ValueError(f"lost pending {k}")
+            regs[k] = (value >> (32*i)) & WORD
 
 
 ALU = {
@@ -165,7 +185,7 @@ def vector(op, args, s, v, active):
         write(s, flags, mask)
 
 
-def wave(code, group, first, pointers, memory, stats):
+def wave(code, group, first, pointers, memory, stats, full_wait=False):
     """One wave with shared SGPRs and a separate VGPR file per lane."""
     s = {"s6": group}
     write(s, "s[4:5]", KERNARG)
@@ -212,9 +232,10 @@ def wave(code, group, first, pointers, memory, stats):
             queue = pending[counter]
             if counter == "lgkmcnt" and int(n):
                 raise ValueError("partial scalar wait unsupported")
-            while len(queue) > int(n):
-                for regs, key, value in queue.pop(0):
-                    write(regs, key, value)
+            # Explore a second schedule where all loads have already
+            # arrived by the time of the first partial wait.
+            while len(queue) > (0 if full_wait else int(n)):
+                retire(queue.pop(0))
         elif op == "global_load_dword" and a[2] == "off":
             writes = []
             for j in active:
@@ -232,7 +253,7 @@ def wave(code, group, first, pointers, memory, stats):
     raise ValueError("fell through without s_endpgm")
 
 
-def replay(image, items, expr, stats):
+def replay(image, items, expr, stats, *, full_wait=False):
     code = decode(image)
     edges = [0, 1, 7, 15, 17, 31, 32, 33, 63, 64, 65, 511, 512, 513, 4095, 4096, 4097,
              1 << 31, WORD - 1, WORD]
@@ -244,7 +265,7 @@ def replay(image, items, expr, stats):
     memory = {base + i*4: pairs[i][j] for j, base in enumerate(arrays) for i in range(items)}
     for group in range((items + THREADS - 1) // THREADS):
         for first in range(0, THREADS, WAVE):
-            loads, stores = wave(code, group, first, pointers, memory, stats)
+            loads, stores = wave(code, group, first, pointers, memory, stats, full_wait)
             for j in range(WAVE):
                 i = group * THREADS + first + j
                 expect = []
@@ -271,10 +292,10 @@ def change(image, old, new):
     return replace_once(image, *assemble([old, new]))
 
 
-def controls(add, shift, triple):
-    def reject(image, items, expr, reason):
+def controls(add, shift, triple, mixed):
+    def reject(image, items, expr, reason, **options):
         try:
-            replay(image, items, expr, Counter())
+            replay(image, items, expr, Counter(), **options)
         except ValueError as e:
             if reason not in str(e):
                 raise
@@ -291,6 +312,17 @@ def controls(add, shift, triple):
     reject(wrong, 1001, "x + 7", "invalid global read")
     wrong = change(add, "s_waitcnt vmcnt(0)", "s_waitcnt vmcnt(1)")
     reject(wrong, 1001, "x + 7", "pending")
+
+    # Only the low half of the multiply-add is used. Moving it to v4
+    # writes v5 too, where a second load may still be in flight. With
+    # both loads already complete, the multiply-add destroys the input.
+    expr = "(x * 3 + 7) ^ (y & 31)"
+    replay(mixed, 1001, expr, Counter(), full_wait=True)
+    wrong = change(mixed, "v_mad_u64_u32 v[2:3], s[0:1], v4, 3, 7",
+                   "v_mad_u64_u32 v[4:5], s[0:1], v4, 3, 7")
+    wrong = change(wrong, "v_xor_b32_e32 v2, v2, v3", "v_xor_b32_e32 v2, v4, v3")
+    reject(wrong, 1001, expr, "overwrite of pending v5")
+    reject(wrong, 1001, expr, "wrong output at index 1:", full_wait=True)
 
     # Malformed tuples need raw bytes. Move both the multiply-add result
     # and the store source so the arithmetic alone would still pass.
@@ -329,11 +361,12 @@ def study(root):
                     replay(image, items, expr, stats)
                 except Exception as e:
                     raise RuntimeError(f"{path.name} {expr}: {e}") from e
-                if items == 1001 and mode == "O1":
-                    samples[expr] = image
+                if items == 1001:
+                    samples[expr, mode] = image
     print(f"{4 * len(functions)} objects, {stats['s_endpgm']} waves, "
           f"{stats['active']} active lanes, {stats['idle']} idle lanes")
-    controls(samples["x + 7"], samples["x >> y"], samples["x * 3 + 7"])
+    controls(samples["x + 7", "O1"], samples["x >> y", "O1"], samples["x * 3 + 7", "O1"],
+             samples["(x * 3 + 7) ^ (y & 31)", "O2"])
     print("All arithmetic, access, termination and mutation checks passed")
 
 

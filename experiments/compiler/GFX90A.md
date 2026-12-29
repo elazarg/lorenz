@@ -40,7 +40,8 @@ for the instructions used here.
 * Kernel arguments hold full 64-bit pointers. Three different low-word
   boundaries force carries at different indices in the two inputs and
   the output. Vector loads can remain pending through a partial wait.
-  A dependent read without a sufficient wait fails the experiment.
+  Reading or overwriting any pending destination word fails the experiment.
+  Pair writes reserve both words even if a later operation uses just one.
 * Each function sees the same inputs. The first 400 pairs cover a
   product of twenty edge values including zero, 31, 32, 33, the
   boundaries around 64, 512 and 4,096, and the largest word. Seeded
@@ -60,8 +61,19 @@ count repeated inputs across implementations.
 The assembler supplied same-size replacements in copies of the linked
 images. Changing an addend from seven to eight kept every address valid
 and produced the wrong word at index zero. Admitting a shift by 32
-first failed at index 17. Extending the tail by one caused an invalid
+first failed at index 26 in the expanded edge set. Extending the tail by one caused an invalid
 read. Relaxing a load wait exposed an unavailable register.
+
+For `(x * 3 + 7) ^ (y & 31)`, the O2 code waits for the first input
+and computes the product while the other load can still be pending.
+Moving the result to the legal pair `v[4:5]` also writes its high word
+to `v5`, the second load's destination. The first simulator allowed that
+write. A late load then hid the mistake. With both loads complete at
+the first wait the same bytes gave 7 instead of 6 at index one. The
+[native checker](../../tests/GpuNative.lean) already rejected the overlap.
+The simulator now rejects it too and replays this control under both
+completion orders. The unchanged image passes both schedules. These
+extra runs are separate from the survey totals.
 
 Two more controls change raw register fields. The
 [MI200 ISA §§3.6.3–3.6.4](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf#page=24)
