@@ -94,10 +94,10 @@ def receipts(tmp):
     client = EX / "receipts.lor"
     worker = EX.parent / "quotas/worker.lorlib"
     paid = "Boards=2,Chips=4,Calls=2"
-    expect("header spending proved", invoke("portable", client, 120, 25, 1, "--spends", paid))
+    expect("header spending proved", invoke("portable", client, 120, 23, 1, "--spends", paid))
     expect("portable suffix=[[17,17]] proved",
            invoke("portable", client, "--spends", paid, "--suffix", "17,17"))
-    invoke("portable", client, 120, 24, 1, reject=True)
+    invoke("portable", client, 120, 22, 1, reject=True)
     expect("minimum cells=8 ", invoke("require", client, 85, 1, "--drops", "17,17", "--spends", paid))
     expect("minimum draw=85 ", invoke("funding", client, 8))
     expect("drops=[[17,17]]", invoke("relink", client, BOARDS, CHIPS))
@@ -187,8 +187,8 @@ def receipts(tmp):
     publish(BOARDS, "assemble", "steps s + 13 cells 2 * s + 5 frames 2 growth 0")
     publish(worker, "send", "steps s + 15 cells 2 * s + 8 frames 3 growth 2")
     path.write_text(src)
-    expect("steps<=152 cells<=41 frames<=3", invoke("portable", path, 152, 41, 3, "--spends", paid))
-    for smaller in [(151, 41, 3), (152, 40, 3), (152, 41, 2)]:
+    expect("steps<=152 cells<=36 frames<=3", invoke("portable", path, 152, 36, 3, "--spends", paid))
+    for smaller in [(151, 36, 3), (152, 35, 3), (152, 36, 2)]:
         invoke("portable", path, *smaller, reject=True)
     invoke("verify", path, 85, 8, 1, "--spends", paid, "--drops", "17,17")
 

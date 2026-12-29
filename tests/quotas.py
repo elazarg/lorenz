@@ -253,7 +253,7 @@ def pairs(tmp):
         exact += lo == hi
         ranges += lo != hi
         fee = str(lo) if lo == hi else f"{lo}..{hi}"
-        steps, peak = 33 + 10 * prepared, 10 + 3 * prepared
+        steps, peak = 33 + 10 * prepared, 9 + 3 * prepared
         report = invoke("portable", path, steps, peak, 2, "--spends", f"Calls={fee}")
         expect(f"steps<={steps} cells<={peak} frames<=2", report)
         expect(f"portable spending=[Calls={fee}]", report)
@@ -575,8 +575,8 @@ def examples(tmp):
     expect("steps<=12 cells<=6 frames<=1 output_size<=2", next_call)
     expect("cancel stop(Worker job) returns (quota(Calls) unused, array out)", next_call)
     expect("steps<=57 cells<=16 frames<=1", invoke("check", retry))
-    expect("steps<=59 cells<=20 frames<=1", invoke("portable", retry, 59, 20, 1))
-    for b in [(58, 20, 1), (59, 19, 1), (59, 20, 0)]:
+    expect("steps<=59 cells<=18 frames<=1", invoke("portable", retry, 59, 18, 1))
+    for b in [(58, 18, 1), (59, 17, 1), (59, 18, 0)]:
         invoke("portable", retry, *b, reject=True)
     table = invoke("explore", retry, 0)
     for cells, net in [(8, 1), (9, 2)]:
@@ -739,8 +739,8 @@ def spending_ranges(tmp):
     expect("minimum cells=8 ", invoke("require", retry, 47, 1, "--spends", bounds))
     invoke("verify", retry, 47, 8, 1, "99", "--spends", bounds, "--allow", "Calls=5,Slots=1")
     expect("portable spending=[Calls=0..2,Slots=0]",
-           invoke("portable", retry, 59, 20, 1, "--spends", bounds, reject=True))
-    invoke("portable", retry, 59, 20, 1, "--spends", "Calls=0..2,Slots=0")
+           invoke("portable", retry, 59, 18, 1, "--spends", bounds, reject=True))
+    invoke("portable", retry, 59, 18, 1, "--spends", "Calls=0..2,Slots=0")
     # Test containment, not just overlap. Actual receipts still retain exact debits.
     for lo in range(4):
         for hi in range(lo, 4):

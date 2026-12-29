@@ -1,3 +1,4 @@
+import Lorenz.Reclaim
 import Lorenz.Bill
 import Lorenz.Visit
 import Lorenz.Pop
@@ -30,7 +31,7 @@ def Chunk.to (p : Chunk xs) (ys : Fields) : Except String (Code (layout xs) (lay
   else do return .seq p.code (← permute p.ys ys)
 
 def Chunk.compose (p : Chunk xs) (q : Chunk p.ys) : Chunk xs :=
-  ⟨q.ys, .seq p.code q.code, p.ops + q.ops, p.growth + q.growth⟩
+  ⟨q.ys, (Block.seq p.code q.code.atExit).atExit, p.ops + q.ops, p.growth + q.growth⟩
 
 abbrev Tokens := List String
 structure Body where

@@ -65,9 +65,9 @@ def policies(root):
 
     results = Path("examples/quotas/results.lor")
     out = root / "results.wasm"
-    deploy(results, out, 10, "--allow", "Calls=3")
+    deploy(results, out, 5, "--allow", "Calls=3")
     assert "publish length=1" in reference(results, (22, 3, 1))
-    compare(results, out, 10, [(22, 3, 1), (22, 9, 1), (21, 10, 1), (22, 10, 1), (26, MAX, 1)])
+    compare(results, out, 5, [(22, 3, 1), (22, 4, 1), (21, 5, 1), (22, 5, 1), (26, MAX, 1)])
 
 
 def boundaries(root):

@@ -393,7 +393,7 @@ back. Cancellation returns both the outbox and the unused grant.
 "$lorenz" trace "$q/retry.lor" 47 8 1
 "$lorenz" require "$q/retry.lor" 47 1 --spends Calls=1..2,Slots=0
 "$lorenz" require "$q/retry.lor" 42 1 --drops 99 17,23 --spends Calls=2,Slots=0
-"$lorenz" portable "$q/retry.lor" 59 20 1 --spends Calls=0..2,Slots=0
+"$lorenz" portable "$q/retry.lor" 59 18 1 --spends Calls=0..2,Slots=0
 ```
 
 | Free cells | Outcome | Steps | Calls spent | Slots spent |
@@ -476,7 +476,8 @@ file=examples/quotas/results.lor
 "$lorenz" trace "$file" 22 3 1
 ```
 
-The linked minimum is three cells. Each output is released before the
+Five cells suffice across providers. The linked minimum is three.
+Each output is released before the
 next call. Publication records words in a receipt. Lorenz counts the live
 array storage, and the WebAssembly bill separately counts the compiled
 receipt image. The complete trace still exposes private releases to its

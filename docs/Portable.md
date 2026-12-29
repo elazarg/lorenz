@@ -52,7 +52,7 @@ step per literal, read or ordinary operator.
 | Set saved word | 0 | 1 plus expression | 0 |
 | Push | 1 | 4 plus value expression | +3 |
 | Trim | 0 | 3 | 0 |
-| Drop array or saved word | 0 | 1 | −1 |
+| Drop array or saved word, publish array | 0 | 1 | −1 |
 | Pack, unpack, inject, match a tag | 0 | 0 | 0 |
 | Issue a literal width w | w | 2 + 3w | +3w |
 | Fill a ticket | 0 | value expression | 0 |
@@ -66,6 +66,14 @@ final count, even if they come from different arms. Take the
 larger step cost and frame depth independently. Both arms count even if
 one is impossible on the example input. A counted repeat costs one extra
 step per scheduled visit. Sequential calls reuse their frames.
+
+Apply the [storage rule](../Lorenz/Reclaim.lean) to each statement
+and to the prefix ending there. Suppose the fixed part of the input
+occupies at least `a` cells and the output at most `b`. The **net**
+increase cannot exceed `b − a` plus three times the growth of that
+statement or prefix. Omit the growth term when the result has no
+arrays. Keep the smaller net and retain the entire peak. This can return
+storage even across a call whose public price allows a large temporary.
 
 For a `repeat` with `N` positive visits, first apply the usual rule for
 `N` copies of the body. Then calculate a second price using the
@@ -91,11 +99,12 @@ of procedure growth give `n = 4`. The three procedures in
 steps, plus one step for the argument 31. They add three cells in total.
 The two array creations cost two steps. The initialized saved word costs
 two. Pushes cost fifteen and drops cost three. Thus the step bound is
-42. The charged cell count reaches 11 at the exchange, drops to 10,
-then reaches 14 after the final push. The deepest call needs two frames.
+42. The charged cell count reaches 11 at the exchange. Dropping
+`slots` leaves just the saved word. Creating the result array and
+pushing the word bring the count to five. The deepest call needs two frames.
 
 ```sh
-.lake/build/bin/lorenz portable examples/stack.lor 42 14 2
+.lake/build/bin/lorenz portable examples/stack.lor 42 11 2
 ```
 
 The linked implementation also verifies the pool's delivery promise at
@@ -145,22 +154,20 @@ A quota's amount contributes zero growth. Creating the sealed stock
 and unpacking it each take one dispatch step. Each push costs five
 portable steps including the expression, and adds three charged cells.
 
-Each visit needs a peak of five cells above its starting count.
-The record grows by one. Both quotas and the array header return on
-each arm, so only three additional cells carry into the next visit.
-The fourth visit starts at 12 and reaches 17.
+Assembly returns the same fixed owners and has zero growth, so its
+two temporary cells are available again for the push. Each visit adds
+three cells for the record. The fourth visit starts at 12 and reaches 15.
 
 | Part | Steps | Peak during part | Charged cells after part |
 | --- | ---: | ---: | ---: |
 | Grant two owners, create the record array | 3 | 3 | 3 |
 | Call `inventory` | 1 | 3 | 3 |
-| Four loop ticks, assemblies and pushes | 4 × (1 + 9 + 5) = 60 | 17 | 3 + 4 × 3 = 15 |
+| Four loop ticks, assemblies and pushes | 4 × (1 + 9 + 5) = 60 | 15 | 3 + 4 × 3 = 15 |
 | Call `count` and push both balances | 1 + 2 × 5 = 11 | 21 | 21 |
-| Drop the array, return the grants | 3 | 21 | 18 |
+| Drop the array, return the grants | 3 | 21 | 0 |
 
-The portable estimate is **78 steps, 21 cells and one frame**. The 18
-remaining charged cells are an overestimate. Actual storage returns to
-the caller on every completed execution.
+The portable estimate is **78 steps, 21 cells and one frame**. Releasing
+the last array leaves just the two grants, which the pool returns.
 
 The [exit clauses](Postconditions.md) require both components for
 success. The first two calls leave balances of (2, 3) and (1, 1).
@@ -197,13 +204,13 @@ therefore be paid for, even with a different conforming worker.
 | Three grants and an empty array | 4 | 4 |
 | Two pushes, two trims, four loop ticks | 20 | 10 |
 | `inventory` and `start` | 2 | 10 |
-| Four attempts with a send on the success arm | 4 × (1 + 9 + 1 + 11) = 88 | 25 |
-| `stop` via `cancel`, then `count`, drop and return | 6 | 25 |
+| Four attempts with a send on the success arm | 4 × (1 + 9 + 1 + 11) = 88 | 23 |
+| `stop` via `cancel`, then `count`, drop and return | 6 | 23 |
 
-Each attempt adds a peak of six, two for assembly and four for the
-send. The two sealed owners have fixed sizes. Only the log can grow,
+Each attempt needs at most four additional cells. The two cells
+required during assembly are available again during the send. The two sealed owners have fixed sizes. Only the log can grow,
 at one word per attempt, so the fourth attempt starts at most nine
-cells above the first. The portable price is **120 steps, 25 cells
+cells above the first. The portable price is **120 steps, 23 cells
 and one frame**. With three boards and five chips the actual program
 needs 85 steps and eight cells, and returns one of each part and two
 unused call credits.
@@ -216,7 +223,7 @@ lorenz=.lake/build/bin/lorenz
 "$lorenz" funding examples/stock/receipts.lor 8
 ```
 
-With no preparation the price drops to 100 steps and 19 cells, but
+With no preparation the price drops to 100 steps and 17 cells, but
 the portable call interval widens to `0..2`. One prepared position
 gives `1..2`. Preparing four positions costs another 20 steps and six
 cells beyond two with the same guarantee. The worker's

@@ -393,7 +393,13 @@ recovers the structural price. In [the loop proof](../Lorenz/Storage.lean),
 its type’s range. `PriceBound.reuse` applies
 [`Shape.balanced`](../Lorenz/Conservation.lean) with the unused portion of
 that range held in reserve. It bounds the peak and net change across
-the entire loop, including changes of alternative. [`Procedure.quote_fits`
+the entire loop, including changes of alternative.
+[`PriceBound.atExit`](../Lorenz/Reclaim.lean) uses the same balance
+equation at each named statement and prefix. The fixed part can grow
+by at most the maximum exit layout minus the minimum entry layout.
+If arrays can survive, `Growth` bounds the rest by three times the
+logical growth. Tightening the net leaves the peak untouched.
+[`Procedure.quote_fits`
 and `Procedure.sound`](../Lorenz/Pool.lean) show that a linked estimate
 fits the bill and still covers the execution.
 

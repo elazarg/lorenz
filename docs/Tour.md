@@ -101,6 +101,7 @@ imports and header. Every conforming pair of providers fits 120 steps,
 25 cells and one frame, spends two boards, four chips and two calls,
 and finishes with the array `[17,17]`. The [`--suffix` check](Quotas.md#which-drops-count)
 permits earlier private arrays. The `--drops` check fixes the whole list.
+The current estimator also proves admission at 23 cells.
 With the supplied providers, eight cells suffice to deliver both 17s at
 85 steps. The [calculation](Portable.md#send-one-receipt-per-kit)
 explains the difference.

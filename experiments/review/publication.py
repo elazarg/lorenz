@@ -53,11 +53,14 @@ class Bench:
         (self.folder / CLIENT).write_text("\n".join(lines + ["}"]) + "\n")
 
 
-def sweep(bench, n, policy):
+def sweep(bench, n, policy, baseline):
     words = [17 + 6 * i for i in range(n)]
     hold = policy == "hold"
     publish = policy == "publish"
-    cells = 5 * n if hold else 4 * n + 1
+    if baseline:
+        cells = 5 * n if hold else 4 * n + 1
+    else:
+        cells = 4 * n + 1 if hold else 5
     peak = 2 * n if hold else 2
     # Each sample pays for one array, one word argument, a call and a release.
     quote = f"steps<={11 * n} cells<={cells} frames<=1"
@@ -76,6 +79,9 @@ def sweep(bench, n, policy):
                   expect=f"cells={peak}..inf draw={work} work={work} peak={peak} frames=1")
         bench.run("verify", CLIENT, work, peak, 1, "--drops", *audit)
         bench.run("portable", CLIENT, expect=quote)
+        if not baseline:
+            bench.run("portable", CLIENT, 11 * n, cells - 1, 1,
+                      reject=f"portable estimate exceeds cell limit {cells - 1}")
         if publish:
             bench.run("check", CLIENT)
             bench.run("portable", CLIENT, "--header", expect=quote)
@@ -155,7 +161,7 @@ def main():
         print(" n  policy   linked  portable  proved (suffix or publication)")
         for n in (1, 2, 4, 8, 16, 32, 64):
             for policy in (["drop", "hold"] if args.baseline_only else ["drop", "hold", "publish"]):
-                sweep(bench, n, policy)
+                sweep(bench, n, policy, args.baseline_only)
         repeated(bench, args.baseline_only)
         decoy(bench, args.baseline_only)
 

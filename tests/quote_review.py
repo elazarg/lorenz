@@ -37,9 +37,9 @@ def g8(path):
     quote(path, 6002, 3001, 0)
     # A future resize cannot increase an earlier kernel's price. Reversing
     # these two closed phases must also forget the released buffer's length.
-    for body, expected_cells in [(SMALL + LARGE, 3003), (LARGE + SMALL, 3004)]:
+    for body in [SMALL + LARGE, LARGE + SMALL]:
         steps, cells, frames = check(path, body, 10000, 4096, 5)
-        assert (steps, cells, frames) == (6021, expected_cells, 1)
+        assert (steps, cells, frames) == (6021, 3001, 1)
         run(path, 4096, 4055, 4055, 1537, 1)
     # A loop hidden behind an untaken branch must still be funded.
     check(path, f"if 0 {{ {LARGE} }} else {{ {SMALL} }}", 6004, 3001, 1)

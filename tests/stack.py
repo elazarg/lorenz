@@ -14,7 +14,8 @@ MAX = 2**32 - 1
 
 def boundary(root):
     expect("verified steps=35 cells>=4 frames=2", invoke("check", CLIENT))
-    expect("steps<=42 cells<=14 frames<=2", invoke("portable", CLIENT, 42, 14, 2))
+    expect("steps<=42 cells<=11 frames<=2", invoke("portable", CLIENT, 42, 11, 2))
+    expect("portable estimate exceeds cell limit 10", invoke("portable", CLIENT, 42, 10, 2, reject=True))
     for budget, why in [((34, 4, 2), "need 35 steps"), ((35, 3, 2), "need 4 cells"),
                         ((35, 4, 1), "need 2 frames")]:
         expect(why, invoke("verify", CLIENT, *budget, "--drops", "4,31", "8", reject=True))
