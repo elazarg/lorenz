@@ -71,7 +71,7 @@ theorem address_eq (i : Index) (w : i.width = s.threads) (r : Region s) (l : Lan
   rfl
 
 inductive Op where
-  | add | sub | mul | band | bor | xor | shl | shr | lt
+  | add | sub | mul | band | bor | xor | shl | shr | lt | eq | ne
   deriving DecidableEq, Repr
 
 def Op.apply (a b : Word) : Op → Word
@@ -84,21 +84,26 @@ def Op.apply (a b : Word) : Op → Word
   | .shl => a <<< (b.toNat % 32)
   | .shr => a >>> (b.toNat % 32)
   | .lt => Wasm.truth (a < b)
+  | .eq => Wasm.truth (a == b)
+  | .ne => Wasm.truth (a != b)
 
 def Op.toBin : Op → Wasm.Bin
   | .add => .add | .sub => .sub | .mul => .mul
-  | .band => .band | .bor => .bor | .xor => .xor | .shl => .shl | .shr => .shr | .lt => .lt
+  | .band => .band | .bor => .bor | .xor => .xor | .shl => .shl | .shr => .shr
+  | .lt => .lt | .eq => .eq | .ne => .ne
 
 theorem Op.equiv (op : Op) (x y : Word) :
     op.toBin.apply x y = some (op.apply x y) := by cases op <;> rfl
 
 /-- Registers have been resolved into an expression. `mask` combines a
-comparison with a conditional mask. `mad` discards the high output. -/
+comparison with a conditional mask. `incIf` consumes the comparison bit
+as carry-in and discards the carry-out. `mad` discards the high output. -/
 inductive Alu where
   | arg (index : Nat)
   | lit (w : Word)
   | bin (op : Op) (left right : Alu)
   | mask (bound : Word) (count value : Alu)
+  | incIf (equal : Bool) (base x y : Alu)
   | extreme (greatest : Bool) (left right : Alu)
   | mad (x y z : Alu)
   deriving DecidableEq, Repr
@@ -108,6 +113,10 @@ def Alu.eval (env : Wasm.Env) : Alu → Word
   | .lit w => w
   | .bin op x y => op.apply (x.eval env) (y.eval env)
   | .mask n x y => if x.eval env < n then y.eval env else 0
+  | .incIf equal base x y =>
+    let bit := if equal then x.eval env == y.eval env else x.eval env != y.eval env
+    let sum := (base.eval env).setWidth 33 + (if bit then 1 else 0)
+    sum.setWidth 32
   | .extreme greatest x y =>
     let a := x.eval env
     let b := y.eval env
@@ -121,6 +130,8 @@ def Alu.expr : Alu → Wasm.Expr
   | .lit w => .const w
   | .bin op x y => .bin op.toBin x.expr y.expr
   | .mask n x y => .select y.expr (.const 0) (.bin .lt x.expr (.const n))
+  | .incIf equal base x y =>
+    .bin .add base.expr (.bin (if equal then .eq else .ne) x.expr y.expr)
   | .extreme greatest x y =>
     let c := Wasm.Expr.bin .le x.expr y.expr
     if greatest then .select y.expr x.expr c else .select x.expr y.expr c
@@ -135,6 +146,10 @@ theorem Alu.equiv (v : Alu) (env : Wasm.Env) :
   | mask n x y hx hy =>
     simp only [expr,Wasm.Expr.eval,hx,hy,bind,Option.bind_some,pure,Wasm.Bin.apply,eval,Wasm.truth]
     by_cases h : x.eval env < n <;> simp [h]
+  | incIf equal base x y hb hx hy =>
+    simp only [expr,Wasm.Expr.eval,hb,hx,hy,bind,Option.bind_some,eval]
+    rw [BitVec.setWidth_add _ _ (by decide)]
+    cases equal <;> by_cases h : x.eval env = y.eval env <;> simp [Wasm.Bin.apply,Wasm.truth,h]
   | extreme greatest x y hx hy =>
     cases greatest <;> by_cases h : x.eval env ≤ y.eval env <;>
       simp [expr,Wasm.Expr.eval,hx,hy,Wasm.Bin.apply,eval,Wasm.truth,h]

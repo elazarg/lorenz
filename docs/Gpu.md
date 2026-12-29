@@ -113,6 +113,11 @@ available. The checker rejects reading or overwriting the second
 destination until the full wait, including an implicit high word write.
 See [the instruction tests](../tests/GpuNative.lean) and the
 [MI200 ISA, pp. 30–31](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf).
+An unsigned equality or inequality comparison can supply a Boolean
+mask or the carry bit for a conditional increment. The checker requires
+the consumer to follow the comparison immediately. The [page-count
+experiment](../experiments/review/NATIVE.md#consuming-a-comparison-bit)
+tests both consumers with mixed lanes, including carry overflow.
 A change in instruction scheduling alone can affect coverage.
 [Independent replay](../experiments/compiler/GFX90A.md) exercises the
 actual registers, addresses and control masks using LLVM's disassembly.

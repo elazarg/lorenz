@@ -124,6 +124,7 @@ ALU = {
     "v_lshl_or_b32": lambda x, n, y: (x << (n & 31)) | y,
     "v_lshl_add_u32": lambda x, n, y: (x << (n & 31)) + y,
     "v_cmp_gt_u32": operator.gt, "v_cmp_lt_u32": operator.lt,
+    "v_cmp_eq_u32": operator.eq, "v_cmp_ne_u32": operator.ne,
     "v_cndmask_b32": lambda x, y, cond: y if cond else x,
 }
 
@@ -233,7 +234,8 @@ def wave(code, group, first, pointers, memory, stats):
 
 def replay(image, items, expr, stats):
     code = decode(image)
-    edges = [0, 1, 7, 15, 31, 32, 33, 63, 64, 1 << 31, WORD - 1, WORD]
+    edges = [0, 1, 7, 15, 17, 31, 32, 33, 63, 64, 65, 511, 512, 513, 4095, 4096, 4097,
+             1 << 31, WORD - 1, WORD]
     rng = random.Random(0x90A)
     pairs = [(x, y) for x in edges for y in edges]
     pairs += [(rng.getrandbits(32), rng.getrandbits(32)) for _ in range(items - len(pairs))]

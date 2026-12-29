@@ -200,15 +200,26 @@ private def vector (r : File) (w : Nat) : Parser File := do
     need (128 ≤ third && third ≤ 192) "unsupported v_mad_u64 addend or modifiers"
     let c ← operand r third false
     return ← r.set (w%256) ⟨.mad a.tree b.tree c.tree,a.size+b.size+c.size+2⟩ 2
-  -- VOPC and V_CNDMASK must be adjacent. VCC is live between them.
-  if w / 2^17 == 0x3ec9 then
+  -- VOPC writes VCC. Consume it immediately, without a second reader.
+  let cmp := w / 2^17
+  let eq := cmp == 0x3eca
+  let ne := cmp == 0x3ecd
+  if cmp == 0x3ec9 || eq || ne then
     let a ← operand r x true
     let b ← r.get y
     let next ← take
+    -- V_ADDC_CO_U32_e32 vD, vcc, 0, vB, vcc. The outgoing carry
+    -- is dead. Every address carry chain starts with its own V_ADD_CO.
+    if (eq || ne) && next / 2^25 == 28 then
+      need (next%512 == 128) "expected zero addend in v_addc"
+      let base ← r.get (next/512%256)
+      return ← r.set (next/2^17%256)
+        ⟨.incIf eq base.tree a.tree b.tree,base.size+a.size+b.size+2⟩
     need (next/256 == 0xd10000) "expected v_cndmask producing a flag"
     words "zero, one and VCC" [0x01a90280]
-    return ← r.set (next%256) (binary .lt a b)
-  if w / 2^17 == 0x3ecc then
+    let op := if eq then Op.eq else if ne then Op.ne else Op.lt
+    return ← r.set (next%256) (binary op a b)
+  if cmp == 0x3ecc then
     need (128 ≤ x && x ≤ 192) "expected an inline unsigned comparison"
     let count ← r.get y
     let next ← take

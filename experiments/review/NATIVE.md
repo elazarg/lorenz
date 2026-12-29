@@ -17,6 +17,7 @@ including `opt-21`, `llc-21`, `ld.lld-21`, `llvm-readelf-21`,
 lake build lorenz
 python3 -B experiments/review/native.py --schedule-only
 python3 -B experiments/review/native.py --details
+python3 -B experiments/review/flags.py
 ```
 
 Use `--lorenz PATH` to compare a saved checker. With `--corpus DIR`,
@@ -44,26 +45,70 @@ each row. Every certificate in this table also passed the profile.
 | [Original survey](../../tests/gpu_solver.py), 1,001 items | 60/60 | 43 | 60 | 30/30 | 0 |
 | Original survey, 1,024 items | 60/60 | 42 | 60 | 30/30 | 0 |
 | [LLVM word fixtures](../../tests/llvm_word.py) | 42/42 | 22 | 18 | 6/14 | 8 |
-| Earlier exploratory expressions | 60/60 | 32 | 12 | 4/20 | 16 |
-| New holdout | 24/24 | 14 | 3 | 1/8 | 7 |
+| Earlier exploratory expressions | 60/60 | 32 | 18 | 6/20 | 14 |
+| Original holdout, reused | 24/24 | 14 | 6 | 2/8 | 6 |
 
 * The six LLVM helpers were `lane`, `laneNumber`, `offset`, `shiftWindow`,
   `shiftWord` and `scaleEight`. The denominator includes the original
   zero-argument `literal`. The native grammar expects one or two inputs.
-* The four exploratory successes were rounding up to 16, averaging
-  a wrapping sum, and two expressions for the same absolute difference.
-  Even equality and extracting a byte could produce unsupported code.
+* The six exploratory successes were rounding up to 16, averaging
+  a wrapping sum, two expressions for the same absolute difference,
+  equality and testing for zero. Extracting a byte still missed.
 * The eight expressions in `HOLDOUT` were fixed before their first run
   by a reviewer who had seen the earlier results.
-  Only `rowMajor`, computing `(y << 10) + x`, passed. Page count, circular
-  distance, saturating subtraction, byte blending, timestamp conversion,
-  cleared flags and mask dilation all missed at every level.
+  Initially only `rowMajor`, computing `(y << 10) + x`, passed. The
+  comparison change below adds `pageCount`. Circular distance, saturating
+  subtraction, byte blending, timestamp conversion, cleared flags and
+  mask dilation still missed at every level. The second measurement
+  reuses known cases and is no longer a blind test.
 
 Each certified proposal here needs 1,024 vector and 32 scalar slots
 per group. Four groups fit. The [native decoder](../../Lorenz/Gpu/Decode.lean)
 rejected instruction patterns in the other proposals. A miss leaves
 the implementation unproved. These small hand-selected suites give no
 population success rate.
+
+## Consuming a comparison bit
+
+The earlier native checker certified 153 of 246 proposals. Every miss
+in that run stopped at the instruction decoder. The first unsupported
+instruction sometimes hid a second, unrelated problem. We selected
+an adjacent compare and consumer after inspecting the misses. Passing
+the very same objects to the extended checker preserved all 153 and
+added nine. Rebuilding the four suites above also certified 162.
+
+The [MI200 comparisons](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf#page=152)
+write one condition bit per active lane. The [decoder](../../Lorenz/Gpu/Decode.lean)
+now accepts unsigned EQ and NE immediately followed by either
+
+* [`V_CNDMASK_B32`](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf#page=125)
+  selecting zero or one from VCC, or
+* [`V_ADDC_CO_U32`](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf#page=127)
+  adding that bit to a live vector word and zero.
+
+For example, `(x >> 12) + ((x & 4095) != 0)` computes the number of
+4,096-unit pages needed for `x` units. The addition uses the comparison
+bit directly. [`Alu.equiv`](../../Lorenz/Gpu/Instruction.lean) proves
+the low word of the 33-bit addition equals the source word operation.
+The next address calculation starts a fresh carry chain. An intervening
+wait, a nonzero addend, a different condition register or a pending
+input falls outside this rule.
+
+[flags.py](flags.py) replays nine original proposals and 36 further
+proposals for nine related expressions chosen after the initial survey.
+All 45 certified and fit four groups in the synthetic profile. With
+`--previous` set to a saved `8d1fe0f` executable, the script verifies
+that all 45 failed that checker at the decoder. The independent
+[simulator](../compiler/GFX90A.md) checked 720 waves with 45,459 active
+lanes and 621 idle lanes. For page counts it uses mathematical ceiling
+division with no intermediate overflow. For `x + (x == y)` it includes
+the largest word in both inputs, forcing a wrap to zero.
+
+Eight changes to linked code failed certification. Four of these also
+gave incorrect lane results in replay. Reversing EQ or NE leaves
+the instruction legal but breaks the proof of arithmetic equivalence.
+The other controls exercise mask operands, a nonzero carry addend,
+address registers and wait order.
 
 ## A change that survives rounding
 

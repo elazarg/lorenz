@@ -1,4 +1,4 @@
-import Lorenz.Gpu.Validate
+import Lorenz.Gpu.Source
 
 /-! Instruction schedules from LLVM 21 for a 1,001-item map. Replay and
 mutate the words without a GPU or an installation of LLVM. The linked
@@ -33,6 +33,22 @@ private def serial (dst : Nat) :=
 private def flag := header 27 ++ serial 2 ++
   [0x7e060207,0xbf8c0f70,0x7d920504,0xd1000002,0x01a90280,0x32000006,0x38020303] ++ store
 
+-- LLVM O2 for x + (x == y). The comparison overwrites VCC, then
+-- v_addc_co consumes that bit before the low output address addition.
+private def increment := header 26 ++ serial 2 ++
+  [0x7e060207,0xbf8c0f70,0x7d940504,0x38040880,0x32000006,0x38020303] ++ store
+
+private def countMatches : Lorenz.Named.Source := .single "
+  fn countMatches(word x, word y) returns word steps infer { return x + (x == y); }
+  gpu countMatches { items 1001; threads 128; }"
+
+example : (countMatches.gpuMap? "countMatches" (encode increment)).map (·.code) =
+    some ⟨.shiftOr 7,some 1001,2,.incIf true (.arg 0) (.arg 0) (.arg 1),5,12⟩ := by
+  decide +kernel
+
+example : (Alu.incIf true (.arg 0) (.arg 0) (.arg 1)).eval (fun _ => 0xffffffff) = 0 := by
+  decide +kernel
+
 -- vmcnt(1), multiply-add, vmcnt(0), mask and XOR.
 private def mixed := header 29 ++ serial 5 ++
   [0x7e0c0207,0x32000006,0x38020306,0xbf8c0f71,0xd1e80002,0x021d0704,
@@ -52,11 +68,41 @@ private def reject (ws : List Nat) (a b : Nat) (msg := "") : IO Unit := do
   | .ok _ => throw <| IO.userError s!"accepted invalid instruction {b}"
   | .error err => unless msg.isEmpty || err.contains msg do throw <| IO.userError err
 
+private def comparisons : IO Unit := do
+  let x := Alu.arg 0
+  let y := Alu.arg 1
+  let eq ← replace flag 0x7d920504 0x7d940504
+  accept eq (.bin .eq x y) 5
+  accept (← replace flag 0x7d920504 0x7d9a0504) (.bin .ne x y) 5
+  let literal := (flag.take 26 ++ [0x7d9404ff,0x12345678] ++ flag.drop 27).set 5 0xbf88001c
+  accept literal (.bin .eq (.lit 0x12345678) y) 5
+  reject eq 0x7d940504 0x7db40504 -- CMPX would also change EXEC.
+  reject eq 0x7d940504 0x7d940400 "unsupported register"
+  reject eq 0x01a90280 0x00010280 "zero, one and VCC"
+  reject eq 0xd1000002 0xbf8c0f70 "expected v_cndmask"
+  accept increment (.incIf true x x y) 5
+  accept (← replace increment 0x7d940504 0x7d9a0504) (.incIf false x x y) 5
+  let last ← replace (← replace increment 0x38040880 0x39fe0880) 0x007f0200 0x007fff00
+  accept last (.incIf true x x y) 256
+  reject increment 0x7d940504 0x7d920504 "expected v_cndmask"
+  reject increment 0x38040880 0x38040881 "zero addend"
+  reject increment 0x38040880 0x32040880 "expected v_cndmask"
+  reject increment 0x38040880 0x38040680 "reserved v3"
+  reject increment 0x38040880 0x38060880 "overwrite of address"
+  -- Before vmcnt(0), the second input in v5 cannot be read or written
+  -- by either member of a comparison and carry pair.
+  let pending ← replace (← replace mixed 0xd1e80002 0x7d9a0880) 0x021d0704 0x38040880
+  accept pending (.bin .xor (.incIf false x (.lit 0) x) (.bin .band (.lit 31) y)) 7
+  reject pending 0x7d9a0880 0x7d9a0a80 "reserved v5"
+  reject pending 0x38040880 0x38040a80 "reserved v5"
+  reject pending 0x38040880 0x380a0880 "pending load"
+
 def check : IO Unit := do
   let x := Alu.arg 0
   let y := Alu.arg 1
   accept overlap (.bin .add y x) 8
   accept flag (.bin .lt x y) 5
+  comparisons
   let result := Alu.bin .xor (.mad x (.lit 3) (.lit 7)) (.bin .band (.lit 31) y)
   accept mixed result 7
   -- Move the low-word consumer with the pair. Only alignment rules out

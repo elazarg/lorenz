@@ -41,9 +41,10 @@ for the instructions used here.
   boundaries force carries at different indices in the two inputs and
   the output. Vector loads can remain pending through a partial wait.
   A dependent read without a sufficient wait fails the experiment.
-* Each function sees the same inputs. The first 144 pairs cover a
-  product of twelve edge values including zero, 31, 32, 33 and the
-  largest word. Seeded unsigned words fill the remaining positions.
+* Each function sees the same inputs. The first 400 pairs cover a
+  product of twenty edge values including zero, 31, 32, 33, the
+  boundaries around 64, 512 and 4,096, and the largest word. Seeded
+  unsigned words fill the remaining positions.
   Independent Python functions supply the expected output words.
   Every lane must read the right addresses and write exactly once
   to its assigned address, or perform no array accesses if inactive.
