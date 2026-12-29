@@ -1,5 +1,7 @@
 # Documentation
 
+Lorenz was called V until December 2026. These guides still use that name.
+
 New here? Read the [project README](../README.md), then follow the
 [tour](Tour.md) with a built checker.
 
@@ -25,7 +27,7 @@ New here? Read the [project README](../README.md), then follow the
 | [Portable](Portable.md) | Pricing a client by hand from public contracts |
 | [Prices](Prices.md) | The price table, expression grammar and checker limits |
 | [Log](Log.md) | Worked example: a replacement that fails only in a larger pool |
-| [Library catalogue](../lib/README.md) | The libraries that ship with V |
+| [Library catalogue](../lib/README.md) | The libraries that ship with Lorenz |
 
 ## Compile
 

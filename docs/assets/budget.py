@@ -88,9 +88,9 @@ def social(rows, c):
     w, h = 1280, 640
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="{FONT}">
 <rect width="{w}" height="{h}" fill="{c["surface"]}"/>
-<text x="64" y="112" fill="{c["ink"]}" font-size="84" font-weight="800">V</text>
-<text x="136" y="82" fill="{c["ink"]}" font-size="33" font-weight="700">Programs with machine-checked resource budgets</text>
-<text x="136" y="116" fill="{c["soft"]}" font-size="22">Exact step and memory needs at every pool size · proved in Lean 4 · compiled to checked WebAssembly</text>
+<text x="60" y="98" fill="{c["ink"]}" font-size="72" font-weight="800">Lorenz</text>
+<text x="330" y="70" fill="{c["ink"]}" font-size="32" font-weight="700">A resource-verified language</text>
+<text x="330" y="102" fill="{c["soft"]}" font-size="21">Exact step and memory needs at every memory size · proved in Lean 4</text>
 {plot(rows, c, 116, w - 64, 176, 530, 23)}
 <text x="{(116 + w - 64) / 2}" y="608" text-anchor="middle" fill="{c["soft"]}" font-size="22">memory available (cells) → steps needed by one program</text>
 </svg>

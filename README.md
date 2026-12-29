@@ -1,11 +1,11 @@
-# V
+# Lorenz
 
-[![Check V](https://github.com/elazarg/v/actions/workflows/check.yml/badge.svg)](https://github.com/elazarg/v/actions/workflows/check.yml)
+[![Check](https://github.com/elazarg/lorenz/actions/workflows/check.yml/badge.svg)](https://github.com/elazarg/lorenz/actions/workflows/check.yml)
 [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
 [![Dependencies: none](https://img.shields.io/badge/Lean_dependencies-none-brightgreen)](lake-manifest.json)
 
-**V is a small language for programs that must stay within a budget.** Its
-checker computes how many steps and how much memory a program needs, and what
+**Lorenz is a small resource-verified language: its programs must stay within a
+budget.** The checker computes how many steps and how much memory a program needs, and what
 it delivers, at *every* memory size. The reasoning behind each answer is proved
 in Lean 4. Closed programs compile to WebAssembly that is checked against the source.
 
@@ -17,7 +17,7 @@ in Lean 4. Closed programs compile to WebAssembly that is checked against the so
 This [40-line program](examples/ingest.v) runs on a 50-step budget with 7 cells
 of memory and with 11. **With 9 cells it is rejected.** The extra memory lets a
 retry succeed, and finishing that work costs more steps. Testing the smallest
-and largest sizes would miss it. V finds every such interval:
+and largest sizes would miss it. Lorenz finds every such interval:
 
 ```console
 $ v explore examples/ingest.v 7
@@ -32,16 +32,34 @@ With 56 steps, every pool of 9 cells or more delivers sample `31`.
 
 ## Try it
 
-Install [elan](https://github.com/leanprover/elan), the Lean toolchain manager.
-There are no other Lean dependencies.
+Download the checker with its libraries, examples and guides. It is about 3 MB
+and needs neither Lean nor a compiler.
 
 ```sh
-git clone https://github.com/elazarg/v && cd v
-lake build
-v=.lake/build/bin/v
+curl -fL https://github.com/elazarg/lorenz/releases/download/nightly/lorenz-linux-x86_64.tar.gz | tar xz
+cd lorenz-linux-x86_64
+v=./v
 "$v" explore examples/ingest.v 7
 "$v" trace examples/ingest.v 56 9 2     # steps, cells, call frames
 ```
+
+On ARM Linux replace `linux-x86_64` with `linux-arm64`. On Apple silicon use
+`macos-arm64` if the [release page](https://github.com/elazarg/lorenz/releases/tag/nightly)
+lists it, or build from source. On Windows use WSL. `"$v" --help` lists every command.
+
+<details>
+<summary>Build from source</summary>
+
+Install [elan](https://github.com/leanprover/elan), which fetches the right Lean
+version. There are no other Lean dependencies.
+
+```sh
+git clone https://github.com/elazarg/lorenz && cd lorenz
+lake build v            # the checker alone; `lake build` adds the library proofs
+v=.lake/build/bin/v
+```
+
+</details>
 
 ## What you can ask
 
@@ -59,7 +77,7 @@ fn encode(mut array buf, word previous) steps at_most 9*n + 1 {
 
 **Can I swap this dependency?** The replacement below passes the interface and
 price check, and gives the right answer in small pools. It writes a wrong word
-only once there is *more* memory. V rechecks the client's promise at every size
+only once there is *more* memory. Lorenz rechecks the client's promise at every size
 and names the first one that breaks:
 
 ```console
@@ -69,7 +87,7 @@ relinked client: at 9 cells, expected drops=[[41,52],[]], observed drops=[[41,20
 
 **Can I hand out part of my allowance?** Quotas are values that cannot be copied
 or silently dropped. This client owns five calls and lends two to a library it
-has not seen. V proves that exactly one is spent, whichever conforming library
+has not seen. Lorenz proves that exactly one is spent, whichever conforming library
 is linked:
 
 ```v
@@ -82,7 +100,7 @@ pool steps 11 cells 3 frames 1 spends (Calls = 1)
 }
 ```
 
-**Can I run it outside V?** Compile to a standalone module under a target budget,
+**Can I run it without the checker?** Compile to a standalone module under a target budget,
 then check the bytes independently of the compiler that made them. The program
 in the chart becomes 202 bytes and executes at most 18 WebAssembly instructions.
 
@@ -100,7 +118,7 @@ node tools/run.mjs "$out/ingest.wasm" 56 9 2
 | Accepted budgets suffice at every covered memory size | Elapsed time. A step is an abstract unit with a [published price](docs/Prices.md) |
 | Promised data and quota spending hold for the linked program | That a promise says what its author meant |
 | Portable budgets hold for every conforming library | The file loader and command-line formatting |
-| Certified WebAssembly agrees with the source in V's model of the instructions it uses | The WebAssembly runtime, JIT and hardware, which are [tested](tests/wasm.py) instead |
+| Certified WebAssembly agrees with the source in Lorenz's model of the instructions it uses | The WebAssembly runtime, JIT and hardware, which are [tested](tests/wasm.py) instead |
 
 Every push rebuilds the proofs, runs the examples against independent Python
 models, and [audits the axioms](tests/Audit.lean): only Lean's standard
@@ -115,13 +133,13 @@ models, and [audits the axioms](tests/Audit.lean): only Lean's standard
 | Write a program | [Pools and procedures](docs/Pool.md), then the [library catalogue](lib/README.md) |
 | Understand the theory | [Model](docs/Model.md) |
 | Check the trust story | [Verification](docs/Verification.md) |
-| Prove your own laws about V code | [V libraries in Lean](docs/Lean.md) |
-| Compare with related work | [V and Rattle](docs/Rattle.md), [survey of agent and resource languages](experiments/quotas/SURVEY.md) |
+| Prove your own laws about Lorenz code | [Libraries in Lean](docs/Lean.md) |
+| Compare with related work | [Lorenz and Rattle](docs/Rattle.md), [survey of agent and resource languages](experiments/quotas/SURVEY.md) |
 | Browse everything | [Documentation index](docs/README.md) |
 
 ## Why it exists
 
-V is a research project about code written by AI and reviewed by people. The
+Lorenz is a research project about code written by AI and reviewed by people. The
 question is whether an author who sees only a library's public contract can
 [predict a budget](docs/Goal.md), and whether a reviewer can check that promise
 without reading the implementation.
@@ -132,5 +150,10 @@ exactly on its first attempt. That is one task. A [new exercise](trials/03-sampl
 is ready for an author who has not seen it.
 
 **Status:** version 0.1, a research prototype. The language is still changing.
-It is unrelated to [vlang.io](https://vlang.io) and to Rocq (Coq), which also
-use the `.v` extension.
+It was called V until December 2026. The command is still `v`, the files still
+end in `.v` and `.vlib`, and the guides still say V. The name honors Edward
+Lorenz, who showed how a small change in starting conditions can flip an outcome.
+
+## License
+
+[Apache-2.0](LICENSE)

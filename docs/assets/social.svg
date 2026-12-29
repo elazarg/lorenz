@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
 <rect width="1280" height="640" fill="#0d1117"/>
-<text x="64" y="112" fill="#efefef" font-size="84" font-weight="800">V</text>
-<text x="136" y="82" fill="#efefef" font-size="33" font-weight="700">Programs with machine-checked resource budgets</text>
-<text x="136" y="116" fill="#9c9c9c" font-size="22">Exact step and memory needs at every pool size · proved in Lean 4 · compiled to checked WebAssembly</text>
+<text x="60" y="98" fill="#efefef" font-size="72" font-weight="800">Lorenz</text>
+<text x="330" y="70" fill="#efefef" font-size="32" font-weight="700">A resource-verified language</text>
+<text x="330" y="102" fill="#9c9c9c" font-size="21">Exact step and memory needs at every memory size · proved in Lean 4</text>
 <line x1="116" y1="530.0" x2="1216" y2="530.0" stroke="#2a2f36"/>
 <text x="106.0" y="538.0" text-anchor="end" fill="#9c9c9c" font-size="23" font-weight="400">40</text>
 <line x1="116" y1="441.5" x2="1216" y2="441.5" stroke="#2a2f36"/>
