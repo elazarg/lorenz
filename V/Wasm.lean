@@ -1,1 +1,2 @@
-import V.Wasm.Function
+import V.Wasm.Encode
+import V.Wasm.Decode
