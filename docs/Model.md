@@ -59,6 +59,49 @@ grants or settle a return. At this boundary the equality becomes
 checks the order as well. A history that spends an unissued unit and
 receives a grant later can balance at the end but fail at a prefix.
 
+### The resources held aside by the caller
+
+A call receives only its arguments. A sibling value can stay live in
+the caller while the call runs. Its resources count toward the global
+total even though the callee cannot use them. This is the **frame** in
+the [frame rule](../Lorenz/Frame.lean). It differs from the frame
+charged for the lifetime of a call.
+
+Two proof rules capture this distinction.
+
+* `Shape.frame` lifts a law about the entry and exit totals, usage,
+  ordered events and authority from primitives to a whole program.
+  Prove the law survives dispatch, ticks, composition, adding the same
+  sibling on both sides and weakening the authority assumption.
+  The rule handles wiring, loops and choice. Cell conservation, quota
+  replay and the absence of undeclared quota events all use this rule.
+* [`Shape.cutAt`](../Lorenz/Cut.lean) selects one occurrence in an
+  observer's history. It splits the underlying sequence of primitive
+  operations immediately before and after that occurrence. Every
+  observer projects from this same sequence. This matters when the
+  public log hides an operation, or when two payments look identical.
+
+At a cut, let `P` be the preceding log. The following identity holds
+for each name, including on a hypothetical path with too little memory.
+
+```text
+initial + grants(P) = primitive input + held aside + spent(P) + returned(P)
+```
+
+The prefix also passes the gate-by-gate quota replay. When the storage
+peak fits, a second equation holds at that very operation.
+
+```text
+initial occupied cells + initial free cells
+  = input cells + cells held aside + current free cells
+```
+
+See the [two-payment test](../tests/Cut.lean). It uses both a public
+observer and an observer that can see a temporary allocation. The
+[quota](../Lorenz/Balance.lean) and [buffer](../Lorenz/Footprint.lean)
+bounds use the same cut. The detailed history is a proof device.
+The executable continues to record only what its chosen observer sees.
+
 ## What must the caller have available?
 
 An operation needs `a` units and immediately gives back `b`. Describe

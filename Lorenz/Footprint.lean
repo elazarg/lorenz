@@ -1,5 +1,4 @@
-import Lorenz.Conservation
-import Lorenz.Trace
+import Lorenz.Cut
 import Lorenz.Borrow
 
 /-!
@@ -16,35 +15,7 @@ without changing execution, pricing or the public trace.
 namespace Lorenz.Static
 open Store
 
-variable {α β γ E : Type} {i : Account α} {j : Account β}
-
-/-- Enough free space makes the subtraction in `remaining` exact. -/
-theorem Shape.total_cells {p : Prog Op α β} (h : Shape i j p) (a : α) (s : Nat)
-    (paid : (p.run sem a s).2.cells.peak ≤ s) :
-    let r := p.run sem a s
-    j.cells r.1 + r.2.cells.remaining s = i.cells a + s := by
-  have usage := (h.balanced a s).1
-  have balance := Demand.balance (Prog.run_valid Store.valid p a s).2.1 paid
-  dsimp only
-  omega
-
-private theorem history_seq {p : Prog Op α β} (q : Prog Op β γ) (hp : Shape i j p)
-    (watch : Observer Op E) (size : E → Nat)
-    (left : ∀ a s, (p.run sem a s).2.cells.peak ≤ s →
-      ∀ e ∈ p.history sem watch a s, size e ≤ i.cells a + s)
-    (right : ∀ a s, (q.run sem a s).2.cells.peak ≤ s →
-      ∀ e ∈ q.history sem watch a s, size e ≤ j.cells a + s)
-    (a : α) (s : Nat) (paid : ((p.seq q).run sem a s).2.cells.peak ≤ s) :
-    ∀ e ∈ (p.seq q).history sem watch a s, size e ≤ i.cells a + s := by
-  let r := p.run sem a s
-  have valid := (Prog.run_valid Store.valid p a s).2.1
-  obtain ⟨first, rest⟩ :=
-    (Demand.seq_fits valid (q.run sem r.1 (r.2.cells.remaining s)).2.cells s).mp paid
-  intro e seen
-  rw [Prog.history, List.mem_append] at seen
-  rcases seen with before | after
-  · exact left a s first e before
-  · exact Nat.le_trans (right _ _ rest e after) (Nat.le_of_eq (hp.total_cells a s first))
+variable {α β E : Type} {i : Account α} {j : Account β}
 
 /-- Lift a bound on a single observation to every event in a paid run.
 Framing leaves the sibling's cells unavailable to the focused program. -/
@@ -55,24 +26,12 @@ theorem Shape.history_cells {p : Prog Op α β} (h : Shape i j p)
       size e ≤ (inputSize op).cells x + n)
     (a : α) (s : Nat) (paid : (p.run sem a s).2.cells.peak ≤ s) :
     ∀ e ∈ p.history sem watch a s, size e ≤ i.cells a + s := by
-  induction h generalizing s with
-  | skip | tick | swap | unit | ununit | dist | assoc | inl | inr => simp [Prog.history]
-  | prim op =>
-    intro e seen
-    exact bound op a s e paid (by simpa [Prog.history] using seen)
-  | seq hp _ ih ik => exact history_seq _ hp watch size ih ik a s paid
-  | first _ ih =>
-    intro e seen
-    exact Nat.le_trans (ih a.1 s paid e seen) (Nat.add_le_add_right (Nat.le_add_right ..) _)
-  | branch _ _ ih ik =>
-    cases a with
-    | inl x => exact ih x s paid
-    | inr y => exact ik y s paid
-  | @loop _ body n _ hp ih =>
-    induction n generalizing a s with
-    | zero => simp [Prog.history, Prog.historyLoop]
-    | succ n hk => exact history_seq (.loop n body) hp watch size ih hk a s paid
-  | call _ ih => exact ih a s paid
+  intro e seen
+  obtain ⟨c,ok,eq⟩ := h.cut a s watch seen
+  obtain ⟨funded,balance⟩ := ok.cells paid
+  refine Nat.le_trans (bound c.op c.input c.free e funded eq) ?_
+  simp only [Cut.owned,Account.totals] at balance
+  omega
 
 /-- A pending owner includes the promised suffix in its logical size.
 The reservation already has space for this suffix. -/

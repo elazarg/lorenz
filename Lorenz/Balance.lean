@@ -1,4 +1,5 @@
 import Lorenz.Ledger
+import Lorenz.Cut
 
 /-!
 # Reading a quota balance as a word
@@ -86,39 +87,10 @@ quantity is bounded by the incoming balance plus grants. -/
 theorem Shape.input_bound {p : Prog Op α β} (h : Shape i j p)
     (a : α) (s : Nat) (tag : String) {item} (mem : item ∈ p.history sem ownerInputs a s) :
     item.1.measure.units item.2 tag ≤ i.units a tag + total grant tag (p.history sem observe a s) := by
-  induction h generalizing s with
-  | skip | tick | swap | unit | ununit | assoc | dist | inl | inr => contradiction
-  | prim op => exact Nat.le_trans (primitive_input op _ _ _ mem) (Nat.le_add_right _ _)
-  | seq hp _ ih ik =>
-    have cost := (hp.accounts a s tag).balance
-    simp only [Prog.history,List.mem_append,Ledger.append] at mem ⊢
-    rcases mem with l | r
-    · have := ih _ _ l
-      omega
-    · have := ik _ _ r
-      omega
-  | first _ ih =>
-    obtain ⟨a,c⟩ := a
-    simp only [Prog.history,pair] at mem ⊢
-    have := ih a s mem
-    omega
-  | branch _ _ ih ik =>
-    cases a with
-    | inl x => exact ih x s mem
-    | inr y => exact ik y s mem
-  | @loop _ body n _ hb ih =>
-    simp only [Prog.history] at mem ⊢
-    induction n generalizing a s with
-    | zero => contradiction
-    | succ n rest =>
-      have cost := (hb.accounts a s tag).balance
-      simp only [Prog.historyLoop,List.mem_append,Ledger.append] at mem ⊢
-      rcases mem with l | r
-      · have := ih _ _ l
-        omega
-      · have := rest _ _ r
-        omega
-  | call _ ih => exact ih a s mem
+  obtain ⟨c,ok,eq⟩ := h.cut a s ownerInputs mem
+  refine Nat.le_trans (primitive_input c.op c.input c.free tag ?_) (ok.units_le tag)
+  simpa [Prog.history] using (show ownerInputs c.op c.input c.free (sem c.op c.input c.free)
+    = some item from eq)
 
 /-- The conversion used by `Named.env` is exact at every quota leaf,
 including a leaf inside a package, a selected summand or a seal. -/

@@ -13,12 +13,27 @@ Tracing is for replay after admission and has no effect on Lorenz charges.
 
 namespace Lorenz
 
-abbrev Observer (Op : Type → Type → Type) (E : Type) :=
+abbrev Observer (Op : Type → Type → Type) (E : Type u) :=
   ∀ {α β : Type}, Op α β → α → Nat → β × Usage → Option E
+
+/-- A proof can expose every primitive input without extending the
+observable source language. All ordinary histories then share one order. -/
+structure Occurrence (Op : Type → Type → Type) where
+  A : Type
+  B : Type
+  op : Op A B
+  input : A
+  free : Nat
+
+def Occurrence.all {Op} : Observer Op (Occurrence Op) :=
+  fun op a s _ => some ⟨_,_,op,a,s⟩
+
+def Occurrence.see {Op} {E : Type u} (sem : Sem Op) (w : Observer Op E)
+    (x : Occurrence Op) : Option E := w x.op x.input x.free (sem x.op x.input x.free)
 
 namespace Prog
 
-variable {Op : Type → Type → Type} {E α β γ : Type}
+variable {Op : Type → Type → Type} {E : Type u} {α β γ : Type}
 
 def historyLoop (step : α → Nat → α × Usage) (record : α → Nat → List E) :
     Nat → α → Nat → List E
@@ -43,7 +58,31 @@ def history (sem : Sem Op) (watch : Observer Op E) {α β : Type} :
   | .loop n body, a, s => historyLoop (body.run sem) (body.history sem watch) n a s
   | .call body, a, s => body.history sem watch a s
 
-private abbrev Log (α E : Type) := (α × Usage) × List E
+/-- Recover any partial observation, including observations that hide
+some of the steps seen by another observer. -/
+theorem history_project (sem : Sem Op) (watch : Observer Op E) (p : Prog Op α β)
+    (a : α) (s : Nat) :
+    (p.history sem Occurrence.all a s).filterMap (Occurrence.see sem watch) =
+      p.history sem watch a s := by
+  induction p generalizing s with
+  | prim op =>
+    simp only [history,Occurrence.all,Option.toList_some,List.filterMap_cons,
+      List.filterMap_nil,Occurrence.see]
+    cases watch op a s (sem op a s) <;> rfl
+  | seq p q ih ik => simp only [history,List.filterMap_append,ih,ik]
+  | first _ ih => exact ih _ _
+  | branch _ _ ih ik => cases a with
+    | inl x => exact ih x s
+    | inr y => exact ik y s
+  | loop n p ih =>
+    simp only [history]
+    induction n generalizing a s with
+    | zero => rfl
+    | succ n rest => simp only [historyLoop,List.filterMap_append,ih,rest]
+  | call _ ih => exact ih _ _
+  | _ => rfl
+
+private abbrev Log (α : Type) (E : Type u) := (α × Usage) × List E
 
 private def nextLog (x : Log β E) (k : β → Nat → List E → Log γ E) (s : Nat) : Log γ E :=
   let t := k x.1.1 (x.1.2.cells.remaining s) x.2
