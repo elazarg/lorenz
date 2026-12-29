@@ -45,6 +45,3 @@ New here? Read the [project README](../README.md), then follow the
 | [Rattle](Rattle.md) | Comparison with Anthropic's Rattle |
 | [Quota study](../experiments/quotas/REPORT.md) | Experiments, failed predictions and a [language survey](../experiments/quotas/SURVEY.md) |
 | Author trials | [Observatory](../trials/01-observatory/REPORT.md), [label press](../trials/02-handoff/REPORT.md), [sampler](../trials/03-sampler/README.md) |
-
-[reviews/](reviews/) holds three dated reviews from 16 December 2026. They
-describe earlier revisions, and many of their findings have since been fixed.
