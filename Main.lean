@@ -102,6 +102,14 @@ private def reportOutputs (r : Profile.Row) (includeEmpty := false) :=
 
 private def describeClaim (g : Verify.Goal) := describeGoal g.observation ++ showSpending g.spends
 
+private def missingPublications (o : Verify.Observation) (empty : Bool) : String :=
+  match o with
+  | .published (_ :: _) =>
+    if empty then "\nOnly 'publish a;' contributes to publishes and --published. " ++
+      "'drop a;' records a release for delivers and --drops."
+    else ""
+  | _ => ""
+
 private def explainFailure (g : Verify.Goal) (start : Nat) (why : Verify.Failure) : String :=
   match why with
   | .denied cells why => s!"at {cells} cells, {CLI.explain why}"
@@ -112,7 +120,8 @@ private def explainFailure (g : Verify.Goal) (start : Nat) (why : Verify.Failure
       | .first _ => bs.head?.elim "no drop" (fun buf => s!"first drop {CLI.words buf}")
       | .any => ""
     let paid := if costs.isEmpty && !g.spends.isEmpty then " spends=[]" else showSpending costs
-    s!"at {cells} cells, expected{describeClaim g}, observed {(got ++ paid).trimAsciiStart}"
+    s!"at {cells} cells, expected{describeClaim g}, observed {(got ++ paid).trimAsciiStart}" ++
+      missingPublications g.observation bs.isEmpty
   | .unknown last =>
     s!"inconclusive after checking {start}..{last} cells, each run had a refusal"
 
@@ -199,6 +208,48 @@ private def storage (p : Verify.Program) (args : List String) : Except String St
 
 private def beforeDrops (s : String) := !["--drops", "--published", "--suffix"].contains s
 
+/-- Keep examples short and distinguish an empty array from no arrays. -/
+private def outputQuery (flag : String) (ys : List (List Store.Word)) : String :=
+  if ys.length > 4 || ys.any (·.length > 8) then flag ++ " with the same arrays"
+  else
+    let csv := ys.map fun xs =>
+      if xs.isEmpty then "-" else String.intercalate "," (xs.map fun w => toString w.toNat)
+    "'" ++ String.intercalate " " (flag :: csv) ++ "'"
+
+/-- An incomplete history may also come from unknown words or an analysis
+limit. Never infer the presence of private drops from incompleteness.
+Check alternative observations across all exits before offering them. -/
+private def outputDetail (block : Named.Program) (o : Verify.Observation)
+    (exits : List Static.Output) (r : Static.Output) : String := Id.run do
+  let isPublic := o.channel == Store.Channel.published
+  let label := if r.complete then (if isPublic then "published" else "drops")
+    else if isPublic then "known final publications" else "known suffix"
+  let shown := s!"\none symbolic exit has {label}={showDrops (r.arrays.map Buffer.ofList)}"
+  let detail := if r.complete then shown ++ missingPublications o r.arrays.isEmpty else
+    let what := if isPublic then "publications" else "releases"
+    if r.arrays.isEmpty then s!"\none symbolic exit leaves the list of {what} or its contents unknown"
+    else shown ++ s!"\nearlier {what} or their contents are unknown"
+  match o with
+  | .exact ys =>
+    let mut msg := detail
+    if !r.complete && r.arrays == ys then
+      msg := msg ++ "\ndelivers and --drops count every array released by drop or publish. " ++
+        "For example, a replacement procedure may drop private arrays."
+    -- Header arrays may exceed the CLI's CSV limit.
+    if ys.isEmpty || ys.any (·.length > 4096) then return msg
+    if exits.all (·.proves (.suffix ys)) then
+      msg := msg ++ s!"\nFor the final releases alone, this budget proves {outputQuery "--suffix" ys}."
+    if block.provesAtQuote (.published ys) then
+      msg := msg ++ "\nFor the arrays marked by publish, this budget proves " ++
+        s!"{outputQuery "--published" ys}."
+    return msg
+  | .suffix ys =>
+    if let (some want, some last) := (ys.getLast?, r.arrays.getLast?) then
+      if want != last && want.isSuffixOf last then
+        return detail ++ "\n--suffix matches whole arrays. Commas separate words and spaces separate arrays."
+    return detail
+  | _ => return detail
+
 private def portableResult (block : Named.Program) (o : Verify.Observation) :
     Except String { _msg : String // block.provesAtQuote o = true } := do
   if h : o = .any then
@@ -210,10 +261,7 @@ private def portableResult (block : Named.Program) (o : Verify.Observation) :
   let exits := block.fundedOutputs o.channel
   let detail := match exits.find? (fun x => !(x.proves o)) with
     | none => ""
-    | some r =>
-      let label := if !r.complete then "known suffix"
-        else if o.channel == Store.Channel.published then "published" else "drops"
-      s!"\none symbolic exit has {label}={showDrops (r.arrays.map Buffer.ofList)}"
+    | some r => outputDetail block o exits r
   throw s!"cannot prove{describeGoal o} across procedure changes{detail}"
 
 private def estimate (u : Usage) :=
