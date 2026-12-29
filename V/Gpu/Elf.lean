@@ -189,44 +189,82 @@ private def symbols (b : ByteArray) (l : Layout) (m : Metadata) : Check Unit := 
   sym 10 143 0x12 3 7 l.entry l.codeSize
   sym 11 147 0x11 0 6 l.kd 64
 
+/-- A fixed-width field in the kernel descriptor. -/
+def little (b : ByteArray) (offset width : Nat) : Option Nat :=
+  (uint b offset width).toOption
+
 /-- LLVM 21 encodes SGPRs in blocks of eight even when physical allocation
 uses larger blocks. On gfx90a with no accumulators the VGPR field uses
 eight-register blocks and the accumulator offset uses four. See
 `getSGPREncodingGranule` and `getVGPREncodingGranule` in
 [AMDGPUBaseInfo.cpp](https://github.com/llvm/llvm-project/blob/release/21.x/llvm/lib/Target/AMDGPU/Utils/AMDGPUBaseInfo.cpp). -/
-private def descriptor (b : ByteArray) (l : Layout) (m : Metadata) : Check ByteArray := do
-  let kd ← slice b l.kd 64
-  let k := m.kernel
-  let rsrc3 := divUp k.vgprs 4 - 1
-  let rsrc1 := 0xaf0000 + (divUp k.vgprs 8 - 1) + 64*(divUp k.sgprs 8 - 1)
-  let rsrc2 := (if m.hasHidden then 0x39c else 0x8c) + (if k.privateBytes > 0 then 1 else 0)
-  let abi := if m.hasHidden then 0x3f else 9
-  words kd 0 4 [k.groupBytes,k.privateBytes,m.kernargBytes,0] "descriptor storage"
-  words kd 16 8 [l.entry-l.kd,0,0] "descriptor entry"
-  words kd 40 4 [0,rsrc3,rsrc1,rsrc2,abi,0] "descriptor resources"
-  return kd
+def Metadata.rsrc1 (m : Metadata) :=
+  0xaf0000 + (divUp m.kernel.vgprs 8 - 1) + 64*(divUp m.kernel.sgprs 8 - 1)
 
-private def metadata (b : ByteArray) (l : Layout) : Check Metadata := do
+def Metadata.rsrc2 (m : Metadata) :=
+  (if m.hasHidden then 0x39c else 0x8c) + (if m.kernel.privateBytes > 0 then 1 else 0)
+
+/-- All 64 bytes, including the fields reserved by this ABI. -/
+def Metadata.Matches (m : Metadata) (kd : ByteArray) (delta : Nat) : Prop :=
+  little kd 0 4 = some m.kernel.groupBytes ∧
+  little kd 4 4 = some m.kernel.privateBytes ∧
+  little kd 8 4 = some m.kernargBytes ∧
+  little kd 12 4 = some 0 ∧
+  little kd 16 8 = some delta ∧
+  little kd 24 20 = some 0 ∧
+  little kd 44 4 = some (divUp m.kernel.vgprs 4 - 1) ∧
+  little kd 48 4 = some m.rsrc1 ∧
+  little kd 52 4 = some m.rsrc2 ∧
+  little kd 56 8 = some (if m.hasHidden then 0x3f else 9)
+
+instance (m : Metadata) (kd : ByteArray) (delta : Nat) : Decidable (m.Matches kd delta) := by
+  unfold Metadata.Matches
+  infer_instance
+
+/-- Read only in-bounds, disjoint records. The executable segment's
+virtual address is its file offset plus one 4 KiB page. -/
+def imageAt (b : ByteArray) (kdOff text size : Nat) (m : Metadata) : Except String Image :=
+  if kdOff + 64 ≤ text ∧ text + size ≤ b.size ∧ 0 < size ∧ size ≤ maxCodeBytes then
+    let kd := b.extract kdOff (kdOff+64)
+    if m.Matches kd (text+4096-kdOff) then
+      .ok ⟨m,b.extract text (text+size),kd⟩
+    else .error "invalid gfx90a ELF: inconsistent kernel descriptor"
+  else .error "invalid gfx90a ELF: code or descriptor range"
+
+/-- The sole note has its payload length at byte 516, and its data
+immediately after the 12-byte note header and 8-byte padded owner. -/
+def readNote (b : ByteArray) : Except String Metadata :=
+  match little b 516 4 with
+  | none => .error "truncated gfx90a ELF note"
+  | some n =>
+    if n ≤ MsgPack.maxBytes ∧ 532+n ≤ b.size then
+      Metadata.decode (b.extract 532 (532+n))
+    else .error "invalid gfx90a ELF: note range"
+
+private def layout (b : ByteArray) : Check Layout := do
+  let sh ← header b
+  let l ← makeLayout b sh
+  programs b l
+  sections b l
+  dynamicSymbols b l
   let size ← uint b 516 4
   words b 512 4 [7,size,32] "AMDGPU note"
   contents b 524 "AMDGPU\x00\x00".toUTF8 "note owner"
   let padding := l.noteSize-20-size
   words b (532+size) 1 (List.replicate padding 0) "note padding"
-  Metadata.decode (← slice b 532 size)
+  return l
+
+private def termination (b : ByteArray) (l : Layout) (image : Image) : Check Unit := do
+  words image.code (l.codeSize-4) 4 [0xbf810000] "s_endpgm"
+  let pad := (l.textSize-l.codeSize)/4
+  words b (l.text+l.codeSize) 4 (List.replicate pad 0xbf800000) "instruction padding"
 
 def decode (bytes : ByteArray) : Except String Image := do
-  let sh ← header bytes
-  let l ← makeLayout bytes sh
-  programs bytes l
-  sections bytes l
-  dynamicSymbols bytes l
-  let m ← metadata bytes l
+  let l ← layout bytes
+  let m ← readNote bytes
   symbols bytes l m
-  let kd ← descriptor bytes l m
-  let code ← slice bytes l.text l.codeSize
-  words code (l.codeSize-4) 4 [0xbf810000] "s_endpgm"
-  let pad := (l.textSize-l.codeSize)/4
-  words bytes (l.text+l.codeSize) 4 (List.replicate pad 0xbf800000) "instruction padding"
-  return ⟨m,code,kd⟩
+  let image ← imageAt bytes l.kd l.text l.codeSize m
+  termination bytes l image
+  return image
 
 end V.Gpu.Elf
