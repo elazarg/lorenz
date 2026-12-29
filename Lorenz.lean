@@ -9,6 +9,7 @@ import Lorenz.Claims
 import Lorenz.Require
 import Lorenz.Scan
 import Lorenz.Bounded
+import Lorenz.Footprint
 import Lorenz.SourceClaims
 import Lorenz.Output
 import Lorenz.Imports

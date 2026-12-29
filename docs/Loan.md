@@ -108,6 +108,22 @@ two setup and result steps plus one midpoint probe and the predicate price
 per iteration. Its budget is `bits(n)` probes. The result saturates at the
 largest unsigned word.
 
+The [search proofs](../Proofs/Search.lean) apply to the five definitions
+in `lib/search.lorlib`. On unsigned sorted data shorter than 2³² words,
+the two bisections give the exact lower and upper ranks. Their difference
+gives the multiplicity. An inclusive interval with reversed endpoints
+counts zero. The proofs also cover unsorted data when the predicates
+for the particular query still describe prefixes.
+
+The length limit matters even for membership. After 2³² − 1 zeroes,
+a final 1 is present but both positions for 1 saturate to the same
+word. The [symbolic counterexample](../tests/Search.lean) gives a
+false negative without building such an array. For an admitted closed
+pool of at most 2³² cells, [every array reaching a loan](../Lorenz/Footprint.lean)
+fits the limit because its header uses one cell. This also covers
+readers and repeated aliases. The caller must still establish ordering.
+A replacement with the same read-only signature needs its own result proof.
+
 ### Heap walks
 
 `ascend i in a` starts at the last leaf. `descend i in a` starts at the root.

@@ -43,6 +43,18 @@ open Lorenz Lorenz.Library
 #check Insert.Control.rejected_first
 #print axioms Insert.certified
 
+#eval IO.println "\n=== Lorenz loans in lib/search.lorlib ==="
+#eval IO.println (((Named.embeddedLibrary Search.source).map (·.describe false)).getD "unavailable")
+#check Search.preserves
+#check Search.prices
+#check Search.sorted_positions
+#check Search.closed_interval_count
+#check Search.contains_key
+#check Search.has_exactly
+#check Static.Block.admitted_edit_length
+#check Search.contains_in_pool
+#print axioms Search.contains_in_pool
+
 #eval IO.println "\n=== Lorenz stream in lib/merge.lorlib ==="
 #eval IO.println (((Named.embeddedLibrary Merge.source).map (·.describe false)).getD "unavailable")
 #eval IO.println "=== Lean results for one pass ==="

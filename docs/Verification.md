@@ -533,9 +533,17 @@ preserves these clauses under replacement.
 ## Data laws for library code
 
 The [library proofs](Lean.md) cover stack push and pop, sorted insertion,
-one pass of the merge stream and the [funded encoder countdown](Resumption.md#counting-funded-resumes).
+[search](Loan.md#grouped-positions-and-binary-search), one pass of the merge stream and the [funded encoder countdown](Resumption.md#counting-funded-resumes).
 Run `lake build Proofs` and
 `lake env lean examples/LibraryLaws.lean` to review their claims.
+[Shape.history_cells](../Lorenz/Footprint.lean) transports the cell
+budget through the actual path, including framed calls and loop bodies.
+For example, `Block.admitted_edit_length` bounds each buffer in an
+executed edit input in a closed pool of at most 2³² cells. This excludes
+the index saturation counterexample for [membership](../Proofs/Search.lean).
+The theorem observes first-class buffers. It does not inspect data
+captured by arbitrary Lean functions.
+
 [Signature.certifies_iff](../Lorenz/Refinement.lean) reuses the ordinary
 contract of a matching provider. [Import.substituteWith](../Lorenz/Refinement.lean)
 applies the link theorem to clients that require the additional law.

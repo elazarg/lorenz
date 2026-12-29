@@ -3,6 +3,7 @@ import Proofs.InsertProof
 import Proofs.InsertControl
 import Proofs.InsertClient
 import Proofs.Stack
+import Proofs.Search
 import Proofs.Merge
 import Proofs.Interfaces
 import Proofs.Encoder
