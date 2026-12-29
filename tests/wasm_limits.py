@@ -75,8 +75,21 @@ def locals_and_depth(root):
     assert bill["locals"] == 4096 and bill["ops"] == 8192
     word(root, "x", chain(4096), "local limit")
     word(root, "x", kernel(GET + leb(1)), "outside initialized locals")
-    word(root, "x", kernel(GET + b"\0" + SET + b"\0" + GET + b"\0", stores=1),
-         "next fresh local")
+    # A parameter is already initialized. Replacing it does not initialize
+    # any of the explicitly declared extra slots.
+    put = GET + leb(0) + SET + leb(0)
+    read = GET + leb(0)
+    word(root, "x", kernel(put + read, stores=1), "early return")
+    word(root, "x", kernel(read + SET + leb(2) + read, stores=2), "next fresh local")
+    word(root, "x", kernel(read + put + read), "store must consume the entire stack")
+    word(root, "x", kernel(read + b"\x04\x7f" + put + read + b"\x05" + ZERO + b"\x0b"),
+         "local.set inside a conditional")
+    bill = word(root, "x", kernel(put * 4096 + read))
+    assert bill["locals"] == 1 and bill["ops"] == 8194
+    word(root, "x", kernel(put * 4097 + read), "assignment limit")
+    # A stale read after an overwrite would wrongly certify the identity.
+    word(root, "x", kernel(ZERO + SET + leb(0) + read), "cannot prove")
+    word(root, "x", kernel(read + SET + leb(1) + ZERO + SET + leb(0) + GET + leb(1), stores=1))
     word(root, "x63", kernel(GET + leb(63), arity=64), arity=64)
     word(root, "x", kernel(GET + b"\0", arity=65), "too many parameters")
 
@@ -224,8 +237,16 @@ def sharing(root):
     raw.write_bytes(chain(128, b"\x6c"))
     compiled = root / "square.wasm"
     bill = price(call("certify", src, raw, *args))
-    assert bill == price(call("compile", src, compiled, *args))
+    assert bill == price(call("target", src, *args, "--baseline"))
     assert bill["ops"] == 512 and bill["locals"] == 128
+    call("target", src, *args, "--baseline", "--locals", 1, error="no validated candidate")
+    compact = price(call("compile", src, compiled, *args, "--locals", 1))
+    sq = (GET + leb(0)) * 2 + b"\x6c"
+    assert compiled.read_bytes() == kernel((sq + SET + leb(0)) * 127 + sq)
+    assert compact == dict(ops=512, locals=1, stack=2, bytes=932, control=0, pages=0)
+    assert price(call("certify", src, compiled, *args)) == compact
+    raw.write_bytes(kernel((sq + SET + leb(0)) * 127 + sq[:-1] + b"\x6a"))
+    call("certify", src, raw, *args, error="cannot prove")
     if NODE:
         assert engine(compiled, samples) == [str(pow(x, 2**128, 2**32)) for x, in samples]
     raw.write_bytes(chain(128, b"\x6c", mutate=True))
@@ -233,6 +254,8 @@ def sharing(root):
     # Computing a dead assignment may trap. Its safety proof is mandatory.
     raw.write_bytes(kernel(ZERO + ZERO + b"\x6e" + SET + leb(1) + ZERO, stores=1))
     src.write_text(source(128))
+    call("certify", src, raw, *args, error="unsafe")
+    raw.write_bytes(kernel(ZERO + ZERO + b"\x6e" + SET + leb(0) + ZERO))
     call("certify", src, raw, *args, error="unsafe")
     # The denominator can also be proved safe by substituting a prior slot.
     for d in (0, 1):
@@ -272,7 +295,9 @@ def sharing(root):
   return y;
 }""")
     arms = root / "arms.wasm"
-    call("compile", src, arms, *args)
+    # Both original arguments stay live through the loop and branches.
+    branches = price(call("compile", src, arms, *args))
+    assert 3 <= branches["locals"] < 10, branches
     if NODE:
         pairs = [(x, z) for x in (0, 42, 43, MAX) for z in (0, 1, 13, MAX)]
         expected = []

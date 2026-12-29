@@ -127,6 +127,10 @@ def Body.analyze (ρ : Domain) (slot : Nat) : Body → Option Fact
     let x ← e.analyze ρ
     let k ← rest.analyze (ρ.put slot x.range) (slot+1)
     return ⟨k.range,x.cost.save k.cost⟩
+  | .update i e rest => do
+    let x ← e.analyze ρ
+    let k ← rest.analyze (ρ.put i x.range) slot
+    return ⟨k.range,x.cost.save k.cost⟩
 
 theorem Body.analyze_sound {b : Body} {slot : Nat}
     (h : b.analyze ρ slot = some q) (inputs : ρ.Models env) :
@@ -137,11 +141,11 @@ theorem Body.analyze_sound {b : Body} {slot : Nat}
     obtain ⟨_,he,rfl⟩ := h
     obtain ⟨v,ev,hv,cv⟩ := Expr.analyze_sound he inputs
     exact ⟨v,ev,hv,cv.unary⟩
-  | save e rest ih =>
+  | save e rest ih | update _ e rest ih =>
     simp only [analyze,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at h
     obtain ⟨_,he,_,hk,rfl⟩ := h
     obtain ⟨v,ev,hv,cv⟩ := Expr.analyze_sound he inputs
-    obtain ⟨w,ew,hw,cw⟩ := ih hk (inputs.put slot hv)
+    obtain ⟨w,ew,hw,cw⟩ := ih hk (inputs.put _ hv)
     simp only [eval,spent,ev,bind,Option.bind_some,Option.getD_some]
     exact ⟨w,ew,hw,cv.save cw⟩
 

@@ -154,6 +154,7 @@ def lower_wasm(data: bytes) -> WordIR:
 
     ir = _IR()
     stack, labels = [], []
+    assignments = 0
 
     def pop():
         if not stack:
@@ -170,9 +171,16 @@ def lower_wasm(data: bytes) -> WordIR:
                 raise ValueError("uninitialized local")
             stack.append(locals_[index])
         elif opcode == 0x21:
-            if labels or len(stack) != 1 or body.leb() != len(locals_):
-                raise ValueError("expected assignment of one fresh local")
-            locals_.append(pop())
+            index = body.leb()
+            assignments += 1
+            if (labels or len(stack) != 1 or assignments > 4096
+                    or index > len(locals_) or index >= arity + count):
+                raise ValueError("invalid word assignment")
+            # Earlier LLVM values keep their SSA names when a slot is recycled.
+            if index == len(locals_):
+                locals_.append(pop())
+            else:
+                locals_[index] = pop()
         elif opcode == 0x45:
             stack.append(ir.binary(0x46, pop(), "0"))
         elif opcode in _CMPS or opcode in _OPS:

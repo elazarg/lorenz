@@ -46,6 +46,7 @@ def Expr.encode (out : ByteArray) : Expr → ByteArray
 private def instructions (out : ByteArray) (slot : Nat) : Body → ByteArray
   | .ret e => ((e.encode out).push 0x0f).push 0x0b
   | .save e rest => instructions (putNat ((e.encode out).push 0x21) slot) (slot+1) rest
+  | .update i e rest => instructions (putNat ((e.encode out).push 0x21) i) slot rest
 
 private def sized (out payload : ByteArray) : ByteArray :=
   putNat out payload.size ++ payload

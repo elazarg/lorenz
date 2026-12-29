@@ -110,6 +110,8 @@ for `shiftWord`. On the same inputs it would return 71.
 1. Lorenz produces a [checked word module](Compiler.md#open-words-and-compiler-feedback).
    `--baseline` starts the experiment with the simple lowering.
 2. Python translates those bytes to target-independent LLVM i32 IR.
+   Each `local.get` reads the latest LLVM value bound to that position.
+   Recycling a parameter leaves earlier LLVM values intact.
    Arithmetic wraps. Both arms of a pure conditional can run eagerly.
    To make this safe, mask every WebAssembly shift count to five bits
    and replace a zero machine divisor with one *before* the division

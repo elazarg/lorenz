@@ -94,6 +94,23 @@ def local_assignments():
         assert _fresh_slots(bytes.fromhex("00 410f " + end), 0) == bytes.fromhex("00 410f 0b")
 
 
+def recycled_locals():
+    # Read a value derived from the old argument after overwriting parameter 0.
+    from wasm_limits import kernel
+
+    body = bytes.fromhex("2000 4102 6c 2101 2001 4101 6a 2100 2000 2001 6a")
+    fresh = bytes.fromhex("2000 4102 6c 2101 2001 4101 6a 2102 2002 2001 6a")
+    ir = lower_wasm(kernel(body, stores=1)).ir
+    assert ir == lower_wasm(kernel(fresh, stores=2)).ir
+    for code, slots in [("2000 2102 2000", 2), ("2000 2101 2000", 0),
+                        ("2001 2101 2000", 1), ("2000 2100 " * 4097 + "2000", 0)]:
+        try:
+            lower_wasm(kernel(bytes.fromhex(code), stores=slots))
+        except ValueError:
+            continue
+        raise AssertionError("malformed local access accepted")
+
+
 def differential(root, tools):
     mixed = root / "mixed.lorlib"
     mixed.write_text("""
@@ -163,6 +180,7 @@ def main():
     args = parser.parse_args()
     assert NODE and WABT, "requires node and wasm-validate"
     local_assignments()
+    recycled_locals()
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         cases = solver(root, args)

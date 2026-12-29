@@ -33,6 +33,31 @@ example : sum.execute 100 (fun _ => 3) {sum.bill 100 with ops := 7} = none := by
 example : sum.execute 100 (fun _ => 3) {sum.bill 100 with locals := 1} = none := by decide
 example : safe.run (fun _ => 1) 2 [] 5 0 = none := by decide
 
+-- The old input is needed by one branch, so the first assignment
+-- must keep it live. The second assignment may reuse the saved slot.
+private def live : Body :=
+  .save (.bin .mul (.get 0) (.get 0))
+    (.save (.bin .add (.get 1) (.get 1))
+      (.ret (.branch (.get 2) (.get 0) (.get 2))))
+
+private def recycled : Body :=
+  .save (.bin .mul (.get 0) (.get 0))
+    (.update 1 (.bin .add (.get 1) (.get 1))
+      (.ret (.branch (.get 1) (.get 0) (.get 1))))
+
+example : (Kernel.Block.read 1 recycled false).isSome = true := by decide +kernel
+
+-- Range and cost analyses must use the most recent value, including
+-- when the new value makes a trapping branch unreachable.
+private def changed : Body :=
+  .update 0 (.const 0) (.ret (.branch (.get 0) trap (.const 7)))
+
+example : changed.eval (fun _ => 1) 1 = some 7 := by decide +kernel
+example : changed.run 1 1 (fun _ => 1) 1 6 = some (7,0) := by decide +kernel
+example : changed.run 1 1 (fun _ => 1) 1 5 = none := by decide +kernel
+example : changed.analyze (fun _ => Range.any) 1 = some ⟨⟨7,7⟩,⟨6,1,1⟩⟩ :=
+  by decide +kernel
+
 private def roundTrip (m : Module) : IO Unit := do
   match decode m.encode with
   | .error err => throw (IO.userError err)
@@ -43,7 +68,11 @@ def binary (out : Option String) : IO Unit := do
     ⟨1,.save (.bin .mul (.get 0) (.get 0))
       (.ret (.branch (.get 0) (.bin .add (.get 1) (.get 0)) (.const 7))),
       ByteArray.mk #[0,1,2,3]⟩
+  unless Reuse.allocate 1 live = some recycled do
+    throw (IO.userError "allocator lost a value needed by a later branch")
   roundTrip sum
+  roundTrip ⟨1,recycled,.empty⟩
+  roundTrip ⟨1,changed,.empty⟩
   roundTrip sample
   if let some path := out then IO.FS.writeBinFile path sample.encode
   for i in [0,1,63,64,127,128,255,256,8191,8192,2^20,2^27,2^30,2^31,2^32-1] do

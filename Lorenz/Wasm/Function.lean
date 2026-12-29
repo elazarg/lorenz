@@ -1,9 +1,9 @@
 import Lorenz.Wasm.Machine
 
 /-!
-A module has one function. Its parameters occupy the first locals and each
-`local.set` initializes the next unused i32 local. This lets the compiler
-share expensive pure computations. There are no imports, calls, loops,
+A module has one function. The parameters occupy its first locals. A
+`local.set` can initialize the next unused i32 local or replace an
+initialized one, including a parameter. There are no imports, calls, loops,
 memory writes or implicit allocations. An optional data segment occupies
 a fixed number of linear memory pages.
 -/
@@ -15,15 +15,18 @@ def store (env : Env) (slot : Nat) (value : Word) : Env :=
 inductive Body where
   | ret (value : Expr)
   | save (value : Expr) (next : Body)
+  | update (index : Nat) (value : Expr) (next : Body)
   deriving DecidableEq, Repr
 
 def Body.locals : Body → Nat
   | .ret _ => 0
   | .save _ rest => rest.locals + 1
+  | .update _ _ rest => rest.locals
 
 def Body.eval (env : Env) (slot : Nat) : Body → Option Word
   | .ret e => e.eval env
   | .save e rest => do rest.eval (store env slot (← e.eval env)) (slot+1)
+  | .update i e rest => do rest.eval (store env i (← e.eval env)) slot
 
 def Cost.save (e k : Cost) : Cost :=
   ⟨e.ops + 1 + k.ops,max e.stack k.stack,max e.control k.control⟩
@@ -33,17 +36,19 @@ theorem Cost.Le.save {x x' k k' : Cost} (h : x.Le x') (g : k.Le k') :
 
 def Body.cost : Body → Cost
   | .ret e => e.cost.unary
-  | .save e rest => e.cost.save rest.cost
+  | .save e rest | .update _ e rest => e.cost.save rest.cost
 
 def Body.spent (env : Env) (slot : Nat) : Body → Cost
   | .ret e => (e.spent env).unary
   | .save e rest => (e.spent env).save
     (rest.spent (store env slot ((e.eval env).getD 0)) (slot+1))
+  | .update i e rest => (e.spent env).save
+    (rest.spent (store env i ((e.eval env).getD 0)) slot)
 
 theorem Body.spent_le (env : Env) (slot : Nat) (b : Body) : (b.spent env slot).Le b.cost := by
   induction b generalizing env slot with
   | ret e => exact (e.spent_le env).unary
-  | save e _ ih => exact (e.spent_le env).save (ih _ _)
+  | save e _ ih | update _ e _ ih => exact (e.spent_le env).save (ih _ _)
 
 /-- The final `return` and each store cost one instruction. No stack debris
 may survive from one statement to the next. -/
@@ -54,6 +59,9 @@ def Body.run (cap d : Nat) : Body → Env → Nat → Nat → Option (Word × Na
   | .save e rest, env, slot, n => do
     let ([v],k+1) ← e.run env cap [] n d | none
     rest.run cap d (store env slot v) (slot+1) k
+  | .update i e rest, env, slot, n => do
+    let ([v],k+1) ← e.run env cap [] n d | none
+    rest.run cap d (store env i v) slot k
 
 theorem Body.funded_path {b : Body} {env : Env} {slot : Nat} {w : Word}
     (h : b.eval env slot = some w) (n cap d : Nat)
@@ -66,7 +74,7 @@ theorem Body.funded_path {b : Body} {env : Env} {slot : Nat} {w : Word}
     obtain ⟨_|k,eq,le⟩ := Expr.funded_path (e := e) h [] n cap d (by omega) (by simpa) labels
     · omega
     exact ⟨k,by simp [run,eq],by omega⟩
-  | save e rest ih =>
+  | save e rest ih | update _ e rest ih =>
     simp only [eval,bind,Option.bind_eq_some_iff] at h
     obtain ⟨v,hv,hk⟩ := h
     simp only [spent,Cost.save,hv,Option.getD_some] at steps space labels ⊢

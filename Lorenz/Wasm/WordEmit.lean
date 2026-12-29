@@ -1,6 +1,7 @@
 import Lorenz.Wasm.Encode
 import Lorenz.Wasm.WordCheck
 import Lorenz.Wasm.Search
+import Lorenz.Wasm.Reuse
 
 /-!
 # Candidate generation for open word functions
@@ -125,7 +126,7 @@ private def schedule : Expr → Expr × Cost
 
 private def build (arity : Nat) (t : Term) (uses : Counts) (opt : Strategy) : Option Module := do
   let (out,locals) := emit opt t {next := arity,uses}
-  guard (locals.next ≤ maxLocals)
+  guard (locals.writes.length ≤ maxAssignments)
   let mut left ← size 32768 out
   for e in locals.writes do left ← size left e
   let order := fun e => if opt.fast then (schedule e).1 else e
@@ -139,6 +140,17 @@ private def label (strategy : Strategy) :=
       | .repeated => "share"
       | .storeAll => "locals"
     layout ++ if strategy.branch then "-if" else "-select"
+
+/-- The validator replays every assignment using the encoded local index.
+Keep the original available for comparison and for the baseline. -/
+private def variants (name : String) (m : Module) (baseline : Bool) : List Proposal := Id.run do
+  let mut ps := []
+  if m.arity + m.body.locals ≤ maxLocals then ps := [⟨name,m.encode⟩]
+  if !baseline then
+    if let some body := Reuse.allocate m.arity m.body then
+      let compact := {m with body}
+      ps := ps ++ [⟨"reuse-" ++ name,compact.encode⟩]
+  return ps
 
 /-- A proved public formula is another implementation candidate. Only the
 ordinary byte validator may approve the code it produces. -/
@@ -155,17 +167,17 @@ def proposals (arity : Nat) (t : Term) (baseline : Bool) (promise : Option Term 
       for branch in (if baseline then [false] else [false,true]) do
         let plan : Strategy := ⟨share,branch,!baseline⟩
         if let some m := build arity term uses plan then
-          let bytes := m.encode
-          unless seen.contains bytes do
-            seen := seen.insert bytes
-            choices := ⟨origin ++ label plan,bytes⟩ :: choices
+          for p in variants (origin ++ label plan) m baseline do
+            unless seen.contains p.bytes do
+              seen := seen.insert p.bytes
+              choices := p :: choices
   return choices.reverse
 
 /-- Retain the source bindings in the fallback lowering. Each group
 reads previously assigned slots and contributes at most one new slot.
 All operations inside one group use the usual guarded instruction set. -/
-private def emitBlock (arity : Nat) (b : Block) (baseline branch : Bool) : Option Proposal := do
-  guard (arity + b.writes.length ≤ maxLocals)
+private def emitBlock (arity : Nat) (b : Block) (baseline branch : Bool) : Option (List Proposal) := do
+  guard (b.writes.length ≤ maxAssignments)
   let opt : Strategy := ⟨.inlineAll,branch,!baseline⟩
   let one := fun t => (emit opt t {next := arity, uses := {}}).1
   let out := one b.out
@@ -176,14 +188,14 @@ private def emitBlock (arity : Nat) (b : Block) (baseline branch : Bool) : Optio
     left ← size left e
     body := .save e body
   let name := if baseline then "baseline" else if branch then "bindings-if" else "bindings-select"
-  return ⟨name,Module.encode ⟨arity,body,.empty⟩⟩
+  return variants name ⟨arity,body,.empty⟩ baseline
 
 private def plans (arity : Nat) (b : Block) (baseline : Bool) (promise : Option Term) :
     List Proposal := Id.run do
   if b.writes.isEmpty then return proposals arity b.out baseline promise
-  let saved := (emitBlock arity b baseline false).toList
+  let saved := (emitBlock arity b baseline false).getD []
   if baseline then return saved
-  let branches := (emitBlock arity b false true).toList.filter fun p =>
+  let branches := ((emitBlock arity b false true).getD []).filter fun p =>
     !(saved.any (·.bytes == p.bytes))
   let some t := b.project arity | return saved ++ branches
   return saved ++ branches ++ proposals arity t.val false promise

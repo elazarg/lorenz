@@ -203,10 +203,22 @@ instructions. [Rewrites](../Lorenz/Wasm/Rewrite.lean) establish equality with
 the source for **every** input.
 
 When substitution would expand a small program into an oversized formula,
-the compiler retries with [fresh local slots](../Lorenz/Wasm/Bindings.lean).
-For example, 128 updates of `y = y * y` need only 127 intermediate
-values and a final multiplication. The [checker](../Lorenz/Wasm/Shared.lean)
-can compare each assignment with an independently decoded one. It can
+the compiler retries with [one symbolic name per assignment](../Lorenz/Wasm/Bindings.lean).
+A [backward liveness pass](../Lorenz/Wasm/Reuse.lean) proposes physical
+locals to recycle after their final read. It counts both branches and
+keeps dead assignments so that a trap cannot disappear. For example,
+128 updates of `y = y * y` use 127 intermediate values and a final
+multiplication. Each update can overwrite the input parameter. This
+takes **one** physical local, 512 instructions and 932 bytes. The
+`--baseline` version needs 128 locals and 934 bytes.
+
+The [checker](../Lorenz/Wasm/Shared.lean) reads the bytes independently.
+A read refers to the latest symbolic value assigned to that physical
+position. An assignment can replace any initialized local, including
+a parameter, or initialize the next fresh slot. It must consume the
+whole operand stack outside of any conditional. A module can contain
+at most 4,096 assignments and 4,096 physical locals including parameters.
+The checker can compare each symbolic assignment with the source. It can
 also collect coefficients modulo 2³² after each assignment to compare
 different schedules. With `y` initialized to `x`, twelve updates of
 `y = y + y` give `x * 4096`. After 32 updates the result is always zero.

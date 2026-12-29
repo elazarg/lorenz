@@ -5,14 +5,17 @@ import Lorenz.Wasm.Function
 
 Read exactly the supported WebAssembly subset. Parse postfix instructions
 with a stack of expressions per label. At an `else` or `end` the arm must
-have produced exactly one i32. Locals are defined once, in order, before
-their first read. No encoder or optimization rules are imported here.
+have produced exactly one i32. Locals are initialized in order before
+their first read and may be reassigned between expression groups.
+No encoder or optimization rules are imported here.
 -/
 namespace Lorenz.Wasm
 
 def maxModuleBytes : Nat := 16 * 1024 * 1024
 def maxCodeBytes : Nat := 256 * 1024
 def maxLocals : Nat := 4096
+/-- Bound the depth of the decoded body even when every write reuses a local. -/
+def maxAssignments : Nat := 4096
 def maxExprDepth : Nat := 512
 
 namespace Read
@@ -102,7 +105,7 @@ private def checked (x : Expr) (prev : Nat) : Parser Node := do
 private def instructions (arity count : Nat) : Parser Body := do
   let mut stack : List Node := []
   let mut labels : List Label := []
-  let mut stores := []
+  let mut stores : Array (Body → Body) := #[]
   let mut next := arity
   for _ in [:maxCodeBytes] do
     let op ← byte
@@ -135,17 +138,23 @@ private def instructions (arity count : Nat) : Parser Body := do
       stack := (← checked (.branch c.code a.code b.code) (max c.depth (max a.depth b.depth))) :: s
       labels := rest
     | 0x21 =>
-      need (labels.isEmpty && next < arity + count && (← unsigned) == next)
-        "expected assignment to the next fresh local"
+      need labels.isEmpty "local.set inside a conditional"
+      need (stores.size < maxAssignments) "assignment limit"
+      let i ← unsigned
       let [a] := stack | reject "store must consume the entire stack"
-      stores := a.code :: stores
+      if i < next then
+        stores := stores.push (.update i a.code)
+      else
+        need (i == next && next < arity + count)
+          "expected assignment to an initialized local or the next fresh local"
+        stores := stores.push (.save a.code)
+        next := next + 1
       stack := []
-      next := next + 1
     | 0x0f =>
       need (labels.isEmpty && next == arity + count) "early return"
       let [v] := stack | reject "return must consume exactly one result"
       tag 0x0b
-      return stores.foldl (fun body e => Body.save e body) (.ret v.code)
+      return stores.foldr (fun write body => write body) (.ret v.code)
     | _ =>
       let some f := binary op | reject s!"unsupported opcode {op}"
       let b :: a :: s := stack | reject "binary underflow"

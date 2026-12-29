@@ -1,5 +1,5 @@
 import Lorenz.ScalarCanonical
-import Lorenz.Wasm.Function
+import Lorenz.Wasm.Decode
 
 /-!
 # Reconstruct a Lorenz word formula from decoded code
@@ -242,16 +242,76 @@ def reify (σ : Scope) : (e : Expr) → Reify σ e
     else conditional (reify σ c) (binary op (reify σ x) (reify σ y)) (reify σ no)
   | .branch c x y => conditional (reify σ c) (reify σ x) (reify σ y)
 
-def reconstruct (σ : Scope) (slot : Nat) : (b : Body) → Scalar.Check {t : Term //
+-- The decoder already enforces these limits. Recheck local reads here
+-- because callers may also supply a body directly. Check both arms, even
+-- if one is unreachable. Separate fuel prevents a shared expression from
+-- making this scope check traverse its entire expansion.
+private def reads (slot : Nat) : Nat → Expr → Nat → Option Nat
+  | 0, _, _ | _, _, 0 => none
+  | _+1, .const _, n+1 => some n
+  | _+1, .get i, n+1 => if i < slot then some n else none
+  | d+1, .eqz x, n+1 => reads slot d x n
+  | d+1, .bin _ x y, n+1 => do reads slot d y (← reads slot d x n)
+  | d+1, .select x y c, n+1 | d+1, .branch x y c, n+1 => do
+    reads slot d c (← reads slot d y (← reads slot d x n))
+
+private theorem reads_ok {slot depth fuel left : Nat} {e : Expr} {a b : Env}
+    (ok : reads slot depth e fuel = some left) (agree : ∀ i, i < slot → a i = b i) :
+    e.eval a = e.eval b := by
+  induction e generalizing depth fuel left <;> cases depth <;> cases fuel <;>
+    simp only [reads,bind,Option.bind_eq_some_iff] at ok <;> try contradiction
+  · rfl
+  · rename_i i _ _
+    split at ok
+    · exact congrArg some (agree i (by assumption))
+    · contradiction
+  · rename_i ih _ _
+    rw [Expr.eval,Expr.eval,ih ok]
+  · rename_i ix iy _ _
+    obtain ⟨_,hx,hy⟩ := ok
+    rw [Expr.eval,Expr.eval,ix hx,iy hy]
+  all_goals
+    rename_i ix iy ic _ _
+    obtain ⟨_,hx,_,hy,hc⟩ := ok
+    rw [Expr.eval,Expr.eval,ix hx,iy hy,ic hc]
+
+/-- Only initialized physical positions have to agree with the symbolic
+environment. This permits arbitrary values beyond the current local count. -/
+def reifyAt (σ : Scope) (slot : Nat) (e : Expr) : Scalar.Check {t : Term //
+    ∀ env actual, (∀ i, i < slot → actual i = σ.eval env i) →
+      e.eval actual = some (t.eval env)} := do
+  match check : reads slot maxExprDepth e maxCodeBytes with
+  | none => failure
+  | some _ =>
+    let ⟨t,ok⟩ ← reify σ e
+    return ⟨t,fun env _ agree => (reads_ok check agree).trans (ok env)⟩
+
+private def expand (σ : Scope) (slot : Nat) : Nat → (b : Body) → Scalar.Check {t : Term //
     ∀ env, b.eval (σ.eval env) slot = some (t.eval env)}
-  | .ret e => reify σ e
-  | .save e rest => do
-    let ⟨t,ht⟩ ← reify σ e
-    let ⟨u,hu⟩ ← reconstruct (σ.put slot t) (slot+1) rest
+  | _, .ret e => do
+    let ⟨t,ht⟩ ← reifyAt σ slot e
+    return ⟨t,fun env => ht env _ (fun _ _ => rfl)⟩
+  | 0, _ => failure
+  | n+1, .save e rest => do
+    let ⟨t,ht⟩ ← reifyAt σ slot e
+    let ⟨u,hu⟩ ← expand (σ.put slot t) (slot+1) n rest
     return ⟨u,by
       intro env
-      simp only [Body.eval,ht,bind,Option.bind_some]
+      simp only [Body.eval,ht env _ (fun _ _ => rfl),bind,Option.bind_some]
       rw [← Scope.eval_put]
       exact hu env⟩
+  | n+1, .update i e rest => do
+    guard (i < slot)
+    let ⟨t,ht⟩ ← reifyAt σ slot e
+    let ⟨u,hu⟩ ← expand (σ.put i t) slot n rest
+    return ⟨u,by
+      intro env
+      simp only [Body.eval,ht env _ (fun _ _ => rfl),bind,Option.bind_some]
+      rw [← Scope.eval_put]
+      exact hu env⟩
+
+def reconstruct (σ : Scope) (slot : Nat) (b : Body) : Scalar.Check {t : Term //
+    ∀ env, b.eval (σ.eval env) slot = some (t.eval env)} :=
+  expand σ slot maxAssignments b
 
 end Lorenz.Wasm.Kernel

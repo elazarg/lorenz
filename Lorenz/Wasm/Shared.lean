@@ -14,25 +14,62 @@ namespace Lorenz.Wasm.Kernel.Block
 abbrev Decoded (slot : Nat) (body : Body) := {b : Block //
   ∀ env, body.eval env slot = some (b.eval env slot)}
 
-private def groups (slot : Nat) : (body : Body) → Scalar.Check (Decoded slot body)
-  | .ret e => do
-    let ⟨t,ht⟩ ← reify Scalar.Term.var e
-    return ⟨⟨[],t⟩,ht⟩
-  | .save e next => do
-    let ⟨t,ht⟩ ← reify Scalar.Term.var e
-    let ⟨b,hb⟩ ← groups (slot+1) next
-    return ⟨prepend slot t b,by
-      intro env
-      have step : e.eval env = some (t.eval env) := ht env
-      rw [prepend_eval,Body.eval,step]
-      exact hb _⟩
+-- Allocate a fresh symbolic slot for each assignment. Physical slots may
+-- be reused after evaluation of the right hand side. Only initialized
+-- slots have a current version, and every version precedes the next write.
+private abbrev Versions := Std.HashMap Nat Nat
+
+private def version (σ : Versions) (i : Nat) := σ[i]?.getD i
+
+private def names (σ : Versions) : Scope := fun i => .var (version σ i)
+
+private def Tracks (slot fresh : Nat) (σ : Versions) (actual symbolic : Env) :=
+  ∀ i, i < slot → version σ i < fresh ∧ actual i = symbolic (version σ i)
+
+private theorem Tracks.write {slot fresh : Nat} {σ : Versions} {actual symbolic : Env}
+    (ok : Tracks slot fresh σ actual symbolic) (dst width : Nat)
+    (old : ∀ j, j < width → j ≠ dst → j < slot) (v : Word) :
+    Tracks width (fresh+1) (σ.insert dst fresh) (store actual dst v) (store symbolic fresh v) := by
+  intro j hj
+  by_cases h : j = dst
+  · subst j
+    simp [version,store]
+  · have stable : version (σ.insert dst fresh) j = version σ j := by
+      simp [version,Std.HashMap.getElem?_insert,Ne.symm h]
+    obtain ⟨lt,eq⟩ := ok j (old j hj h)
+    rw [stable]
+    exact ⟨Nat.lt_succ_of_lt lt,by simp [store,h,Nat.ne_of_lt lt,eq]⟩
+
+private def groups (slot fresh : Nat) (σ : Versions) : Nat → (body : Body) →
+    Scalar.Check {b : Block // ∀ actual symbolic, Tracks slot fresh σ actual symbolic →
+      body.eval actual slot = some (b.eval symbolic fresh)}
+  | _, .ret e => do
+    let ⟨t,ht⟩ ← reifyAt (names σ) slot e
+    return ⟨⟨[],t⟩,fun a b ok => ht b a (fun i hi => (ok i hi).2)⟩
+  | 0, _ => failure
+  | n+1, .save e next => do
+    let ⟨t,ht⟩ ← reifyAt (names σ) slot e
+    let ⟨b,hb⟩ ← groups (slot+1) (fresh+1) (σ.insert slot fresh) n next
+    return ⟨prepend fresh t b,by
+      intro a s ok
+      rw [prepend_eval,Body.eval,ht s a (fun i hi => (ok i hi).2)]
+      exact hb _ _ (ok.write slot (slot+1) (by intros; omega) _)⟩
+  | n+1, .update i e next => do
+    guard (i < slot)
+    let ⟨t,ht⟩ ← reifyAt (names σ) slot e
+    let ⟨b,hb⟩ ← groups slot (fresh+1) (σ.insert i fresh) n next
+    return ⟨prepend fresh t b,by
+      intro a s ok
+      rw [prepend_eval,Body.eval,ht s a (fun j hj => (ok j hj).2)]
+      exact hb _ _ (ok.write i slot (fun _ h _ => h) _)⟩
 
 private def expanded (slot : Nat) (body : Body) : Option (Decoded slot body) := do
   let (⟨t,ok⟩,_) ← (reconstruct Scalar.Term.var slot body).run 1048576
   return ⟨⟨[],t⟩,ok⟩
 
-private def compact (slot : Nat) (body : Body) : Option (Decoded slot body) :=
-  ((groups slot body).run 1048576).map Prod.fst
+private def compact (slot : Nat) (body : Body) : Option (Decoded slot body) := do
+  let (⟨b,ok⟩,_) ← (groups slot slot ∅ maxAssignments body).run 1048576
+  return ⟨b,fun env => ok env env (by intro i hi; simp [version,hi])⟩
 
 /-- Prefer the form used by the source. Substitution may reveal a safe
 divisor in an earlier slot, while separate groups avoid expansion. -/
