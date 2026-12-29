@@ -45,7 +45,7 @@ without a load or store.
 - Node executes the original binaries and reports status, attempted payload
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
-  path costs on every row within the CLI's 4,096-word CSV limit.
+  path costs on every row, using `--bytes` above the CLI's CSV limit.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
   Its host reads live memory and returns the requested acknowledgement.
   Charge the explicit [return](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1060-L1064)

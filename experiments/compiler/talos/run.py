@@ -98,13 +98,16 @@ def check(file, extra, bill, samples):
         assert actual == external and written == list(scratch), key
         observed = replay(code, xs, args, ack, SCRATCH, meter.locals, written)
         assert actual == observed, (key, actual, observed)
-        if len(xs) <= LIMIT:  # The source CLI caps CSV input at 4,096 words.
+        if len(xs) <= LIMIT:
             trace = cli_run(ENTRY, xs, args, ack, extra)
-            data = "none" if sent is None else json.dumps(sent, separators=(",", ":"))
-            expect(f"status={status} sent={data} spent={spent} remaining={remaining}", trace)
-            expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", trace)
         else:
             assert actual.ops == 6, key
+            over = file.with_suffix(".wire")
+            over.write_bytes(bytes(xs))
+            trace = invoke("trace", ENTRY, "--bytes", over, *args, *extra)
+        data = "none" if sent is None else json.dumps(sent, separators=(",", ":"))
+        expect(f"status={status} sent={data} spent={spent} remaining={remaining}", trace)
+        expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", trace)
         if name == "exact":
             print(f"{file.stem}: {actual.ops} ops on six words, certified limit {bill['ops']}")
     print(f"{file.stem}: {len(rows)} calls agreed")

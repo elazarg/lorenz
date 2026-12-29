@@ -32,6 +32,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz trace FILE [STEPS CELLS FRAMES]     show reservations, quota transfers and drops",
   "lorenz run FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   run a plugin",
   "lorenz trace FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   include work and Wasm costs",
+  "For plugin run and trace, replace CSV with --bytes PATH to supply a byte file.",
   "lorenz price FILE N                        quote a plugin at input length N",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES --drops [CSV ...]",
@@ -546,6 +547,14 @@ private def sourceCommand (mode path : String) (args : List String) (limits : Li
     IO (Except String String) :=
   match replacement args with
   | .error msg => pure (.error msg)
+  | .ok ("--bytes" :: rest,swap) => do
+    unless mode == "run" || mode == "trace" do return .error "--bytes input requires run or trace"
+    let file :: options := rest | return .error "expected --bytes PATH"
+    let need := Except.error "--bytes input requires a plugin"
+    match ← withProvider path swap (fun _ => need)
+        (fun root => if root.tail.head? == some "plugin" then Plugin.parse root else need) with
+    | .error msg => return .error msg
+    | .ok e => Plugin.Command.file e (mode == "trace") file options limits
   | .ok (rest,swap) =>
     withProvider path swap (evalBlock mode · rest) (namedCommand mode · rest limits)
 

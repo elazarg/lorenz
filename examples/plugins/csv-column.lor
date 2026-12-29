@@ -1,0 +1,71 @@
+// Extract a CSV column as NUL-terminated byte strings, preserving embedded
+// line breaks. Choose a one-based column and set skipHeader to 0 or 1.
+// Accept LF and CRLF, with or without a final line ending. Reject empty files,
+// blank records, ragged rows, bad quoting, NUL bytes and out-of-range words.
+
+comptime LF = 10;
+comptime CR = 13;
+comptime quote = 34;
+comptime comma = 44;
+
+comptime start = 0;
+comptime bare = 1;
+comptime quoted = 2;
+comptime closed = 3;
+
+fn fitsRow(word fields, word width, word column) returns word steps infer {
+  return (fields >= column) & ((width == 0) | (fields == width));
+}
+
+stream csvColumn(mut array out, array input, word column, word skipHeader)
+    returns word steps infer {
+  let valid = (column != 0) & (skipHeader <= 1);
+  let skip = skipHeader;
+  let field = 1;
+  let width = 0;
+  let mode = @start;
+  let pendingCR = 0;
+
+  for b in input {
+    if (b == 0) | (b > 255) | (pendingCR & (b != @LF)) { set valid = 0; }
+    set pendingCR = 0;
+
+    if (mode != @quoted) & ((b == @LF) | (b == @CR) | (b == @comma)) {
+      if b == @LF {
+        if (field == 1) & (mode == @start) { set valid = 0; }
+        set valid = valid & fitsRow(field, width, column);
+        if !skip { emit out 0; }
+        set width = field;
+        set skip = 0;
+        set field = 1;
+        set mode = @start;
+      } else {
+        if b == @CR { set pendingCR = 1; }
+        else { set field = field + 1; set mode = @start; }
+      }
+    } else {
+      let keep = (field == column) & !skip;
+      if b == @quote {
+        if mode == @bare { set valid = 0; }
+        // A doubled quote contributes one byte and reopens the quoted field.
+        if keep & (mode == @closed) { emit out b; }
+        set mode = select(mode == @quoted, @closed, @quoted);
+      } else {
+        if mode == @closed { set valid = 0; }
+        if mode != @quoted { set mode = @bare; }
+        if keep { emit out b; }
+      }
+    }
+  }
+
+  // The final record may end without a line break.
+  if (field != 1) | (mode != @start) {
+    set valid = valid & fitsRow(field, width, column);
+    if !skip { emit out 0; }
+  } else {
+    if width == 0 { set valid = 0; }
+  }
+  return valid & !pendingCR & (mode != @quoted);
+}
+
+plugin csvColumn upto 8191 publish with quota(Calls);

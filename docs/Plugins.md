@@ -63,6 +63,42 @@ outside the byte range. A refused call has already used the credit.
 The host owns file permissions and handles I/O failures. Lorenz makes
 no guarantee of rollback, durability or elapsed time in the host.
 
+## Extract a column from a byte file
+
+The [column plugin](../examples/plugins/csv-column.lor) takes a
+one-based column number and a flag to skip the header. The example
+chooses column 2 and skips row 1. Quoted fields can contain commas,
+doubled quotes and line breaks. Each selected field ends with a zero
+byte, so a line break inside a field cannot split the output.
+
+```sh
+l=.lake/build/bin/lorenz
+src=examples/plugins/csv-column.lor
+dir=$(mktemp -d)
+"$l" compile "$src" "$dir/column.wasm" --pages 1
+printf 'id,name\r\n1,"B,D"\r\n2,C' > "$dir/table.csv"
+n=$(wc -c < "$dir/table.csv")
+set -- --bytes "$dir/table.csv" "$((77*n+63))" "$((2*n+1))" 1 1 2 1
+"$l" trace "$src" "$@"
+node tools/plugin.mjs "$dir/column.wasm" "$@" --write "$dir/names"
+od -An -t u1 "$dir/names"
+```
+
+Both runs produce `[66,44,68,0,67,0]`, the bytes for `B,D` and `C`
+with their terminators. This dialect accepts LF and CRLF and permits
+an unterminated final line. It rejects empty files, blank records,
+ragged rows, a missing column, bad quoting, NUL and non-byte words.
+The entire file must pass before any field reaches the host. Byte
+values are preserved without text decoding.
+
+At `n` bytes the plugin asks for `77*n+63` steps and `2*n+1` cells.
+One extra cell holds a possible final terminator. Input and scratch
+fit one Wasm page at the declared limit of 8,191 bytes. The source
+`run` and `trace` commands accept `--bytes PATH` for any plugin.
+They check the length of the regular file and the supplied grant
+before reading data, with one byte mapped to each word. The source
+commands simulate the host response. The Node host performs the write.
+
 ## Set a portable price
 
 ```text
@@ -166,8 +202,10 @@ single-reader scans. Use a polynomial budget for both work and width.
 The input, scratch and 32-bit step ceiling must fit at the declared
 limit. General owning pools, multiple readers, indexed probes, zip and
 merge are outside this open target. A closed pool still uses its
-[receipt ABI](Compiler.md). A source test supplied as CSV is limited
-to 4,096 words. The guest length limit comes from the entry.
+[receipt ABI](Compiler.md). A comma-separated list of decimal words
+on the source command line is limited to 4,096 words. For byte files
+the input count must fit an unsigned word. The guest length limit
+comes from the entry.
 
 [The binary reader](../Lorenz/Plugin/Read.lean) recognizes a structured
 instruction grammar guided by the prepared plan. It reads operands
