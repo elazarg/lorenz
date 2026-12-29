@@ -1,0 +1,21 @@
+export decodeFrame;
+
+// Test for the escape first. Its double-zero arm both emits and resets.
+stream decodeFrame(mut array dst, array wire) returns word budget steps 7*n + 7 width n {
+  let phase = 0;
+  for x in wire {
+    if phase == 1 {
+      if x == 0 { emit dst 0; set phase = 0; }
+      else {
+        if x == 1 { set phase = 2; }
+        else { set phase = 3; }
+      }
+    } else {
+      if phase == 0 {
+        if x == 0 { set phase = 1; }
+        else { emit dst x; }
+      } else { set phase = 3; }
+    }
+  }
+  return phase == 2;
+}

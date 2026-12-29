@@ -81,8 +81,21 @@ path = "examples/stock/receipts.lor"
 name = "searchSource"
 path = "lib/search.lorlib"
 
+[[input_file]]
+name = "frameEncoder"
+path = "lib/framing.lorlib"
+
+[[input_file]]
+name = "frameDecoder"
+path = "examples/plugins/decode-frame.lorlib"
+
+[[input_file]]
+name = "frameReplacement"
+path = "examples/plugins/decode-frame-fast.lorlib"
+
 [[lean_lib]]
 name = "Proofs"
 needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoderSource",
   "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
-  "pairClient", "stockSource", "receiptSource", "searchSource"]
+  "pairClient", "stockSource", "receiptSource", "searchSource",
+  "frameEncoder", "frameDecoder", "frameReplacement"]

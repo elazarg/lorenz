@@ -5,6 +5,7 @@ import Proofs.InsertClient
 import Proofs.Stack
 import Proofs.Search
 import Proofs.SearchPrice
+import Proofs.Frames
 import Proofs.Merge
 import Proofs.Interfaces
 import Proofs.Encoder
