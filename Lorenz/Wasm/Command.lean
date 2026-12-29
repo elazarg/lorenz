@@ -1,4 +1,5 @@
 import Lorenz.Wasm.Dispatch
+import Lorenz.Wasm.Source
 import Lorenz.Wasm.WordEmit
 import Lorenz.Wasm.Suggest
 import Lorenz.CLI
@@ -34,6 +35,7 @@ structure Options where
   search : Request
   candidates : List String
   suggest : Bool
+  fromHeader : Bool := false
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
@@ -54,7 +56,10 @@ def parse (review : Bool) (args : List String) : Except String Options := do
     if path.startsWith "--" || path.isEmpty then throw "missing path after --candidate"
     extra := path :: extra
     rest := before ++ tail
-  let (args,word) ← take "--word" rest
+  let fromHeader := rest.contains "--from-header"
+  if rest.count "--from-header" > 1 then throw "duplicate --from-header"
+  let (args,word) ← take "--word" (rest.erase "--from-header")
+  if fromHeader && word.isSome then throw "--from-header requires a named pool, incompatible with --word"
   let (args,bound) ← take "--result" args
   let mut result := none
   if let some n := bound then
@@ -65,7 +70,7 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if args.count "--suggest" > 1 then throw "duplicate --suggest"
   let search ← request review (args.erase "--suggest")
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
-  return ⟨word,result,search,extra.reverse,suggest⟩
+  return ⟨word,result,search,extra.reverse,suggest,fromHeader⟩
 
 structure Result where
   message : String
@@ -81,10 +86,30 @@ def report {spec req} (s : Solution spec req) (kind : String) (list : Bool) : Re
 def poolSolution (p : Verify.Program) (req : Request) (input : Option ByteArray)
     (submitted : List Proposal) : Except String (Solution (Pool.spec p) req) := do
   let t ← Pool.partition p
-  let choices ← match input with
-  | some bytes => pure [⟨"binary",bytes⟩]
-  | none => Pool.proposals t.rows req.baseline
-  solve req choices (Pool.validate t) submitted
+  let s ← Pool.solveFull t req input submitted
+  -- The source table detects all-denial for externally submitted code too,
+  -- including a module with unused receipts. See Table.allDenied_run_iff.
+  if t.allDenied then
+    return {s with best := {s.best with label := s.best.label ++ " all-denial"}}
+  return s
+
+def pool (p : Verify.Program) (opt : Options) (list : Bool) (input : Option ByteArray)
+    (submitted : List Proposal) : Except String Result := do
+  if opt.fromHeader then throw "--from-header requires a named pool with explicit steps, cells and frames"
+  let s ← poolSolution p opt.search input submitted
+  return report s "pool" list
+
+def namedPool {root} (p : Named.Parsed root) (opt : Options) (limits : Option Store.Spending)
+    (check : Unit → Except String { _msg : String // p.Honors })
+    (list : Bool) (input : Option ByteArray) (submitted : List Proposal) : Except String Result := do
+  if opt.fromHeader then
+    let d ← Pool.deployFromHeader p opt.search limits check fun start => do
+      let t ← Pool.partitionFrom p.block.code start
+      Pool.solveFrom t opt.search input submitted
+    return report d.solution s!"pool from-header cells>={d.claim.budget.cells} (smaller pools denied)" list
+  let d ← Pool.deploy p opt.search limits check
+    (fun _ => poolSolution p.block.code opt.search input submitted)
+  return report d.solution "pool" list
 
 def word (h : Scalar.Helper) (opt : Options) (list : Bool) (input : Option ByteArray)
     (submitted : List Proposal) : Except String Result := do

@@ -130,6 +130,89 @@ theorem relink {other} {q : Parsed other} {caps code cost}
   exact ⟨v.header declared room abi, w.header (claims.symm.trans declared) room abi⟩
 
 end Verified
+
+/-- A deployment tied to an explicit, callable header. The header's cell
+minimum becomes a machine gate. Its step and frame amounts witness delivery
+but do not replace the program's possibly cheaper gates. -/
+structure HeaderDeployment {root} (p : Parsed root) (req : Request) (limits : Option Spending) where
+  claim : Claim
+  declared : p.claim = some claim
+  representable : InABI claim.budget
+  allowed : Allowed p limits
+  honors : p.Honors
+  solution : Solution (specFrom p.block.code claim.budget.cells) req
+
+def deployFromHeader (p : Parsed root) (req : Request) (limits : Option Spending)
+    (check : Unit → Except String { _msg : String // p.Honors })
+    (generate : (start : Nat) → Except String (Solution (specFrom p.block.code start) req)) :
+    Except String (HeaderDeployment p req limits) := do
+  let allowed ← authorize p limits
+  match declared : p.claim with
+  | none => throw "--from-header requires a named pool with explicit steps, cells and frames"
+  | some claim =>
+    if fits : InABI claim.budget then
+      let header ← check ()
+      let solution ← generate claim.budget.cells
+      return ⟨claim,declared,fits,allowed.property,header.property,solution⟩
+    else throw "--from-header requires steps, cells and frames to fit unsigned 32-bit arguments"
+
+namespace HeaderDeployment
+variable {req : Request} (d : HeaderDeployment p req limits)
+
+def bytes := d.solution.best.bytes
+
+def limit := req.limit d.solution.best.bill
+
+/-- The metered machine returns successfully on both sides of the floor. -/
+theorem execute {b : Budget} (abi : InABI b) :
+    ∃ ptr left, Wasm.execute d.bytes (inputs b) d.limit = some (ptr,left) ∧
+      output d.solution.best.checked.target.image ptr b.cells =
+        .ok (referenceFrom p.block.code d.claim.budget.cells b) := by
+  obtain ⟨ptr,left,exec,_,_,out⟩ := d.solution.run (inputs b)
+  exact ⟨ptr,left,exec,by rwa [budget_inputs abi] at out⟩
+
+theorem denied {b : Budget} (abi : InABI b) (small : b.cells < d.claim.budget.cells) :
+    run d.bytes (inputs b) d.limit = some none := by
+  rw [bytes,limit,refinesFrom d.solution.best.checked d.solution.within abi,
+    referenceFrom,ite_eq_right (Nat.not_le_of_lt small)]
+
+theorem returns_zero {b : Budget} (abi : InABI b) (small : b.cells < d.claim.budget.cells) :
+    ∃ left, Wasm.execute d.bytes (inputs b) d.limit = some (0,left) := by
+  obtain ⟨ptr,left,exec,out⟩ := d.execute abi
+  rw [referenceFrom,ite_eq_right (Nat.not_le_of_lt small),output_denied_iff] at out
+  exact ⟨left,out ▸ exec⟩
+
+theorem exact_run {b : Budget} (abi : InABI b) (room : d.claim.budget.cells ≤ b.cells) :
+    run d.bytes (inputs b) d.limit = some (reference p.block.code b) := by
+  rw [bytes,limit,refinesFrom d.solution.best.checked d.solution.within abi,
+    referenceFrom,ite_eq_left room]
+
+theorem goal_iff {g : Verify.Goal} {s : Nat} (abi : InABI (g.budget s))
+    (room : d.claim.budget.cells ≤ s) :
+    Delivers d.bytes d.limit g s ↔ Verify.Holds p.block.code g s :=
+  delivers_iff_of_run (d.exact_run abi room)
+
+theorem header {s : Nat} (room : d.claim.budget.cells ≤ s) (fits : s < top) :
+    Delivers d.bytes d.limit d.claim.goal s :=
+  (d.goal_iff (g := d.claim.goal) (s := s) ⟨d.representable.1,fits,d.representable.2.2⟩ room).mpr
+    (d.honors d.claim d.declared s room)
+
+/-- A concrete admission at the declared triple rules out a vacuous
+delivery guarantee, even when the cell floor is the largest word. -/
+theorem witness :
+    InABI d.claim.budget ∧ Delivers d.bytes d.limit d.claim.goal d.claim.budget.cells :=
+  ⟨d.representable,d.header (Nat.le_refl _) d.representable.2.1⟩
+
+/-- Both binaries are independently validated against their own linked
+program under the same target request and caller permissions. -/
+theorem relink {other} {q : Parsed other} (fresh : HeaderDeployment q req limits)
+    (same : root.tail = other.tail) {s : Nat} (room : d.claim.budget.cells ≤ s) (fits : s < top) :
+    Delivers d.bytes d.limit d.claim.goal s ∧ Delivers fresh.bytes fresh.limit d.claim.goal s := by
+  have eq := (p.relink_sound q same d.honors fresh.honors).1
+  have claims := Option.some.inj (d.declared.symm.trans (eq.trans fresh.declared))
+  exact ⟨d.header room fits,by rw [claims]; exact fresh.header (claims ▸ room) fits⟩
+
+end HeaderDeployment
 end Lorenz.Wasm.Pool
 
 namespace Lorenz.Named.Source

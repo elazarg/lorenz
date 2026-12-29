@@ -186,8 +186,29 @@ def proposals (rows : List Row) (baseline : Bool) : Except String (List Proposal
   let label := if data.entries.size ≤ 16 then "tree" else "balanced"
   return (plans data.entries).map fun p => emit label p.expr
 
+/-- Submitted modules, generated candidates and independent certification
+all use the validator for the selected storage policy. -/
+private def solveRows {goal : Spec} (rows : List Row) (req : Request)
+    (check : (bytes : ByteArray) → Except String (Certificate goal bytes))
+    (input : Option ByteArray) (submitted : List Proposal) :
+    Except String (Solution goal req) := do
+  let choices ← match input with
+    | some bytes => pure [⟨"binary",bytes⟩]
+    | none => proposals rows req.baseline
+  solve req choices check submitted
+
+def solveFull {p : Verify.Program} (t : Table p 0) (req : Request)
+    (input : Option ByteArray) (submitted : List Proposal) :
+    Except String (Solution (spec p) req) :=
+  solveRows t.rows req (validate t) input submitted
+
+def solveFrom {p : Verify.Program} {start : Nat} (t : Table p start) (req : Request)
+    (input : Option ByteArray) (submitted : List Proposal) :
+    Except String (Solution (specFrom p start) req) :=
+  solveRows t.guarded req (validateFrom t) input submitted
+
 def compile {p : Verify.Program} (t : Table p 0) (req : Request) :
-    Except String (Solution (spec p) req) := do
-  solve req (← proposals t.rows req.baseline) (validate t)
+    Except String (Solution (spec p) req) :=
+  solveFull t req none []
 
 end Lorenz.Wasm.Pool

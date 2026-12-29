@@ -14,9 +14,13 @@ The validator has no dependency on the optimizer or its decision trees.
 namespace Lorenz.Wasm.Pool
 open Verify
 
-def spec (p : Program) : Spec := fun m env ptr =>
+private def specFor (expected : Budget → Option Receipt) : Spec := fun m env ptr =>
   m.arity = 3 ∧ m.image.extract 0 4 = header ∧
-  output m.image ptr (budget env).cells = .ok (reference p (budget env))
+  output m.image ptr (budget env).cells = .ok (expected (budget env))
+
+def spec (p : Program) : Spec := specFor (reference p)
+
+def specFrom (p : Program) (start : Nat) : Spec := specFor (referenceFrom p start)
 
 private def cuts (n : Nat) : List (Range × Bool) :=
   (if 0 < n then [(⟨0,min n top - 1⟩,false)] else []) ++
@@ -108,32 +112,41 @@ private def checkRegions (m : Module) : (xs : List Region) →
       · obtain ⟨w,hw,cost,out⟩ := more.property r member env ok
         exact ⟨w,hw,cost.right _,out⟩⟩
 
-def validate {p : Program} (t : Table p 0) (bytes : ByteArray) :
-    Except String (Certificate (spec p) bytes) := do
+private def validateRows {expected : Budget → Option Receipt} (rows : List Row)
+    (proof : Covers rows expected) (bytes : ByteArray) :
+    Except String (Certificate (specFor expected) bytes) := do
   match read : decode bytes with
   | .error e => throw e
   | .ok m =>
     if abi : m.arity = 3 ∧ m.image.extract 0 4 = header then
-      let boxes := t.rows.flatMap Row.regions
+      let boxes := rows.flatMap Row.regions
       let k ← checkRegions m boxes
       return ⟨m,read,k.val,by
         intro env
         have endPoint : (budget env).cells < top := (env 1).isLt
-        obtain ⟨r,mem,within⟩ := t.cover _ (Nat.zero_le _) endPoint
+        obtain ⟨r,mem,within,agree⟩ := proof _ endPoint
         obtain ⟨box,member,models,want⟩ := covered env within
         have present : box ∈ boxes := List.mem_flatMap.mpr ⟨r,mem,member⟩
         obtain ⟨ptr,hw,cost,hout⟩ := k.property _ present env models
         refine ⟨ptr,hw,cost,abi.1,abi.2,?_⟩
-        simp only [output,hout,want,Except.map,t.valid r mem _ within]⟩
+        simp only [output,hout,want,Except.map,agree]⟩
     else throw "expected run(steps, cells, frames) and a Lorenz receipt segment"
+
+def validate {p : Program} (t : Table p 0) (bytes : ByteArray) :
+    Except String (Certificate (spec p) bytes) :=
+  validateRows t.rows t.covers bytes
+
+/-- Include every input below the floor in validation even though none of
+those inputs are evaluated by the source partitioner. -/
+def validateFrom {p : Program} {start : Nat} (t : Table p start) (bytes : ByteArray) :
+    Except String (Certificate (specFrom p start) bytes) :=
+  validateRows t.guarded t.guarded_covers bytes
 
 def inputs (b : Budget) : Env
   | 0 => BitVec.ofNat 32 b.steps
   | 1 => BitVec.ofNat 32 b.cells
   | 2 => BitVec.ofNat 32 b.frames
   | _ => 0
-
-def InABI (b : Budget) := b.steps < top ∧ b.cells < top ∧ b.frames < top
 
 theorem budget_inputs {b : Budget} (h : InABI b) : budget (inputs b) = b := by
   unfold InABI top at h
@@ -147,28 +160,59 @@ def run (bytes : ByteArray) (env : Env) (limit : Bill) : Option (Option Receipt)
   let (ptr,_) ← execute bytes env limit
   (output m.image ptr (budget env).cells).toOption
 
+/-- A denial has one concrete ABI encoding. A malformed receipt is an error. -/
+theorem output_denied_iff {ptr : Word} {image : ByteArray} {cells : Nat} :
+    output image ptr cells = .ok none ↔ ptr = 0 := by
+  by_cases z : ptr = 0
+  · subst ptr; exact iff_of_true rfl rfl
+  simp only [output,lookup,z,ite_false,iff_false]
+  split <;> simp [Except.map,bind,Except.bind,pure,Except.pure]
+  cases Read.receipt.run ⟨image,ptr.toNat⟩ <;> simp
+
 variable {p : Program} {bytes : ByteArray} {limit : Bill}
 
-theorem refines (c : Certificate (spec p) bytes) (funded : c.bill.Fits limit)
+private theorem refinesFor {expected : Budget → Option Receipt}
+    (c : Certificate (specFor expected) bytes) (funded : c.bill.Fits limit)
     {b : Budget} (abi : InABI b) :
-    run bytes (inputs b) limit = some (reference p b) := by
+    run bytes (inputs b) limit = some (expected b) := by
   obtain ⟨ptr,left,exec,_,_,_,_,result⟩ := c.run (inputs b) limit funded
   rw [budget_inputs abi] at result
   simp [run,c.decoded,exec,budget_inputs abi,result,Except.toOption]
+
+theorem refines (c : Certificate (spec p) bytes) (funded : c.bill.Fits limit)
+    {b : Budget} (abi : InABI b) :
+    run bytes (inputs b) limit = some (reference p b) :=
+  refinesFor c funded abi
+
+theorem refinesFrom {start : Nat} (c : Certificate (specFrom p start) bytes)
+    (funded : c.bill.Fits limit) {b : Budget} (abi : InABI b) :
+    run bytes (inputs b) limit = some (referenceFrom p start b) :=
+  refinesFor c funded abi
+
+theorem Table.allDenied_run_iff (t : Table p 0) (c : Certificate (spec p) bytes)
+    (funded : c.bill.Fits limit) :
+    t.allDenied = true ↔ ∀ b, InABI b → run bytes (inputs b) limit = some none := by
+  rw [t.allDenied_iff]
+  exact forall_congr' fun b => forall_congr' fun abi => by simp [refines c funded abi]
 
 def Delivers (bytes : ByteArray) (limit : Bill) (g : Goal) (cells : Nat) :=
   ∃ r, run bytes (inputs (g.budget cells)) limit = some (some r) ∧
     g.accepts (r.trace.filterMap g.observation.channel.buffer?) (Store.Ledger.report r.trace) = true
 
-/-- Either side can discharge the same delivery obligation. The target
-allowance and Lorenz opening credit remain independently quantified. -/
-theorem delivers_iff (c : Certificate (spec p) bytes) (funded : c.bill.Fits limit)
-    {g : Goal} {cells : Nat} (abi : InABI (g.budget cells)) :
+theorem delivers_iff_of_run {g : Goal} {cells : Nat}
+    (exactRun : run bytes (inputs (g.budget cells)) limit = some (reference p (g.budget cells))) :
     Delivers bytes limit g cells ↔ Holds p g cells := by
-  rw [Delivers,refines c funded abi,reference_eq,Holds,Prog.admit_iff Store.valid]
+  rw [Delivers,exactRun,reference_eq,Holds,Prog.admit_iff Store.valid]
   by_cases h : (p.run Store.sem () cells).2.Fits (g.budget cells)
   all_goals
     unfold Goal.budget at h
     simp [Goal.budget,Store.observations,Store.spending,Store.events_eq,h]
+
+/-- Either side can discharge the same delivery obligation. The target
+allowance and Lorenz opening credit remain independently quantified. -/
+theorem delivers_iff (c : Certificate (spec p) bytes) (funded : c.bill.Fits limit)
+    {g : Goal} {cells : Nat} (abi : InABI (g.budget cells)) :
+    Delivers bytes limit g cells ↔ Holds p g cells :=
+  delivers_iff_of_run (refines c funded abi)
 
 end Lorenz.Wasm.Pool

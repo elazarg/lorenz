@@ -29,6 +29,39 @@ one succeeds with two charged refusals. The last one succeeds without a
 refusal. A program that always delivers those final arrays would fail
 validation.
 
+## Deploy from a declared minimum
+
+By default every triple of unsigned 32-bit inputs must agree with the
+source. This includes storage **below** the minimum promised by the
+author. For a deployment that can deny smaller requests, use the same
+`--from-header` policy when compiling and certifying.
+
+```sh
+"$lorenz" compile examples/ingest.lor "$out/deployed.wasm" --from-header --pages 1
+"$lorenz" certify examples/ingest.lor "$out/deployed.wasm" --from-header --pages 1
+node tools/run.mjs "$out/deployed.wasm" 56 9 2
+```
+
+For this client the floor is nine cells. A call at seven cells now
+returns zero, even with ample steps and frames. At nine and above the
+original step and frame gates, reservation decisions, charges, published
+results and private events all survive. This also covers calls with fewer
+steps or frames than the declared allowance. With default ranking the
+module shrinks from 197 bytes to 154. Both certify at 18 operations.
+
+The named header must hold and every coordinate must fit the ABI. That
+gives a concrete, successful call at the declared triple, even if the
+minimum cell count is the largest representable word. In unrestricted
+mode, a faithful implementation can deny all inputs. The checker reports
+`all-denial` when this happens.
+
+A [replacement test](../tests/deployment.py) changes a provider only
+on a path below the promised storage. The two unrestricted modules take
+one and three pages. Both restricted modules fit the same one-page cap
+at 1,007 bytes and twelve operations. Always validate the replacement
+with the required policy and target caps. Another compatible provider
+changes the recorded reservation, so reusing the old bytes fails.
+
 ## Choose a target budget
 
 The pool arguments are unsigned 32-bit **Lorenz** steps, cells and frames.

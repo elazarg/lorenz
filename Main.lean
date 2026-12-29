@@ -39,6 +39,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz compile FILE NEW.wasm [OPTIONS]     write a checked standalone WebAssembly module",
   "lorenz certify FILE MODULE.wasm [CAPS]     check bytes independently against the source",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
+  "Use --from-header to deny storage below a named pool's cell minimum and keep all other decisions.",
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
   "Use --word FN for a visible word helper and --result N for a result ceiling.",
@@ -572,17 +573,14 @@ private def target (op path : String) (args : List String) (limits : Limits) :
     | .error e => return .error e
     | .ok data => submitted := Wasm.Proposal.mk s!"external-{i}" data :: submitted
   let extra := submitted.reverse
-  let compile := fun (block : Named.Program) => do
-    let s ← Wasm.Command.poolSolution block.code req.search bytes extra
-    return Wasm.Command.report s "pool" (op == "target")
+  let compile := fun (block : Named.Program) =>
+    Wasm.Command.pool block.code req (op == "target") bytes extra
   let result ← match req.word with
   | none => withSource path compile fun root =>
     match Named.parsePool root with
     | .error e => .error e
-    | .ok p => do
-      let d ← Wasm.Pool.deploy p req.search limits (fun _ => checkPool p [])
-        (fun _ => Wasm.Command.poolSolution p.block.code req.search bytes extra)
-      return Wasm.Command.report d.solution "pool" (op == "target")
+    | .ok p => Wasm.Command.namedPool p req limits (fun _ => checkPool p [])
+        (op == "target") bytes extra
   | some fn => withSource path (fun _ => .error "--word requires a named word function") fun root => do
       let some h := root.lib.words.find? (·.name == fn) | throw s!"unknown word helper '{fn}'"
       Wasm.Command.word h req (op == "target") bytes extra

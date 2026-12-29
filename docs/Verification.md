@@ -97,7 +97,8 @@ module under the requested limits. Search gives no optimality guarantee.
 
 | Source | What the certificate adds |
 | --- | --- |
-| Closed pool | [`Wasm.Pool.refines` and `delivers_iff`](../Lorenz/Wasm/Validate.lean) cover all unsigned 32-bit triples of steps, cells and frames. Denial is a successful return of zero. On admission the receipt gives the exact peaks, net debits, dropped arrays and capacities, reservation outcomes, shortfalls and ordered quota movements. |
+| Closed pool | [`Wasm.Pool.refines` and `delivers_iff`](../Lorenz/Wasm/Validate.lean) cover all unsigned 32-bit triples of steps, cells and frames. Denial is a successful return of zero. On admission the receipt gives the exact peaks, net debits, released arrays, publication tags, capacities, reservation outcomes, shortfalls and ordered quota movements. |
+| `--from-header` | [`HeaderDeployment.returns_zero`, `exact_run` and `witness`](../Lorenz/Wasm/Source.lean) prove denial below the declared cell minimum, exact behavior for every representable triple above or at that floor, and delivery at the declared triple. [`Table.allDenied_run_iff`](../Lorenz/Wasm/Validate.lean) characterizes the unrestricted warning. |
 | Named pool | [`Wasm.Pool.deploy`](../Lorenz/Wasm/Source.lean) checks any declared header and optional `--allow` caps. `Verified.settles` accounts for payment and refund. `Verified.authorized` covers every prefix of the quota trace when caps are supplied. `Verified.relink` requires unchanged pool tokens and a freshly validated replacement. The bills and traces can differ while both modules meet the same header. |
 | Open `--word FN` | [`Wasm.Kernel.paid`](../Lorenz/Wasm/WordCheck.lean) connects a call funded at the source price to the same result in the module for arbitrary arguments. `feedback` can tighten the published upper bound using the decoded result range. A cheaper target leaves the source price unchanged. |
 

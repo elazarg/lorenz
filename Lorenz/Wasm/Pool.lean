@@ -7,17 +7,26 @@ import Lorenz.Wasm.Receipt
 A closed pool still has three open inputs. Specialize on the interval of
 possible cell counts. Keep the step and frame gates symbolic in each row.
 Split a denied region at its entry peak before transporting the trace.
-`Table.cover` includes every representable input, including zero.
+`Table.cover` includes every representable input from its starting cell
+count onward. For header deployments a single denial covers smaller pools.
 -/
 namespace Lorenz.Wasm.Pool
 open Store Verify
 
 def top : Nat := 2^32
 
+def InABI (b : Budget) := b.steps < top ∧ b.cells < top ∧ b.frames < top
+
+instance (b : Budget) : Decidable (InABI b) := by unfold InABI; infer_instance
+
 def budget (args : Env) : Budget := ⟨(args 0).toNat,(args 1).toNat,(args 2).toNat⟩
 
 def reference (p : Program) (b : Budget) : Option Receipt :=
   (p.admit sem () b).map fun r => ⟨r.2,events p b.cells⟩
+
+/-- Restrict storage alone. All step and frame gates still come from the program. -/
+def referenceFrom (p : Program) (start : Nat) (b : Budget) : Option Receipt :=
+  if start ≤ b.cells then reference p b else none
 
 theorem reference_eq (p : Program) (b : Budget) :
     reference p b =
@@ -62,6 +71,67 @@ structure Table (p : Program) (start : Nat) where
   cover : ∀ t, start ≤ t → t < top → ∃ r ∈ rows, r.contains t
 
 variable {p : Program} {s : Nat}
+
+/-- The same rows drive code generation and validation. An external
+implementation must also return denial throughout the excluded interval. -/
+def Table.guarded (t : Table p s) : List Row :=
+  if s = 0 then t.rows else ⟨0,s,none⟩ :: t.rows
+
+def Covers (rows : List Row) (expected : Budget → Option Receipt) : Prop :=
+  ∀ b : Budget, b.cells < top → ∃ r ∈ rows, r.contains b.cells ∧
+    (r.result b).map (Receipt.restore b.cells) = expected b
+
+theorem Table.guarded_covers (t : Table p s) : Covers t.guarded (referenceFrom p s) := by
+  intro b hi
+  by_cases room : s ≤ b.cells
+  · obtain ⟨r,mem,h⟩ := t.cover b.cells room hi
+    have member : r ∈ t.guarded := by
+      unfold guarded
+      split
+      · exact mem
+      · exact .tail _ mem
+    exact ⟨r,member,h,by rw [referenceFrom,ite_eq_left room,t.valid r mem b h]⟩
+  · have lt := Nat.lt_of_not_ge room
+    rw [guarded,ite_eq_right (show s ≠ 0 by omega),referenceFrom,ite_eq_right room]
+    exact ⟨_,.head _,⟨Nat.zero_le _,lt⟩,rfl⟩
+
+theorem Table.covers (t : Table p 0) : Covers t.rows (reference p) := by
+  simpa [guarded,show referenceFrom p 0 = reference p by funext b; simp [referenceFrom]]
+    using t.guarded_covers
+
+/-- Test the largest opening step and frame allowances once per nonempty
+row. This also handles a source whose draw exceeds every ABI argument. -/
+def Table.allDenied (t : Table p 0) : Bool :=
+  t.rows.all fun r => decide (r.lo < r.hi ∧ r.lo < top →
+    r.result ⟨top-1,r.lo,top-1⟩ = none)
+
+theorem Table.allDenied_iff (t : Table p 0) :
+    t.allDenied = true ↔ ∀ b, InABI b → reference p b = none := by
+  simp only [allDenied,List.all_eq_true,decide_eq_true_eq]
+  constructor
+  · intro deny b abi
+    obtain ⟨r,mem,⟨lo,hi⟩,eq⟩ := t.covers b abi.2.1
+    have no := deny r mem ⟨Nat.lt_of_le_of_lt lo hi,
+      Nat.lt_of_le_of_lt lo abi.2.1⟩
+    rw [← eq]
+    have result : r.result b = none := by
+      unfold InABI at abi
+      cases ticket : r.ticket with
+      | none => simp [Row.result,ticket]
+      | some packet =>
+        simp only [Row.result,ticket,bind,Option.bind_some] at no ⊢
+        split
+        · rename_i gates
+          rw [ite_eq_left (by omega)] at no
+          contradiction
+        · rfl
+    rw [result]
+    rfl
+  · intro denied r mem nonempty
+    obtain ⟨hi,abi⟩ := nonempty
+    have eq := t.valid r mem ⟨top-1,r.lo,top-1⟩ ⟨Nat.le_refl _,hi⟩
+    rw [denied _ ⟨show top-1 < top by decide,abi,show top-1 < top by decide⟩] at eq
+    exact Option.map_eq_none_iff.mp eq
 
 private def endAt (s : Nat) (es : List Event) : Nat :=
   match jump es with
@@ -137,8 +207,10 @@ private def scan {s : Nat} (r : Evaluate.Receipt p () s) (again : Evaluate.Retry
     else throw "inconclusive: could not advance the storage partition"
 
 /-- Share the same checker work allowance and prefix cache as `lorenz explore`. -/
-def partition (p : Program) : Except String (Table p 0) := do
-  let plan ← Evaluate.prepare p () 0 none Evaluate.allowance
+def partitionFrom (p : Program) (start : Nat) : Except String (Table p start) := do
+  let plan ← Evaluate.prepare p () start none Evaluate.allowance
   scan plan.first plan.again Evaluate.changes
+
+def partition (p : Program) : Except String (Table p 0) := partitionFrom p 0
 
 end Lorenz.Wasm.Pool
