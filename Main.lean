@@ -33,7 +33,8 @@ private def usage : String := String.intercalate "\n" [
   "lorenz run FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   run a plugin",
   "lorenz trace FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   include work and Wasm costs",
   "For plugin run and trace, replace CSV with --bytes PATH to supply a byte file.",
-  "lorenz price FILE N                        quote a plugin at input length N",
+  "Use --reader CSV or --reader-bytes PATH for each additional input.",
+  "lorenz price FILE N [N ...]                quote a plugin at the given input lengths",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES --drops [CSV ...]",
   "                                           check every drop in every larger pool",
@@ -402,7 +403,8 @@ private def namedCommand (mode : String) (root : Modules.Project) (args : List S
     let [tag, size] := args | throw usage
     return ← describeNext root tag (← CLI.natural "handle size" size)
   if mode == "growth" then return ← Modules.growth root args
-  if root.tail.head? == some "plugin" && !(mode == "price" && args.length == 2) then
+  let functionPrice := mode == "price" && args.length == 2 && (args.headD "").toNat?.isNone
+  if root.tail.head? == some "plugin" && !functionPrice then
     return ← Plugin.Command.source root mode args limits
   if mode == "price" then
     let [fn, size] := args | throw usage

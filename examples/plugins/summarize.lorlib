@@ -1,0 +1,51 @@
+export payout;
+
+// Combine (payee, amount) pairs in first-appearance order. The host
+// supplies a separate list of (payee, cap) pairs and the expected total.
+// The first matching cap applies. A missing or zero cap denies the batch.
+stream payout(mut array dst, array batch, array policy, word control) returns word budget steps 31*n*n + 37*n + 27 width n {
+  let valid = ((len(batch) & 1) == 0) & ((len(policy) & 1) == 0);
+  let position = 0;
+  let total = 0;
+  let first = 0;
+  let sum = 0;
+  for x in batch {
+    if position & 1 {
+      // The remaining allowance prevents overflow of every accepted sum.
+      if (x == 0) | (x > control - total) { set valid = 0; }
+      else { set total = total + x; }
+      if first { emit dst sum; }
+    } else {
+      let cursor = 0;
+      let same = 0;
+      let cap = 0;
+      set first = 1;
+      set sum = 0;
+      for y in batch {
+        if cursor & 1 {
+          if same { set sum = sum + y; }
+        } else {
+          set same = x == y;
+          if same & (cursor < position) { set first = 0; }
+        }
+        set cursor = cursor + 1;
+      }
+
+      // A match ends the policy scan only. The batch scan continues.
+      let field = 0;
+      for y in policy {
+        if field {
+          if same { set cap = y; break; }
+          set field = 0;
+        } else {
+          set same = x == y;
+          set field = 1;
+        }
+      }
+      if (cap == 0) | (sum > cap) { set valid = 0; }
+      if first { emit dst x; }
+    }
+    set position = position + 1;
+  }
+  return valid & (total == control);
+}

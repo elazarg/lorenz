@@ -49,13 +49,13 @@ def change (s : Named.Rebuilt files provider key) : Except String (Change s) :=
     if ok : new.covers old then .ok ⟨old,new,a,b,ok⟩
     else .error "relinked plugin does not preserve the input interface and resource ceilings"
 
-theorem Change.admission (c : Change s) (n : Nat) (b : Budget) :
-    c.before.admitted n b = true → c.after.admitted n b = true :=
-  (Entry.covers_sound c.compatible).2 n b
+theorem Change.admission (c : Change s) (ns : List Nat) (b : Budget) :
+    c.before.admitted ns b = true → c.after.admitted ns b = true :=
+  (Entry.covers_sound c.compatible).2.2 ns b
 
 theorem Change.identical (c : Change s) (reverse : c.before.covers c.after = true)
-    (n : Nat) (b : Budget) : c.before.admitted n b = c.after.admitted n b :=
-  Entry.same_gates reverse c.compatible n b
+    (ns : List Nat) (b : Budget) : c.before.admitted ns b = c.after.admitted ns b :=
+  Entry.same_gates reverse c.compatible ns b
 
 end Plugin
 end Lorenz

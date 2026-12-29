@@ -92,7 +92,7 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     expression e
     tag 0x36
     count 2
-    count (4 * p.limit)
+    count (4 * p.scratch)
     increment p.slots
   | .finish e => do
     expression e
@@ -111,18 +111,18 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     tag 0x05
     commands p cursor (exit+1) n
     tag 0x0b
-  | .scan i b => do
+  | .scan reader i b => do
     constant 0
     localSet cursor
     literal [0x02,0x40,0x03,0x40]
     localGet cursor
-    localGet 0
+    localGet (lenSlot reader)
     literal [0x4f,0x0d]
     count 1
     address cursor
     tag 0x28
     count 2
-    count 0
+    count (4 * p.base reader)
     localSet i
     commands p (cursor+1) 1 b
     increment cursor
@@ -135,11 +135,29 @@ private def returnIf (status : Nat) : Parser Unit := do
   constant status
   literal [0x0f,0x0b]
 
+/-- Check the initial maximum and both possible values of each update. -/
+private def longest (p : Plan) : Parser Unit := do
+  if p.readers ≤ 1 then return
+  let top := p.top
+  localGet 0
+  localSet top
+  for i in [1:p.readers] do
+    let next := lenSlot i
+    localGet top
+    localGet next
+    literal [0x49,0x04,0x7f]
+    localGet next
+    tag 0x05
+    localGet top
+    tag 0x0b
+    localSet top
+
 private def function (p : Plan) : Parser Unit := do
   count 1
   count (p.locals - p.arity)
   tag 0x7f
-  localGet 0
+  longest p
+  localGet p.top
   constant p.limit
   tag 0x4b
   returnIf 0
@@ -161,7 +179,7 @@ private def function (p : Plan) : Parser Unit := do
   localGet 4
   tag 0x45
   returnIf 2
-  constant (4 * p.limit)
+  constant (4 * p.scratch)
   localGet p.slots
   tag 0x10
   count 0
@@ -194,7 +212,7 @@ private def module (p : Plan) : Parser Unit := do
   tag 7
   sized do
     count 2
-    name "run"
+    name p.exportName
     tag 0
     count 1
     name "memory"

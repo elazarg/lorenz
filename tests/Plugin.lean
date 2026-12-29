@@ -9,7 +9,7 @@ private def check (ok : Bool) (msg : String) : IO Unit := do
 
 private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit := do
   if h : provider.readers.length = 1 ∧ provider.returnsWord = true then
-    let e : Entry := ⟨provider,4096,h.1,h.2⟩
+    let e : Entry := ⟨provider,4096,by omega,h.2⟩
     let c ← IO.ofExcept (prepare e)
     let p := c.plan
     let bytes := Emit.module p
@@ -21,15 +21,15 @@ private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit :
     -- must trap. Refusing admission is safe even with no accessible memory.
     let fresh : Memory.Words := fun i => input[i]?.getD 0xdecafbad
     let invoke := fun bytes steps mask =>
-      Memory.invoke p bytes fresh 6 steps 12 1 1 [] (· == [42,0,7]) mask
-    check (decide (invoke bytes 59 (Memory.regions p 6 3) = some ⟨4,some [42,0,7]⟩))
+      Memory.invoke p bytes fresh [6] steps 12 1 1 [] (· == [42,0,7]) mask
+    check (decide (invoke bytes 59 (Memory.regions p [6] 3) = some ⟨4,some [42,0,7]⟩))
       "flat memory payload"
-    check ((invoke bytes 59 (Memory.regions p 5 3)).isNone) "last input word unguarded"
-    check ((invoke bytes 59 (Memory.regions p 6 2)).isNone) "last output word unguarded"
-    check (decide (invoke bytes (rate * 6 + 10 |> BitVec.ofNat 32) (Memory.regions p 0 0) =
+    check ((invoke bytes 59 (Memory.regions p [5] 3)).isNone) "last input word unguarded"
+    check ((invoke bytes 59 (Memory.regions p [6] 2)).isNone) "last output word unguarded"
+    check (decide (invoke bytes (rate * 6 + 10 |> BitVec.ofNat 32) (Memory.regions p [0] 0) =
       some ⟨0,none⟩)) "denial touched memory"
     check ((invoke (bytes.push 0) 0 {}).isNone) "invalid bytes reached admission"
-    let sample := p.tally input [] 59 12 1 1
+    let sample := p.tally [input] [] 59 12 1 1
     check (decide (sample = ⟨ops,3,depth⟩)) s!"path count {repr sample}"
     for (xs, payload) in [(input,some [42,0,7]), ([0,1],some []), ([],none),
         ([0,1,0,1],none), ([0,0,0,1,7],none), ([4294967295,0,1],some [4294967295])] do
@@ -39,18 +39,18 @@ private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit :
           (work,cells,1,1,false),(work-1,cells,1,1,true),(work,cells,0,1,true),
           (work,cells-1,1,1,true)] do
         let args := allowance (BitVec.ofNat 32 a) (BitVec.ofNat 32 b) (BitVec.ofNat 32 f)
-        let r := e.run xs [] args q (fun _ => reply)
+        let r := e.run [xs] [] args q (fun _ => reply)
         let visible := if a < work || b < cells || f == 0 || q == 0 then none else payload
         check (decide (r.sent = visible)) "incorrect call"
-        let y := execute p bytes xs [] (BitVec.ofNat 32 a) (BitVec.ofNat 32 b)
+        let y := execute p bytes [xs] [] (BitVec.ofNat 32 a) (BitVec.ofNat 32 b)
           (BitVec.ofNat 32 f) (BitVec.ofNat 32 q) (fun _ => reply)
         check (decide (y = some r)) "source and decoded module disagree"
         let memory : Memory.Words := fun i => xs[i]?.getD 0xdecafbad
-        let (z,measured) := Memory.invokeMeter p bytes memory (BitVec.ofNat 32 xs.length)
+        let (z,measured) := Memory.invokeMeter p bytes memory [BitVec.ofNat 32 xs.length]
           (BitVec.ofNat 32 a) (BitVec.ofNat 32 b) (BitVec.ofNat 32 f) (BitVec.ofNat 32 q)
-          [] (fun _ => reply) (Memory.regions p xs.length (provider.run [xs] []).1.length)
+          [] (fun _ => reply) (Memory.regions p [xs.length] (provider.run [xs] []).1.length)
         check (decide (z = y)) "flat and logical executions disagree"
-        let expected := p.tally xs [] (BitVec.ofNat 32 a) (BitVec.ofNat 32 b)
+        let expected := p.tally [xs] [] (BitVec.ofNat 32 a) (BitVec.ofNat 32 b)
           (BitVec.ofNat 32 f) (BitVec.ofNat 32 q)
         check (decide (measured = expected)) "flat and logical instruction counts disagree"
   else throw (IO.userError "invalid frame provider")
@@ -89,18 +89,56 @@ private def early : IO Unit := do
   let bytes := Emit.module p
   let _ ← IO.ofExcept (certify c bytes)
   check ((p.bound 4096).ops == 135215) "early rejection charged on continuing visits"
-  let onlyFirst := Code.scan 5 (.seq .stop (.emit (.get 5)))
+  let onlyFirst := Code.scan 0 5 (.seq .stop (.emit (.get 5)))
   check ((onlyFirst.ceiling 0).ops == 8 && (onlyFirst.ceiling 1).ops == 14 &&
     (onlyFirst.ceiling 1000000).ops == 14) "unreachable suffix increased the ceiling"
   -- Admit 4,096 words but trap on every access except the first load.
-  let attempt := fun reads => Memory.invokeMeter p bytes (fun _ => 0) 4096
-    122904 8192 1 1 [10,5000] (fun _ => true) (Memory.regions p reads 0)
+  let attempt := fun reads => Memory.invokeMeter p bytes (fun _ => 0) [4096]
+    122904 8192 1 1 [10,5000] (fun _ => true) (Memory.regions p [reads] 0)
   check ((attempt 0).1.isNone) "missing first load"
   let (result,cost) := attempt 1
   check (decide (result = some ⟨1,none⟩)) "read or wrote after break"
   check (cost.ops == 56) "charged the back edge of a terminated scan"
 
+private def multiple : IO Unit := do
+  let text := "
+    stream mix(mut array out, array a, array b, array c, word tag) returns word steps infer {
+      emit out tag + len(a) + len(b) + len(c);
+      for z in c { emit out z; }
+      for y in b { emit out y; }
+      for x in a { emit out x; }
+      return 1;
+    }
+    plugin mix upto 8 publish with quota(Calls);"
+  let some client := Plugin.client? ⟨"mix.lor",[("mix.lor",text)]⟩
+    | throw (IO.userError "loading three readers")
+  let e := client.parsed
+  let c ← IO.ofExcept (prepare e)
+  let p := c.plan
+  let bytes := Emit.module p
+  let _ ← IO.ofExcept (certify c bytes)
+  let rs : Stream.Readers := [[10],[],[24,25,26]]
+  let q := e.quote (sizes rs)
+  check (p.exportName == "run3" && p.scratch == 24 && q.cells == 14) "multi-reader layout"
+  -- Leave a gap for the empty reader. The last reader sets the price.
+  let mem : Memory.Words := fun i => match i with
+    | 0 => 10 | 16 => 24 | 17 => 25 | 18 => 26 | _ => 0xdecafbad
+  let steps := BitVec.ofNat 32 q.steps
+  let payload : List Wasm.Word := [11,24,25,26,10]
+  let attempt := fun lens work cells mask =>
+    Memory.invokeMeter p bytes mem lens work cells 1 1 [7] (· == payload) mask
+  let (answer,cost) := attempt [1,0,3] steps 14 (Memory.regions p [1,0,3] 5)
+  check (decide (answer = some ⟨4,some payload⟩)) "wrong reader or word argument"
+  check (decide (cost = p.tally rs [7] steps 14 1 1)) "multi-reader instruction count"
+  check ((attempt [1,0,3] steps 14 (Memory.regions p [1,0,2] 5)).1.isNone) "last reader not guarded"
+  let closed := Memory.regions p [] 0
+  check (decide ((attempt [1,0,3] steps 13 closed).1 = some ⟨0,none⟩)) "underfunded inputs"
+  check (decide ((attempt [1,0,3] (steps-1) 14 closed).1 = some ⟨0,none⟩)) "underfunded scans"
+  let (denied,fee) := attempt [1,9,3] steps 14 closed
+  check (decide (denied = some ⟨0,none⟩) && fee.ops == 20) "length gate skipped middle reader"
+
 def main : IO Unit := do
+  multiple
   early
   prices
   checkDeployment Library.Receive.original

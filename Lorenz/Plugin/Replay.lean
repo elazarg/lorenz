@@ -45,30 +45,33 @@ abbrev entry : Entry := r.client.parsed
 abbrev plan : Plan := r.certificate.plan
 
 /-- One bill for this path, including the full fixed memory and binary. -/
-def bill (xs args : List Word) (steps cells frames calls : Word) : Bill :=
-  ⟨r.plan.tally xs args steps cells frames calls,r.plan.locals,r.plan.pages,bytes.size⟩
+def bill (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word) : Bill :=
+  ⟨r.plan.tally rs args steps cells frames calls,r.plan.locals,r.plan.pages,bytes.size⟩
 
-theorem bounded (xs args : List Word) (steps cells frames calls : Word) :
-    (r.bill xs args steps cells frames calls).Fits cap := by
-  have small := r.plan.tally_le xs args steps cells frames calls (n := r.plan.limit) (by omega)
+theorem bounded (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word) :
+    (r.bill rs args steps cells frames calls).Fits cap := by
+  have small := r.plan.tally_le rs args steps cells frames calls (n := r.plan.limit) (by omega)
   obtain ⟨ops,stack,control,rest⟩ := r.within
   exact ⟨Nat.le_trans small.1 ops,Nat.le_trans small.2.1 stack,Nat.le_trans small.2.2 control,rest⟩
 
 /-- Guest execution from just the staged words, numeric arguments and callback. -/
-def invoke (mem : Memory.Words) (n steps cells frames calls : Word)
+def invoke (mem : Memory.Words) (lens : List Word)
+    (steps cells frames calls : Word)
     (args : List Word) (host : List Word → Bool) (access : Memory.Access := {}) : Option Outcome :=
-  Memory.invoke r.plan bytes mem n steps cells frames calls args host access
+  Memory.invoke r.plan bytes mem lens steps cells frames calls args host access
 
-theorem run (xs args : List Word) (steps cells frames calls : Word)
+theorem run (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : List Word → Bool)
-    (len : xs.length < 2^32) (arity : args.length = r.entry.provider.params.length)
-    (loaded : r.entry.admitted xs.length (allowance steps cells frames) = true →
-      Memory.Contains mem 0 xs) :
-    let used := (r.entry.provider.pass [xs] args).1.sink.high
-    let expected := some (r.entry.run xs args (allowance steps cells frames) calls.toNat host)
-    let run := fun a => r.invoke mem (BitVec.ofNat 32 xs.length) steps cells frames calls args host a
-    run {} = expected ∧ run (Memory.regions r.plan xs.length used) = expected :=
-  r.certificate.deployed xs args steps cells frames calls mem host len arity loaded
+    (len : span (sizes rs) < 2^32) (count : rs.length = r.entry.provider.readers.length)
+    (arity : args.length = r.entry.provider.params.length)
+    (loaded : r.entry.admitted (sizes rs) (allowance steps cells frames) = true →
+      Memory.Staged r.plan mem rs) :
+    let used := (r.entry.provider.pass rs args).1.sink.high
+    let expected := some (r.entry.run rs args (allowance steps cells frames) calls.toNat host)
+    let run := fun a => r.invoke mem ((sizes rs).map (BitVec.ofNat 32))
+      steps cells frames calls args host a
+    run {} = expected ∧ run (Memory.regions r.plan (sizes rs) used) = expected :=
+  r.certificate.deployed rs args steps cells frames calls mem host len count arity loaded
 
 end Replay
 end Lorenz.Plugin

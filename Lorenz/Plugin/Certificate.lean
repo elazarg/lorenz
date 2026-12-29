@@ -17,64 +17,69 @@ def totalCost (a b body : Cost) (base : Nat) : Cost :=
   ⟨base + a.ops + b.ops + body.ops, max (max 2 body.stack) (max (a.stack+1) (b.stack+1)),
    max (max 1 body.control) (max a.control b.control)⟩
 
-/-- The gates cost 4 + 3 + 3 + 3 operations plus both prices.
-The full terminal sequence costs 3 + 3 + 6. -/
+/-- Computing the longest input precedes all gates. Its stack and
+control depths fit within the first comparison. The four checks cost
+4 + 3 + 3 + 3 operations plus both prices, and settlement adds up to 12. -/
 def Plan.bound (p : Plan) (n : Nat) : Cost :=
-  totalCost p.steps.cost p.cells.cost (p.body.ceiling n) 25
+  totalCost p.steps.cost p.cells.cost (p.body.ceiling n) (p.overhead + 25)
 
 private def empty : Cost := ⟨0,0,0⟩
 
 private theorem empty_le (c : Cost) : empty.Le c := by simp [Cost.Le, empty]
 
-private theorem total_le {a b c x y z : Cost} {k : Nat} (left : a.Le x) (right : b.Le y)
-    (body : c.Le z) (ops : k ≤ 25) : (totalCost a b c k).Le (totalCost x y z 25) := by
+private theorem total_le {a b c x y z : Cost} {k limit : Nat} (left : a.Le x) (right : b.Le y)
+    (body : c.Le z) (ops : k ≤ limit) : (totalCost a b c k).Le (totalCost x y z limit) := by
   simp only [totalCost,Cost.Le] at *
   omega
 
 /-- Count gates, statements and the path taken through settlement.
 `getD` is only a totalization for plans that would trap. `Prepared.gates`
 and `Prepared.pass` exclude such paths for checked runs. -/
-def Plan.tally (p : Plan) (xs args : List Word) (steps cells frames calls : Word) : Cost :=
-  let s := initial xs args steps cells frames calls
-  if p.limit < xs.length then totalCost empty empty empty 6 else
-  let a := p.steps.spent s.env
-  if steps < (p.steps.eval s.env).getD 0 then totalCost a empty empty 9 else
-  let b := p.cells.spent s.env
-  if cells < (p.cells.eval s.env).getD 0 then totalCost a b empty 12 else
-  if frames = 0 then totalCost a b empty 15 else
-  let pass := p.body.meter xs s
+def Plan.tally (p : Plan) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) : Cost :=
+  let s := initial rs args steps cells frames calls
+  let v := p.gateEnv s.env
+  if p.limit < span (sizes rs) then totalCost empty empty empty (p.overhead + 6) else
+  let a := p.steps.spent v
+  if steps < (p.steps.eval v).getD 0 then totalCost a empty empty (p.overhead + 9) else
+  let b := p.cells.spent v
+  if cells < (p.cells.eval v).getD 0 then totalCost a b empty (p.overhead + 12) else
+  if frames = 0 then totalCost a b empty (p.overhead + 15) else
+  let pass := p.body.meter rs s
   let flag := (pass.1.getD s).env p.result
   let tail := if flag = 0 then 5 else if calls = 0 then 8 else 12
-  totalCost a b pass.2 (13 + tail)
+  totalCost a b pass.2 (p.overhead + 13 + tail)
 
-theorem Plan.tally_le (p : Plan) (xs args : List Word) (steps cells frames calls : Word)
-    {n : Nat} (le : xs.length ≤ n ∨ p.limit < xs.length) :
-    (p.tally xs args steps cells frames calls).Le (p.bound n) := by
-  let s := initial xs args steps cells frames calls
-  have left := p.steps.spent_le s.env
-  have right := p.cells.spent_le s.env
+theorem Plan.tally_le (p : Plan) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word)
+    {n : Nat} (le : span (sizes rs) ≤ n ∨ p.limit < span (sizes rs)) :
+    (p.tally rs args steps cells frames calls).Le (p.bound n) := by
+  let s := initial rs args steps cells frames calls
+  let v := p.gateEnv s.env
+  have left := p.steps.spent_le v
+  have right := p.cells.spent_le v
   unfold tally bound
   dsimp only
   split
-  · exact total_le (empty_le _) (empty_le _) (empty_le _) (by decide)
+  · exact total_le (empty_le _) (empty_le _) (empty_le _) (by omega)
   split
-  · exact total_le left (empty_le _) (empty_le _) (by decide)
+  · exact total_le left (empty_le _) (empty_le _) (by omega)
   split
-  · exact total_le left right (empty_le _) (by decide)
+  · exact total_le left right (empty_le _) (by omega)
   split
-  · exact total_le left right (empty_le _) (by decide)
-  exact total_le left right (p.body.spent_le_ceiling xs s (n := n) (by omega))
-    (by split <;> (try split) <;> decide)
+  · exact total_le left right (empty_le _) (by omega)
+  exact total_le left right (p.body.spent_le_ceiling rs s (n := n) (by omega))
+    (by split <;> (try split) <;> omega)
 
 def Plan.bill (p : Plan) (size : Nat) : Bill :=
   ⟨p.bound p.limit,p.locals,p.pages,size⟩
 
 /-- Read using the structured plan as a grammar, validating every operand
 and consuming the entire binary before interpreting the decoded operations. -/
-def execute (p : Plan) (bytes : ByteArray) (xs args : List Word)
+def execute (p : Plan) (bytes : ByteArray) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (host : List Word → Bool) : Option Outcome :=
   match read p bytes with
-  | .ok () => p.execute xs args steps cells frames calls host
+  | .ok () => p.execute rs args steps cells frames calls host
   | .error _ => none
 
 structure Certificate (e : Entry) (bytes : ByteArray) extends Prepared e where
@@ -85,16 +90,17 @@ variable {e : Entry} {bytes : ByteArray}
 
 def bill (c : Certificate e bytes) : Bill := c.plan.bill bytes.size
 
-theorem checked (c : Certificate e bytes) (xs args : List Word) (steps cells frames calls : Word)
-    (host : List Word → Bool) (len : xs.length < 2^32)
+theorem checked (c : Certificate e bytes) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) (host : List Word → Bool)
+    (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
     (arity : args.length = e.provider.params.length) :
-    execute c.plan bytes xs args steps cells frames calls host =
-      some (e.run xs args (allowance steps cells frames) calls.toNat host) ∧
-    (c.plan.tally xs args steps cells frames calls).Le c.bill.toCost := by
+    execute c.plan bytes rs args steps cells frames calls host =
+      some (e.run rs args (allowance steps cells frames) calls.toNat host) ∧
+    (c.plan.tally rs args steps cells frames calls).Le c.bill.toCost := by
   constructor
   · rw [execute,c.decoded]
-    exact c.correct xs args steps cells frames calls host len arity
-  · exact c.plan.tally_le xs args steps cells frames calls (n := c.plan.limit) (by omega)
+    exact c.correct rs args steps cells frames calls host len count arity
+  · exact c.plan.tally_le rs args steps cells frames calls (n := c.plan.limit) (by omega)
 
 end Certificate
 

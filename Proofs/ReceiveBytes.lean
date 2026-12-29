@@ -65,11 +65,19 @@ def original : Replay (source decoderSource) bytes cap :=
 def replacement : Replay (source fastSource) fastBytes fastCap :=
   replay _ _ _ (by decide +kernel) (by decide +kernel)
 
+theorem count : original.entry.provider.readers.length = 1 := by kernel_rfl
+theorem fast_count : replacement.entry.provider.readers.length = 1 := by kernel_rfl
+
 theorem arity : original.entry.provider.params = [] := by kernel_rfl
 theorem fast_arity : replacement.entry.provider.params = [] := by kernel_rfl
 
-theorem price : ∀ n, original.entry.quote n = ⟨8*n+11,n+n,1⟩ := by kernel_rfl
-theorem fast_price : ∀ n, replacement.entry.quote n = ⟨8*n+11,n+n,1⟩ := by kernel_rfl
+theorem price : ∀ n, original.entry.quote [n] = ⟨8*n+11,n+n,1⟩ := by
+  simp only [Entry.quote_singleton]
+  kernel_rfl
+
+theorem fast_price : ∀ n, replacement.entry.quote [n] = ⟨8*n+11,n+n,1⟩ := by
+  simp only [Entry.quote_singleton]
+  kernel_rfl
 
 theorem limit : original.entry.limit = 4096 := by kernel_rfl
 theorem fast_limit : replacement.entry.limit = 4096 := by kernel_rfl

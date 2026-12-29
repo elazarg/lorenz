@@ -1,10 +1,11 @@
+import Lorenz.Plugin.Input
 import Lorenz.Stream.Fast
 import Lorenz.Store
 
 /-!
 # A stream with one optional host call
 
-The host lends immutable input and writable scratch. It can see scratch
+The host lends immutable inputs and writable scratch. It can see scratch
 even when validation fails. Only the terminal call publishes a payload.
 A call spends one external `Calls` unit even when the host refuses it.
 -/
@@ -15,7 +16,7 @@ open Scalar
 structure Entry where
   provider : Stream.Func
   limit : Nat
-  unary : provider.readers.length = 1
+  positive : 0 < provider.readers.length
   returns : provider.returnsWord = true
 
 structure Outcome where
@@ -28,20 +29,26 @@ def Outcome.spent (r : Outcome) : Nat := if r.sent.isSome then 1 else 0
 def Outcome.remaining (r : Outcome) (calls : Nat) : Nat := calls - r.spent
 
 /-- One dispatch, one test, at most one split and one invocation.
-The host supplies the quota separately from the two memory regions. -/
-def Entry.quote (e : Entry) (n : Nat) : Budget :=
-  ⟨e.provider.cost n + 4, n + e.provider.width n, 1⟩
+The longest reader bounds the work and scratch formulas. Only the
+initialized prefix of each input counts toward the borrowed cells. -/
+def Entry.quote (e : Entry) (ns : List Nat) : Budget :=
+  let n := span ns
+  ⟨e.provider.cost n + 4, ns.sum + e.provider.width n, 1⟩
 
-def Entry.admitted (e : Entry) (n : Nat) (b : Budget) : Bool :=
-  if n ≤ e.limit then
-    let q := e.quote n
+theorem Entry.quote_singleton (e : Entry) (n : Nat) :
+    e.quote [n] = ⟨e.provider.cost n + 4, n + e.provider.width n, 1⟩ := by
+  simp [quote, span]
+
+def Entry.admitted (e : Entry) (ns : List Nat) (b : Budget) : Bool :=
+  if span ns ≤ e.limit then
+    let q := e.quote ns
     decide (q.steps ≤ b.steps ∧ q.cells ≤ b.cells ∧ q.frames ≤ b.frames)
   else false
 
-theorem Entry.admitted_iff (e : Entry) (n : Nat) (b : Budget) :
-    e.admitted n b = true ↔ n ≤ e.limit ∧ e.provider.cost n + 4 ≤ b.steps ∧
-      n + e.provider.width n ≤ b.cells ∧ 1 ≤ b.frames := by
-  by_cases h : n ≤ e.limit <;> simp [admitted, quote, h]
+theorem Entry.admitted_iff (e : Entry) (ns : List Nat) (b : Budget) :
+    e.admitted ns b = true ↔ span ns ≤ e.limit ∧ e.provider.cost (span ns) + 4 ≤ b.steps ∧
+      ns.sum + e.provider.width (span ns) ≤ b.cells ∧ 1 ≤ b.frames := by
+  by_cases h : span ns ≤ e.limit <;> simp [admitted, quote, h]
   exact ⟨of_decide_eq_true, decide_eq_true⟩
 
 def settle (out : List Word) (flag : Word) (calls : Nat) (host : List Word → Bool) : Outcome :=
@@ -60,19 +67,21 @@ theorem settle_eq (out : List Word) (flag : Word) (calls : Nat) (host : List Wor
 
 namespace Entry
 
-variable (e : Entry) (xs args : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool)
+variable (e : Entry) (rs : Stream.Readers) (args : List Word) (b : Budget)
+  (calls : Nat) (host : List Word → Bool)
 
-/-- The ABI supplies the word arguments. The length gate precedes the only pass. -/
+/-- The ABI supplies the reader and argument counts. The length gate
+precedes the only pass. -/
 def run : Outcome :=
-  if e.admitted xs.length b then
-    let r := e.provider.run [xs] args
+  if e.admitted (sizes rs) b then
+    let r := e.provider.run rs args
     settle r.1 r.2 calls host
   else ⟨0, none⟩
 
 theorem sent_iff (payload : List Word) :
-    (e.run xs args b calls host).sent = some payload ↔
-      e.admitted xs.length b = true ∧ (e.provider.run [xs] args).2 ≠ 0 ∧
-      0 < calls ∧ payload = (e.provider.run [xs] args).1 := by
+    (e.run rs args b calls host).sent = some payload ↔
+      e.admitted (sizes rs) b = true ∧ (e.provider.run rs args).2 ≠ 0 ∧
+      0 < calls ∧ payload = (e.provider.run rs args).1 := by
   simp only [run, settle_eq]
   split
   · split
@@ -87,7 +96,7 @@ theorem sent_iff (payload : List Word) :
 /-- For a send the split returns exactly the stated residual and debit.
 Otherwise the entire grant remains with the host. -/
 theorem conservation :
-    let r := e.run xs args b calls host
+    let r := e.run rs args b calls host
     (⟨calls⟩ : Store.Quota "Calls").split r.spent =
       .inl (⟨r.remaining calls⟩, ⟨r.spent⟩) ∧ r.remaining calls + r.spent = calls := by
   intro r
@@ -95,20 +104,19 @@ theorem conservation :
     unfold Outcome.spent
     cases h : r.sent with
     | none => exact Nat.zero_le _
-    | some out => exact ((e.sent_iff xs args b calls host out).mp h).2.2.1
+    | some out => exact ((e.sent_iff rs args b calls host out).mp h).2.2.1
   exact ⟨by simp [Store.Quota.split, paid, Outcome.remaining], Nat.sub_add_cancel paid⟩
 
 /-- The pass can fill scratch even on an invalid input. Its bound is
 independent of the returned flag, the word arguments and the host. -/
 theorem pass_bounded :
-    let r := e.provider.pass [xs] args
-    r.2.Le (.tick (e.provider.cost xs.length)) ∧
-      r.1.sink.high ≤ e.provider.width xs.length := by
-  have h : ∀ ys ∈ [xs], ys.length ≤ xs.length := by simp
-  refine ⟨e.provider.work_bounded [xs] args xs.length h, ?_⟩
-  exact e.provider.peak_bounded [xs] args xs.length h
+    let r := e.provider.pass rs args
+    r.2.Le (.tick (e.provider.cost (span (sizes rs)))) ∧
+      r.1.sink.high ≤ e.provider.width (span (sizes rs)) :=
+  ⟨e.provider.work_bounded rs args _ (bounded rs),
+    e.provider.peak_bounded rs args _ (bounded rs)⟩
 
-/-- Borrow both regions around the framed pass and return them after
+/-- Borrow inputs and scratch around the framed pass and return them after
 the terminal checks. The check for admission itself is host work. -/
 private def charge (pass : Usage) (cells finish : Nat) : Usage :=
   let borrow : Usage := ⟨.zero, .ofGate cells 0, .zero⟩
@@ -139,21 +147,32 @@ private theorem finishing_le (flag : Word) (calls : Nat) : finishing flag calls 
 validation pays only the test after dispatch and the pass. An exhausted
 quota also pays for the split, and either host reply pays for the call. -/
 def usage : Usage :=
-  if e.admitted xs.length b then
-    let r := e.provider.pass [xs] args
-    charge r.2 (xs.length + r.1.sink.high) (finishing (r.1.env "$result") calls)
+  if e.admitted (sizes rs) b then
+    let r := e.provider.pass rs args
+    charge r.2 ((sizes rs).sum + r.1.sink.high) (finishing (r.1.env "$result") calls)
   else .zero
 
+/-- All live input words and the largest scratch prefix are borrowed
+together and returned in full, including after a failed validation. -/
+theorem cells_eq (gate : e.admitted (sizes rs) b = true) :
+    let n := (sizes rs).sum + (e.provider.pass rs args).1.sink.high
+    (e.usage rs args b calls).cells = .ofGate n n := by
+  have noCells : (e.provider.pass rs args).2.cells = .zero := by
+    rw [Stream.Fast.pass_eq]
+    rfl
+  simp only [usage, gate, ite_true, charge, Usage.seq, Usage.invoke, noCells,
+    Demand.zero_seq, Demand.ofGate_seq, Nat.sub_self, Nat.add_zero]
+
 theorem usage_bounded :
-    let q := e.quote xs.length
-    let u := e.usage xs args b calls
+    let q := e.quote (sizes rs)
+    let u := e.usage rs args b calls
     u.Le ⟨.ofGate q.steps 0, .ofGate q.cells q.cells, .ofGate q.frames q.frames⟩ ∧ u.Fits b := by
   dsimp only [usage]
   split
   · rename_i ok
-    obtain ⟨steps, written⟩ := e.pass_bounded xs args
-    have bound := charge_le steps (Nat.add_le_add_left written xs.length)
-      (finishing_le ((e.provider.pass [xs] args).1.env "$result") calls)
+    obtain ⟨steps, written⟩ := e.pass_bounded rs args
+    have bound := charge_le steps (Nat.add_le_add_left written (sizes rs).sum)
+      (finishing_le ((e.provider.pass rs args).1.env "$result") calls)
     refine ⟨bound, Usage.Fits.mono ?_ bound⟩
     exact ((e.admitted_iff _ b).mp ok).2
   · simp [Usage.zero, Usage.Le, Usage.Fits, Demand.Le, Demand.zero, Demand.ofGate]
@@ -162,26 +181,26 @@ theorem usage_bounded :
 Changing the provider can still change the validation flag or payload. -/
 theorem admitted_of_replacement (old : Entry) (limit : old.limit ≤ e.limit)
     (bounds : ∀ n, e.provider.cost n ≤ old.provider.cost n ∧
-      e.provider.width n ≤ old.provider.width n) {n : Nat}
-    (ok : old.admitted n b = true) : e.admitted n b = true := by
-  obtain ⟨length, work, cells, frame⟩ := (old.admitted_iff n b).mp ok
-  obtain ⟨cost, width⟩ := bounds n
-  exact (e.admitted_iff n b).mpr ⟨Nat.le_trans length limit,
+      e.provider.width n ≤ old.provider.width n) {ns : List Nat}
+    (ok : old.admitted ns b = true) : e.admitted ns b = true := by
+  obtain ⟨length, work, cells, frame⟩ := (old.admitted_iff ns b).mp ok
+  obtain ⟨cost, width⟩ := bounds (span ns)
+  exact (e.admitted_iff ns b).mpr ⟨Nat.le_trans length limit,
     Nat.le_trans (Nat.add_le_add_right cost 4) work,
-    Nat.le_trans (Nat.add_le_add_left width n) cells, frame⟩
+    Nat.le_trans (Nat.add_le_add_left width ns.sum) cells, frame⟩
 
-theorem denied (gate : e.admitted xs.length b = false) :
-    e.run xs args b calls host = ⟨0, none⟩ ∧ e.usage xs args b calls = .zero ∧
-      (e.run xs args b calls host).remaining calls = calls := by
+theorem denied (gate : e.admitted (sizes rs) b = false) :
+    e.run rs args b calls host = ⟨0, none⟩ ∧ e.usage rs args b calls = .zero ∧
+      (e.run rs args b calls host).remaining calls = calls := by
   simp [run, usage, gate, Outcome.remaining, Outcome.spent]
 
 /-- Dispatch and the flag test always cost two. A nonzero flag adds one
 split attempt and every sent payload adds one invocation, including refusals. -/
-theorem step_debit (gate : e.admitted xs.length b = true) :
-    let r := e.provider.pass [xs] args
-    (e.usage xs args b calls).steps.net =
+theorem step_debit (gate : e.admitted (sizes rs) b = true) :
+    let r := e.provider.pass rs args
+    (e.usage rs args b calls).steps.net =
       r.2.steps.net + 2 + (if r.1.env "$result" = 0 then 0 else 1) +
-        (e.run xs args b calls host).spent := by
+        (e.run rs args b calls host).spent := by
   simp only [usage, run, gate, ite_true, Stream.Func.run, charge, Usage.seq, Usage.invoke,
     Demand.ofGate, Demand.zero, Demand.seq, finishing, settle_eq, Outcome.spent]
   split

@@ -26,7 +26,7 @@ private def emitCost (e : Cost) : Cost :=
 private def scanCost (n : Nat) (b : Cost) : Cost :=
   ⟨8 + n * (14 + b.ops), max 2 b.stack, b.control + 2⟩
 
-/-- The same input bound applies to every scan, including nested scans. -/
+/-- The longest reader bounds every scan, including nested scans. -/
 def Code.cost (n : Nat) : Code → Cost
   | .skip => ⟨0,0,0⟩
   | .stop => ⟨1,0,0⟩
@@ -35,7 +35,7 @@ def Code.cost (n : Nat) : Code → Cost
   | .finish e => e.cost.enter ⟨2,1,0⟩
   | .seq a b => appendCost (a.cost n) (b.cost n)
   | .branch t y z => t.cost.branch (y.cost n) (z.cost n)
-  | .scan _ b => scanCost n (b.cost n)
+  | .scan _ _ b => scanCost n (b.cost n)
 
 /-- The accumulated cost includes the exit test before this visit.
 Only the scan that observes a break resets the flag. -/
@@ -53,31 +53,31 @@ def meterVisits (i : Nat) (body : State → Option State × Cost) :
 
 /-- Carry the evaluated state and cost together so sequences and scans
 never have to re-evaluate a prefix to find the next environment. -/
-def Code.meter (xs : List Word) : Code → State → Option State × Cost
+def Code.meter (rs : Stream.Readers) : Code → State → Option State × Cost
   | .skip, s => (some s, ⟨0,0,0⟩)
   | .stop, s => (some {s with stopped := true}, ⟨1,0,0⟩)
-  | .set i e, s => ((Code.set i e).eval xs s, (e.spent s.env).unary)
-  | .emit e, s => ((Code.emit e).eval xs s, emitCost (e.spent s.env))
-  | .finish e, s => ((Code.finish e).eval xs s, (e.spent s.env).enter ⟨2,1,0⟩)
+  | .set i e, s => ((Code.set i e).eval rs s, (e.spent s.env).unary)
+  | .emit e, s => ((Code.emit e).eval rs s, emitCost (e.spent s.env))
+  | .finish e, s => ((Code.finish e).eval rs s, (e.spent s.env).enter ⟨2,1,0⟩)
   | .seq a b, s =>
-    let r := meter xs a s
+    let r := meter rs a s
     match r.1 with
     | none => r
     | some t =>
       if t.stopped then r else
-        let u := meter xs b t
+        let u := meter rs b t
         (u.1, appendCost r.2 u.2)
   | .branch t y z, s =>
     let c := t.spent s.env
     match t.eval s.env with
     | none => (none, c)
     | some w =>
-      let r := if w = 0 then meter xs z s else meter xs y s
+      let r := if w = 0 then meter rs z s else meter rs y s
       (r.1, c.enter r.2)
-  | .scan i b, s => meterVisits i (meter xs b) xs s ⟨8,2,2⟩
+  | .scan reader i b, s => meterVisits i (meter rs b) (Stream.readAt rs reader) s ⟨8,2,2⟩
 
 /-- Path cost for nontrapping evaluation from `s`. -/
-def Code.spent (xs : List Word) (p : Code) (s : State) : Cost := (p.meter xs s).2
+def Code.spent (rs : Stream.Readers) (p : Code) (s : State) : Cost := (p.meter rs s).2
 
 private theorem visits_state (i : Nat) (body : State → Option State × Cost) (ys : List Word)
     (s : State) (c : Cost) :
@@ -94,12 +94,12 @@ private theorem visits_state (i : Nat) (body : State → Option State × Cost) (
       · rfl
       · exact ih _ _
 
-theorem Code.meter_eval (xs : List Word) (p : Code) (s : State) :
-    (p.meter xs s).1 = p.eval xs s := by
+theorem Code.meter_eval (rs : Stream.Readers) (p : Code) (s : State) :
+    (p.meter rs s).1 = p.eval rs s := by
   induction p generalizing s with
   | skip | stop | set | emit | finish => rfl
   | seq a b ha hb =>
-    cases h : a.eval xs s with
+    cases h : a.eval rs s with
     | none => simp [meter, Code.eval, ha, h]
     | some t => cases hs : t.stopped <;> simp [meter, Code.eval, ha, hb, h, hs]
   | branch t y z hy hz =>
@@ -108,7 +108,7 @@ theorem Code.meter_eval (xs : List Word) (p : Code) (s : State) :
     | some w =>
       simp [meter, Code.eval, h]
       split <;> simp [hy, hz]
-  | scan i b hb => simp [meter, visits_state, hb, Code.eval]
+  | scan _ i b hb => simp [meter, visits_state, hb, Code.eval]
 
 private theorem scanCost_mono (b : Cost) {m n : Nat} (le : m ≤ n) :
     (scanCost m b).Le (scanCost n b) := by
@@ -138,8 +138,8 @@ private theorem visits_le (i : Nat) (body : State → Option State × Cost) (b :
       · exact done
       · exact ih _ _ (m + 1) (step 14 (by decide)) (by omega)
 
-theorem Code.spent_le (xs : List Word) (p : Code) (s : State) {n : Nat} (le : xs.length ≤ n) :
-    (p.spent xs s).Le (p.cost n) := by
+theorem Code.spent_le (rs : Stream.Readers) (p : Code) (s : State) {n : Nat} (le : span (sizes rs) ≤ n) :
+    (p.spent rs s).Le (p.cost n) := by
   unfold spent
   induction p generalizing s with
   | skip | stop => exact Cost.Le.refl _
@@ -151,7 +151,7 @@ theorem Code.spent_le (xs : List Word) (p : Code) (s : State) {n : Nat} (le : xs
   | finish e => exact (e.spent_le s.env).enter (Cost.Le.refl _)
   | seq a b ha hb =>
     have h := ha s
-    have done : (a.meter xs s).2.Le (appendCost (a.cost n) (b.cost n)) := by
+    have done : (a.meter rs s).2.Le (appendCost (a.cost n) (b.cost n)) := by
       simp only [appendCost, Cost.Le] at h ⊢
       omega
     simp only [meter, cost]
@@ -172,8 +172,9 @@ theorem Code.spent_le (xs : List Word) (p : Code) (s : State) {n : Nat} (le : xs
     · split
       · exact h.enter ((hz s).right _)
       · exact h.enter ((hy s).left _)
-  | scan i b hb =>
-    exact visits_le i (meter xs b) (b.cost n) hb xs s ⟨8,2,2⟩ 0 n
-      (by simp [Cost.Le, scanCost, Nat.le_max_left]) (by simpa)
+  | scan reader i b hb =>
+    have len := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) le
+    exact visits_le i (meter rs b) (b.cost n) hb (Stream.readAt rs reader) s ⟨8,2,2⟩ 0 n
+      (by simp [Cost.Le, scanCost, Nat.le_max_left]) (by simpa using len)
 
 end Lorenz.Plugin

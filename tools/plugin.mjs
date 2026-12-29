@@ -1,6 +1,6 @@
 // Host for certified Lorenz plugins. Check submitted bytes with lorenz certify
 // first. The host owns the allowance and copies the payload before publishing.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 function word(n) {
@@ -8,16 +8,158 @@ function word(n) {
   return n
 }
 
-export function load(bytes) {
+function sized(bytes) {
+  const size = []
+  let n = bytes.length
+  while (n >= 128) {
+    size.push(128 | (n & 127))
+    n >>>= 7
+  }
+  return [...size, n, ...bytes]
+}
+
+// Run just the four admission gates before accessing any input. Copy the
+// original instructions into a function with no memory or imports. This
+// keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
+function preflight(bytes, readers, arity) {
+  let pos = 8
+  function require(ok) {
+    if (!ok) throw Error('unexpected Lorenz plugin header')
+  }
+  function expect(...pattern) {
+    for (const b of pattern) require(bytes[pos++] === b)
+  }
+  function leb(signed = false) {
+    let n = 0
+    for (let shift = 0; shift < 32; shift += 7) {
+      const b = bytes[pos++]
+      n += (b & 127) * 2 ** shift
+      if (b < 128) return signed && (b & 64) ? n - 2 ** (shift + 7) : n
+    }
+    throw Error('invalid LEB32 in plugin header')
+  }
+  function get(i) {
+    expect(0x20)
+    require(leb() === i)
+  }
+  function set(i) {
+    expect(0x21)
+    require(leb() === i)
+  }
+  function deny() {
+    expect(0x04, 0x40, 0x41)
+    require(leb(true) === 0)
+    expect(0x0f, 0x0b)
+  }
+
+  // The validated module has one defined function and one local group.
+  for (const section of [1, 2, 3, 5, 7]) {
+    expect(section)
+    const n = leb()
+    pos += n
+  }
+  expect(10)
+  const codeSize = leb()
+  require(pos + codeSize === bytes.length)
+  require(leb() === 1)
+  const bodySize = leb()
+  require(pos + bodySize === bytes.length)
+  const start = pos
+  require(leb() === 1)
+  const locals = leb()
+  expect(0x7f)
+  const top = readers === 1 ? 0 : arity + locals - 1
+  if (readers > 1) {
+    require(locals > 0)
+    get(0)
+    set(top)
+    for (let i = 1; i < readers; i++) {
+      get(top)
+      get(4 + i)
+      expect(0x49, 0x04, 0x7f)
+      get(4 + i)
+      expect(0x05)
+      get(top)
+      expect(0x0b)
+      set(top)
+    }
+  }
+  get(top)
+  expect(0x41)
+  const limit = leb(true)
+  require(limit >= 0 && readers * limit < 2 ** 30)
+  expect(0x4b)
+  deny()
+
+  for (const slot of [1, 2]) {
+    get(slot)
+    // A price can contain result-producing conditionals. Walk instruction
+    // boundaries so a constant's LEB encoding cannot look like a gate.
+    while (bytes[pos] !== 0x49 || bytes[pos + 1] !== 0x04 || bytes[pos + 2] !== 0x40) {
+      const op = bytes[pos++]
+      if (op === 0x20 || op === 0x41) leb()
+      else if (op === 0x04) expect(0x7f)
+      else require([0x05, 0x0b, 0x49, 0x6a, 0x6c].includes(op))
+    }
+    expect(0x49)
+    deny()
+  }
+  get(3)
+  expect(0x45)
+  deny()
+
+  const signature = [0x60, ...sized(Array(arity).fill(0x7f)), 1, 0x7f]
+  const body = [...bytes.subarray(start, pos), 0x41, 1, 0x0b]
+  const module = new WebAssembly.Module(Uint8Array.from([
+    ...bytes.subarray(0, 8), 1, ...sized([1, ...signature]), 3, 2, 1, 0,
+    7, 6, 1, 2, 0x6f, 0x6b, 0, 0, // export function 0 as "ok"
+    10, ...sized([1, ...sized(body)])
+  ]))
+  return { limit, admitted: new WebAssembly.Instance(module).exports.ok }
+}
+
+function fileLength(path) {
+  const info = statSync(path)
+  if (!info.isFile()) throw Error('expected a regular plugin input file')
+  return word(info.size)
+}
+
+// Bound both the read and the buffer even if a file grows after stat.
+function stageFile(view, offset, path, length) {
+  const fd = openSync(path, 'r')
+  try {
+    const buffer = Buffer.allocUnsafe(Math.min(length + 1, 65536))
+    let left = length
+    while (true) {
+      const n = readSync(fd, buffer, 0, Math.min(left + 1, buffer.length), null)
+      if (n === 0 && left === 0) return
+      if (n === 0 || n > left) throw Error('plugin input length changed or read was incomplete')
+      for (let i = 0; i < n; i++) view.setUint32(offset + 4 * i, buffer[i], true)
+      offset += 4 * n
+      left -= n
+    }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function instantiate(bytes) {
+  const binary = ArrayBuffer.isView(bytes)
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)
+  const module = new WebAssembly.Module(binary)
+  const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
+  const match = names.length === 1 && /^run([1-9][0-9]*)?$/.exec(names[0].name)
+  if (!match || match[1] === '1') throw Error('expected run or runN for N readers')
+  const readers = Number(match[1] ?? 1)
   let active
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+  const instance = new WebAssembly.Instance(module, {
     lorenz: {
       publish(address, count) {
         const offset = address >>> 0, size = count >>> 0
         if (!active || active.spent || !active.calls) throw Error('unfunded host call')
         active.spent = 1
-        const view = new DataView(instance.exports.memory.buffer)
-        if (offset % 4 || offset < 4 * active.input || offset + 4 * size > view.byteLength ||
+        const view = new DataView(memory.buffer)
+        if (offset !== scratch || offset + 4 * size > view.byteLength ||
             active.input + size > active.cells) throw Error('invalid publication interval')
         const payload = Array.from({ length: size }, (_, i) => view.getUint32(offset + 4 * i, true))
         active.sent = payload
@@ -28,23 +170,40 @@ export function load(bytes) {
       }
     }
   })
-  const { memory, run } = instance.exports
-  return function invoke(input, args, publish = () => true) {
+  const { memory, [match[0]]: run } = instance.exports
+  if (readers + 4 > run.length) throw Error('plugin has too few parameters for its readers')
+  const { limit, admitted } = preflight(binary, readers, run.length)
+  const scratch = 4 * readers * limit
+  if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
+
+  function invoke(inputs, args, publish = () => true, files = false) {
     if (active) throw Error('cannot reenter this plugin instance')
-    if (args.length + 1 !== run.length) throw Error(`expected ${run.length - 1} arguments after input`)
-    const n = word(input.length)
-    const [steps, cells, frames, calls, ...words] = args.map(word)
-    const view = new DataView(memory.buffer)
-    // An oversized vector is denied by the first instruction sequence.
-    // It may be too large even to stage in the fixed memory.
-    if (4 * n <= view.byteLength) {
-      for (let i = 0; i < n; i++) view.setUint32(4 * i, word(input[i]), true)
-    }
-    active = { input: n, cells, calls, publish, spent: 0, sent: null }
+    active = {}
     try {
-      const status = run(n, steps, cells, frames, calls, ...words)
+      if (!Array.isArray(inputs) || inputs.length !== readers) throw Error(`expected ${readers} input arrays`)
+      if (args.length + readers !== run.length) throw Error(`expected ${run.length - readers} arguments after input`)
+      const [steps, cells, frames, calls, ...words] = Array.from(
+        { length: run.length - readers }, (_, i) => word(args[i]))
+      const sources = Array.from({ length: readers }, (_, i) => inputs[i])
+      const lengths = sources.map(input => files ? fileLength(input) : word(input.length))
+      const params = [lengths[0], steps, cells, frames, calls, ...lengths.slice(1), ...words]
+      if (!admitted(...params)) {
+        if (run(...params) !== 0) throw Error('inconsistent plugin admission')
+        return { status: 0, sent: null, spent: 0, remaining: calls }
+      }
+      const view = new DataView(memory.buffer)
+      for (let i = 0; i < readers; i++) {
+        const offset = 4 * i * limit
+        if (files) stageFile(view, offset, sources[i], lengths[i])
+        else {
+          const xs = sources[i]
+          for (let j = 0; j < lengths[i]; j++) view.setUint32(offset + 4 * j, word(xs[j]), true)
+        }
+      }
+      active = { input: lengths.reduce((a, b) => a + b, 0), cells, calls, publish, spent: 0, sent: null }
+      const status = run(...params)
       const { sent, spent } = active
-      if ((spent && status !== active.status) || (!spent && (status < 0 || status > 2))) {
+      if ((spent && status !== active.status) || (!spent && status !== 1 && status !== 2)) {
         throw Error('inconsistent plugin reply')
       }
       return { status, sent, spent, remaining: calls - spent }
@@ -52,6 +211,14 @@ export function load(bytes) {
       active = undefined
     }
   }
+  return { readers, invoke }
+}
+
+// One reader takes a flat vector as before. Multi-reader plugins take
+// one vector per reader, in the order of the stream signature.
+export function load(bytes) {
+  const { readers, invoke } = instantiate(bytes)
+  return (input, args, publish) => invoke(readers === 1 ? [input] : input, args, publish)
 }
 
 function parse(s) {
@@ -62,11 +229,15 @@ function parse(s) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [path, ...args] = process.argv.slice(2)
-    const source = args.shift()
-    const input = source === '--bytes' ? readFileSync(args.shift())
-      : source === '-' ? [] : source?.split(',').map(parse)
-    if (!path || !input || args.length < 4) {
-      throw Error('usage: node tools/plugin.mjs MODULE (CSV | --bytes PATH) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH]')
+    const files = args[0] === '--bytes'
+    if (files) args.shift()
+    const inputs = [args.shift()]
+    while (args[0] === '--reader' || args[0] === '--reader-bytes') {
+      if ((args.shift() === '--reader-bytes') !== files) throw Error('cannot mix byte and CSV readers')
+      inputs.push(args.shift())
+    }
+    if (!path || inputs.some(x => !x) || args.length < 4) {
+      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | --bytes PATH [--reader-bytes PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH]')
     }
     let publish
     if (args.at(-1) === '--refuse') {
@@ -84,8 +255,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         }
       }
     }
-    const run = load(readFileSync(path))
-    console.log(JSON.stringify(run(input, args.map(parse), publish)))
+    const { invoke } = instantiate(readFileSync(path))
+    const sources = files ? inputs : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))
+    console.log(JSON.stringify(invoke(sources, args.map(parse), publish, files)))
   } catch (error) {
     console.error(error.message)
     process.exitCode = 2

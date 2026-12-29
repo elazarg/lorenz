@@ -1,0 +1,4 @@
+use "summarize.lorlib";
+
+// Each reader may contain up to 256 pairs.
+plugin payout upto 512 budget steps 31*n*n + 37*n + 27 width n publish with quota(Calls);

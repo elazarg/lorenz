@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Gate
+import Lorenz.Plugin.Entry
 import Lorenz.Project
 import Lorenz.Replace
 
@@ -38,11 +38,11 @@ private def source (lib : Modules.Library) : Parser Entry := do
   let token ← Named.quotaLabel
   unless token == "Calls" do throw "publish consumes quota(Calls)"
   expect ";"
-  if one : provider.readers.length = 1 then
+  if positive : 0 < provider.readers.length then
     if flag : provider.returnsWord = true then
-      return ⟨provider,bound.toNat,one,flag⟩
+      return ⟨provider,bound.toNat,positive,flag⟩
     else throw s!"'{key}' must return a validity word"
-  else throw s!"'{key}' must have one input array"
+  else throw s!"'{key}' must have at least one input array"
 
 def parse (root : Modules.Project) : Except String Entry := do
   let (e,rest) ← (source root.lib).run root.tail root.site.report
@@ -56,15 +56,17 @@ def Entry.covers (a b : Entry) : Bool :=
   decide (b.limit ≤ a.limit) && Modules.Replacement.streamFits a.provider b.provider
 
 theorem Entry.covers_sound {a b : Entry} (h : a.covers b = true) :
+    a.provider.readers.length = b.provider.readers.length ∧
     a.provider.params.length = b.provider.params.length ∧
-    ∀ n budget, b.admitted n budget = true → a.admitted n budget = true := by
+    ∀ ns budget, b.admitted ns budget = true → a.admitted ns budget = true := by
   simp only [covers,Bool.and_eq_true,decide_eq_true_eq] at h
   obtain ⟨sig,le⟩ := Modules.Replacement.streamFits_sound h.2
-  exact ⟨congrArg Modules.Replacement.Signature.words sig, fun _ budget =>
+  exact ⟨congrArg Modules.Replacement.Signature.readers sig,
+    congrArg Modules.Replacement.Signature.words sig, fun _ budget =>
     a.admitted_of_replacement budget b h.1 le⟩
 
 theorem Entry.same_gates {a b : Entry} (ab : a.covers b = true) (ba : b.covers a = true)
-    (n : Nat) (budget : Budget) : a.admitted n budget = b.admitted n budget :=
-  Bool.eq_iff_iff.mpr ⟨(covers_sound ba).2 n budget, (covers_sound ab).2 n budget⟩
+    (ns : List Nat) (budget : Budget) : a.admitted ns budget = b.admitted ns budget :=
+  Bool.eq_iff_iff.mpr ⟨(covers_sound ba).2.2 ns budget, (covers_sound ab).2.2 ns budget⟩
 
 end Lorenz.Plugin

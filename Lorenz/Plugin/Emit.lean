@@ -4,7 +4,7 @@ import Lorenz.Wasm.Encode
 /-!
 # Emit admission gates, one bounded pass and a terminal host call
 
-The input and scratch regions share one non-growing memory. A scan's
+The input regions and scratch space share one non-growing memory. A scan's
 cursor is reset on every entry. The independent reader checks the
 instructions against the plan.
 -/
@@ -26,7 +26,7 @@ private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteAr
   | .set i e, _, out => localSet (e.encode out) i
   | .emit e, _, out =>
     let push := e.encode (address out p.slots)
-    let store := putNat ((push.push 0x36).push 2) (4 * p.limit)
+    let store := putNat ((push.push 0x36).push 2) (4 * p.scratch)
     inc store p.slots
   | .finish e, _, out =>
     let start := ((e.encode out).push 0x04).push 0x40
@@ -38,27 +38,40 @@ private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteAr
     let start := ((test.encode out).push 0x04).push 0x40
     let other := (body p (exit+1) yes cur start).push 0x05
     (body p (exit+1) no cur other).push 0x0b
-  | .scan i b, cur, out =>
+  | .scan reader i b, cur, out =>
     let init := localSet (lit out 0) cur
     let start := init ++ ByteArray.mk #[0x02,0x40,0x03,0x40]
-    let test := getLocal (getLocal start cur) 0 ++ ByteArray.mk #[0x4f,0x0d,1]
-    let read := address test cur ++ ByteArray.mk #[0x28,2,0]
+    let test := getLocal (getLocal start cur) (lenSlot reader) ++ ByteArray.mk #[0x4f,0x0d,1]
+    let read := putNat (address test cur ++ ByteArray.mk #[0x28,2]) (4 * p.base reader)
     let visit := body p 1 b (cur+1) (localSet read i)
     inc visit cur ++ ByteArray.mk #[0x0c,0,0x0b,0x0b]
 
 private def exitIf (out : ByteArray) (status : Nat) :=
   lit (out ++ ByteArray.mk #[0x04,0x40]) status ++ ByteArray.mk #[0x0f,0x0b]
 
+/-- One read and one write initialize the maximum. Each comparison
+executes exactly one arm, so every additional reader costs six operations. -/
+private def longest (p : Plan) (out : ByteArray) : ByteArray := Id.run do
+  if p.readers ≤ 1 then return out
+  let slot := p.top
+  let mut code := localSet (getLocal out 0) slot
+  let top := Expr.get slot
+  for i in [1:p.readers] do
+    let next := Expr.get (lenSlot i)
+    let larger := Expr.branch (.bin .lt top next) next top
+    code := localSet (larger.encode code) slot
+  return code
+
 private def function (p : Plan) :=
   let locals := (putNat (ByteArray.mk #[1]) (p.locals - p.arity)).push 0x7f
-  let input := exitIf ((lit (getLocal locals 0) p.limit).push 0x4b) 0
+  let input := exitIf ((lit (getLocal (longest p locals) p.top) p.limit).push 0x4b) 0
   let steps := exitIf ((p.steps.encode (getLocal input 1)).push 0x49) 0
   let cells := exitIf ((p.cells.encode (getLocal steps 2)).push 0x49) 0
   let frames := exitIf ((getLocal cells 3).push 0x45) 0
   let pass := body p 0 p.body p.first frames
   let valid := exitIf ((getLocal pass p.result).push 0x45) 1
   let funded := exitIf ((getLocal valid 4).push 0x45) 2
-  let args := getLocal (lit funded (4 * p.limit)) p.slots
+  let args := getLocal (lit funded (4 * p.scratch)) p.slots
   let reply := exitIf (args ++ ByteArray.mk #[0x10,0]) 4
   lit reply 3 ++ ByteArray.mk #[0x0f,0x0b]
 
@@ -73,7 +86,7 @@ def module (p : Plan) : ByteArray :=
   let imports := putSection (putSection start 1 signatures) 2 (host ++ ByteArray.mk #[0,0])
   let fn := putSection imports 3 (ByteArray.mk #[1,1])
   let mem := putSection fn 5 (putNat (putNat (ByteArray.mk #[1,1]) p.pages) p.pages)
-  let entry := sized (ByteArray.mk #[2]) "run".toUTF8 ++ ByteArray.mk #[0,1]
+  let entry := sized (ByteArray.mk #[2]) p.exportName.toUTF8 ++ ByteArray.mk #[0,1]
   let exports := putSection mem 7 (sized entry "memory".toUTF8 ++ ByteArray.mk #[2,0])
   putSection exports 10 (sized (ByteArray.mk #[1]) (function p))
 

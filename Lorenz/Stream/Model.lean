@@ -9,9 +9,9 @@ open Scalar
 
 abbrev Readers := List (List Word)
 
-private def readAt (rs : Readers) (i : Nat) : List Word := rs[i]?.getD []
+def readAt (rs : Readers) (i : Nat) : List Word := rs[i]?.getD []
 
-private theorem length_readAt (rs : Readers) (i n : Nat)
+theorem length_readAt (rs : Readers) (i n : Nat)
     (h : ∀ xs ∈ rs, xs.length ≤ n) : (readAt rs i).length ≤ n := by
   unfold readAt
   cases he : rs[i]? with

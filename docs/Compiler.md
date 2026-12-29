@@ -1,7 +1,7 @@
 # From Lorenz source to checked WebAssembly
 
 For data supplied after compilation, start with [plugins](Plugins.md).
-A plugin loops over the host's input and can spend a call credit to
+A plugin loops over the host's input arrays and can spend a call credit to
 publish the result. The pool examples below are closed programs. Their
 runtime arguments are allowances, and they return a receipt.
 

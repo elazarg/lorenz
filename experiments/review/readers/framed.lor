@@ -1,0 +1,45 @@
+// Control. The host concatenates the batch and policy after checking their boundaries.
+stream gate(mut array dst, array wire, word lines, word control) returns word steps infer {
+  let ok = (lines <= len(wire)) & ((lines & 1) == 0) & ((len(wire) & 1) == 0);
+  let i = 0;
+  let total = 0;
+  let first = 0;
+  let sum = 0;
+  for x in wire {
+    if i == lines { break; }
+    if i & 1 {
+      if (x == 0) | (x > control - total) { set ok = 0; }
+      else { set total = total + x; }
+      if first { emit dst sum; }
+    } else {
+      let j = 0;
+      let same = 0;
+      let cap = 0;
+      set first = 1;
+      set sum = 0;
+      for y in wire {
+        if j >= lines {
+          if j & 1 {
+            if same { set cap = y; break; }
+          } else {
+            set same = x == y;
+          }
+        } else {
+          if j & 1 {
+            if same { set sum = sum + y; }
+          } else {
+            set same = x == y;
+            if same & (j < i) { set first = 0; }
+          }
+        }
+        set j = j + 1;
+      }
+      if (cap == 0) | (sum > cap) { set ok = 0; }
+      if first { emit dst x; }
+    }
+    set i = i + 1;
+  }
+  return ok & (total == control);
+}
+
+plugin gate upto 1024 publish with quota(Calls);

@@ -1,7 +1,7 @@
 # Run a plugin on new input
 
-A plugin gives a host one operation on an immutable array and any
-number of word arguments. A [stream](Stream.md) decodes or transforms
+A plugin gives a host one operation on one or more immutable arrays
+and optional word arguments. A [stream](Stream.md) decodes or transforms
 the data. A nonzero return value authorizes a single attempt to
 publish the output if the host supplied a `Calls` unit. All gates,
 scans, loads, stores and the call run in WebAssembly.
@@ -161,9 +161,9 @@ for the value visit. The host supplies `n` input cells and `4*n` scratch
 cells. The limit of 3,276 words fits one Wasm page.
 
 ```sh
-src=examples/plugins/unpack.lor
-"$l" price "$src" unpack 2
-"$l" compile "$src" "$dir/unpack.wasm" --pages 1
+unpack=examples/plugins/unpack.lor
+"$l" price "$unpack" unpack 2
+"$l" compile "$unpack" "$dir/unpack.wasm" --pages 1
 node tools/plugin.mjs "$dir/unpack.wasm" 8,17 109 10 1 1
 node tools/plugin.mjs "$dir/unpack.wasm" 8,17 109 9 1 1
 ```
@@ -171,6 +171,43 @@ node tools/plugin.mjs "$dir/unpack.wasm" 8,17 109 9 1 1
 The first call publishes eight copies of 17, using every reserved
 cell. The second is denied before reading the count. See the
 [trial replay](../experiments/review/WIDTH.md) for provider changes.
+
+## Keep policy separate from the batch
+
+The [payout example](../examples/plugins/payout.lor) takes two inputs.
+One contains payee and amount pairs, the other payee and cap pairs
+from the host. A final word gives the expected total. The provider
+groups amounts by payee in first-appearance order. The first matching
+cap applies. It rejects missing or zero caps, zero amounts, malformed
+pairs, overflow, amounts above a cap and an incorrect control total.
+The example publishes a list of words. It does not transfer funds.
+
+```sh
+p=examples/plugins
+client="$p/payout.lor"
+"$l" price "$client" 6 4
+"$l" compile "$client" "$dir/a.wasm" --pages 1
+"$l" relink "$client" "$p/summarize.lorlib" "$p/summarize-once.lorlib"
+"$l" compile "$client" "$dir/b.wasm" --pages 1 \
+  --replace "$p/summarize.lorlib" "$p/summarize-once.lorlib"
+for wasm in "$dir/a.wasm" "$dir/b.wasm"; do
+  node tools/plugin.mjs "$wasm" 501,2500,733,1200,501,700 --reader 501,3200,733,1200 1369 16 1 1 4400
+  node tools/plugin.mjs "$wasm" 501,2500,733,1200,501,700 --reader 501,3199,733,1200 1369 16 1 1 4400
+done
+```
+
+Each binary publishes `[501,3200,733,1200]` for the first request.
+The second lowers the first cap by one and fails validation without
+spending a credit. The [replacement](../examples/plugins/summarize-once.lorlib)
+stops summing a payee at the first earlier occurrence. The two
+providers have identical gates. Result agreement is tested on the
+[comparison inputs](../experiments/review/readers/README.md).
+
+For `run` and `trace`, supply arrays in signature order with `--reader CSV`
+for each additional input. Use `-` for an empty array. To supply files
+use `--bytes PATH` and then `--reader-bytes PATH` for each additional
+file. Use a single input format per request. The host checks all file
+lengths and budgets before reading any payload.
 
 ## Set a portable price
 
@@ -182,14 +219,14 @@ plugin decodeFrame upto 4096 budget steps 8*n + 7 width n
 
 A nested scan needs a quadratic budget, written like `budget steps 15*n*n + 13*n + 5 width n`.
 
-`upto` bounds the input length in words. The optional `budget` fixes
+`upto` bounds **each** input length in words. The optional `budget` fixes
 the pass and scratch ceilings the client is willing to reserve.
 Omitting it uses the provider's published amounts. Either way, at
-the **actual** length `n` the plugin requires
+`n` equal to the **maximum** actual reader length, the plugin requires
 
 - the pass ceiling plus four steps for dispatch, the flag test, a
   split attempt and the invocation,
-- `n` cells for input plus the width ceiling for scratch,
+- the **sum** of actual reader lengths in cells plus the width ceiling for scratch,
 - one frame.
 
 Zero credits still permit a funded pass. The [source model](../Lorenz/Plugin/Entry.lean)
@@ -199,7 +236,7 @@ requests, the host passes the remaining amount to the next invocation.
 `--allow Calls=1` permits a target with at most one call. On a source
 run `--allow` caps the supplied grant.
 
-The public quote is sufficient for every input of that length. It can
+The public quote is sufficient for every input of those lengths. It can
 be larger than actual work. Use `trace` to see both the realized Lorenz
 charges and the modeled target work on one input.
 
@@ -254,13 +291,26 @@ with the checked bytes.
 
 ## Boundary and current limits
 
-The exported `run(n,steps,cells,frames,calls,...words) -> i32` uses
-unsigned 32-bit values. Word input starts at byte zero of the fixed,
-exported `memory`. Word output starts at `4 * limit`. The only import
+All parameters and results use unsigned 32-bit words. One reader
+keeps the original `run(n,steps,cells,frames,calls,...words) -> i32`.
+A module with `k` readers for `k > 1` exports `run` followed by its count,
+such as `run2(n0,steps,cells,frames,calls,n1,...words)`. Extra lengths
+come before all word parameters. The JavaScript `load` wrapper accepts
+a flat vector for one reader and an array of vectors for more than one.
+Use `load(bytes)([batch, policy], [1369, 16, 1, 1, 4400], publish)` for
+the payout example.
+
+Reader `i` starts at byte `4 * i * limit` of the fixed, exported
+`memory`, counting from zero. Scratch starts at `4 * k * limit`. Only
+the initialized prefixes count toward the source bill. The target
+page bill covers every reserved region in full. The only import
 is `lorenz.publish(byteOffset,wordCount) -> i32`. A zero reply refuses.
-The [Node host](../tools/plugin.mjs) supplies a synchronous callback,
-checks the output interval, spends a credit before invoking it, and
-prevents reentry on the same instance. A fresh instance is unnecessary.
+The [Node host](../tools/plugin.mjs) runs a copy of the admission
+instructions in a separate Wasm function without memory or imports
+before staging data. This extra work belongs to the host. The actual
+guest checks its own gates on every invocation, including denial.
+The host checks the output interval, spends a credit before invoking
+the synchronous callback and prevents reentry on the same instance. A fresh instance is unnecessary.
 Stage the next input explicitly. Unused memory can retain old data.
 The trusted host can see scratch on invalid input. Only the length
 passed to `publish` identifies the current attempted payload.
@@ -271,9 +321,9 @@ locals and stack resources. They exclude input staging, compilation,
 instantiation, host work and scheduling. A call credit limits attempts.
 A host that needs a deadline must enforce its own.
 
-The first target supports one reader, word parameters, linked scalar
-helpers, local assignments, conditionals, emissions, and nested
-single-reader scans. A `finish` uses one additional local per function
+This target supports ordinary scans of any reader, including nested
+scans, along with word parameters, linked scalar helpers, local
+assignments, conditionals and emissions. A `finish` uses one additional local per function
 for the output checkpoint. Both gates accept sums, products and `bits(n)`. The
 compiler also handles maxima inferred from branches. For example, a
 stream that copies the input or emits two words needs `n + max(n, 2)`
@@ -284,7 +334,7 @@ cannot find a single switch, the guest compares the two values. A
 The guest checks length before evaluating either price. Each expanded
 gate must fit the expression limits of 32,768 nodes and depth 512.
 The input, scratch and 32-bit step ceiling must fit at the declared
-limit. General owning pools, multiple readers, indexed probes, zip and
+limit. General owning pools, indexed probes, zip and
 merge are outside this open target. A closed pool still uses its
 [receipt ABI](Compiler.md). A comma-separated list of decimal words
 on the source command line is limited to 4,096 words. For byte files
@@ -298,8 +348,8 @@ binaries using a different loop structure. [The proof](../Lorenz/Plugin/Certific
 uses the semantics of those instruction sequences and the existing
 scalar machine. [The memory proof](../Lorenz/Plugin/Memory.lean) relates the result,
 access restrictions and bill in one simulation. [Deployment](../Lorenz/Plugin/Deployment.lean)
-starts with a length and a flat memory. On admission only the input
-prefix must be initialized. Every load stays within that prefix and
+starts with the lengths and a flat memory. On admission only each
+input prefix must be initialized. Every load stays within its reader and
 every store stays within the largest scratch prefix the source pass
 writes, including discarded segments. Without `finish` the prefix is
 exactly the output, even for a rejected frame. Denial needs no initialized words. Old
@@ -309,7 +359,8 @@ each back edge and exit test actually reached and proves agreement with `trace`.
 
 The correspondence between that model and a real
 Wasm implementation is tested separately. Run
-`python3 -B tests/plugins.py` with Node and WABT installed to repeat
+`python3 -B tests/plugins.py` and `python3 -B tests/plugin_readers.py`
+with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
 compares both decoders on the same 32 requests. It counts executed
 operations, operands, labels, loads and stores in two more interpreters.

@@ -3,9 +3,9 @@ import Lorenz.Plugin.Scalar
 import Lorenz.Stream.Sound
 
 /-!
-# Lowering a single-reader stream pass
+# Lowering a stream pass
 
-Each lexical scan traverses the same immutable input. The interpreter
+Each lexical scan traverses its selected immutable reader. The interpreter
 stores the unread suffix in the frame, while the plugin uses recursion
 on that suffix. The simulation preserves every enclosing scan cursor.
 -/
@@ -28,8 +28,8 @@ def lower (slot : String → Option Nat) : Stream.Block → Except String Code
     return .branch (← lowerExpr slot e) (← lower slot y) (← lower slot n)
   | .branch .running _ _ => .error "stream plugin does not support explicit running tests"
   | .branch (.probe ..) _ _ => .error "stream plugin does not support indexed probes"
-  | .scan (.each 0 key) b => do return .scan (← localSlot slot key) (← lower slot b)
-  | .scan _ _ => .error "stream plugin scans require reader 0 and a single loop variable"
+  | .scan (.each reader key) b => do return .scan reader (← localSlot slot key) (← lower slot b)
+  | .scan _ _ => .error "stream plugin scans require a single loop variable"
 
 /-- Only mapped names are observable. Assignment to any of these names
 must change precisely its corresponding WebAssembly local. -/
@@ -68,42 +68,42 @@ private theorem Models.write {s : State} {f : Stream.Frame} (h : Models slot s f
       List.lookup_cons,beq_eq_false_iff_ne.mpr same,lookup_others same]
     exact h.2.1 _ _ hj
 
-private def Simulates (slot : String → Option Nat) (xs : List Wasm.Word)
+private def Simulates (slot : String → Option Nat) (rs : Stream.Readers)
     (b : Stream.Block) (c : Code) : Prop :=
   ∀ (s : State) (f : Stream.Frame), Models slot s f → ∀ k, s.stopped = false →
-    ∃ r, c.eval xs s = some r ∧ Models slot r ((b.code [xs]).run Stream.sem f k).1 ∧
-      ((b.code [xs]).run Stream.sem f k).1.cursors = f.cursors ∧
+    ∃ r, c.eval rs s = some r ∧ Models slot r ((b.code rs).run Stream.sem f k).1 ∧
+      ((b.code rs).run Stream.sem f k).1.cursors = f.cursors ∧
       (r.stopped = true → b.exits = true)
 
-private def visit (xs : List Wasm.Word) (key : String) (b : Stream.Block) : Stream.Code :=
-  .seq (.prim (.step (.advance (.each 0 key)))) (b.code [xs])
+private def visit (rs : Stream.Readers) (reader : Nat) (key : String) (b : Stream.Block) : Stream.Code :=
+  .seq (.prim (.step (.advance (.each reader key)))) (b.code rs)
 
 /-- On an early exit the remaining guarded source steps leave the frame
 unchanged. The plugin drops the unread suffix and clears the flag as the
 source will do when leaving this scan. All enclosing cursors survive. -/
-private theorem visits_sound {xs : List Wasm.Word} {key : String} {i : Nat}
+private theorem visits_sound {rs : Stream.Readers} (reader : Nat) {key : String} {i : Nat}
     {b : Stream.Block} {c : Code}
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
-    (atSlot : slot key = some i) (body : Simulates slot xs b c)
+    (atSlot : slot key = some i) (body : Simulates slot rs b c)
     (rest : List Wasm.Word) (s : State) (f : Stream.Frame)
     (known : Models slot s f) (running : s.stopped = false)
     (outer : List (List Wasm.Word × List Wasm.Word))
     (cursor : f.cursors = (rest,[]) :: outer) (k : Nat) :
-    let step := Stream.guardRunning b.exits (visit xs key b)
+    let step := Stream.guardRunning b.exits (visit rs reader key b)
     let out := (Prog.iter (step.run Stream.sem) rest.length f k).1
-    ∃ r, visits i (c.eval xs) rest s = some r ∧ Models slot r {out with stopped := false} ∧
+    ∃ r, visits i (c.eval rs) rest s = some r ∧ Models slot r {out with stopped := false} ∧
       out.cursors.tail = outer ∧ r.stopped = false := by
   induction rest generalizing s f k with
   | nil => exact ⟨s,rfl,⟨known.1,known.2.1,running⟩,congrArg List.tail cursor,running⟩
   | cons v vs ih =>
-    let next := (Stream.Scan.each 0 key).advance f
+    let next := (Stream.Scan.each reader key).advance f
     have advance : next = { f.write key v with cursors := (vs,[]) :: outer } := by
       simp [next,Stream.Scan.advance,cursor]
       rfl
     have ready : Models slot (s.write i v) next := by
       rw [advance]
       exact known.write inj atSlot v
-    let step := (visit xs key b).run Stream.sem f k
+    let step := (visit rs reader key b).run Stream.sem f k
     obtain ⟨t,run,ht,ct,exit⟩ := body _ _ ready ((Usage.tick 1).cells.remaining k) running
     have cur : step.1.cursors = (vs,[]) :: outer := by
       exact ct.trans (by rw [advance])
@@ -117,14 +117,15 @@ private theorem visits_sound {xs : List Wasm.Word} {key : String} {i : Nat}
       rw [Stream.iter_stopped (exit stop) halted]
       exact ⟨_,rfl,⟨ht.1,ht.2.1,rfl⟩,congrArg List.tail cur,rfl⟩
 
-private theorem scan_sound {xs : List Wasm.Word} {key : String} {i : Nat}
+private theorem scan_sound {rs : Stream.Readers} {reader : Nat} {key : String} {i : Nat}
     {b : Stream.Block} {c : Code}
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
-    (atSlot : slot key = some i) (body : Simulates slot xs b c) :
-    Simulates slot xs (.scan (.each 0 key) b) (.scan i c) := by
+    (atSlot : slot key = some i) (body : Simulates slot rs b c) :
+    Simulates slot rs (.scan (.each reader key) b) (.scan reader i c) := by
   intro s f known k running
-  let start := { f with cursors := (xs,[]) :: f.cursors }
-  obtain ⟨r,run,hr,cr,active⟩ := visits_sound inj atSlot body xs s start known running
+  let input := Stream.readAt rs reader
+  let start := { f with cursors := (input,[]) :: f.cursors }
+  obtain ⟨r,run,hr,cr,active⟩ := visits_sound reader inj atSlot body input s start known running
     f.cursors rfl ((Usage.tick 1).cells.remaining k)
   exact ⟨r,run,hr,cr,by simp [active]⟩
 
@@ -141,8 +142,8 @@ private theorem passed {α β : Type} {p : Except String α} {q : α → Except 
   | ok a => exact ⟨a,rfl,ok⟩
 
 private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = .ok code)
-    (inj : ∀ x y i, slot x = some i → slot y = some i → x = y) (xs : List Wasm.Word) :
-    Simulates slot xs b code := by
+    (inj : ∀ x y i, slot x = some i → slot y = some i → x = y) (rs : Stream.Readers) :
+    Simulates slot rs b code := by
   induction b generalizing code with
   | skip =>
     cases ok
@@ -176,7 +177,7 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
     obtain ⟨q,hq,done⟩ := passed tail
     cases done
     intro s f known k active
-    let step := (a.code [xs]).run Stream.sem f k
+    let step := (a.code rs).run Stream.sem f k
     obtain ⟨t,run,ht,ct,exit⟩ := ha hp _ _ known k active
     simp only [Code.eval,run,Option.bind_some,Stream.Block.code,Prog.run,Prog.thenRun,
       Stream.guardRunning_run,← ht.2.2]
@@ -213,14 +214,11 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
   | scan scan b ih =>
     cases scan with
     | each index key =>
-      cases index with
-      | zero =>
-        rw [lower] at ok
-        obtain ⟨i,hs,tail⟩ := passed ok
-        obtain ⟨p,hp,done⟩ := passed tail
-        cases done
-        exact scan_sound inj (localSlot_ok hs) (ih hp)
-      | succ _ => contradiction
+      rw [lower] at ok
+      obtain ⟨i,hs,tail⟩ := passed ok
+      obtain ⟨p,hp,done⟩ := passed tail
+      cases done
+      exact scan_sound inj (localSlot_ok hs) (ih hp)
     | zip | merge => contradiction
 
 /-- Executing a successfully lowered block preserves the complete sink
@@ -228,11 +226,11 @@ and all mapped locals for every input and any initial source store allowance.
 Only a syntactically reachable exit may leave the block stopped. -/
 theorem lower_sound {b : Stream.Block} {code : Code} (ok : lower slot b = .ok code)
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
-    (xs : List Wasm.Word) (s : State) (f : Stream.Frame) (known : Models slot s f) (k : Nat)
+    (rs : Stream.Readers) (s : State) (f : Stream.Frame) (known : Models slot s f) (k : Nat)
     (running : s.stopped = false) :
-    ∃ r, code.eval xs s = some r ∧ Models slot r ((b.code [xs]).run Stream.sem f k).1 ∧
+    ∃ r, code.eval rs s = some r ∧ Models slot r ((b.code rs).run Stream.sem f k).1 ∧
       (r.stopped = true → b.exits = true) := by
-  obtain ⟨r,run,hr,_,exit⟩ := simulates ok inj xs s f known k running
+  obtain ⟨r,run,hr,_,exit⟩ := simulates ok inj rs s f known k running
   exact ⟨r,run,hr,exit⟩
 
 end Lorenz.Plugin

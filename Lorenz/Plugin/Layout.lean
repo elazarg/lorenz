@@ -1,12 +1,11 @@
 import Lorenz.Plugin.Code
-import Lorenz.Stream.Model
 
 /-!
-# Local layout for a single-reader stream
+# Local layout for a stream
 
-Local 0 holds the reader length. The four budget arguments follow it.
-Word parameters and zero-initialized stream locals occupy the remaining
-positions. A repeated binding always refers to its first slot.
+Local 0 holds the first reader length. The four budget arguments follow
+it, then the remaining reader lengths, word parameters and zero-initialized
+stream locals. A repeated binding always refers to its first slot.
 -/
 namespace Lorenz.Plugin
 
@@ -31,22 +30,18 @@ private def bindings : Stream.Block → List String → List String
   | .scan scan body, rest => scanNames scan (bindings body rest)
 
 def names (f : Stream.Func) : List String :=
-  let inputs := lengthToken (f.readers.headD "") :: f.params
+  let inputs := f.readers.map lengthToken ++ f.params
   (inputs ++ ("$result" :: bindings f.body [])).eraseDups
 
-private def physical : Nat → Nat
-  | 0 => 0
-  | i+1 => 5+i
-
 def slot (keys : List String) (x : String) : Option Nat :=
-  (keys.idxOf? x).map physical
+  (keys.idxOf? x).map lenSlot
 
 theorem slot_inj (keys : List String) : ∀ x y i,
     slot keys x = some i → slot keys y = some i → x = y := by
   intro x y i hx hy
   obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp hx
   obtain ⟨k,hk,eq⟩ := Option.map_eq_some_iff.mp hy
-  have same : k = j := by cases k <;> cases j <;> simp [physical] at eq ⊢ <;> omega
+  have same : k = j := by cases k <;> cases j <;> simp [lenSlot] at eq ⊢ <;> omega
   subst k
   obtain ⟨_,ex,_⟩ := List.idxOf?_eq_some_iff.mp hj
   obtain ⟨_,ey,_⟩ := List.idxOf?_eq_some_iff.mp hk
@@ -57,21 +52,12 @@ theorem slot_lt (keys : List String) : ∀ name i,
   intro name i h
   obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp h
   have bound := (List.idxOf?_eq_some_iff.mp hj).choose
-  cases j <;> simp only [physical] <;> omega
+  cases j <;> simp only [lenSlot] <;> omega
 
 theorem slot_skips_budgets (keys : List String) (name : String) (i : Nat)
     (h : slot keys name = some i) : i = 0 ∨ 5 ≤ i := by
   obtain ⟨j,_,rfl⟩ := Option.map_eq_some_iff.mp h
-  cases j <;> simp [physical]
-
-def initial (xs args : List Wasm.Word) (steps cells frames calls : Wasm.Word) : State :=
-  { params := Scalar.values ([BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args) }
-
-@[simp] theorem initial_env (xs args : List Wasm.Word) (steps cells frames calls : Wasm.Word) :
-    (initial xs args steps cells frames calls).env =
-      Scalar.values ([BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args) := by
-  funext i
-  simp [initial,State.env]
+  cases j <;> simp [lenSlot]
 
 private theorem keep {keys : List String} (ok : keys.Nodup) : keys.eraseDups = keys := by
   induction keys with
@@ -109,35 +95,48 @@ private theorem lookup_zip (params tail : List String) (args : List Wasm.Word)
         obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp hit
         simp [List.lookup_cons,beq_eq_false_iff_ne.mpr (Ne.symm same),ih as arity j hj]
 
-theorem initial_ok (f : Stream.Func) (reader : String) (xs args : List Wasm.Word)
-    (steps cells frames calls : Wasm.Word) (one : f.readers = [reader])
-    (distinct : (lengthToken reader :: f.params).Nodup) (arity : args.length = f.params.length) :
+/-- Source frames put parameters first. Swapping disjoint blocks preserves
+every lookup, including misses for locals that start at zero. -/
+private theorem lookup_swap (x : String) (left right : List String)
+    (a b : List Wasm.Word) (distinct : (left ++ right).Nodup) :
+    ((right.zip b) ++ (left.zip a)).lookup x = ((left.zip a) ++ (right.zip b)).lookup x := by
+  have miss (keys : List String) (values : List Wasm.Word) (fresh : x ∉ keys) :
+      (keys.zip values).lookup x = none := by
+    apply List.lookup_eq_none_iff.mpr
+    intro p mem
+    exact bne_iff_ne.mpr fun eq => fresh (eq.symm ▸ (List.of_mem_zip mem).1)
+  rw [List.lookup_append, List.lookup_append]
+  by_cases h : x ∈ left
+  · have absent : x ∉ right := fun hx => (List.nodup_append.mp distinct).2.2 x h x hx rfl
+    simp [miss right b absent]
+  · simp [miss left a h]
+
+private theorem arguments_get (ns : List Nat) (args : List Wasm.Word)
+    (steps cells frames calls : Wasm.Word) (positive : 0 < ns.length) (i : Nat) :
+    (arguments ns args steps cells frames calls)[lenSlot i]? =
+      (ns.map (BitVec.ofNat 32) ++ args)[i]? := by
+  cases ns with
+  | nil => simp at positive
+  | cons k ks => cases i <;> simp [arguments,lenSlot,Nat.add_comm 5]
+
+theorem initial_ok (f : Stream.Func) (rs : Stream.Readers) (args : List Wasm.Word)
+    (steps cells frames calls : Wasm.Word)
+    (count : rs.length = f.readers.length) (arity : args.length = f.params.length)
+    (distinct : (f.readers.map lengthToken ++ f.params).Nodup) (positive : 0 < f.readers.length) :
     ∀ name i, slot (names f) name = some i →
-      (initial xs args steps cells frames calls).env i = (f.start [xs] args).env name := by
+      (initial rs args steps cells frames calls).env i = (f.start rs args).env name := by
   intro name i hit
-  simp only [names,one,List.headD_cons,List.eraseDups_append,keep distinct] at hit
-  rw [List.cons_append] at hit
+  simp only [names,List.eraseDups_append,keep distinct] at hit
   obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp hit
-  rw [List.idxOf?_cons] at hj
-  simp only [initial_env,Scalar.values,Stream.Func.start,Stream.Frame.start,one,Stream.Frame.env,
-    List.zip_cons_cons,List.zip_nil_left,List.map_cons,List.map_nil,List.lookup_append]
-  by_cases same : lengthToken reader = name
-  · subst name
-    simp at hj
-    subst j
-    have empty : (f.params.zip args).lookup (lengthToken reader) = none := by
-      apply List.lookup_eq_none_iff.mpr
-      intro p hp
-      have mem := List.mem_map_of_mem (f := Prod.fst) hp
-      rw [List.map_fst_zip (Nat.le_of_eq arity.symm)] at mem
-      exact bne_iff_ne.mpr fun e => (List.nodup_cons.mp distinct).1 (e ▸ mem)
-    rw [empty]
-    simp [physical,lengthToken]
-  · rw [ite_eq_right (by simpa using same)] at hj
-    obtain ⟨k,hk,rfl⟩ := Option.map_eq_some_iff.mp hj
-    rw [lookup_zip _ _ _ arity _ _ hk]
-    have ne := beq_eq_false_iff_ne.mpr (Ne.symm same)
-    unfold lengthToken at ne
-    simp [physical,Nat.add_comm 5,List.lookup_cons,ne]
+  let lens := (sizes rs).map (BitVec.ofNat 32)
+  have len : (f.readers.map lengthToken).length = lens.length := by simp [lens,count]
+  have total : (lens ++ args).length = (f.readers.map lengthToken ++ f.params).length := by
+    simp only [List.length_append,len,arity]
+  rw [initial_env]
+  unfold Scalar.values Stream.Frame.env
+  rw [arguments_get _ _ _ _ _ _ (by simpa [count] using positive),
+    ← lookup_zip _ _ _ total _ _ hj, List.zip_append len, ← lookup_swap _ _ _ _ _ distinct]
+  simp only [lens,sizes,List.map_map,List.zip_map,Stream.Func.start,Stream.Frame.start]
+  rfl
 
 end Lorenz.Plugin

@@ -4,28 +4,38 @@ import Lorenz.Plugin.Meter
 /-!
 # Bounded local storage during trace replay
 
-Only the current binding of a written slot is needed. The five ABI
-words never enter the local map. This counts bindings, excluding the
-host data structure's own overhead and the input and output lists.
+Only the current binding of a written slot is needed. Reader lengths
+and the four allowances never enter the local map. The bound counts
+bindings and excludes the map's own overhead and all data buffers.
 -/
 namespace Lorenz.Plugin
 open Wasm (Word)
 
-def State.Scoped (s : State) (slots : Nat) : Prop :=
-  ∀ i ∈ s.locals, 5 ≤ i ∧ i < slots
+def State.Scoped (s : State) (readers slots : Nat) : Prop :=
+  ∀ i ∈ s.locals, 4 + readers ≤ i ∧ i < slots
 
 namespace State.Scoped
-variable {slots : Nat} {s : State}
+variable {readers slots : Nat} {s : State}
 
-theorem write (ok : s.Scoped slots) {i : Nat} (room : 5 ≤ i ∧ i < slots) (v : Word) :
-    (s.write i v).Scoped slots := by
+theorem write (ok : s.Scoped readers slots) {i : Nat}
+    (room : 4 + readers ≤ i ∧ i < slots) (v : Word) :
+    (s.write i v).Scoped readers slots := by
   intro j mem
   rcases Std.HashMap.mem_insert.mp mem with eq | before
   · rwa [← beq_iff_eq.mp eq]
   exact ok j before
 
-theorem count (ok : s.Scoped slots) : s.locals.size ≤ slots - 5 := by
-  have subset : s.locals.keys ⊆ List.range' 5 (slots - 5) := by
+/-- A lookup outside the writable range still reads the original value. -/
+theorem untouched (ok : s.Scoped readers slots) {i : Nat}
+    (outside : i < 4 + readers ∨ slots ≤ i) : s.env i = s.params i := by
+  have absent : i ∉ s.locals := by
+    intro present
+    have := ok i present
+    omega
+  simp [State.env, Std.HashMap.getElem?_eq_none absent]
+
+theorem count (ok : s.Scoped readers slots) : s.locals.size ≤ slots - (4 + readers) := by
+  have subset : s.locals.keys ⊆ List.range' (4 + readers) (slots - (4 + readers)) := by
     intro i mem
     have := ok i (Std.HashMap.mem_keys.mp mem)
     simp only [List.mem_range'_1]
@@ -34,9 +44,9 @@ theorem count (ok : s.Scoped slots) : s.locals.size ≤ slots - 5 := by
 
 end State.Scoped
 
-theorem Code.eval_scoped {slots : Nat} {xs : List Word} {s t : State} {p : Code}
-    (safe : p.scoped slots = true) (before : s.Scoped slots) (run : p.eval xs s = some t) :
-    t.Scoped slots := by
+theorem Code.eval_scoped {readers slots : Nat} {rs : Stream.Readers} {s t : State} {p : Code}
+    (safe : p.scoped readers slots = true) (before : s.Scoped readers slots)
+    (run : p.eval rs s = some t) : t.Scoped readers slots := by
   induction p generalizing s t with
   | skip | stop => cases run; exact before
   | set i e =>
@@ -60,25 +70,31 @@ theorem Code.eval_scoped {slots : Nat} {xs : List Word} {s t : State} {p : Code}
     split at arm
     · exact hb safe.2 before arm
     exact ha safe.1.2 before arm
-  | scan i b body =>
+  | scan reader i b body =>
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
-    have loop (ys : List Word) (a : State) (ok : a.Scoped slots)
-        (exec : visits i (b.eval xs) ys a = some t) : t.Scoped slots := by
+    have loop (ys : List Word) (a : State) (ok : a.Scoped readers slots)
+        (exec : visits i (b.eval rs) ys a = some t) : t.Scoped readers slots := by
       induction ys generalizing a with
       | nil => cases exec; exact ok
       | cons v vs ih =>
         obtain ⟨u,head,tail⟩ := Option.bind_eq_some_iff.mp exec
-        have middle := body safe.2 (ok.write safe.1 v) head
+        have middle := body safe.2 (ok.write safe.1.2 v) head
         split at tail
         · cases tail; exact middle
         exact ih u middle tail
-    exact loop xs s before run
+    exact loop (Stream.readAt rs reader) s before run
 
-theorem Prepared.meter_slots {e : Entry} (c : Prepared e) (xs args : List Word)
+theorem Prepared.meter_scoped {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) {t : State}
-    (ok : (c.plan.body.meter xs (initial xs args steps cells frames calls)).1 = some t) :
-    t.locals.size ≤ c.plan.slots - 5 := by
+    (ok : (c.plan.body.meter rs (initial rs args steps cells frames calls)).1 = some t) :
+    t.Scoped c.plan.readers c.plan.slots := by
   rw [Code.meter_eval] at ok
-  exact (Code.eval_scoped c.safe (by simp [State.Scoped,initial]) ok).count
+  exact Code.eval_scoped c.safe (by simp [State.Scoped,initial]) ok
+
+theorem Prepared.meter_slots {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) {t : State}
+    (ok : (c.plan.body.meter rs (initial rs args steps cells frames calls)).1 = some t) :
+    t.locals.size ≤ c.plan.slots - (4 + c.plan.readers) :=
+  (c.meter_scoped rs args steps cells frames calls ok).count
 
 end Lorenz.Plugin

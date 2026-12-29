@@ -1,13 +1,13 @@
-import Lorenz.Plugin.Layout
 import Lorenz.Plugin.Plan
 import Lorenz.Plugin.Meter
 
 /-!
-# A single-reader pass in linear memory
+# A pass over disjoint inputs in linear memory
 
 Run the emitted statement macros against a flat array of aligned words.
-Loads use a cursor local, stores use the emission count and a fixed byte
-offset. Scalar operations use the WebAssembly expression semantics.
+Loads use the selected reader's base and a cursor local. Stores use the
+scratch base and emission count. Scalar operations use the WebAssembly
+expression semantics.
 
 The same execution succeeds with a watch on every load and store. The
 watch permits reads from initialized input and stores up to the largest
@@ -28,6 +28,10 @@ structure Machine where
 /-- Word indices are relative to an aligned base, also in words. -/
 def Contains (mem : Words) (base : Nat) (xs : List Word) : Prop :=
   ∀ i v, xs[i]? = some v → mem (base + i) = v
+
+/-- The host initializes a prefix of each reader's reserved region. -/
+def Staged (p : Plan) (mem : Words) (rs : Stream.Readers) : Prop :=
+  ∀ r, r < p.readers → Contains mem (p.base r) (Stream.readAt rs r)
 
 def slice (mem : Words) (base count : Nat) : List Word :=
   (List.range count).map fun i => mem (base + i)
@@ -50,19 +54,30 @@ structure Access where
   load : Nat → Bool := fun _ => true
   store : Nat → Bool := fun _ => true
 
-def regions (p : Plan) (input high : Nat) : Access :=
-  ⟨fun i => decide (i < input), fun i => decide (p.limit ≤ i ∧ i < p.limit + high)⟩
+def regions (p : Plan) (ns : List Nat) (high : Nat) : Access :=
+  ⟨fun i => (List.range p.readers).any fun r =>
+      decide (p.base r ≤ i ∧ i < p.base r + ns[r]?.getD 0),
+   fun i => decide (p.scratch ≤ i ∧ i < p.scratch + high)⟩
+
+/-- Padding between initialized reader prefixes is outside the load mask. -/
+theorem regions_load_iff (p : Plan) (ns : List Nat) (high i : Nat) :
+    (regions p ns high).load i = true ↔
+      ∃ r, r < p.readers ∧ p.base r ≤ i ∧ i < p.base r + ns[r]?.getD 0 := by
+  simp [regions, List.any_eq_true]
 
 /-- Access masks may impose arbitrary additional restrictions outside
-the two used prefixes. -/
-def Access.Covers (a : Access) (p : Plan) (input high : Nat) : Prop :=
-  (∀ i, i < input → a.load i = true) ∧
-  (∀ j, j < high → a.store (p.limit + j) = true)
+the initialized inputs and the used scratch prefix. -/
+def Access.Covers (a : Access) (p : Plan) (ns : List Nat) (high : Nat) : Prop :=
+  (∀ r, r < p.readers → ∀ i, i < ns[r]?.getD 0 → a.load (p.base r + i) = true) ∧
+  (∀ j, j < high → a.store (p.scratch + j) = true)
 
-theorem regions_cover (p : Plan) (input high : Nat) :
-    (regions p input high).Covers p input high :=
-  ⟨fun _ hi => decide_eq_true hi,
-   fun _ hj => decide_eq_true ⟨Nat.le_add_right ..,Nat.add_lt_add_left hj _⟩⟩
+theorem regions_cover (p : Plan) (ns : List Nat) (high : Nat) :
+    (regions p ns high).Covers p ns high := by
+  constructor
+  · intro r hr i hi
+    exact (regions_load_iff ..).mpr ⟨r,hr,Nat.le_add_right ..,Nat.add_lt_add_left hi _⟩
+  · intro j hj
+    exact decide_eq_true ⟨Nat.le_add_right ..,Nat.add_lt_add_left hj _⟩
 
 /-- The shift is an i32 instruction. The memory instruction adds its
 static offset to the unsigned address without modular reduction. -/
@@ -103,12 +118,12 @@ def Machine.set (m : Machine) (i : Nat) (v : Word) : Machine :=
 
 def Machine.inc (m : Machine) (i : Nat) : Machine := m.set i (m.env i + 1)
 
-def Machine.load (m : Machine) (p : Plan) (a : Access) (cur : Nat) : Option Word := do
-  let i ← index p.pages 0 (m.env cur)
+def Machine.load (m : Machine) (p : Plan) (a : Access) (r cur : Nat) : Option Word := do
+  let i ← index p.pages (p.base r) (m.env cur)
   if a.load i then some (m.mem i) else none
 
 def Machine.emit (m : Machine) (p : Plan) (a : Access) (v : Word) : Option Machine := do
-  let i ← index p.pages p.limit (m.env p.slots)
+  let i ← index p.pages p.scratch (m.env p.slots)
   if a.store i then some ({ m with mem := Wasm.store m.mem i v }.inc p.slots) else none
 
 theorem count_lt_first (p : Plan) : p.slots < p.first := by unfold Plan.first; omega
@@ -135,15 +150,15 @@ theorem Machine.settle_env (m : Machine) (p : Plan) (v : Word) {j : Nat}
 
 /-- A normal last visit reaches the final test. A break bypasses the
 back edge and that test. The extra counter fails if the cursor overruns. -/
-def loop (p : Plan) (a : Access) (cur dst : Nat) (body : Machine → Option Machine) :
+def loop (p : Plan) (a : Access) (r cur dst : Nat) (body : Machine → Option Machine) :
     Nat → Machine → Option Machine
-  | 0, m => if (m.env cur).toNat ≥ (m.env 0).toNat then some m else none
+  | 0, m => if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then some m else none
   | k+1, m => do
-    if (m.env cur).toNat ≥ (m.env 0).toNat then return m
-    let v ← m.load p a cur
+    if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then return m
+    let v ← m.load p a r cur
     let t ← body (m.set dst v)
     if t.stopped then return {t with stopped := false}
-    loop p a cur dst body k (t.inc cur)
+    loop p a r cur dst body k (t.inc cur)
 
 def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machine
   | .skip, _, m => some m
@@ -155,14 +170,38 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
     if t.stopped then some t else execute p a y cur t
   | .branch e x y, cur, m => do
     if (← e.eval m.env) = 0 then execute p a y cur m else execute p a x cur m
-  | .scan i b, cur, m =>
-    loop p a cur i (execute p a b (cur+1)) (m.env 0).toNat (m.set cur 0)
+  | .scan r i b, cur, m =>
+    loop p a r cur i (execute p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0)
 
 def run (p : Plan) (m : Machine) (a : Access := {}) : Option Machine :=
   execute p a p.body p.first m
 
-def start (xs args : List Word) (steps cells frames calls : Word) (mem : Words) : Machine :=
-  ⟨(initial xs args steps cells frames calls).env,mem,false⟩
+def start (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
+    (mem : Words) : Machine :=
+  ⟨(initial rs args steps cells frames calls).env,mem,false⟩
+
+/-- Local zero holds the first length. Further lengths follow the four grants. -/
+theorem length_at (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
+    (r : Nat) (h : r < rs.length) (len : span (sizes rs) < 2^32) :
+    ((initial rs args steps cells frames calls).env (lenSlot r)).toNat =
+      (Stream.readAt rs r).length := by
+  have small := Nat.lt_of_le_of_lt (Stream.length_readAt rs r _ (bounded rs)) len
+  suffices eq : (initial rs args steps cells frames calls).env (lenSlot r) =
+      BitVec.ofNat 32 (Stream.readAt rs r).length by
+    rw [eq, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small]
+  rw [initial_env]
+  cases rs with
+  | nil => simp at h
+  | cons xs rs =>
+    cases r with
+    | zero => rfl
+    | succ r =>
+      have hr : r < rs.length := Nat.lt_of_succ_lt_succ h
+      rw [lenSlot, Nat.add_comm 5]
+      change ((rs.map List.length).map (BitVec.ofNat 32) ++ args)[r]?.getD 0 =
+        BitVec.ofNat 32 (rs[r]?.getD []).length
+      rw [List.getElem?_append_left (by simpa using hr)]
+      simp [List.getElem?_map, List.getElem?_eq_getElem hr]
 
 def zero : Cost := ⟨0,0,0⟩
 
@@ -194,13 +233,13 @@ then store the result and increment the count. -/
 def storeCost (e : Cost) :=
   appendCost (appendCost ⟨3,2,0⟩ {e with stack := 1 + e.stack}) ⟨5,2,0⟩
 
-def loopMeter (p : Plan) (a : Access) (cur dst : Nat)
+def loopMeter (p : Plan) (a : Access) (r cur dst : Nat)
     (body : Machine → Option Machine × Cost) : Nat → Machine → Cost → Option Machine × Cost
-  | 0, m, c => (if (m.env cur).toNat ≥ (m.env 0).toNat then some m else none, test c)
+  | 0, m, c => (if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then some m else none, test c)
   | k+1, m, c =>
-    if (m.env cur).toNat ≥ (m.env 0).toNat then (some m,test c)
+    if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then (some m,test c)
     else
-      match m.load p a cur with
+      match m.load p a r cur with
       | none => (none,test c)
       | some v =>
         let b := body (m.set dst v)
@@ -208,7 +247,7 @@ def loopMeter (p : Plan) (a : Access) (cur dst : Nat)
         | none => (none,b.2)
         | some t =>
           if t.stopped then (some {t with stopped := false}, throughBody c b.2)
-          else loopMeter p a cur dst body k (t.inc cur) (visit c b.2)
+          else loopMeter p a r cur dst body k (t.inc cur) (visit c b.2)
 
 def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option Machine × Cost
   | .skip, _, m => (some m,zero)
@@ -225,22 +264,22 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
     | some v =>
       let b := if v = 0 then executeMeter p a y cur m else executeMeter p a x cur m
       (b.1,testCost.enter b.2)
-  | .scan i b, cur, m =>
-    loopMeter p a cur i (executeMeter p a b (cur+1)) (m.env 0).toNat (m.set cur 0) startScan
+  | .scan r i b, cur, m =>
+    loopMeter p a r cur i (executeMeter p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0) startScan
 
 def meter (p : Plan) (m : Machine) (a : Access := {}) : Option Machine × Cost :=
   executeMeter p a p.body p.first m
 
-private theorem loopMeter_loop (p : Plan) (a : Access) (cur dst : Nat)
+private theorem loopMeter_loop (p : Plan) (a : Access) (r cur dst : Nat)
     (body : Machine → Option Machine × Cost) (k : Nat) (m : Machine) (c : Cost) :
-    (loopMeter p a cur dst body k m c).1 = loop p a cur dst (fun t => (body t).1) k m := by
+    (loopMeter p a r cur dst body k m c).1 = loop p a r cur dst (fun t => (body t).1) k m := by
   induction k generalizing m c with
   | zero => rfl
   | succ k ih =>
     rw [loopMeter,loop]
     split
     · rfl
-    cases h : m.load p a cur with
+    cases h : m.load p a r cur with
     | none => rfl
     | some v =>
       simp only [bind,Option.bind_some]
@@ -263,7 +302,7 @@ theorem executeMeter_execute (p : Plan) (a : Access) (b : Code) (cur : Nat) (m :
     | some v =>
       simp [executeMeter,execute,h]
       split <;> simp [hx,hy]
-  | scan i b ih => simp [executeMeter,loopMeter_loop,ih,execute]
+  | scan r i b ih => simp [executeMeter,loopMeter_loop,ih,execute]
 
 theorem meter_run (p : Plan) (m : Machine) (a : Access := {}) :
     (meter p m a).1 = run p m a := executeMeter_execute ..

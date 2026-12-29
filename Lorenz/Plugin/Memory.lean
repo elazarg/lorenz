@@ -5,7 +5,7 @@ import Lorenz.Plugin.Prepare
 # One simulation for results, access masks and the instruction meter
 
 Given a successful logical pass, the physical machine follows the same
-path for every access mask that admits the input and scratch prefixes.
+path for every access mask that admits the initialized reader and scratch prefixes.
 The induction maintains the word values and the price of the path together.
 -/
 namespace Lorenz.Plugin.Memory
@@ -15,28 +15,39 @@ open Wasm (Word Env Cost)
 logical pass stores this list in reverse order. -/
 structure Agrees (p : Plan) (before : Machine) (s : State) (m : Machine) : Prop where
   locals : ∀ i, i < p.slots → m.env i = s.env i
-  header : ∀ i, i < 5 → m.env i = before.env i
+  header : ∀ i, i < 4 + p.readers → m.env i = before.env i
   count : (m.env p.slots).toNat = s.sink.size
   mark : p.body.needsMark = true → (m.env (p.slots+1)).toNat = s.sink.mark
-  scratch : Contains m.mem p.limit s.output.reverse
+  scratch : Contains m.mem p.scratch s.output.reverse
   stop : m.stopped = s.stopped
-  untouched : ∀ i, i < p.limit ∨ p.limit + s.sink.high ≤ i → m.mem i = before.mem i
+  untouched : ∀ i, i < p.scratch ∨ p.scratch + s.sink.high ≤ i → m.mem i = before.mem i
 
 variable {p : Plan} {before m t u : Machine} {s : State}
 
-theorem Agrees.input {xs : List Word} (ok : Agrees p before s m)
-    (loaded : Contains before.mem 0 xs) (size : xs.length ≤ p.limit) : Contains m.mem 0 xs := by
-  intro i v hv
+/-- The input prefix ends before scratch even for the final reader. -/
+private theorem reader_end {rs : Stream.Readers} (size : span (sizes rs) ≤ p.limit)
+    {reader : Nat} (valid : reader < p.readers) :
+    p.base reader + (Stream.readAt rs reader).length ≤ p.scratch := by
+  have lt := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) size
+  apply Nat.le_trans (Nat.add_le_add_left lt _)
+  simpa only [Plan.base,Plan.scratch,Nat.succ_mul] using
+    Nat.mul_le_mul_right p.limit (show reader + 1 ≤ p.readers from valid)
+
+theorem Agrees.input {rs : Stream.Readers} (ok : Agrees p before s m)
+    (loaded : Staged p before.mem rs) (size : span (sizes rs) ≤ p.limit) :
+    Staged p m.mem rs := by
+  intro reader valid i v hv
   have lt := (List.getElem?_eq_some_iff.mp hv).choose
-  exact (ok.untouched _ (.inl (by omega))).trans (loaded _ _ hv)
+  have bound := reader_end size valid
+  exact (ok.untouched _ (.inl (by omega))).trans (loaded reader valid _ _ hv)
 
 theorem Agrees.result (ok : Agrees p before s m) (valid : p.result < p.slots) :
     m.env p.result = s.env p.result := ok.locals _ valid
 
 /-- Resolve the pointer and count supplied to the host. The pointer must
 fit even when the payload is empty and no store has run. -/
-theorem Agrees.payload (ok : Agrees p before s m) (size : p.limit < 2^30) :
-    slice m.mem ((BitVec.ofNat 32 (4 * p.limit)).toNat / 4) (m.env p.slots).toNat =
+theorem Agrees.payload (ok : Agrees p before s m) (size : p.scratch < 2^30) :
+    slice m.mem ((BitVec.ofNat 32 (4 * p.scratch)).toNat / 4) (m.env p.slots).toNat =
       s.output.reverse := by
   rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (by omega),Nat.mul_div_cancel_left _ (by decide),
     ok.count]
@@ -73,7 +84,7 @@ private theorem extend {mem : Words} {xs : List Word} {base : Nat}
     simp [Wasm.store]
 
 private theorem Agrees.set (ok : Agrees p before s m) {i : Nat}
-    (valid : 5 ≤ i ∧ i < p.slots) (v : Word) :
+    (valid : 4 + p.readers ≤ i ∧ i < p.slots) (v : Word) :
     Agrees p before (s.write i v) (m.set i v) where
   locals j hj := by simp [Machine.set,Wasm.store,ok.locals j hj]
   header j hj := by
@@ -91,7 +102,7 @@ private theorem Agrees.signal (ok : Agrees p before s m) (flag : Bool) :
   ⟨ok.locals,ok.header,ok.count,ok.mark,ok.scratch,rfl,ok.untouched⟩
 
 private theorem Agrees.cursor (ok : Agrees p before s m) {cur : Nat}
-    (reserved : 5 ≤ p.slots) (high : p.first ≤ cur) (v : Word) :
+    (reserved : 4 + p.readers ≤ p.slots) (high : p.first ≤ cur) (v : Word) :
     Agrees p before s (m.set cur v) := by
   have large := Nat.lt_of_lt_of_le (count_lt_first p) high
   refine ⟨?_,?_,?_,?_,ok.scratch,ok.stop,ok.untouched⟩
@@ -105,9 +116,9 @@ private theorem Agrees.cursor (ok : Agrees p before s m) {cur : Nat}
     simp [Machine.set,Wasm.store,Nat.ne_of_lt lt,ok.mark yes]
 
 private def push (m : Machine) (p : Plan) (count : Nat) (v : Word) : Machine :=
-  { m with mem := Wasm.store m.mem (p.limit + count) v }.inc p.slots
+  { m with mem := Wasm.store m.mem (p.scratch + count) v }.inc p.slots
 
-private theorem Agrees.emit (ok : Agrees p before s m) (reserved : 5 ≤ p.slots)
+private theorem Agrees.emit (ok : Agrees p before s m) (reserved : 4 + p.readers ≤ p.slots)
     (small : s.sink.size < 2^30) (v : Word) :
     Agrees p before {s with sink := s.sink.push v} (push m p s.sink.size v) where
   locals j hj := by simp [push,Machine.inc,Machine.set,Wasm.store,Nat.ne_of_lt hj,ok.locals j hj]
@@ -123,12 +134,12 @@ private theorem Agrees.emit (ok : Agrees p before s m) (reserved : 5 ≤ p.slots
       s.sink.length_eq,List.reverse_cons] using extend ok.scratch v
   stop := ok.stop
   untouched j hj := by
-    change j < p.limit ∨ p.limit + max s.sink.high (s.sink.size+1) ≤ j at hj
-    change Wasm.store m.mem (p.limit + s.sink.size) v j = _
+    change j < p.scratch ∨ p.scratch + max s.sink.high (s.sink.size+1) ≤ j at hj
+    change Wasm.store m.mem (p.scratch + s.sink.size) v j = _
     rw [Wasm.store,ite_eq_right (by omega),ok.untouched _ (by omega)]
 
 private theorem Agrees.settle (ok : Agrees p before s m)
-    (reserved : 5 ≤ p.slots) (enabled : p.body.needsMark = true) (v : Word) :
+    (reserved : 4 + p.readers ≤ p.slots) (enabled : p.body.needsMark = true) (v : Word) :
     Agrees p before {s with sink := s.sink.finish v} (m.settle p v) where
   locals j hj := by
     rw [Machine.settle_env _ _ _ (by omega) (by omega),ok.locals j hj]
@@ -158,19 +169,20 @@ private theorem Agrees.settle (ok : Agrees p before s m)
 /-- The same input and final width apply inside every loop and branch. -/
 private structure Setup where
   p : Plan
-  xs : List Word
+  rs : Stream.Readers
   before : Machine
   width : Nat
-  reserved : 5 ≤ p.slots
-  size : xs.length ≤ p.limit
-  address : p.limit < 2^30
+  reserved : 4 + p.readers ≤ p.slots
+  size : span (sizes rs) ≤ p.limit
+  address : p.scratch < 2^30
   pages : p.pages ≤ 65536
-  room : p.limit + width ≤ p.pages * 16384
-  loaded : Contains before.mem 0 xs
-  length : (before.env 0).toNat = xs.length
+  room : p.scratch + width ≤ p.pages * 16384
+  loaded : Staged p before.mem rs
+  length : ∀ reader, reader < p.readers →
+    (before.env (lenSlot reader)).toNat = (Stream.readAt rs reader).length
 
 private def Allowed (d : Setup) (a : Access) : Prop :=
-  a.Covers d.p d.xs.length d.width
+  a.Covers d.p (sizes d.rs) d.width
 
 variable {d : Setup} {cur : Nat}
 
@@ -193,25 +205,32 @@ private theorem Keeps.set (m : Machine) (i : Nat) (v : Word)
   have := count_lt_first p
   simp [Machine.set,Wasm.store,show j ≠ i by omega]
 
-private theorem length_eq (ok : Agrees d.p d.before s m) :
-    (m.env 0).toNat = d.xs.length := by
-  rw [ok.header _ (by decide),d.length]
+private theorem length_eq (ok : Agrees d.p d.before s m)
+    {reader : Nat} (valid : reader < d.p.readers) :
+    (m.env (lenSlot reader)).toNat = (Stream.readAt d.rs reader).length := by
+  have header : lenSlot reader < 4 + d.p.readers := by
+    cases reader <;> simp only [lenSlot] <;> omega
+  rw [ok.header _ header,d.length _ valid]
 
 private theorem load_eq (ok : Agrees d.p d.before s m) {a : Access} (watch : Allowed d a)
-    {v : Word} (hit : d.xs[(m.env cur).toNat]? = some v) :
-    m.load d.p a cur = some v := by
+    {reader : Nat} (valid : reader < d.p.readers)
+    {v : Word} (hit : (Stream.readAt d.rs reader)[(m.env cur).toNat]? = some v) :
+    m.load d.p a reader cur = some v := by
   have lt := (List.getElem?_eq_some_iff.mp hit).choose
-  have size := d.size
+  have bound := reader_end d.size valid
   have room := d.room
-  have loc := (address_exact (base := 0) (i := m.env cur) d.pages (by omega)).word
-  have val := ok.input d.loaded d.size _ _ hit
-  simp only [Nat.zero_add] at val loc
-  simp [Machine.load,loc,watch.1 _ lt,val]
+  have loc := (address_exact (base := d.p.base reader) (i := m.env cur) d.pages (by omega)).word
+  have val := ok.input d.loaded d.size reader valid _ _ hit
+  have size : (sizes d.rs)[reader]?.getD 0 = (Stream.readAt d.rs reader).length := by
+    simp only [sizes,Stream.readAt,List.getElem?_map]
+    cases d.rs[reader]? <;> rfl
+  have allow := watch.1 reader valid (m.env cur).toNat (by rwa [size])
+  simp [Machine.load,loc,allow,val]
 
 private theorem emit_eq (ok : Agrees d.p d.before s m) {a : Access} (watch : Allowed d a)
     (fits : s.sink.size < d.width) (v : Word) :
     m.emit d.p a v = some (push m d.p s.sink.size v) := by
-  have bound : d.p.limit + (m.env d.p.slots).toNat < d.p.pages * 16384 := by
+  have bound : d.p.scratch + (m.env d.p.slots).toNat < d.p.pages * 16384 := by
     rw [ok.count]
     exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left fits _) d.room
   have loc := (address_exact d.pages bound).word
@@ -259,16 +278,18 @@ private def Sim (d : Setup) (cur : Nat) (source : State → Option State × Cost
       ∃ t, Agrees d.p d.before r t ∧ Keeps d.p cur m t ∧
         ∀ a, Allowed d a → target a m = (some t,fee)
 
-private def Position (d : Setup) (cur : Nat) (rest : List Word) (m : Machine) : Prop :=
-  (m.env cur).toNat + rest.length = d.xs.length ∧ d.xs.drop (m.env cur).toNat = rest
+private def Position (d : Setup) (reader cur : Nat) (rest : List Word) (m : Machine) : Prop :=
+  (m.env cur).toNat + rest.length = (Stream.readAt d.rs reader).length ∧
+    (Stream.readAt d.rs reader).drop (m.env cur).toNat = rest
 
-private theorem visits_sound {i : Nat} {b : Code}
-    (high : d.p.first ≤ cur) (inside : cur < d.p.locals) (valid : 5 ≤ i ∧ i < d.p.slots)
-    (body : Sim d (cur+1) (b.meter d.xs) (fun a => executeMeter d.p a b (cur+1)))
+private theorem visits_sound {reader i : Nat} {b : Code}
+    (high : d.p.first ≤ cur) (inside : cur < d.p.locals) (valid : reader < d.p.readers)
+    (binding : 4 + d.p.readers ≤ i ∧ i < d.p.slots)
+    (body : Sim d (cur+1) (b.meter d.rs) (fun a => executeMeter d.p a b (cur+1)))
     (rest : List Word) (acc : Cost) :
-    Sim d cur (fun s => meterVisits i (b.meter d.xs) rest s (test acc))
-      (fun a m => loopMeter d.p a cur i (executeMeter d.p a b (cur+1)) rest.length m acc)
-      (Position d cur rest) := by
+    Sim d cur (fun s => meterVisits i (b.meter d.rs) rest s (test acc))
+      (fun a m => loopMeter d.p a reader cur i (executeMeter d.p a b (cur+1)) rest.length m acc)
+      (Position d reader cur rest) := by
   induction rest generalizing acc with
   | nil =>
     intro s r fee run
@@ -277,41 +298,41 @@ private theorem visits_sound {i : Nat} {b : Code}
     intro m known pos _
     refine ⟨m,known,Keeps.refl _,?_⟩
     intro a _
-    have done : (m.env cur).toNat ≥ (m.env 0).toNat := by
-      rw [length_eq known]
+    have done : (m.env cur).toNat ≥ (m.env (lenSlot reader)).toNat := by
+      rw [length_eq known valid]
       exact Nat.le_of_eq pos.1.symm
     simp only [List.length_nil,loopMeter,ite_eq_left done]
   | cons v vs ih =>
     intro s r fee run
     dsimp only at run
     rw [meterVisits] at run
-    generalize step : b.meter d.xs (s.write i v) = pair
+    generalize step : b.meter d.rs (s.write i v) = pair
     obtain ⟨result,spent⟩ := pair
     cases result with
     | none => simp [step] at run
     | some u =>
       obtain ⟨first,executeBody⟩ := body step
       have start {m : Machine} (known : Agrees d.p d.before s m)
-          (pos : Position d cur (v::vs) m) (fit : u.sink.high ≤ d.width) :
+          (pos : Position d reader cur (v::vs) m) (fit : u.sink.high ≤ d.width) :
           ∃ w, Agrees d.p d.before u w ∧ Keeps d.p (cur+1) (m.set i v) w ∧
             Keeps d.p cur m w ∧ ∀ a, Allowed d a →
-              loopMeter d.p a cur i (executeMeter d.p a b (cur+1)) (v::vs).length m acc =
+              loopMeter d.p a reader cur i (executeMeter d.p a b (cur+1)) (v::vs).length m acc =
                 if u.stopped then (some {w with stopped := false},throughBody acc spent)
-                else loopMeter d.p a cur i (executeMeter d.p a b (cur+1))
+                else loopMeter d.p a reader cur i (executeMeter d.p a b (cur+1))
                   vs.length (w.inc cur) (visit acc spent) := by
         obtain ⟨n,remaining⟩ := pos
         rw [List.length_cons] at n
-        have hit : d.xs[(m.env cur).toNat]? = some v := by
+        have hit : (Stream.readAt d.rs reader)[(m.env cur).toNat]? = some v := by
           rw [← List.head?_drop,remaining]
           rfl
-        obtain ⟨w,hw,keep,visitBody⟩ := executeBody (known.set valid v) trivial fit
-        have init : Keeps d.p cur m (m.set i v) := Keeps.set _ _ _ (.inl (Nat.le_of_lt valid.2))
+        obtain ⟨w,hw,keep,visitBody⟩ := executeBody (known.set binding v) trivial fit
+        have init : Keeps d.p cur m (m.set i v) := Keeps.set _ _ _ (.inl (Nat.le_of_lt binding.2))
         refine ⟨w,hw,keep,init.trans keep.down,?_⟩
         intro a watch
-        have go : ¬(m.env cur).toNat ≥ (m.env 0).toNat := by
-          rw [length_eq known]
+        have go : ¬(m.env cur).toNat ≥ (m.env (lenSlot reader)).toNat := by
+          rw [length_eq known valid]
           omega
-        simp only [List.length_cons,loopMeter,ite_eq_right go,load_eq known watch hit,
+        simp only [List.length_cons,loopMeter,ite_eq_right go,load_eq known watch valid hit,
           visitBody a watch,hw.stop]
       cases halted : u.stopped with
       | true =>
@@ -337,11 +358,11 @@ private theorem visits_sound {i : Nat} {b : Code}
           have := count_lt_first d.p
           simp [Machine.set,Wasm.store,show cur ≠ i by omega]
         have next : ((w.inc cur).env cur).toNat = (m.env cur).toNat + 1 := by
-          have size := d.size
+          have bound := reader_end d.size valid
           have small := d.address
           simp only [Machine.inc,Machine.set,Wasm.store,ite_true,same]
           exact increment_exact (by omega)
-        have pos' : Position d cur vs (w.inc cur) := by
+        have pos' : Position d reader cur vs (w.inc cur) := by
           unfold Position
           rw [next,← List.tail_drop,remaining,List.tail_cons]
           exact ⟨by omega,rfl⟩
@@ -352,10 +373,10 @@ private theorem visits_sound {i : Nat} {b : Code}
         intro a watch
         simpa only [visitBody a watch,halted,Bool.false_eq_true,ite_false] using finish a watch
 
-private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p.slots = true)
+private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p.readers d.p.slots = true)
     (marks : b.needsMark = true → d.p.body.needsMark = true)
     (high : d.p.first ≤ cur) (space : cur + b.scans ≤ d.p.locals) :
-    Sim d cur (b.meter d.xs) (fun a => executeMeter d.p a b cur) := by
+    Sim d cur (b.meter d.rs) (fun a => executeMeter d.p a b cur) := by
   induction b generalizing cur with
   | skip =>
     intro s r fee run
@@ -420,7 +441,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp safe
     intro s r fee run
     rw [Code.meter] at run
-    generalize one : x.meter d.xs s = pair at run
+    generalize one : x.meter d.rs s = pair at run
     rcases pair with ⟨(_ | u),c⟩
     · simp at run
     obtain ⟨first,executeX⟩ := hx cur left (fun yes => marks (.inl yes)) high (by omega) one
@@ -436,7 +457,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
       simp only [halt,Bool.false_eq_true,ite_false,Prod.mk.injEq] at run
       obtain ⟨two,rfl⟩ := run
       obtain ⟨last,executeY⟩ := hy cur right (fun yes => marks (.inr yes)) high (by omega)
-        (r := r) (s := u) (fee := (y.meter d.xs u).2) (Prod.ext two rfl)
+        (r := r) (s := u) (fee := (y.meter d.rs u).2) (Prod.ext two rfl)
       refine ⟨Nat.le_trans first last,?_⟩
       intro m known _ fits
       obtain ⟨t,ht,ct,executeT⟩ := executeX known trivial (Nat.le_trans last fits)
@@ -454,7 +475,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     cases value : e.eval s.env with
     | none => simp [value] at run
     | some v =>
-      have selected : Sim d cur (fun s => if v = 0 then y.meter d.xs s else x.meter d.xs s)
+      have selected : Sim d cur (fun s => if v = 0 then y.meter d.rs s else x.meter d.rs s)
           (fun a m => if v = 0 then executeMeter d.p a y cur m else executeMeter d.p a x cur m) := by
         by_cases z : v = 0
         · simp only [ite_eq_left z]
@@ -464,7 +485,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
       simp only [value,Prod.mk.injEq] at run
       obtain ⟨hit,rfl⟩ := run
       have paired := selected (s := s) (r := r)
-        (fee := (if v = 0 then y.meter d.xs s else x.meter d.xs s).2) (Prod.ext hit rfl)
+        (fee := (if v = 0 then y.meter d.rs s else x.meter d.rs s).2) (Prod.ext hit rfl)
       refine ⟨paired.1,?_⟩
       intro m known _ fits
       obtain ⟨t,ht,ct,finish⟩ := paired.2 known trivial fits
@@ -473,31 +494,32 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
       have taken := finish a watch
       dsimp only at taken
       simp only [executeMeter,eval_eq read known.locals,value,spent_eq read known.locals,taken]
-  | scan i b ih =>
+  | scan reader i b ih =>
     rw [Code.scans] at space
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
     have inside : cur < d.p.locals := by omega
     intro s r fee run
-    obtain ⟨size,scan⟩ := visits_sound (b := b) high inside safe.1
-      (ih (cur+1) safe.2 marks (by omega) (by omega)) d.xs startScan run
+    obtain ⟨size,scan⟩ := visits_sound (b := b) high inside safe.1.1 safe.1.2
+      (ih (cur+1) safe.2 marks (by omega) (by omega)) (Stream.readAt d.rs reader) startScan run
     refine ⟨size,?_⟩
     intro m known _ fits
-    have pos : Position d cur d.xs (m.set cur 0) := by
+    have pos : Position d reader cur (Stream.readAt d.rs reader) (m.set cur 0) := by
       simp [Position,Machine.set,Wasm.store]
     obtain ⟨t,ht,ct,finish⟩ := scan (known.cursor d.reserved high 0) pos fits
     have init : Keeps d.p cur m (m.set cur 0) := Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,inside⟩)
     refine ⟨t,ht,init.trans ct,?_⟩
     intro a watch
-    simpa only [executeMeter,length_eq known] using finish a watch
+    simpa only [executeMeter,length_eq known safe.1.1] using finish a watch
 
-private theorem initial_agrees (p : Plan) (xs args : List Word) (steps cells frames calls : Word)
-    (mem : Words) (arity : args.length + 5 ≤ p.slots) :
-    let m := start xs args steps cells frames calls mem
-    Agrees p m (initial xs args steps cells frames calls) m := by
-  let values := [BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args
+private theorem initial_agrees (p : Plan) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) (mem : Words) (positive : 0 < p.readers)
+    (count : rs.length = p.readers) (arity : 4 + p.readers + args.length ≤ p.slots) :
+    let m := start rs args steps cells frames calls mem
+    Agrees p m (initial rs args steps cells frames calls) m := by
+  let values := arguments (sizes rs) args steps cells frames calls
   have empty (i : Nat) (h : p.slots ≤ i) :
-      ((start xs args steps cells frames calls mem).env i).toNat = 0 := by
-    have length : values.length ≤ i := by simp [values]; omega
+      ((start rs args steps cells frames calls mem).env i).toNat = 0 := by
+    have length : values.length ≤ i := by simp [values,arguments,count]; omega
     simp only [start,initial_env]
     change (values[i]?.getD (0 : Word)).toNat = 0
     rw [List.getElem?_eq_none length]
@@ -508,91 +530,88 @@ private theorem initial_agrees (p : Plan) (xs args : List Word) (steps cells fra
   cases hit
 
 /-- The ordinary execution agrees with an execution that traps on
-any load or store outside its exact permitted word interval. -/
-structure Result (p : Plan) (before : Machine) (r : State) (out : Machine) (fee : Cost) : Prop
+a load from padding or a store outside the used scratch prefix. -/
+structure Result (p : Plan) (before : Machine) (ns : List Nat) (r : State) (out : Machine)
+    (fee : Cost) : Prop
     extends Agrees p before r out where
-  charged : ∀ a, a.Covers p (before.env 0).toNat r.sink.high →
+  charged : ∀ a, a.Covers p ns r.sink.high →
     meter p before a = (some out,fee)
   outside : ∀ i, p.locals ≤ i → out.env i = before.env i
 
-theorem Result.measured {r : State} {out : Machine} {fee : Cost}
-    (h : Result p before r out fee) : meter p before = (some out,fee) :=
-  h.charged {} ⟨fun _ _ => rfl,fun _ _ => rfl⟩
+theorem Result.measured {ns : List Nat} {r : State} {out : Machine} {fee : Cost}
+    (h : Result p before ns r out fee) : meter p before = (some out,fee) :=
+  h.charged {} ⟨fun _ _ _ _ => rfl,fun _ _ => rfl⟩
 
-theorem Result.watched {r : State} {out : Machine} {fee : Cost}
-    (h : Result p before r out fee) :
-    meter p before (regions p (before.env 0).toNat r.sink.high) = (some out,fee) :=
+theorem Result.watched {ns : List Nat} {r : State} {out : Machine} {fee : Cost}
+    (h : Result p before ns r out fee) :
+    meter p before (regions p ns r.sink.high) = (some out,fee) :=
   h.charged _ (regions_cover ..)
 
-theorem Result.checked {r : State} {out : Machine} {fee : Cost}
-    (h : Result p before r out fee) :
-    run p before (regions p (before.env 0).toNat r.sink.high) = some out :=
-  (meter_run p before (regions p (before.env 0).toNat r.sink.high)).symm.trans
+theorem Result.checked {ns : List Nat} {r : State} {out : Machine} {fee : Cost}
+    (h : Result p before ns r out fee) :
+    run p before (regions p ns r.sink.high) = some out :=
+  (meter_run p before (regions p ns r.sink.high)).symm.trans
     (congrArg Prod.fst h.watched)
 
 /-- A successful logical pass with enough room runs on every memory
 containing the initialized input. User locals, budgets, scratch contents
 and the count and optional mark are recovered from the same machine. -/
-theorem run_sound (p : Plan) (xs args : List Word) (steps cells frames calls : Word)
-    (mem : Words) {r : State} (safe : p.body.scoped p.slots = true)
-    (arity : args.length + 5 ≤ p.slots) (size : xs.length ≤ p.limit)
-    (address : p.limit < 2^30) (pages : p.pages ≤ 65536) (loaded : Contains mem 0 xs)
-    (logical : p.body.eval xs (initial xs args steps cells frames calls) = some r)
-    (room : p.limit + r.sink.high ≤ p.pages * 16384) :
-    let before := start xs args steps cells frames calls mem
-    ∃ out, run p before = some out ∧ Result p before r out
-      (p.body.spent xs (initial xs args steps cells frames calls)) := by
-  let before := start xs args steps cells frames calls mem
-  have length : (before.env 0).toNat = xs.length := by
-    simp only [before,start,initial_env]
-    change (BitVec.ofNat 32 xs.length).toNat = xs.length
-    rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (by omega)]
-  let d : Setup := ⟨p,xs,before,r.sink.high,by omega,size,address,pages,room,loaded,length⟩
-  have billed : p.body.meter xs (initial xs args steps cells frames calls) =
-      (some r,p.body.spent xs (initial xs args steps cells frames calls)) :=
+theorem run_sound (p : Plan) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) (mem : Words) {r : State}
+    (safe : p.body.scoped p.readers p.slots = true) (positive : 0 < p.readers)
+    (len : span (sizes rs) < 2^32) (count : rs.length = p.readers)
+    (arity : 4 + p.readers + args.length ≤ p.slots) (size : span (sizes rs) ≤ p.limit)
+    (address : p.scratch < 2^30) (pages : p.pages ≤ 65536) (loaded : Staged p mem rs)
+    (logical : p.body.eval rs (initial rs args steps cells frames calls) = some r)
+    (room : p.scratch + r.sink.high ≤ p.pages * 16384) :
+    let before := start rs args steps cells frames calls mem
+    ∃ out, run p before = some out ∧ Result p before (sizes rs) r out
+      (p.body.spent rs (initial rs args steps cells frames calls)) := by
+  let before := start rs args steps cells frames calls mem
+  let d : Setup := ⟨p,rs,before,r.sink.high,by omega,size,address,pages,room,loaded,
+    fun reader valid => length_at rs args steps cells frames calls reader (by rwa [count]) len⟩
+  have billed : p.body.meter rs (initial rs args steps cells frames calls) =
+      (some r,p.body.spent rs (initial rs args steps cells frames calls)) :=
     Prod.ext ((Code.meter_eval ..).trans logical) rfl
-  obtain ⟨_,exec⟩ := simulate d p.body p.first safe id (Nat.le_refl _) (Nat.le_refl _) billed
-  obtain ⟨out,done,kept,pass⟩ := exec (initial_agrees p xs args steps cells frames calls mem arity)
+  obtain ⟨_,exec⟩ := simulate d p.body p.first safe id (Nat.le_refl _) (Nat.le_add_right ..) billed
+  obtain ⟨out,done,kept,pass⟩ := exec
+    (initial_agrees p rs args steps cells frames calls mem positive count arity)
     trivial (Nat.le_refl _)
-  have plain := pass {} ⟨fun _ _ => rfl,fun _ _ => rfl⟩
-  refine ⟨out,(meter_run ..).symm.trans (congrArg Prod.fst plain),done,?_,?_⟩
-  · rw [length]
-    exact pass
-  · intro i hi
-    have lower : p.first ≤ i := by unfold Plan.locals at hi; omega
-    exact kept i lower (.inr hi)
+  have plain := pass {} ⟨fun _ _ _ _ => rfl,fun _ _ => rfl⟩
+  refine ⟨out,(meter_run ..).symm.trans (congrArg Prod.fst plain),done,pass,?_⟩
+  intro i hi
+  have lower : p.first ≤ i := by unfold Plan.locals at hi; omega
+  exact kept i lower (.inr hi)
 
 /-- Discharge the layout obligations using preparation and a logical
 pass bound. These three readbacks feed the terminal decision and call. -/
-theorem prepared_sound {e : Entry} (c : Prepared e) (xs args : List Word)
+theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) {r : State}
-    (arity : args.length = e.provider.params.length) (size : xs.length ≤ e.limit)
-    (loaded : Contains mem 0 xs)
-    (logical : c.plan.body.eval xs (initial xs args steps cells frames calls) = some r)
-    (width : r.sink.high ≤ e.provider.width xs.length) :
-    let before := start xs args steps cells frames calls mem
-    ∃ out, run c.plan before = some out ∧ Result c.plan before r out
-      (c.plan.body.spent xs (initial xs args steps cells frames calls)) ∧
+    (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
+    (arity : args.length = e.provider.params.length) (funded : span (sizes rs) ≤ e.limit)
+    (loaded : Staged c.plan mem rs)
+    (logical : c.plan.body.eval rs (initial rs args steps cells frames calls) = some r)
+    (width : r.sink.high ≤ e.provider.width (span (sizes rs))) :
+    let before := start rs args steps cells frames calls mem
+    ∃ out, run c.plan before = some out ∧ Result c.plan before (sizes rs) r out
+      (c.plan.body.spent rs (initial rs args steps cells frames calls)) ∧
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
-      slice out.mem ((BitVec.ofNat 32 (4 * c.plan.limit)).toNat / 4) (out.env c.plan.slots).toNat =
+      slice out.mem ((BitVec.ofNat 32 (4 * c.plan.scratch)).toNat / 4) (out.env c.plan.slots).toNat =
         r.output.reverse := by
-  have params : args.length + 5 ≤ c.plan.slots := by
-    rw [arity,Nat.add_comm,← c.arity]
+  have positive : 0 < c.plan.readers := by rw [c.readers]; exact e.positive
+  have params : 4 + c.plan.readers + args.length ≤ c.plan.slots := by
+    rw [c.readers,arity,← c.arity]
     exact c.regs.1
-  have limit : c.plan.limit < 2^30 := c.limit.symm ▸ c.address
-  have space : c.plan.limit + r.sink.high ≤ c.plan.pages * 16384 := by
-    rw [c.limit]
-    have budget := c.memory.2.2
-    rw [Entry.room_eval] at budget
-    exact Nat.le_trans (Nat.add_le_add_left
-      (Nat.le_trans width (e.provider.width_mono size)) _) budget
-  obtain ⟨out,run,ok⟩ := run_sound c.plan xs args steps cells frames calls mem c.safe params
-    (by rwa [c.limit]) limit c.memory.2.1 loaded logical space
+  have space : c.plan.scratch + r.sink.high ≤ c.plan.pages * 16384 :=
+    Nat.le_trans (Nat.add_le_add_left
+      (Nat.le_trans width (e.provider.width_mono funded)) _) c.memory.2.2
+  obtain ⟨out,run,ok⟩ := run_sound c.plan rs args steps cells frames calls mem c.safe positive len
+    (count.trans c.readers.symm) params (by rwa [c.limit]) c.address c.memory.2.1 loaded logical space
   have valid : c.plan.result < c.plan.slots := by
     rw [c.slots]
     exact slot_lt _ _ _ c.result
-  refine ⟨out,run,ok,ok.result valid,?_,ok.payload limit⟩
-  rw [ok.header 4 (by decide)]
+  refine ⟨out,run,ok,ok.result valid,?_,ok.payload c.address⟩
+  rw [ok.header 4 (by omega)]
   simp only [start,initial_env]
   rfl
 

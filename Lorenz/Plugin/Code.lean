@@ -1,11 +1,10 @@
-import Lorenz.Wasm.Function
-import Lorenz.Stream.Sink
+import Lorenz.Plugin.Input
 
 /-!
-# Instructions for a single pass over an immutable input
+# Instructions for a single pass over immutable inputs
 
 Local numbers refer to the WebAssembly function. A scan restarts from
-the beginning of the input, even when nested. The sink tracks pending output,
+the beginning of its input, even when nested. The sink tracks pending output,
 the last checkpoint and the largest prefix written so far.
 -/
 namespace Lorenz.Plugin
@@ -42,6 +41,17 @@ def State.write (s : State) (i : Nat) (w : Wasm.Word) : State :=
 @[simp] theorem State.stopped_env (s : State) (flag : Bool) :
     {s with stopped := flag}.env = s.env := rfl
 
+def initial (rs : Stream.Readers) (args : List Wasm.Word)
+    (steps cells frames calls : Wasm.Word) : State :=
+  { params := Scalar.values (arguments (sizes rs) args steps cells frames calls) }
+
+@[simp] theorem initial_env (rs : Stream.Readers) (args : List Wasm.Word)
+    (steps cells frames calls : Wasm.Word) :
+    (initial rs args steps cells frames calls).env =
+      Scalar.values (arguments (sizes rs) args steps cells frames calls) := by
+  funext i
+  simp [initial,State.env]
+
 inductive Code where
   | skip
   | stop
@@ -50,7 +60,7 @@ inductive Code where
   | finish (e : Wasm.Expr)
   | seq (first second : Code)
   | branch (test : Wasm.Expr) (yes no : Code)
-  | scan (i : Nat) (body : Code)
+  | scan (reader i : Nat) (body : Code)
   deriving DecidableEq, Repr
 
 /-- Reserve a checkpoint local only for a pass that can finish a segment. -/
@@ -58,7 +68,7 @@ def Code.needsMark : Code → Bool
   | .skip | .stop | .set .. | .emit .. => false
   | .finish .. => true
   | .seq a b | .branch _ a b => a.needsMark || b.needsMark
-  | .scan _ b => b.needsMark
+  | .scan _ _ b => b.needsMark
 
 /-- An exit in a nested scan ends that scan alone. -/
 def Code.exits : Code → Bool
@@ -72,16 +82,16 @@ def visits (i : Nat) (body : State → Option State) :
   | x :: xs, s => (body (s.write i x)).bind fun t =>
     if t.stopped then some { t with stopped := false } else visits i body xs t
 
-def Code.eval (xs : List Wasm.Word) : Code → State → Option State
+def Code.eval (rs : Stream.Readers) : Code → State → Option State
   | .skip, s => some s
   | .stop, s => some { s with stopped := true }
   | .set i e, s => (e.eval s.env).map (s.write i)
   | .emit e, s => (e.eval s.env).map fun v => {s with sink := s.sink.push v}
   | .finish e, s => (e.eval s.env).map fun v => {s with sink := s.sink.finish v}
-  | .seq a b, s => (a.eval xs s).bind fun t =>
-    if t.stopped then some t else b.eval xs t
+  | .seq a b, s => (a.eval rs s).bind fun t =>
+    if t.stopped then some t else b.eval rs t
   | .branch t y n, s => do
-    if (← t.eval s.env) = 0 then n.eval xs s else y.eval xs s
-  | .scan i body, s => visits i (body.eval xs) xs s
+    if (← t.eval s.env) = 0 then n.eval rs s else y.eval rs s
+  | .scan reader i body, s => visits i (body.eval rs) (Stream.readAt rs reader) s
 
 end Lorenz.Plugin

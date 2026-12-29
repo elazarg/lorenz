@@ -63,7 +63,7 @@ private def price (n : Nat) : Code → Paths
   | .stop => ⟨1, none⟩
   | .seq a b => (price n a).seq (price n b)
   | .branch e a b => branch (e.cost.ops + 1) (price n a) (price n b)
-  | .scan _ b => plain (8 + (price n b).visits n)
+  | .scan _ _ b => plain (8 + (price n b).visits n)
   | p => plain (p.cost n).ops
 
 /-- A trap or an already stopped state cannot run the suffix. -/
@@ -104,19 +104,19 @@ private theorem visits_le (i : Nat) (body : State → Option State × Cost) (p :
           simp only [appendCost]
           omega
 
-private theorem price_le (xs : List Word) (p : Code) (s : State) (n k : Nat)
-    (le : xs.length ≤ n) :
-    (p.meter xs s).2.ops + suffix (p.meter xs s).1 k ≤ (price n p).bill k := by
+private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (n k : Nat)
+    (le : span (sizes rs) ≤ n) :
+    (p.meter rs s).2.ops + suffix (p.meter rs s).1 k ≤ (price n p).bill k := by
   induction p generalizing s k with
   | skip | set | emit | finish =>
     simp [price, plain_bill]
-    exact Nat.add_le_add (Code.spent_le xs _ s le).1 (suffix_le _ _)
+    exact Nat.add_le_add (Code.spent_le rs _ s le).1 (suffix_le _ _)
   | stop => simp [Code.meter, suffix, price, bill]
   | seq a b ha hb =>
     rw [price, seq_bill]
     have first := ha s ((price n b).bill k)
     simp only [Code.meter]
-    cases state : (a.meter xs s).1 with
+    cases state : (a.meter rs s).1 with
     | none => simpa [state, suffix] using first
     | some t =>
       cases stopped : t.stopped with
@@ -134,9 +134,10 @@ private theorem price_le (xs : List Word) (p : Code) (s : State) (n k : Nat)
     · have left := ha s k
       have right := hb s k
       split <;> simp only [Cost.enter] <;> omega
-  | scan i b hb =>
+  | scan reader i b hb =>
     rw [price, plain_bill, Code.meter]
-    have visits := visits_le i (b.meter xs) (price n b) hb xs s ⟨8,2,2⟩ n le
+    have len := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) le
+    have visits := visits_le i (b.meter rs) (price n b) hb (Stream.readAt rs reader) s ⟨8,2,2⟩ n len
     exact Nat.add_le_add visits (suffix_le _ _)
 
 end Paths
@@ -150,10 +151,10 @@ def Code.ceiling (n : Nat) (p : Code) : Cost :=
 theorem Code.ceiling_le (p : Code) (n : Nat) : (p.ceiling n).Le (p.cost n) := by
   exact ⟨Nat.min_le_left .., Nat.le_refl _, Nat.le_refl _⟩
 
-theorem Code.spent_le_ceiling (xs : List Word) (p : Code) (s : State) {n : Nat}
-    (le : xs.length ≤ n) : (p.spent xs s).Le (p.ceiling n) := by
-  have basic := p.spent_le xs s le
-  have path := Paths.price_le xs p s n 0 le
+theorem Code.spent_le_ceiling (rs : Stream.Readers) (p : Code) (s : State) {n : Nat}
+    (le : span (sizes rs) ≤ n) : (p.spent rs s).Le (p.ceiling n) := by
+  have basic := p.spent_le rs s le
+  have path := Paths.price_le rs p s n 0 le
   exact ⟨Nat.le_min.mpr ⟨basic.1, Nat.le_trans (Nat.le_add_right ..) path⟩, basic.2⟩
 
 end Lorenz.Plugin

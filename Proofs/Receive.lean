@@ -47,27 +47,28 @@ theorem sent_iff (wire payload : List Word) (b : Budget) (calls : Nat) (host : L
     split <;> simp [bad payload]
 
 structure Decoder {src bytes cap} (r : Replay src bytes cap) : Prop where
+  readers : r.entry.provider.readers.length = 1
   params : r.entry.provider.params = []
-  quote : ∀ n, r.entry.quote n = ⟨8*n+11,n+n,1⟩
+  quote : ∀ n, r.entry.quote [n] = ⟨8*n+11,n+n,1⟩
   size : r.entry.limit = 4096
   decode_eq : ∀ xs, r.entry.provider.run [xs] [] = decode xs
   peak_eq : ∀ xs, (r.entry.provider.pass [xs] []).1.sink.high = (decode xs).1.length
 
-theorem original_ok : Decoder original := ⟨arity,price,limit,run,peak⟩
+theorem original_ok : Decoder original := ⟨count,arity,price,limit,run,peak⟩
 theorem replacement_ok : Decoder replacement :=
-  ⟨fast_arity,fast_price,fast_limit, fun xs => (fast_run xs).trans (fast_eq xs),fast_high⟩
+  ⟨fast_count,fast_arity,fast_price,fast_limit,fun xs => (fast_run xs).trans (fast_eq xs),fast_high⟩
 
 namespace Decoder
 variable {src bytes cap} {r : Replay src bytes cap} (d : Decoder r)
 include d
 
-theorem admitted (n : Nat) (b : Budget) : r.entry.admitted n b = true ↔ Funded n b := by
+theorem admitted (n : Nat) (b : Budget) : r.entry.admitted [n] b = true ↔ Funded n b := by
   rw [Entry.admitted,d.size,d.quote]
-  by_cases size : n ≤ 4096 <;> simp [Funded,size,Nat.two_mul]
+  by_cases size : n ≤ 4096 <;> simp [Funded,size,Nat.two_mul,span]
 
 theorem outcome (wire : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :
-    r.entry.run wire [] b calls host = result wire b calls host := by
-  simp only [Entry.run,d.admitted,d.decode_eq,result]
+    r.entry.run [wire] [] b calls host = result wire b calls host := by
+  simp only [Entry.run,sizes,List.map_cons,List.map_nil,d.admitted,d.decode_eq,result]
 
 /-- The ordinary execution and an execution trapped on any access
 outside the observed prefixes give the same answer. No assumption
@@ -77,11 +78,16 @@ theorem receive (wire : List Word) (steps cells frames calls : Word)
     (len : wire.length < 2^32)
     (staged : Funded wire.length (allowance steps cells frames) → Memory.Contains mem 0 wire) :
     let expected := some (result wire (allowance steps cells frames) calls.toNat host)
-    let go := fun a => r.invoke mem (BitVec.ofNat 32 wire.length) steps cells frames calls [] host a
-    go {} = expected ∧ go (Memory.regions r.plan wire.length (decode wire).1.length) = expected := by
-  have proof := r.run wire [] steps cells frames calls mem host len (by simp [d.params])
-    (fun funded => staged ((d.admitted ..).mp funded))
-  simpa only [d.outcome,d.peak_eq] using proof
+    let go := fun a => r.invoke mem [BitVec.ofNat 32 wire.length] steps cells frames calls [] host a
+    go {} = expected ∧ go (Memory.regions r.plan [wire.length] (decode wire).1.length) = expected := by
+  have proof := r.run [wire] [] steps cells frames calls mem host
+    (by simpa [sizes,span] using len) (by simp [d.readers]) (by simp [d.params]) (by
+      intro funded i hi
+      rw [show r.plan.readers = 1 from r.certificate.readers.trans d.readers] at hi
+      have : i = 0 := by omega
+      subst i
+      simpa [Plan.base,Stream.readAt] using staged ((d.admitted wire.length _).mp funded))
+  simpa only [sizes,List.map_cons,List.map_nil,d.outcome,d.peak_eq] using proof
 
 end Decoder
 
@@ -91,8 +97,8 @@ theorem swap (wire : List Word) (steps cells frames calls : Word)
     (len : wire.length < 2^32)
     (staged : Funded wire.length (allowance steps cells frames) →
       Memory.Contains left 0 wire ∧ Memory.Contains right 0 wire) :
-    original.invoke left (BitVec.ofNat 32 wire.length) steps cells frames calls [] host =
-    replacement.invoke right (BitVec.ofNat 32 wire.length) steps cells frames calls [] host :=
+    original.invoke left [BitVec.ofNat 32 wire.length] steps cells frames calls [] host =
+    replacement.invoke right [BitVec.ofNat 32 wire.length] steps cells frames calls [] host :=
   (original_ok.receive wire steps cells frames calls left host len (fun h => (staged h).1)).1.trans
     (replacement_ok.receive wire steps cells frames calls right host len (fun h => (staged h).2)).1.symm
 
