@@ -88,6 +88,55 @@ by the flag can replace a conditional. Small tables try every consecutive
 split under a local dominance rule. Above sixteen entries search uses
 balanced splits and limits the alternatives retained at each node.
 
+## Open words and compiler feedback
+
+A named `fn` can run on arbitrary arguments supplied **after** compilation.
+The ABI is `run(i32, ...) -> i32` with no memory or imports. For example,
+
+```sh
+"$v" compile examples/words.v "$out/digits.wasm" --word pairScore --result 30
+node tools/run.mjs "$out/digits.wasm" 7 123
+"$v" target examples/words.v --word pairScore --baseline
+"$v" target examples/words.v --word pairScore --min bytes
+"$v" target examples/compiler/fields.vlib --word shiftWindow --control 0
+"$v" price examples/compiler/fields.vlib lane 0
+```
+
+The call returns 13. `pairScore` includes two calls to a helper with an
+early loop exit. The [symbolic interpreter](../V/ScalarCode.lean) recovers
+the word returned on each path. The [emitter](../V/Wasm/WordEmit.lean)
+tries sharing local values, reordering operands, simplifying expressions
+and choosing between branches and eager selection. It handles division by
+zero and large shifts explicitly. For `shiftWindow` the count is masked
+to 31 so the guard can be omitted. The linked view may unfold callees.
+
+The [validator](../V/Wasm/WordCheck.lean) follows assignments in the
+decoded module, proves that the computation is total, and reconstructs its
+formula. [Rewrites](../V/Wasm/Rewrite.lean) establish equality with the
+source for **every** input. Unsupported bodies or unproved equalities
+yield an inconclusive result. The search is bounded, including a limit of
+128 symbolic loop visits and 4,096 nodes for linked formulas. Ordinary
+helper execution still works outside this fragment.
+
+`--result N` asks for an unsigned upper bound. The proof may use the
+published source bound, the range derived from the decoded code, or both.
+`Kernel.paid` connects the target result to a funded V call. The V step
+price stays fixed when the target code gets cheaper.
+
+This works in the other direction during `v check`. In
+[fields.vlib](../examples/compiler/fields.vlib), `lane` promises at most
+15. Its two locals hold `header & 12` and `header & 7`. Even adding the two
+mask bounds gives 19 because bit two appears twice. The optimizer proposes
+`header & 15`. After validating its bytes against the original function,
+the checker uses the new range to prove the source promise. `v price`
+reports the original ceiling and the size of the witness. Changing the
+claim to 14 fails. A caller can now prove `lane(header) + 1 <= 16`.
+
+This fallback runs before publishing the proposed bound. It uses the
+contract view, where calls have only their published formulas, so no
+hidden body becomes part of another library's argument. A different
+target can reuse the resulting mathematical fact about the V helper.
+
 ## Evidence and assumptions
 
 1. [Specialization](../V/Wasm/Pool.lean) proves coverage and exact behavior

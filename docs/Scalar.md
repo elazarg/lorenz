@@ -117,6 +117,10 @@ the bound as well. For example, `x & 0xff` and `x >> 24` both establish
 `x % min(y,8)` can still equal `x` when `y` is zero. Reads of mutable
 locals and parameters can span the full range.
 
+When this first pass cannot prove a clause, V can also use a
+[validated target implementation](Compiler.md#open-words-and-compiler-feedback)
+as a witness. This proof is independent of the V step price.
+
 ## Exact results
 
 A helper can also publish one `ensures result == EXPR` clause. The
@@ -144,11 +148,10 @@ an earlier helper's published exact formula. The checker normalizes a few
 common identities. It accepts swapped operands of addition,
 multiplication, equality, inequality, minima, maxima and bitwise AND,
 OR and XOR. It simplifies neutral operations such as `x + 0` and `x * 1`,
-zero tests and three successive equal increments. It can unfold simple
-assignment loops. An unresolved comparison fails. This can happen even
-when the claim is true, for example with a helper lacking a published
-formula, a branch that only edits locals, or a loop with `next` or
-`break`. The exact checker limits repeat counts to 128, checks symbolic
+zero tests and three successive equal increments. It can unfold bounded loops with assignments,
+branches, `next` and `break`. An unresolved comparison fails. This can happen even
+when the claim is true, for example with a callee lacking a published
+formula or a loop whose symbolic expansion exceeds the budget. The exact checker limits repeat counts to 128, checks symbolic
 terms against a 1024-node limit, and uses a 65,536-unit proof search
 budget. These limits only apply to the optional proof.
 
