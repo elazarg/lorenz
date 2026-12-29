@@ -50,8 +50,10 @@ def suggest (h : Scalar.Helper) (t : Term) : Except String (Suggestion h) := do
 def fromModule {bytes : ByteArray} (c : Certificate (spec h) bytes) :
     Except String (Suggestion h) := do
   let m := c.target
-  let some (t,_) := (reconstruct Scalar.Term.var m.arity m.body).run 1048576
+  let some block := Block.read m.arity m.body true
     | throw "cannot reconstruct this module as a word formula"
+  let some t := block.val.project m.arity
+    | throw "recovered formula exceeds the projection budget"
   suggest h t.val
 
 end Lorenz.Wasm.Kernel

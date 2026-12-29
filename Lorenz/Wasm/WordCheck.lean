@@ -1,4 +1,4 @@
-import Lorenz.Wasm.Rewrite
+import Lorenz.Wasm.Shared
 import Lorenz.Wasm.Analyze
 import Lorenz.Wasm.Certificate
 
@@ -15,11 +15,25 @@ open Scalar (Helper)
 
 abbrev Source (h : Helper) := {t : Term // ∀ xs, (h.run xs).1 = t.eval (Scalar.values xs)}
 
-def source (h : Helper) (view := Scalar.View.linked) : Except String (Source h) := do
-  if let some (t,_) := (h.implementation view).run 262144 then return t
+abbrev Program (h : Helper) := {b : Block //
+  ∀ xs, (h.run xs).1 = b.eval (Scalar.values xs) h.params.length}
+
+def program (h : Helper) (view := Scalar.View.linked) : Except String (Program h) := do
+  if let some (t,_) := (h.implementation view).run 262144 then
+    return ⟨⟨[],t.val⟩,t.property⟩
   match eq : h.result with
-  | some t => return ⟨t,fun xs => h.correct xs t eq⟩
-  | none => throw s!"inconclusive: '{h.name}' exceeds the word compiler's symbolic fragment or budget"
+  | some t => return ⟨⟨[],t⟩,fun xs => h.correct xs t eq⟩
+  | none =>
+    if let some (b,_) := (Block.extract h view).run 65536 then return b
+    throw s!"inconclusive: '{h.name}' exceeds the word compiler's symbolic fragment or budget"
+
+/-- An interface for consumers requiring a single expression. The word
+backend can also use programs that have no affordable projection. -/
+def source (h : Helper) (view := Scalar.View.linked) : Except String (Source h) := do
+  let b ← program h view
+  let some ⟨t,eq⟩ := b.val.project h.params.length
+    | throw s!"inconclusive: '{h.name}' exceeds the formula projection budget"
+  return ⟨t,fun xs => (b.property xs).trans (eq (Scalar.values xs)).symm⟩
 
 def spec (h : Helper) : Spec := fun m env w =>
   m.arity = h.params.length ∧ m.image = .empty ∧
@@ -46,23 +60,27 @@ variable {h : Helper} {bytes : ByteArray}
 
 /-- Recover the candidate's meaning without asking the emitter which
 lowering or local allocation it chose. -/
-def validate (original : Source h) (bytes : ByteArray) :
+def validateProgram (original : Program h) (bytes : ByteArray) :
     Except String (Certificate (spec h) bytes) := do
   match read : decode bytes with
   | .error e => throw e
   | .ok m =>
     if abi : m.arity = h.params.length ∧ m.image = .empty then
-      let some (⟨t,proof⟩,_) :=
-          (reconstruct Scalar.Term.var m.arity m.body).run 1048576
+      let some ⟨t,proof⟩ := Block.read m.arity m.body original.val.writes.isEmpty
         | throw "inconclusive: unsafe, unsupported or oversized word computation"
-      if eq : same original.val t then
-        return ⟨m,read,bound m,by
-          intro env
-          refine ⟨t.eval env,proof env,covers m env,abi.1,abi.2,?_⟩
-          rintro xs rfl
-          exact (original.property xs).trans (same_sound eq _)⟩
-      else throw s!"inconclusive: cannot prove the binary implements '{h.name}'"
+      let some ⟨_,eq⟩ := original.val.compare t m.arity
+        | throw s!"inconclusive: cannot prove the binary implements '{h.name}'"
+      return ⟨m,read,bound m,by
+        intro env
+        refine ⟨t.eval env m.arity,proof env,covers m env,abi.1,abi.2,?_⟩
+        rintro xs rfl
+        rw [original.property xs,← eq]
+        exact congrArg (original.val.eval _) abi.1.symm⟩
     else throw s!"expected a word result, {h.params.length} parameters and no memory"
+
+def validate (original : Source h) (bytes : ByteArray) :
+    Except String (Certificate (spec h) bytes) :=
+  validateProgram ⟨⟨[],original.val⟩,original.property⟩ bytes
 
 abbrev Bound (h : Helper) := {n : Nat // ∀ xs, (h.run xs).1.toNat ≤ n}
 

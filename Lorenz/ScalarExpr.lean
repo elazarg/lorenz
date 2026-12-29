@@ -121,6 +121,28 @@ inductive View where
   | linked
   deriving DecidableEq
 
+/-- The same continuation proof can return an inlined formula or retain
+bindings. In the latter form a repeated read does not duplicate its
+definition. These are private names in the current helper's frame. -/
+inductive Formula where
+  | value (t : Term String)
+  | save (name : String) (rhs : Term String) (next : Formula)
+  | branch (test : Term String) (yes no : Formula)
+
+def Formula.eval (env : Env) : Formula → Word
+  | .value t => t.eval env
+  | .save k rhs next => next.eval (put env k (rhs.eval env))
+  | .branch c yes no => if c.eval env != 0 then yes.eval env else no.eval env
+
+/-- Projection is supplied by the backend that consumes shared formulas.
+Linked calls spend the same budget as their caller. -/
+abbrev Projection := (params : List String) → (p : Formula) →
+  Check {t : Term Nat // ∀ xs, p.eval (bind params xs) = t.eval (values xs)}
+
+structure Extraction where
+  view : View
+  project : Option Projection
+
 /-- Retain the certificate input when a checked target implementation
 discharges an otherwise unresolved source range. This metadata never
 substitutes for the proof in `Helper.bounded`. -/
@@ -144,6 +166,8 @@ structure Helper where
   rangeWitness : Option RangeWitness := none
   implementation : View → Check {t : Term Nat // ∀ xs, (run xs).1 = t.eval (values xs)} :=
     fun _ => failure
+  shared : View → Projection → Check {p : Formula // ∀ xs, (run xs).1 = p.eval (bind params xs)} :=
+    fun _ _ => failure
   result : Option (Term Nat) := none
   correct : ∀ xs t, result = some t → (run xs).1 = t.eval (values xs) := by
     intros; contradiction

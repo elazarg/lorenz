@@ -156,10 +156,14 @@ affine word identities modulo 2³² and split bounded cases by argument
 order or a threshold. It can unfold bounded loops with assignments,
 branches, `next` and `break`. An unresolved comparison fails. This can happen even
 when the claim is true, for example with a callee lacking a published
-formula or a loop whose symbolic expansion exceeds the budget. The exact checker limits repeat counts to 128, checks symbolic
-terms against a 1024-node limit, and uses a 65,536-unit symbolic
-evaluation budget. [Algebraic comparisons](../Lorenz/Wasm/Algebra.lean)
-have their own work limits. Exhaustion leaves a claim unproved.
+formula or a loop whose symbolic expansion exceeds the budget. The exact
+checker allows 128 visits per loop and 1,024 nodes in the published
+formula. It first tries substitution. If that exceeds the limits, it can
+retain [shared assignments](Compiler.md) and collect word coefficients
+before comparing the result. The initial pass, shared retry and projection
+to a single expression each have a 65,536-unit work budget.
+[Algebraic comparisons](../Lorenz/Wasm/Algebra.lean) have their own work
+limits. Exhaustion leaves a claim unproved.
 
 `Helper.correct` links the published positional formula to the executed
 word for all inputs. `Replacement.exact_word` in `Lorenz.Modules` proves

@@ -147,15 +147,148 @@ def reconstruction(root):
     word(root, "x", repeated(depths))
     word(root, "x", repeated(depths + [1]), failure)
 
-    # Sharing keeps code small. Substitution expands an expression to
-    # 4,095 nodes after eleven doublings. Append one or two unary nodes.
+    # Once substitution exceeds the formula limit, the independent
+    # binding proof should still work and charge the dead instructions.
     def double(extra):
         dead = b"".join((GET + leb(i)) * 2 + b"\x6a" + SET + leb(i+1) for i in range(11))
         test = GET + leb(11) + b"\x45" * extra + SET + leb(12)
         return kernel(dead + test + GET + b"\x00", stores=12)
 
-    word(root, "x", double(1))
-    word(root, "x", double(2), failure)
+    assert word(root, "x", double(1))["ops"] == 49
+    assert word(root, "x", double(2))["ops"] == 50
+
+    # A single expression still has a hard 4,096-node limit.
+    tree = ZERO
+    for _ in range(11):
+        tree = tree * 2 + b"\x6a"
+    dead = SET + leb(1) + GET + leb(0)
+    word(root, "x", kernel(tree + b"\x45" + dead, stores=1))
+    word(root, "x", kernel(tree + ZERO + b"\x6a" + dead, stores=1), failure)
+
+
+def sharing(root):
+    src = root / "grow.lorlib"
+    args = ["--word", "grow"]
+    raw = root / "independent.wasm"
+    samples = [(x,) for x in (0, 1, 2, 3, 31, 83, 1 << 31, MAX - 1, MAX)]
+
+    def source(n, expr="y + y", claim=""):
+        return f"""fn grow(word x) returns word steps infer {claim} {{
+  let y = x;
+  repeat {n} {{ set y = {expr}; }}
+  return y;
+}}
+"""
+
+    def chain(n, op, mutate=False):
+        # Encode n-1 fresh assignments and a final expression independently.
+        code = b"".join((GET + leb(i)) * 2 + op + SET + leb(i+1) for i in range(n-1))
+        last = GET + leb(n-1) + GET + leb(0 if mutate else n-1) + op
+        return kernel(code + last, stores=n-1)
+
+    for n in (11, 12, 31, 32, 128):
+        src.write_text(source(n) + "comptime out = grow(83);")
+        assert f"@out={83 << n & MAX} " in call("comptime", src)
+        raw.write_bytes(chain(n, b"\x6a"))
+        bill = price(call("certify", src, raw, *args))
+        assert bill == dict(ops=4*n, locals=n, stack=2, bytes=raw.stat().st_size,
+                            control=0, pages=0)
+        if WABT:
+            subprocess.run([WABT, raw], check=True, timeout=10)
+        results = [str(x << n & MAX) for x, in samples]
+        if NODE:
+            assert engine(raw, samples) == results
+        if n >= 12:
+            assert price(call("target", src, *args, "--baseline")) == bill
+            call("certify", src, raw, *args, "--ops", 4*n-1, error="no validated candidate")
+            call("certify", src, raw, *args, "--locals", n-1, error="no validated candidate")
+            optimized = root / f"optimized-{n}.wasm"
+            ops = 4 if n < 32 else 2
+            report = call("compile", src, optimized, *args, "--ops", ops, "--suggest")
+            assert price(report)["ops"] == ops and price(report)["locals"] == 1
+            expected = f"(x * {1 << n})" if n < 32 else "0"
+            assert f"ensures result == {expected}" in report
+            if n >= 32:
+                assert "result<=0 " in call("certify", src, optimized, *args, "--result", 0)
+            if NODE:
+                assert engine(optimized, samples) == results
+        # Reading the input instead of the previous slot changes the value
+        # even when every correct answer is zero modulo 2^32.
+        raw.write_bytes(chain(n, b"\x6a", mutate=True))
+        if NODE:
+            assert engine(raw, [(1,)]) != [str(1 << n & MAX)]
+        call("certify", src, raw, *args, error="cannot prove")
+
+    # Neither a coefficient nor a small tree describes repeated squaring.
+    src.write_text(source(128, "y * y"))
+    raw.write_bytes(chain(128, b"\x6c"))
+    compiled = root / "square.wasm"
+    bill = price(call("certify", src, raw, *args))
+    assert bill == price(call("compile", src, compiled, *args))
+    assert bill["ops"] == 512 and bill["locals"] == 128
+    if NODE:
+        assert engine(compiled, samples) == [str(pow(x, 2**128, 2**32)) for x, in samples]
+    raw.write_bytes(chain(128, b"\x6c", mutate=True))
+    call("certify", src, raw, *args, error="cannot prove")
+    # Computing a dead assignment may trap. Its safety proof is mandatory.
+    raw.write_bytes(kernel(ZERO + ZERO + b"\x6e" + SET + leb(1) + ZERO, stores=1))
+    src.write_text(source(128))
+    call("certify", src, raw, *args, error="unsafe")
+    # The denominator can also be proved safe by substituting a prior slot.
+    for d in (0, 1):
+        raw.write_bytes(kernel(CONST + leb(d) + SET + leb(1) +
+                               ZERO + GET + leb(1) + b"\x6e", stores=1))
+        call("certify", src, raw, *args, error=None if d else "unsafe")
+
+    # Contract extraction can see published results only.
+    src.write_text(source(12, claim="ensures result == x << 12"))
+    call("check", src)
+    src.write_text(source(12, claim="ensures result == x << 13"))
+    call("check", src, error="exact result unproved")
+    src.write_text(source(128, claim="ensures result <= 0"))
+    call("check", src)
+    src.write_text(source(31, claim="ensures result <= 0"))
+    call("check", src, error="result bound")
+    caller = "fn useGrow(word x) returns word steps infer { return grow(x) + 1; }"
+    src.write_text(source(128) + caller)
+    call("target", src, "--word", "useGrow", "--ops", 2, "--result", 1)
+    call("target", src, "--word", "useGrow", "--suggest", error="public callee")
+    src.write_text(source(128, claim="ensures result == 0") + caller)
+    assert "ensures result == 1" in call("target", src, "--word", "useGrow", "--suggest")
+
+    src.write_text(source(128, "y + y + 1"))
+    assert "ensures result == 4294967295" in call("target", src, *args, "--suggest")
+    src.write_text(source(128, "min(y, y)"))
+    call("target", src, *args, "--baseline")
+    assert "ensures result == x" in call("target", src, *args, "--ops", 2, "--suggest")
+
+    # The two branches each write a fresh slot before computing a result.
+    src.write_text("""fn grow(word x, word z) returns word steps infer {
+  let y = x;
+  let t = y;
+  repeat 128 { set t = y; set y = y * t + z; }
+  if x == 42 { set y = y + 5; set y = y + z; }
+  else { set y = y + 6; set y = y * z; }
+  return y;
+}""")
+    arms = root / "arms.wasm"
+    call("compile", src, arms, *args)
+    if NODE:
+        pairs = [(x, z) for x in (0, 42, 43, MAX) for z in (0, 1, 13, MAX)]
+        expected = []
+        for x, z in pairs:
+            y = x
+            for _ in range(128):
+                y = (y * y + z) & MAX
+            expected.append(str((y + 5 + z if x == 42 else (y + 6)*z) & MAX))
+        assert engine(arms, pairs) == expected
+
+    # Turning one loop into exponentially many distinct paths must stop.
+    branch = "if x == 0 { set y = y + y; } else { set y = y * y; }"
+    src.write_text(source(128).replace("set y = y + y;", branch))
+    missing = root / "paths.wasm"
+    call("compile", src, missing, *args, error="symbolic fragment or budget")
+    assert not missing.exists()
 
 
 def receipts(root):
@@ -402,6 +535,7 @@ if __name__ == "__main__":
         locals_and_depth(root)
         code_limit(root)
         reconstruction(root)
+        sharing(root)
         receipts(root)
         publications(root)
         result_contract(root)

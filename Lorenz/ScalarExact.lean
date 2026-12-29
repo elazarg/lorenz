@@ -1,4 +1,4 @@
-import Lorenz.Wasm.Rewrite
+import Lorenz.Wasm.Shared
 
 /-! Exact source promises and replacements share the compiler's
 verified word equalities. Both compare public formulas. A callee's
@@ -34,12 +34,20 @@ def Expr.promise (e : Expr) (params : List String) : Option (Term Nat) := do
   guard (t.val.nodes ≤ 1024)
   return t.val.subst (argument params)
 
+private def Helper.publicBody (h : Helper) :
+    Option {t : Term Nat // ∀ xs, (h.run xs).1 = t.eval (values xs)} := do
+  if let some (t,_) := (h.implementation .contract).run 65536 then return t
+  let (b,_) ← (Wasm.Kernel.Block.extract h .contract).run 65536
+  let ⟨t,eq⟩ ← b.val.project h.params.length
+  guard (t.nodes ≤ 1024)
+  return ⟨t,fun xs => (b.property xs).trans (eq (values xs)).symm⟩
+
 /-- The same test guards suggestions recovered from compiled code and
 formulas written by a library author. Nothing from the new formula is
 assumed while extracting the body or checking its callees. -/
 def Helper.proveFormula (h : Helper) (claim : Term Nat) :
     Except String { _ok : Unit // ∀ xs, (h.run xs).1 = claim.eval (values xs) } := do
-  let some (⟨t,ok⟩,_) := (h.implementation .contract).run 65536
+  let some ⟨t,ok⟩ := h.publicBody
     | throw s!"'{h.name}' cannot establish exact result within the symbolic fragment and budget"
   if yes : t.equivalent claim then
     return ⟨(),fun xs => (ok xs).trans (Term.equivalent_sound yes (values xs))⟩

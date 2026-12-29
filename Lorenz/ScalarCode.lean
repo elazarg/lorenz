@@ -5,15 +5,15 @@ namespace Lorenz.Scalar.WordCode
 /-- Pull a postcondition through an edit. Each control signal has its
 own continuation. A missing continuation forbids that exit. This keeps
 symbolic execution of a repeat faithful to both `break` and `next`. -/
-abbrev Exits := Signal → Option (Term String)
+abbrev Exits := Signal → Option Formula
 
-def Exits.eval (k : Exits) (f : Frame) := (k f.signal).map (Term.eval f.env)
+def Exits.eval (k : Exits) (f : Frame) := (k f.signal).map (Formula.eval f.env)
 
-def Exits.finish (t : Term String) : Exits
+def Exits.finish (t : Formula) : Exits
   | .normal => some t
   | _ => none
 
-def Exits.more (t done : Term String) : Exits
+def Exits.more (t done : Formula) : Exits
   | .stop => some done
   | _ => some t
 
@@ -23,7 +23,7 @@ private def Exits.read (k : Exits) (sig : Signal) : Check {t // k sig = some t} 
   | none => failure
 
 def Transform (p : Edit) : Type :=
-  View → (k : Exits) → Check { u : Term String // ∀ (f : Frame) (s : Nat),
+  Extraction → (k : Exits) → Check { u : Formula // ∀ (f : Frame) (s : Nat),
     f.signal = .normal → k.eval (p.run sem f s).1 = some (u.eval f.env) }
 
 namespace Transform
@@ -38,29 +38,28 @@ def mark (signal : Signal) : Transform (.prim (.mark signal)) := fun _ k => do
     simp only [Prog.run,sem,Exits.eval,eq,Option.map_some]
     rfl⟩
 
-def write (dst : String) (e : Expr) : Transform (.prim (.write dst e)) := fun view k => do
+def write (dst : String) (e : Expr) : Transform (.prim (.write dst e)) := fun mode k => do
   visit
   let ⟨t,eq⟩ ← k.read .normal
-  let ⟨x,hx⟩ ← e.symbol view
-  let σ := fun key => if key = dst then x else Term.var key
-  (t.subst σ).check view
-  return ⟨t.subst σ, by
+  let ⟨x,hx⟩ ← e.symbol mode.view mode.project
+  let ⟨out,ho⟩ ← Formula.assign mode dst x t
+  return ⟨out, by
     intro f s normal
     simp only [Exits.eval,Prog.run,sem,normal,eq,Option.map_some,Option.some.injEq]
-    rw [Term.subst_eval]
+    rw [ho]
     apply congrArg (fun env => t.eval env)
     funext key
     change ({f with locals := f.locals.insert dst (e.eval f.env)} : Frame).env key = _
     by_cases same : key = dst
-    · simp [σ, same, Frame.env, hx]
-    · simp [σ, same, Ne.symm same, Frame.env, Term.eval, Std.HashMap.getElem?_insert]⟩
+    · simp [put, same, Frame.env, hx]
+    · simp [put, same, Ne.symm same, Frame.env, Std.HashMap.getElem?_insert]⟩
 
 def seq {p q : Edit} (a : Transform p) (b : Transform q) :
-    Transform (.seq p (guarded q)) := fun view k => do
+    Transform (.seq p (guarded q)) := fun mode k => do
   visit
-  let ⟨mid, hq⟩ ← b view k
+  let ⟨mid, hq⟩ ← b mode k
   let prior : Exits := fun sig => if sig = .normal then some mid else k sig
-  let ⟨out, hp⟩ ← a view prior
+  let ⟨out, hp⟩ ← a mode prior
   return ⟨out, by
     intro f s normal
     rw [← hp f s normal]
@@ -76,24 +75,24 @@ def seq {p q : Edit} (a : Transform p) (b : Transform q) :
       simp [Exits.eval,prior,eq]⟩
 
 def branch (e : Expr) {p q : Edit} (a : Transform p) (b : Transform q) :
-    Transform (.seq (.prim (.test e)) (.branch p q)) := fun view k => do
+    Transform (.seq (.prim (.test e)) (.branch p q)) := fun mode k => do
   visit
-  let ⟨c,hc⟩ ← e.symbol view
-  let ⟨x,hx⟩ ← a view k
-  let ⟨y,hy⟩ ← b view k
-  (Term.select c x y).check view
-  return ⟨.select c x y,by
+  let ⟨c,hc⟩ ← e.symbol mode.view mode.project
+  let ⟨x,hx⟩ ← a mode k
+  let ⟨y,hy⟩ ← b mode k
+  let ⟨out,ho⟩ ← Formula.choose mode c x y
+  return ⟨out,by
     intro f s normal
-    simp only [Prog.run,sem,Prog.thenRun,choose,Term.eval,← hc,Expr.eval]
+    simp only [Prog.run,sem,Prog.thenRun,choose,ho,← hc,Expr.eval]
     split
     · exact hx f _ normal
     · exact hy f _ normal⟩
 
-private def Iteration (p : Edit) (n : Nat) (t u : Term String) :=
+private def Iteration (p : Edit) (n : Nat) (t u : Formula) :=
   ∀ (f : Frame) (s : Nat), f.signal = .normal →
     t.eval (Prog.iter ((roundBody p).run sem) n f s).1.env = u.eval f.env
 
-private theorem afterStep {p : Edit} {t u : Term String} {n : Nat}
+private theorem afterStep {p : Edit} {t u : Formula} {n : Nat}
     (ih : Iteration p n t u) (f : Frame) (s : Nat) :
     let r := sem .step f s
     some (t.eval (Prog.iter ((roundBody p).run sem) n r.1 (r.2.cells.remaining s)).1.env) =
@@ -109,13 +108,13 @@ private theorem afterStep {p : Edit} {t u : Term String} {n : Nat}
       simp [roundBody,guarded,Prog.run,sem,Prog.thenRun,choose,eq]
     simp [sem,eq,Exits.eval,Exits.more,Meter.iter_inactive _ f inactive]
 
-private def loop {p : Edit} (a : Transform p) (view : View) (t : Term String) :
-    (n : Nat) → Check { u : Term String // Iteration p n t u }
+private def loop {p : Edit} (a : Transform p) (mode : Extraction) (t : Formula) :
+    (n : Nat) → Check { u : Formula // Iteration p n t u }
   | 0 => pure ⟨t,fun _ _ _ => rfl⟩
   | n+1 => do
     visit
-    let ⟨more,ih⟩ ← loop a view t n
-    let ⟨out,ok⟩ ← a view (.more more t)
+    let ⟨more,ih⟩ ← loop a mode t n
+    let ⟨out,ok⟩ ← a mode (.more more t)
     return ⟨out,by
       intro f s normal
       apply Option.some.inj
@@ -125,10 +124,10 @@ private def loop {p : Edit} (a : Transform p) (view : View) (t : Term String) :
       exact afterStep ih _ _⟩
 
 def rep {p : Edit} (n : Nat) (a : Transform p) (eff : Flow p) : Transform (repeatEdit n p eff) :=
-  fun view k => do
+  fun mode k => do
     let ⟨t,eq⟩ ← k.read .normal
     guard (eff.visits n ≤ 128)
-    let ⟨out,ok⟩ ← loop a view t (eff.visits n)
+    let ⟨out,ok⟩ ← loop a mode t (eff.visits n)
     return ⟨out,by
       intro f s normal
       rw [repeatEdit_eq]
@@ -145,10 +144,10 @@ inductive Draft where
 def Draft.finish (d : Draft) (tail : Option Answer) : Option Answer :=
   match d with
   | .edit p sym _ => tail.map fun a =>
-    answer a.upper (.seq p (.prim (.suffix a))) (fun view => do
+    answer a.upper (.seq p (.prim (.suffix a))) (fun mode => do
       visit
-      let ⟨t, ht⟩ ← a.formula view
-      let ⟨out, ok⟩ ← sym view (.finish t)
+      let ⟨t, ht⟩ ← a.formula mode
+      let ⟨out, ok⟩ ← sym mode (.finish t)
       return ⟨out, by
         intro f normal
         have pass := ok f 0 normal
@@ -170,15 +169,15 @@ def Draft.branch (e : Expr) (x y : Draft) : Draft :=
     let r ← y.finish tail
     return answer (max l.upper r.upper) (.seq (.prim (.test e))
       (.branch (.seq (.prim (.suffix l)) (.prim (.widen (Nat.le_max_left ..))))
-               (.seq (.prim (.suffix r)) (.prim (.widen (Nat.le_max_right ..)))))) (fun view => do
+               (.seq (.prim (.suffix r)) (.prim (.widen (Nat.le_max_right ..)))))) (fun mode => do
       visit
-      let ⟨c,hc⟩ ← e.symbol view
-      let ⟨a, ha⟩ ← l.formula view
-      let ⟨b, hb⟩ ← r.formula view
-      (Term.select c a b).check view
-      return ⟨.select c a b, by
+      let ⟨c,hc⟩ ← e.symbol mode.view mode.project
+      let ⟨a, ha⟩ ← l.formula mode
+      let ⟨b, hb⟩ ← r.formula mode
+      let ⟨out,ho⟩ ← Formula.choose mode c a b
+      return ⟨out, by
         intro f normal
-        simp only [Prog.run, sem, Prog.thenRun, choose, Term.eval, ← hc, Expr.eval]
+        simp only [Prog.run, sem, Prog.thenRun, choose, ho, ← hc, Expr.eval]
         split
         · exact ha f normal
         · exact hb f normal⟩)
@@ -202,10 +201,10 @@ def lower : Stmt → Option Draft
   | .rep n body => do
     let .edit p sym flow ← lower body | none
     return .edit (repeatEdit n p flow) (.rep n sym flow) (.normal fun _ _ _ => rfl)
-  | .ret e => some (.exits fun _ => some (answer e.upper (.prim (.ret e)) (fun view => do
+  | .ret e => some (.exits fun _ => some (answer e.upper (.prim (.ret e)) (fun mode => do
     visit
-    let ⟨t,h⟩ ← e.symbol view
-    t.check view
-    return ⟨t, fun f _ => h f.env⟩)))
+    let ⟨t,h⟩ ← e.symbol mode.view mode.project
+    t.check mode.view
+    return ⟨.value t, fun f _ => h f.env⟩)))
 
 end Lorenz.Scalar.WordCode

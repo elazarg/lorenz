@@ -70,15 +70,55 @@ private theorem collect_ok (env : Env) (t : Term) (k : Word) (s : Terms) :
 /-- Count expanded nodes before comparing any atoms. Use a work list so a
 shared or deeply nested input can exhaust the limit without expanding
 the entire tree. Insertion takes quadratic time in the worst case. -/
-def fits : Nat → List Term → Bool
-  | _, [] => true
-  | 0, _ :: _ => false
-  | n+1, t :: ts =>
-    match t with
-    | .lit _ | .var _ => fits n ts
-    | .unary _ x => fits n (x :: ts)
-    | .bin _ x y => fits n (x :: y :: ts)
-    | .select c x y => fits n (c :: x :: y :: ts)
+def fits (n : Nat) (ts : List Term) := (Scalar.Term.remaining n ts).isSome
+
+private def product (t : Term) (c : Word) : Term :=
+  if t = .lit 1 then .lit c else if c = 1 then t else .bin .mul t (.lit c)
+
+private theorem product_ok (env : Env) (t : Term) (c : Word) :
+    (product t c).eval env = c * t.eval env := by
+  unfold product
+  split
+  · subst t; simp [Scalar.Term.eval]
+  split
+  · subst c; simp
+  · exact BitVec.mul_comm ..
+
+private def rebuild : Terms → Term
+  | [] => .lit 0
+  | (t,c) :: rest =>
+    if rest.isEmpty then product t c else .bin .add (product t c) (rebuild rest)
+
+private theorem rebuild_ok (env : Env) (ts : Terms) : (rebuild ts).eval env = value env ts := by
+  induction ts with
+  | nil => rfl
+  | cons item rest ih =>
+    obtain ⟨t,c⟩ := item
+    rw [rebuild,value]
+    split
+    · rename_i empty
+      have eq := List.isEmpty_iff.mp empty
+      simp [product_ok,eq,value]
+    · rw [Scalar.Term.eval,Scalar.Bin.eval,product_ok,ih]
+
+/-- Rebuild the collected coefficients after a bounded substitution.
+Only the optional projection of a shared program uses this optimization. -/
+def compress (t : Term) : Term :=
+  match Scalar.Term.remaining 4096 [t] with
+  | none => t
+  | some left =>
+    let u := rebuild (collect t 1 [])
+    if fits (4096 - left) [u] then u else t
+
+theorem compress_ok (t : Term) (env : Env) : (compress t).eval env = t.eval env := by
+  unfold compress
+  split
+  · rfl
+  · dsimp only
+    split
+    · rw [rebuild_ok,collect_ok,value]
+      simp
+    · rfl
 
 def same (a b : Term) : Bool :=
   fits 4096 [a,b] && (collect a 1 (collect b (-1) [])).isEmpty

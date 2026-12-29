@@ -157,12 +157,28 @@ zero and large shifts explicitly. For `shiftWindow` the count is masked
 to 31 so the guard can be omitted. The linked view may unfold callees.
 
 The [validator](../Lorenz/Wasm/WordCheck.lean) follows assignments in the
-decoded module, proves that the computation is total, and reconstructs its
-formula. [Rewrites](../Lorenz/Wasm/Rewrite.lean) establish equality with the
-source for **every** input. Unsupported bodies or unproved equalities
-yield an inconclusive result. The search is bounded, including a limit of
-128 symbolic loop visits and 4,096 nodes for linked formulas. Ordinary
-helper execution still works outside this fragment.
+decoded module and proves that the computation is total, including unused
+instructions. [Rewrites](../Lorenz/Wasm/Rewrite.lean) establish equality with
+the source for **every** input.
+
+When substitution would expand a small program into an oversized formula,
+the compiler retries with [fresh local slots](../Lorenz/Wasm/Bindings.lean).
+For example, 128 updates of `y = y * y` need only 127 intermediate
+values and a final multiplication. The [checker](../Lorenz/Wasm/Shared.lean)
+can compare each assignment with an independently decoded one. It can
+also collect coefficients modulo 2³² after each assignment to compare
+different schedules. With `y` initialized to `x`, twelve updates of
+`y = y + y` give `x * 4096`. After 32 updates the result is always zero.
+
+Each symbolic loop permits 128 visits and each linked expression permits
+4,096 nodes. The initial expansion has 262,144 work units. The shared
+retry has 65,536 across extraction, linked calls and slot assignment,
+with a maximum nesting depth of 1,024. Each attempt to recover a single
+formula from a binding sequence has 65,536 work units. Decoded expressions
+have a separate budget of 1,048,576 units per reconstruction attempt.
+Unsupported bodies, exhausted budgets and unproved equalities yield an
+inconclusive result. Ordinary helper execution still works outside this
+fragment.
 
 `--result N` asks for an unsigned upper bound. The proof may use the
 published source bound, the range derived from the decoded code, or both.

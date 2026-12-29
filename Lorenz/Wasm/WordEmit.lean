@@ -161,24 +161,55 @@ def proposals (arity : Nat) (t : Term) (baseline : Bool) (promise : Option Term 
             choices := ⟨origin ++ label plan,bytes⟩ :: choices
   return choices.reverse
 
+/-- Retain the source bindings in the fallback lowering. Each group
+reads previously assigned slots and contributes at most one new slot.
+All operations inside one group use the usual guarded instruction set. -/
+private def emitBlock (arity : Nat) (b : Block) (baseline branch : Bool) : Option Proposal := do
+  guard (arity + b.writes.length ≤ maxLocals)
+  let opt : Strategy := ⟨.inlineAll,branch,!baseline⟩
+  let one := fun t => (emit opt t {next := arity, uses := {}}).1
+  let out := one b.out
+  let mut left ← size 32768 out
+  let mut body := Body.ret out
+  for x in b.writes.reverse do
+    let e := one x
+    left ← size left e
+    body := .save e body
+  let name := if baseline then "baseline" else if branch then "bindings-if" else "bindings-select"
+  return ⟨name,Module.encode ⟨arity,body,.empty⟩⟩
+
+private def plans (arity : Nat) (b : Block) (baseline : Bool) (promise : Option Term) :
+    List Proposal := Id.run do
+  if b.writes.isEmpty then return proposals arity b.out baseline promise
+  let saved := (emitBlock arity b baseline false).toList
+  if baseline then return saved
+  let branches := (emitBlock arity b false true).toList.filter fun p =>
+    !(saved.any (·.bytes == p.bytes))
+  let some t := b.project arity | return saved ++ branches
+  return saved ++ branches ++ proposals arity t.val false promise
+
 /-- The output bound must be justified by the submitted code and prior
 facts about the helper, never by the requested limit itself. -/
-def check {h : Scalar.Helper} (original : Source h) (goal : Option Nat) (bytes : ByteArray) :
-    Except String (Certificate (spec h) bytes) := do
-  let c ← validate original bytes
+private def checkProgram {h : Scalar.Helper} (original : Program h) (goal : Option Nat)
+    (bytes : ByteArray) : Except String (Certificate (spec h) bytes) := do
+  let c ← validateProgram original bytes
   if let some k := goal then
     let hi := (feedback c).val
     if hi > k then throw s!"target proves result<={hi}, insufficient for result<={k}"
   return c
 
+def check {h : Scalar.Helper} (original : Source h) (goal : Option Nat) (bytes : ByteArray) :
+    Except String (Certificate (spec h) bytes) :=
+  checkProgram ⟨⟨[],original.val⟩,original.property⟩ goal bytes
+
 def compile (h : Scalar.Helper) (req : Request) (goal : Option Nat := none)
     (input : Option ByteArray := none) (submitted : List Proposal := []) :
     Except String (Solution (spec h) req) := do
-  let original ← source h
+  let original ← program h
   let candidates := match input with
     | some bytes => [⟨"binary",bytes⟩]
-    | none => proposals h.params.length original.val req.baseline h.result
-  solve req candidates (check original goal) submitted
+    | none => plans h.params.length original.val req.baseline h.result
+  solve req candidates (checkProgram original goal) submitted
 
 structure Witness (h : Scalar.Helper) where
   bytes : ByteArray
@@ -187,11 +218,11 @@ structure Witness (h : Scalar.Helper) where
 /-- Use only public callee facts while discharging a source clause. On a
 miss report the best bound found, without claiming it is optimal. -/
 def proveBound (h : Scalar.Helper) (goal : Nat) : Option (Witness h) := do
-  let original ← (source h .contract).toOption
+  let original ← (program h .contract).toOption
   let mut prior := h.upper
   let mut best : Option (Witness h) := none
-  for plan in proposals h.params.length original.val false h.result do
-    if let .ok c := validate original plan.bytes then
+  for plan in plans h.params.length original.val false h.result do
+    if let .ok c := validateProgram original plan.bytes then
       let b := feedback c
       if b.val ≤ goal then return ⟨plan.bytes,c⟩
       if b.val < prior then
