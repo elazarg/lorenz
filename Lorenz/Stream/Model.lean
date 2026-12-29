@@ -32,6 +32,22 @@ def Frame.env (f : Frame) : Env := fun name => (f.vars.lookup name).getD 0
 def Frame.write (f : Frame) (name : String) (x : Word) : Frame :=
   { f with vars := (name,x) :: f.vars.filter (·.1 != name) }
 
+theorem Frame.env_write (f : Frame) (key name : String) (x : Word) :
+    (f.write key x).env name = if name = key then x else f.env name := by
+  by_cases same : name = key
+  · simp [same, Frame.env, Frame.write]
+  have neq : (name == key) = false := beq_eq_false_iff_ne.mpr same
+  have keep (vars : List (String × Word)) :
+      (vars.filter (·.1 != key)).lookup name = vars.lookup name := by
+    induction vars with
+    | nil => rfl
+    | cons p ps ih =>
+      obtain ⟨a, b⟩ := p
+      by_cases identical : a = key
+      · simp [identical, neq, ih, List.lookup]
+      · simp [identical, ih, List.lookup]
+  simp [Frame.write, Frame.env, List.lookup, same, neq, keep]
+
 inductive Scan where
   | each (i : Nat) (x : String)
   | zip (i j : Nat) (x y : String)
@@ -140,6 +156,13 @@ inductive Block where
   | branch (g : Test) (yes no : Block)
   | scan (source : Scan) (body : Block)
 
+/-- Count block nodes up to a limit before trying optional static analyses. -/
+def Block.spend : Block → Nat → Option Nat
+  | _, 0 => none
+  | .seq a b, n+1 | .branch _ a b, n+1 => (Block.spend a n).bind (Block.spend b)
+  | .scan _ a, n+1 => Block.spend a n
+  | _, n+1 => some n
+
 /-- A scan consumes its own breaks. Only a break aimed at an enclosing
 scan needs a guard on the continuation of this block. -/
 def Block.exits : Block → Bool
@@ -202,6 +225,11 @@ structure Width.Cert where
   rate : Nat
   deriving Repr
 
+inductive Width.Reason where
+  | table (cert : Width.Cert)
+  | prefix (peaks : List Nat) (rate : Nat)
+  deriving Repr
+
 /-- A width must cover the highest scratch position on every run.
 Publish a looser ceiling through the same quote used for step budgets.
 Keep the independently checked estimate for price reports. -/
@@ -210,7 +238,7 @@ structure Width (readers params : List String) (body : Block) where
   valid : ∀ rs args n, (∀ xs ∈ rs, xs.length ≤ n) →
     ((body.code rs).run sem (Frame.start readers params rs args) 0).1.sink.high ≤ inferred.eval n
   quote : Loan.Quote inferred
-  witness : Option Width.Cert := none
+  witness : Option Width.Reason := none
 
 def Width.bill {rs ps b} (w : Width rs ps b) := w.quote.bill
 

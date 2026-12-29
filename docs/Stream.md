@@ -140,6 +140,18 @@ blocks of up to 512 nodes. It can reason about simple tests on a
 control word during an ordinary scan of the first reader. It takes no
 credit for a potential rollback.
 
+A second [proof for delayed output](../Lorenz/Stream/Prefix.lean)
+uses intervals for the stream's local words during its first four
+visits. For a two-word window that emits nothing until its third
+visit, the final two writes are already funded. The checker considers
+the final flush after zero, one, two and three visits separately.
+From four visits onward it adds the structural cost of each further
+visit and of the flush. `price` reports the first five bounds as
+`prefix=[0, 1, 2, 3, 4]` in this example. It can apply to one ordinary
+scan of any reader, in the absence of probes and breaks. Unknown
+conditions merge both outcomes. Each expression gets at most 32
+analysis steps and larger expressions may have an unknown value.
+
 `steps infer` tries to improve the structural width. A published
 `budget steps P width W` uses the structural proof when sufficient and
 can use the tighter proof when necessary. A client still sees exactly

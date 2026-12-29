@@ -42,9 +42,11 @@ def price (lib : Library) (name : String) (n : Nat) : Except String String := do
     let words := f.output.inferred.eval n
     let detail := if f.cost n == work && f.width n == words then first else
       first ++ s!"\ninferred pass_steps={work} width={words}"
-    if let some c := f.output.witness then
-      return detail ++ s!"\nwidth proof word={c.key} saved={c.phi} per_visit={c.rate} structural={(f.body.bound false).eval n}"
-    return detail
+    let some why := f.output.witness | return detail
+    let evidence := match why with
+      | .table c => s!"word={c.key} saved={c.phi} per_visit={c.rate}"
+      | .prefix peaks rate => s!"prefix={peaks} per_visit={rate}"
+    return detail ++ s!"\nwidth proof {evidence} structural={(f.body.bound false).eval n}"
   throw s!"unknown function '{name}'"
 
 def maxNames := 256

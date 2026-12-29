@@ -148,22 +148,6 @@ private theorem known_ok {key : String} {e : Expr} {f : Frame} {v : Word}
     exact projection_ok proj f
   contradiction
 
-private theorem read_write (f : Frame) (key name : String) (x : Word) :
-    (f.write key x).env name = if name = key then x else f.env name := by
-  by_cases same : name = key
-  · simp [same, Frame.env, Frame.write]
-  have neq : (name == key) = false := beq_eq_false_iff_ne.mpr same
-  have keep (vars : List (String × Word)) :
-      (vars.filter (·.1 != key)).lookup name = vars.lookup name := by
-    induction vars with
-    | nil => rfl
-    | cons p ps ih =>
-      obtain ⟨a, b⟩ := p
-      by_cases identical : a = key
-      · simp [identical, neq, ih, List.lookup]
-      · simp [identical, ih, List.lookup]
-  simp [Frame.write, Frame.env, List.lookup, same, neq, keep]
-
 private def both (a b : Option Nat) : Option Nat := do
   return max (← a) (← b)
 
@@ -274,7 +258,7 @@ private theorem step_sound (rs : Readers) (a : Act) (t : Table) :
   | assign name e =>
     intro f k i h
     simp only [keyAt, atKey, pre] at h
-    simp only [Block.code, Prog.run, sem, Act.apply, keyAt, atKey, read_write]
+    simp only [Block.code, Prog.run, sem, Act.apply, keyAt, atKey, Frame.env_write]
     have next : get t (if c.key = name then e.eval f.env else f.env c.key) = some i := by
       split at h
       · subst name
@@ -356,7 +340,7 @@ private theorem keeps_key (x : String) (ne : x ≠ c.key) (f : Frame) :
       ((Scan.each 0 x).advance f).env c.key = f.env c.key := by
   unfold Scan.advance
   split
-  · simp [read_write, Ne.symm ne]; exact ⟨rfl, rfl⟩
+  · simp [Frame.env_write, Ne.symm ne]; exact ⟨rfl, rfl⟩
   · exact ⟨rfl, rfl⟩
 
 /-- Number of possible visits to the first reader, including skipped ones. -/

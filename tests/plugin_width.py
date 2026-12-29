@@ -68,6 +68,38 @@ def proofs(tmp):
     f.write_text(delayed.replace("if 1 == held", "if 0 == held"))
     expect("cannot prove", invoke("check", f, reject=True))
 
+    # The first two visits of this sliding window cannot flush a full
+    # prefix. The third onward can each produce one word.
+    window = """stream dropMarker(mut array d, array a) returns word budget steps 30*n+30 width n {
+      let x = 256;
+      let y = 256;
+      for v in a {
+        if x != 256 { emit d x; }
+        set x = y;
+        set y = v;
+      }
+      if x != 256 { emit d x; }
+      if y != 256 { emit d y; }
+      return 1;
+    }
+    plugin dropMarker upto 8192 publish with quota(Calls);
+    """
+    f.write_text(window)
+    expect("width proof prefix=[0, 1, 2, 3, 4]", invoke("price", f, "dropMarker", 8))
+    for xs in ([], [1], [256], [2, 3], [0, MASK, 3], [4, 256, 5, 256, 6, 7]):
+        run = invoke("run", f, ",".join(map(str, xs)) or "-", 30*len(xs)+34, 2*len(xs), 1, 1)
+        expected = [v for v in xs if v != 256]
+        check_sent(run, dict(status=4, sent=expected, spent=1, remaining=0))
+    for change in [
+        window.replace("let y = 256;", "let y = 255;"),
+        window.replace("let y = 256;", "let y = len(a);"),
+        window.replace("emit d y;", "emit d y; emit d y;"),
+        window.replace("set x = y;", "if v == 8 { emit d 7; } set x = y;"),
+        window.replace("set y = v;", "set y = v; emit d v; finish d 0;"),
+    ]:
+        f.write_text(change)
+        expect("cannot prove", invoke("check", f, reject=True))
+
 
 def check(tmp):
     wasm = tmp / "unpack.wasm"

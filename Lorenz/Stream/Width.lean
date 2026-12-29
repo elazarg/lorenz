@@ -1,5 +1,5 @@
 import Lorenz.Stream.Potential
-import Lorenz.Stream.Sound
+import Lorenz.Stream.Prefix
 
 /-!
 # Finding a width proof
@@ -35,7 +35,7 @@ private theorem initial {key : String} (h : Fresh key readers params) (rs : Read
 
 private def certified {c : Cert} {base : Nat} (fresh : Fresh c.key readers params)
     (h : get (c.pre b c.stop) 0 = some base) : Width readers params b where
-  witness := some c
+  witness := some (.table c)
   inferred := (Formula.affine (scans b * c.rate) base).bound
   quote := .exact _
   valid := by
@@ -90,12 +90,6 @@ private def guards : Block → List String → List String
   | .scan _ a, ks => guards a ks
   | _, ks => ks
 
-private def spend : Block → Nat → Option Nat
-  | _, 0 => none
-  | .seq a b, n+1 | .branch _ a b, n+1 => (spend a n).bind (spend b)
-  | .scan _ a, n+1 => spend a n
-  | _, n+1 => some n
-
 /-- Only the final comparison and the validated precondition grant a
 price. A missed suggestion cannot relax a public contract. -/
 private def offer? (readers params : List String) (b : Block) (keys : List String)
@@ -115,9 +109,9 @@ private def offer? (readers params : List String) (b : Block) (keys : List Strin
 For one simple scan the acceptance test is usually monotone in the
 proposed rate until the slope of the requested price is exceeded.
 Every returned solution is independently checked at all lengths. -/
-private def solve? (readers params : List String) (b : Block) (limit : Loan.Bound) :
+private def table? (readers params : List String) (b : Block) (limit : Loan.Bound) :
     Option (Width readers params b) := Id.run do
-  if (spend b 512).isNone || scans b == 0 then return none
+  if (b.spend 512).isNone || scans b == 0 then return none
   let tested := guards b []
   let keys := ((names b []).filter tested.contains).eraseDups.take 8
   if keys.isEmpty then return none
@@ -133,6 +127,24 @@ private def solve? (readers params : List String) (b : Block) (limit : Loan.Boun
       hi := mid
     | none => lo := mid + 1
   return best
+
+/-- A short initial delay can pay for a final flush. The linear tail
+uses the structural rate, so only the intercept can improve this way. -/
+private def delay? (readers params : List String) (b : Block) (limit : Loan.Bound) :
+    Option (Width readers params b) := do
+  guard ((b.bound false).eval 0 > 0)
+  match h : Prefix.estimate? b with
+  | none => none
+  | some e =>
+    guard (e.bound.fits limit)
+    return { inferred := e.bound, quote := .exact _, valid := Prefix.sound h readers params
+             witness := some (.prefix e.peaks e.rate) }
+
+private def solve? (readers params : List String) (b : Block) (limit : Loan.Bound) :
+    Option (Width readers params b) :=
+  match table? readers params b limit with
+  | some q => delay? readers params b q.bill |>.orElse (fun _ => some q)
+  | none => delay? readers params b limit
 
 /-- Keep the old estimate on ties. The extra search is useful when
 visits can emit several words or leave a final flush to be priced. -/
