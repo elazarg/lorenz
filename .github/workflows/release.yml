@@ -1,6 +1,7 @@
 # Prebuilt checkers, so trying V needs no Lean toolchain.
 # Daily and manual runs refresh the `nightly` prerelease.
 # Pushing a tag such as v0.1.0 publishes a release under that name.
+# Each platform uploads its own archive, so a missing runner delays only that one.
 name: Release
 on:
   workflow_dispatch:
@@ -14,9 +15,35 @@ permissions:
 
 concurrency: release
 
+env:
+  RELEASE: ${{ github.ref_type == 'tag' && github.ref_name || 'nightly' }}
+  GH_REPO: ${{ github.repository }}
+
 jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release or move the nightly tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$RELEASE" != nightly ]]; then
+            gh release view "$RELEASE" || gh release create "$RELEASE" --verify-tag --generate-notes
+          elif gh release view nightly; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh release create nightly --prerelease --target "$GITHUB_SHA" --title "Nightly build" \
+              --notes 'Unpack an archive and run `./v explore examples/ingest.v 7`. The COMMIT file inside names the exact revision.'
+          fi
+
   build:
+    needs: release
+    permissions:
+      contents: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { os: ubuntu-24.04, name: linux-x86_64 }
@@ -56,37 +83,9 @@ jobs:
           run check examples/telemetry.v
           run compile examples/ingest.v ingest.wasm
           node tools/run.mjs ingest.wasm 56 9 2
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.name }}
-          path: v-*.tar.gz
-          if-no-files-found: error
-
-  publish:
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-      - name: Publish
+      - name: Upload the archive and its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum v-*.tar.gz > SHA256SUMS
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes v-*.tar.gz SHA256SUMS
-            exit
-          fi
-          notes="Built from $GITHUB_SHA. Unpack the archive and run \`./v explore examples/ingest.v 7\`."
-          if gh release view nightly >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
-            gh release upload nightly --clobber v-*.tar.gz SHA256SUMS
-            gh release edit nightly --prerelease --notes "$notes"
-          else
-            gh release create nightly --prerelease --target "$GITHUB_SHA" \
-              --title "Nightly build" --notes "$notes" v-*.tar.gz SHA256SUMS
-          fi
+          shasum -a 256 "$BUNDLE.tar.gz" > "$BUNDLE.tar.gz.sha256"
+          gh release upload "$RELEASE" --clobber "$BUNDLE.tar.gz" "$BUNDLE.tar.gz.sha256"
