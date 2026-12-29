@@ -104,10 +104,35 @@ def validate : IO Unit := do
       module ready image,module deny image,module trap image] do
     if let .ok _ := Pool.validate table bytes then throw (IO.userError "accepted invalid target")
 
+def dispatch : IO Unit := do
+  let p := V.Ingest.program false
+  let .ok table := Pool.partition p | throw (IO.userError "ingest partition")
+  let .ok candidate := Pool.compile table {} | throw (IO.userError "no dispatch")
+  let .ok baseline := Pool.compile table {baseline := true} | throw (IO.userError "no baseline")
+  let .ok flat := Pool.compile table {limits := [(.control,0)]}
+    | throw (IO.userError "no flat dispatch")
+  let .ok shallow := Pool.compile table {limits := [(.stack,2)]}
+    | throw (IO.userError "no shallow dispatch")
+  unless candidate.best.bill.ops < baseline.best.bill.ops && flat.best.bill.control == 0 &&
+      shallow.best.bill.stack ≤ 2 && flat.best.bill.bytes < candidate.best.bill.bytes do
+    throw (IO.userError "expected a meaningful budget tradeoff")
+  for a in candidate.frontier ++ [baseline.best] do
+    for cells in [0,6,7,8,9,10,11,12,Pool.top-1] do
+      for steps in [0,50,57,100] do
+        let b : V.Budget := ⟨steps,cells,3⟩
+        unless Pool.run a.bytes (Pool.inputs b) a.bill = some (Pool.reference p b) do
+          throw (IO.userError "execution mismatch")
+  if let .ok _ := Pool.compile table {limits := [(.ops,candidate.best.bill.ops - 1)]} then
+    throw (IO.userError "ignored work limit")
+  let .ok alt := Pool.partition (V.Ingest.program true) | throw (IO.userError "second partition")
+  if let .ok _ := Pool.validate alt candidate.best.bytes then
+    throw (IO.userError "validated against different cleanup order")
+
 end TargetTests
 
 def main (args : List String) : IO Unit := do
   TargetTests.binary args.head?
   TargetTests.receipts
   TargetTests.validate
+  TargetTests.dispatch
   IO.println "WebAssembly target laws passed"
