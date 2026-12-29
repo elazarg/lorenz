@@ -1,7 +1,7 @@
 import Lorenz.Imports
 
 /-!
-# Additional data laws for named procedures
+# Additional result and resource laws for named procedures
 
 A Lean client may require a relation beyond the automatic clause
 language. Check the ordinary signature first, then establish that
@@ -42,52 +42,78 @@ structure PublicSequence (source tag label : String) (k : Static.Kind) where
 
 namespace Signature
 
-abbrev Law (b : Signature) := b.Input → Nat → b.Output → Prop
+/-- Relate an exit to the usage of that very dispatch. -/
+abbrev ReceiptLaw (b : Signature) := b.Input → Nat → b.Output × Usage → Prop
 
-def refineWith (b : Signature) (law : b.Law) : Contract b.Input b.Output where
+def withReceipt (b : Signature) (law : b.ReceiptLaw) : Contract b.Input b.Output where
   requires := b.contract.requires
-  ensures x s r := b.contract.ensures x s r ∧ law x s r.1
+  ensures x s r := b.contract.ensures x s r ∧ law x s r
 
-def certifies (b : Signature) (law : b.Law) (provider : Procedure) : Prop :=
+def certifiesReceipt (b : Signature) (law : b.ReceiptLaw) (provider : Procedure) : Prop :=
   ∃ ok : b.accepts provider = true,
-    (b.refineWith law).Models ((b.bind provider ok).code.run sem)
+    (b.withReceipt law).Models ((b.bind provider ok).code.run sem)
 
 /-- Reuse the compiled price and ownership proofs. The only additional
-obligation is the data law for every input and free-cell allowance. -/
-theorem certifies_iff {b : Signature} {p : Procedure} (ok : b.accepts p = true)
-    (law : b.Law) :
-    b.certifies law p ↔ ∀ x s, law x s (((b.bind p ok).code.run sem x s).1) := by
+obligation is the receipt law for every input and free-cell allowance. -/
+theorem certifiesReceipt_iff {b : Signature} {p : Procedure} (ok : b.accepts p = true)
+    (law : b.ReceiptLaw) :
+    b.certifiesReceipt law p ↔ ∀ x s, law x s ((b.bind p ok).code.run sem x s) := by
   constructor
   · rintro ⟨_, model⟩ x s
     exact (model x s trivial).2
   · intro h
     exact ⟨ok, fun x s pre => ⟨(b.bind p ok).implements x s pre, h x s⟩⟩
 
+/-- A provider may prove more detail than a particular client needs. -/
+theorem weakenReceipt {b : Signature} {p : Procedure} {strong weak : b.ReceiptLaw}
+    (cert : b.certifiesReceipt strong p)
+    (use : ∀ a s r, b.contract.ensures a s r → strong a s r → weak a s r) :
+    b.certifiesReceipt weak p := by
+  obtain ⟨ok,proof⟩ := cert
+  refine ⟨ok, fun a s pre => ?_⟩
+  obtain ⟨ordinary,extra⟩ := proof a s pre
+  exact ⟨ordinary,use _ _ _ ordinary extra⟩
+
+/-- A result-only law is a receipt law that ignores the bill. -/
+abbrev Law (b : Signature) := b.Input → Nat → b.Output → Prop
+
+def onOutput (b : Signature) (law : b.Law) : b.ReceiptLaw :=
+  fun x s r => law x s r.1
+
+def refineWith (b : Signature) (law : b.Law) := b.withReceipt (b.onOutput law)
+
+def certifies (b : Signature) (law : b.Law) := b.certifiesReceipt (b.onOutput law)
+
+theorem certifies_iff {b : Signature} {p : Procedure} (ok : b.accepts p = true)
+    (law : b.Law) :
+    b.certifies law p ↔ ∀ x s, law x s (((b.bind p ok).code.run sem x s).1) :=
+  certifiesReceipt_iff ok (b.onOutput law)
+
 end Signature
 
 namespace Import
 variable {api : List Signature}
 
-abbrev Laws (api : List Signature) := ∀ b ∈ api, b.Law
+abbrev Receipts (api : List Signature) := ∀ b ∈ api, b.ReceiptLaw
 
 /-- Unchanged local semantics, with an additional obligation at each import. -/
-def withLaws (laws : Laws api) : Rules (Import api)
+def withReceipts (laws : Receipts api) : Rules (Import api)
   | _, _, .localOp op => ⟨fun _ _ => True, fun x s r => r = sem op x s⟩
-  | _, _, .invoke b h => b.refineWith (laws b h)
+  | _, _, .invoke b h => b.withReceipt (laws b h)
 
 /-- Every slot must have a binding, and the law must hold for the exact
 procedure chosen by ordinary resolution. A later matching definition
 cannot stand in for the one the client will actually execute. -/
-structure Certified (laws : Laws api) (impl : List Procedure) : Prop where
+structure CertifiedReceipts (laws : Receipts api) (impl : List Procedure) : Prop where
   covered : ∀ b ∈ api, impl.any b.accepts = true
-  correct : ∀ (b : Signature) (h : b ∈ api) p, impl.find? b.accepts = some p → b.certifies (laws b h) p
+  correct : ∀ (b : Signature) (h : b ∈ api) p, impl.find? b.accepts = some p → b.certifiesReceipt (laws b h) p
 
 /-- A one-procedure library needs only its own refinement certificate. -/
-def singleLaw {b : Signature} (law : b.Law) : Laws [b] := fun _ h =>
+def singleReceipt {b : Signature} (law : b.ReceiptLaw) : Receipts [b] := fun _ h =>
   (List.mem_singleton.mp h).symm ▸ law
 
-theorem single_iff {b : Signature} {law : b.Law} {p : Procedure} :
-    Certified (singleLaw law) [p] ↔ b.certifies law p := by
+theorem singleReceipt_iff {b : Signature} {law : b.ReceiptLaw} {p : Procedure} :
+    CertifiedReceipts (singleReceipt law) [p] ↔ b.certifiesReceipt law p := by
   constructor
   · intro proof
     have ok : b.accepts p = true := by simpa using proof.covered b (List.mem_singleton_self b)
@@ -103,18 +129,18 @@ theorem single_iff {b : Signature} {law : b.Law} {p : Procedure} :
       obtain rfl := List.mem_singleton.mp (List.mem_of_find?_eq_some selected)
       exact ⟨ok,model⟩
 
-def Certified.bindings {laws : Laws api} {impl : List Procedure}
-    (proof : Certified laws impl) : Bindings api :=
+def CertifiedReceipts.bindings {laws : Receipts api} {impl : List Procedure}
+    (proof : CertifiedReceipts laws impl) : Bindings api :=
   fun b h => b.resolve impl (proof.covered b h)
 
-theorem Certified.implements {laws : Laws api} {impl : List Procedure}
-    (proof : Certified laws impl) :
-    Implements (Prog.linked sem (table proof.bindings)) (withLaws laws) := by
+theorem CertifiedReceipts.implements {laws : Receipts api} {impl : List Procedure}
+    (proof : CertifiedReceipts laws impl) :
+    Implements (Prog.linked sem (table proof.bindings)) (withReceipts laws) := by
   intro α β op
   cases op with
   | localOp _ => exact fun _ _ _ => rfl
   | invoke b h =>
-    change (b.refineWith (laws b h)).Models
+    change (b.withReceipt (laws b h)).Models
       ((b.resolve impl (proof.covered b h)).code.run sem)
     unfold Signature.resolve
     split
@@ -124,11 +150,41 @@ theorem Certified.implements {laws : Laws api} {impl : List Procedure}
       obtain ⟨p, member, accept⟩ := List.any_eq_true.mp (proof.covered b h)
       exact False.elim (List.find?_eq_none.mp missing p member accept)
 
+theorem substituteReceipts {impl : List Procedure} {laws : Receipts api} {C : Contract α β}
+    {p : Prog (Import api) α β}
+    (client : p.Verified (withReceipts laws) C) (proof : CertifiedReceipts laws impl) :
+    C.Models ((p.link (table proof.bindings)).run sem) :=
+  Prog.link_sound client proof.implements
+
+/- The original output-only interface uses the same resolution proof. -/
+
+abbrev Laws (api : List Signature) := ∀ b ∈ api, b.Law
+
+def onOutputs (laws : Laws api) : Receipts api :=
+  fun b h => b.onOutput (laws b h)
+
+def withLaws (laws : Laws api) : Rules (Import api) := withReceipts (onOutputs laws)
+
+abbrev Certified (laws : Laws api) := CertifiedReceipts (onOutputs laws)
+
+def singleLaw {b : Signature} (law : b.Law) : Laws [b] := fun _ h =>
+  (List.mem_singleton.mp h).symm ▸ law
+
+theorem single_iff {b : Signature} {law : b.Law} {p : Procedure} :
+    Certified (singleLaw law) [p] ↔ b.certifies law p := by
+  have eq : onOutputs (singleLaw law) = singleReceipt (b.onOutput law) := by
+    funext a h
+    obtain rfl := List.mem_singleton.mp h
+    rfl
+  unfold Certified
+  rw [eq]
+  exact singleReceipt_iff
+
 theorem substituteWith {impl : List Procedure} {laws : Laws api} {C : Contract α β}
     {p : Prog (Import api) α β}
     (client : p.Verified (withLaws laws) C) (proof : Certified laws impl) :
     C.Models ((p.link (table proof.bindings)).run sem) :=
-  Prog.link_sound client proof.implements
+  substituteReceipts client proof
 
 end Import
 end Lorenz.Named

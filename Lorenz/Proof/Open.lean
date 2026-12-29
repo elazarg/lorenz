@@ -10,6 +10,9 @@ about that selection suffices to continue with any result it permits.
 namespace Lorenz.Named
 open Static Store
 
+def Signature.Implementation.realizesReceipt {b : Signature} (impl : b.Implementation)
+    (law : b.ReceiptLaw) : Prop := ∀ x s, law x s (impl.code.run sem x s)
+
 def Signature.Implementation.realizes {b : Signature} (impl : b.Implementation)
     (law : b.Law) : Prop := ∀ x s, law x s (impl.code.run sem x s).1
 
@@ -59,9 +62,9 @@ call to that procedure are different operations. -/
 structure OpenBody (p : Procedure) (b : Signature) where
   linked : Providers → b.Implementation
   selected : Providers → b.Implementation
-  check : (Nat → Nat → Prop) → Providers → b.Input → Nat → (b.Output → Prop) → Prop
-  sound : ∀ {spaces}, (∀ s, spaces s s) → ∀ env x s Q,
-    check spaces env x s Q → Q ((linked env).code.run sem x s).1
+  checkReceipt : (Nat → Nat → Prop) → Providers → b.Input → Nat → Prog.Post b.Output → Prop
+  receiptSound : ∀ {spaces}, (∀ s, spaces s s) → ∀ env x s Q,
+    checkReceipt spaces env x s Q → Q ((linked env).code.run sem x s)
   original : ∀ ok, (b.bind p ok).code = (linked .original).code
   selection : ∀ env, selected env = (env.lookup b).getD (linked env)
 
@@ -69,16 +72,25 @@ def Procedure.openBody (p : Procedure) (b : Signature) (eq : p.signature = b) :
     OpenBody p b := by
   subst b
   refine ⟨p.implementation, p.binding, fun spaces env x s Q =>
-    p.body.code.view.check env fun q => q.transform (boundaryStep spaces) x s (fun r => Q r.1),
+    p.body.code.view.check env fun q =>
+      q.transform (boundaryStep spaces) x s (fun r => Q (r.1,r.2.invoke)),
     ?_, Signature.bind_self p, ?_⟩
   intro spaces refl env x s Q proof
   obtain ⟨q, same, h⟩ := p.body.code.view.sound env _ proof
-  have done := Prog.transform_sound (boundaryStep_sound refl) q x s (fun r => Q r.1) h
+  have done := Prog.transform_sound (boundaryStep_sound refl) q x s (fun r => Q (r.1,r.2.invoke)) h
   rw [same] at done
   exact done
   intro env
   unfold binding
   cases env.lookup p.signature <;> rfl
+
+def OpenBody.check {p b} (body : OpenBody p b) spaces env x s (Q : b.Output → Prop) :=
+  body.checkReceipt spaces env x s (fun r => Q r.1)
+
+theorem OpenBody.sound {p b} (body : OpenBody p b) {spaces} (refl : ∀ s, spaces s s)
+    (env) (x) (s) (Q : b.Output → Prop) (h : body.check spaces env x s Q) :
+    Q ((body.linked env).code.run sem x s).1 :=
+  body.receiptSound refl env x s (fun r => Q r.1) h
 
 def OpenBody.casesOf {p b} (body : OpenBody p b) := body.check (fun _ _ => True)
 
@@ -99,6 +111,38 @@ def call (env : Providers) (x : f.api.Input) :=
 
 def callAt (env : Providers) (x : f.api.Input) (s : Nat) :=
   Call f.api ((f.body.selected env).code.run sem) x (Eq s)
+
+def assumesReceipt (env : Providers) (law : f.api.ReceiptLaw) :=
+  (f.body.selected env).realizesReceipt law
+
+/-- Preserve the correlation between the selected exit, actual balance
+and usage through an open call. The continuation sees one receipt. -/
+theorem useReceiptAt {env : Providers} {law : f.api.ReceiptLaw}
+    (ok : f.assumesReceipt env law) {x : f.api.Input} {s : Nat} {Q : Prog.Post f.api.Output}
+    (next : ∀ r, law x s r → Q r) : f.callAt env x s Q :=
+  ⟨by rintro _ rfl; exact next _ (ok x _)⟩
+
+theorem certifyReceiptAt {env : Providers} {law : f.api.ReceiptLaw}
+    (proof : ∀ x s, f.body.checkReceipt Eq env x s (law x s)) :
+    (f.body.linked env).realizesReceipt law :=
+  fun x s => f.body.receiptSound (spaces := Eq) (fun _ => rfl) env x s _ (proof x s)
+
+theorem assumesReceipt_of_replacement {env : Providers} {law : f.api.ReceiptLaw}
+    {p : Procedure} {ok : f.api.accepts p = true}
+    (found : env.lookup f.api = some (f.api.bind p ok)) (cert : f.api.certifiesReceipt law p) :
+    f.assumesReceipt env law := by
+  unfold assumesReceipt
+  rw [f.body.selection,found]
+  exact (Signature.certifiesReceipt_iff ok law).mp cert
+
+theorem originalReceipt {law : f.api.ReceiptLaw} (cert : f.api.certifiesReceipt law f.provider) :
+    f.assumesReceipt .original law := by
+  unfold assumesReceipt
+  rw [f.body.selection]
+  change (f.body.linked .original).realizesReceipt law
+  unfold Signature.Implementation.realizesReceipt
+  rw [← f.body.original f.accepted]
+  exact (Signature.certifiesReceipt_iff f.accepted law).mp cert
 
 def assumes (env : Providers) (law : f.api.Law) := (f.body.selected env).realizes law
 

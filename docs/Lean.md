@@ -283,6 +283,30 @@ The [forwarding test](../tests/Proof.lean) passes a one-cell reservation's
 success condition through a call. Neither rule infers the exact usage of
 a provider from its data law.
 
+### When the continuation needs a refund
+
+A `Signature.ReceiptLaw` sees `(output, usage)` from a single call,
+including dispatch. It takes the same input and actual free-cell count
+as an ordinary data law. The latter is the special case `onOutput`
+that ignores usage. A receipt law can compare a particular refusal's
+debit with the size of the input it returns intact. A proof about the
+output alone cannot justify spending the difference.
+
+* For a checked export `f`, prove `f.certifyReceipt` on `f.receipt x s`.
+  Use `f.satisfiesReceipt` to read that certificate on one dispatch.
+  `Signature.weakenReceipt` can hide unnecessary implementation detail.
+* For direct calls in a source body, prove `f.certifyReceiptAt` with
+  `f.body.checkReceipt Eq`. Use `g.useReceiptAt` at the call with a
+  proof of `g.assumesReceipt env law`. The continuation receives the
+  output and the charge together. Its next free-cell balance is the
+  one left by that charge. Include the caller's own dispatch when
+  stating its final result.
+* For an open Lean program use `Import.withReceipts`. A proof of
+  `Import.CertifiedReceipts` covers each slot and the actual first
+  matching provider. `Import.substituteReceipts` discharges the
+  linked program. Ordinary signature checking alone cannot supply
+  these additional proofs.
+
 `Primed.linked` uses just the two Duet laws. `Primed.fromDrain` discharges
 both from the Drain laws under the selection conditions above. The result
 contains the exact two words the caller pushed and a successor observing

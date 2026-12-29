@@ -34,8 +34,20 @@ theorem certify {law : f.api.Law} (proof : ∀ x s, f.casesOf x s (law x s)) :
     f.api.certifies law f.provider :=
   Signature.certify f.accepted proof
 
+def receipt (x : f.api.Input) (s : Nat) : f.api.Output × Usage :=
+  (f.api.bind f.provider f.accepted).code.run Store.sem x s
+
+theorem certifyReceipt {law : f.api.ReceiptLaw} (proof : ∀ x s, law x s (f.receipt x s)) :
+    f.api.certifiesReceipt law f.provider :=
+  (Signature.certifiesReceipt_iff f.accepted law).mpr proof
+
+theorem satisfiesReceipt {law : f.api.ReceiptLaw}
+    (cert : f.api.certifiesReceipt law f.provider) (x : f.api.Input) (s : Nat) :
+    law x s (f.receipt x s) :=
+  (Signature.certifiesReceipt_iff f.accepted law).mp cert x s
+
 def output (x : f.api.Input) (s : Nat) : f.api.Output :=
-  ((f.api.bind f.provider f.accepted).code.run Store.sem x s).1
+  (f.receipt x s).1
 
 theorem satisfies {law : f.api.Law} (cert : f.api.certifies law f.provider) (x : f.api.Input)
     (s : Nat) : law x s (f.output x s) :=
