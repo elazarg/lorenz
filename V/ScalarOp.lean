@@ -34,7 +34,7 @@ structure Answer where
   straight : ∀ f, Meter.Straight (exec f).2
   within : Frame → Nat → Option (Limited upper × Usage)
   spec : ∀ f n, within f n = Meter.cap n (exec f)
-  formula : Check { t : Term String //
+  formula : View → Check { t : Term String //
     ∀ f : Frame, f.signal = .normal → (exec f).1.val = t.eval f.env }
 
 inductive Op : Type → Type → Type where
@@ -199,8 +199,8 @@ theorem runWithin_spec (p : Prog Op α β) (a : α) (s n : Nat) :
   | _ => rfl
 
 def answer (n : Nat) (p : Prog Op Frame (Limited n))
-    (formula : Check { t : Term String // ∀ f : Frame,
-      f.signal = .normal → (p.run sem f 0).1.val = t.eval f.env } := failure) : Answer :=
+    (formula : View → Check { t : Term String // ∀ f : Frame,
+      f.signal = .normal → (p.run sem f 0).1.val = t.eval f.env } := fun _ => failure) : Answer :=
   ⟨n, p.quote price, fun f => p.run sem f 0, fun f => Prog.quote_sound priced p f 0,
     fun f => straight p f 0, fun f => runWithin p f 0, fun f => runWithin_spec p f 0, formula⟩
 
@@ -217,5 +217,17 @@ def Answer.helper (a : Answer) (name : String) (params : List String) : Helper w
   within_spec xs n := by simp only [a.spec, Meter.cap, limit]; split <;> rfl
   upper := a.upper
   bounded xs := (a.exec {params := bind params xs}).1.property
+  implementation view := do
+    let ⟨t,ok⟩ ← a.formula view
+    let result := t.subst (argument params)
+    return ⟨result,by
+      intro xs
+      have body := ok {params := bind params xs} rfl
+      have env : ({params := bind params xs} : Frame).env = bind params xs := by
+        funext k
+        simp [Frame.env]
+      rw [env] at body
+      simp only [result,Term.subst_eval]
+      exact body⟩
 
 end V.Scalar.WordCode

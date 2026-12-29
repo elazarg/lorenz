@@ -168,22 +168,16 @@ def Expr.promise (e : Expr) (params : List String) : Option (Term Nat) := do
 
 def WordCode.Answer.certify (a : Answer) (name : String) (params : List String)
     (claim : Term Nat) : Except String Helper := do
-  let some (⟨t,ok⟩,_) := a.formula.run 65536
+  let helper := a.helper name params
+  let some (⟨t,ok⟩,_) := (helper.implementation .contract).run 65536
     | throw s!"'{name}' cannot establish exact result within the symbolic fragment and budget"
-  if h : (t.subst (argument params)).agrees claim then
-    return {a.helper name params with
+  if h : t.agrees claim then
+    return {helper with
       result := some claim
       correct := by
         intro xs goal he
         cases he
-        have body := ok {params := bind params xs} rfl
-        have eq := Term.agrees_sound h (values xs)
-        rw [Term.subst_eval] at eq
-        have env : ({params := bind params xs} : Frame).env = bind params xs := by
-          funext k
-          simp [Frame.env]
-        rw [env] at body
-        exact body.trans eq}
+        exact (ok xs).trans (Term.agrees_sound h (values xs))}
   throw s!"'{name}' exact result unproved"
 
 end V.Scalar

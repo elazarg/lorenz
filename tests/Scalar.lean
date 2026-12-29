@@ -59,6 +59,27 @@ def main : IO Unit := do
       && score.run [123] == (6,48) && pair.cost == 264 && pair.upper == 30
       && pair.run [7,123] == (13,76) && pair.run [0xFFFFFFFF,0xFFFFFFFF] == (30,264) do
     throw (IO.userError "score price/result mismatch")
+  -- Body formulas include the effects of break and next. Hidden callee
+  -- bodies are available at link time and absent from source contracts.
+  unless (pair.implementation .contract).run 65536 |>.isNone do
+    throw (IO.userError "unpublished body in interface")
+  let advanceLoop ← IO.ofExcept (readHelper "jump(word x) returns word steps infer {
+    let y = x;
+    repeat 3 {
+      set y = y + 1;
+      if y == 3 { next; }
+      if y == 4 { break; }
+      set y = y + 1;
+    }
+    return y;
+  }")
+  for helper in [score,pair,advanceLoop] do
+    let some (t,_) := (helper.implementation .linked).run 65536
+      | throw (IO.userError "missing body formula")
+    for n in [0,1,2,3,4,13,123,4294967295] do
+      let args := [n,17]
+      unless t.val.eval (values args) == helper.eval args do
+        throw (IO.userError "changed early exit")
   let f ← IO.ofExcept (readHelper "f(word x) returns word steps at_most 10 {
     if x == 0 { return 0; }
     return x - 1;

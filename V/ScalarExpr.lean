@@ -112,6 +112,15 @@ def bind (names : List String) (xs : List Word) : Env :=
 def limit (fuel : Nat) (r : α × Nat) : Option (α × Nat) :=
   if r.2 ≤ fuel then some r else none
 
+abbrev Check := StateT Nat Option
+
+/-- Source proofs may use a callee's published formula. Linked compilation
+can also inspect a checked body that has no public exact-result clause. -/
+inductive View where
+  | contract
+  | linked
+  deriving DecidableEq
+
 structure Helper where
   name : String
   params : List String
@@ -124,6 +133,8 @@ structure Helper where
   within_spec : ∀ xs n, within xs n = limit n (run xs) := by intros; rfl
   upper : Nat
   bounded : ∀ xs, (run xs).1.toNat ≤ upper
+  implementation : View → Check {t : Term Nat // ∀ xs, (run xs).1 = t.eval (values xs)} :=
+    fun _ => failure
   result : Option (Term Nat) := none
   correct : ∀ xs t, result = some t → (run xs).1 = t.eval (values xs) := by
     intros; contradiction
