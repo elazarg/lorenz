@@ -121,6 +121,24 @@ balance `r` must satisfy both `r ≥ p` and `r−d ≥ q`. A grant of five
 followed by the return of four has peak five and net one. An initial
 balance of one cannot fund that history.
 
+What entry balance will leave `r` available when control returns?
+The [backwards calculation](../Lorenz/Residual.lean) is
+
+```text
+required((p,d), r) = max(p, d+r)
+required(x then y, r) = required(x, required(y, r))
+required(x join y, r) = max(required(x, r), required(y, r))
+```
+
+This calculation agrees exactly with replay, including for a gate
+that frees resources. It also gives a test for replacement. At the old
+minimum entry balance, require the entire balance the old run left.
+If the replacement can do this, it can fund every continuation the
+old demand could fund. Conversely, failure gives a distinguishing
+continuation consisting of just one gate for that balance. This is
+an exact test on two **fixed demands**. The result and the path need
+their own justification when choosing which demands to compare.
+
 The same algebra applies componentwise to steps, cells and frames.
 A call adds one dispatch step and one active frame during its body.
 A resize needs the new block while the old one is still live. A refusal
@@ -136,6 +154,23 @@ when the caller lacks the peak. [Admission](../Lorenz/Admission.lean)
 requires every peak to fit. This explains how a larger storage grant
 can select a more expensive path. Price composition on a fixed path
 does not imply monotone behavior across paths.
+
+### Where does physical distance enter?
+
+The same calculation has a [timing interpretation](../Lorenz/Timing.lean).
+For nonnegative delay `d`, `max(p, start+d)` describes a result ready
+after `d` ticks of work and no earlier than absolute time `p`. A wait for
+two results takes the later time. Chronological sequencing composes
+these functions in reverse demand order. Given a deadline, `latest`
+recovers the last possible start, or reports that even starting at zero
+is too late. The [tests](../tests/Timing.lean) include an absolute
+release time before and after a four-tick delay.
+
+In one hypothetical profile the request travels to a site and back,
+paying a delay per hop and a fixed service time. The placement comes
+from the profile. A pointer, an amount of storage and a Lorenz step
+count supply no physical distance or time by themselves. This model
+does not change source admission.
 
 ## What did the caller get?
 

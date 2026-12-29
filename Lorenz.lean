@@ -1,5 +1,6 @@
 import Lorenz.Source
 import Lorenz.Trace
+import Lorenz.Timing
 import Lorenz.Verify
 import Lorenz.Pool
 import Lorenz.Delivery
