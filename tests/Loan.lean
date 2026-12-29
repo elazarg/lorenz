@@ -78,6 +78,13 @@ def distance : IO Unit := do
   verify f [3,2,1,0,77] [pattern,text] [0] [3,2,1,0,77] 4294967295
   verify f [] [[],[]] [0] [] 4294967295
   verify f [42] [[],[]] [0] [0] 0
+  verify f [42,77] [text,[]] [0] [5,77] 5
+  verify f [42,77] [text,[]] [4294967295] [0,77] 0
+  verify f [99,99,99,99,77] [[],pattern] [1] [0,1,2,3,77] 3
+  -- Neither an empty pattern nor a short row requires a scan.
+  let many : List Word := List.replicate 512 42
+  check (decide ((f.execute [99,77] [many,[]] [0]).2.Le (.tick 20))) "empty pattern scanned text"
+  check (decide ((f.execute [99] [text,many] [0]).2.Le (.tick 20))) "short row scanned pattern"
   verify f [42,42] [text,[8]] [1] [0,0] 0
 
 def heap : IO Unit := do

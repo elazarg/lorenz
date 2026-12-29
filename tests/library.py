@@ -11,7 +11,7 @@ from source import ROOT, expect, invoke
 # Owning procedures publish (steps, extra cells, frames) at size 4.
 PRICES = {
     "codec": dict(encode=37, decode=29, encodeTwice=78, decodeTwice=62),
-    "distance": dict(editDistance=695),
+    "distance": dict(editDistance=487),
     "forest": dict(forest_init=13, forest_find=101, forest_union=264, forest_connected=238),
     "framing": dict(stuffFrame=(49, 10)),
     "gather": dict(gather=(37, 4)),

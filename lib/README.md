@@ -59,7 +59,7 @@ lookups may compress a path, so they still require write access.
 | [search](search.lorlib) | `bisect_left`, `bisect_right`, `closed_interval_count`, `contains_key`, `has_exactly` | `4b+6`, `4b+6`, `8b+29`, `8b+24`, `8b+38` |
 | [heap](heap.lorlib) | `smallest`, `largest`, `leaf_path_sum` | `(66b+26)n+3`, `(66b+26)n+3`, `13b+7` |
 | [forest](forest.lorlib) | `forest_init`, `forest_find`, `forest_union`, `forest_connected` | `3n+1`, `28b+17`, `56b+96`, `56b+70` |
-| [distance](distance.lorlib) | `editDistance` | `29n²+46n+47` |
+| [distance](distance.lorlib) | `editDistance` | `23n²+23n+27` |
 | [matrix](matrix.lorlib) | `multiplySquare` | `31n²+37n+15` |
 
 - **Codec.** Supply the preceding sample for adjacent differences. The

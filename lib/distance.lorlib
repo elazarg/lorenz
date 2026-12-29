@@ -12,65 +12,47 @@ export editDistance;
 // input exceeds 4294967294 words. On this domain, even adding one to a
 // candidate distance fits in a word. The row suffix is always preserved.
 fn editDistance(mut array row, array text, array pattern, word substring) returns word steps at_most 30*n*n + 47*n + 51 {
-  let columns = 0;
-  let column = 0;
-  let line = 0;
-  let leftWord = 0;
-  let rightWord = 0;
-  let diagonal = 0;
-  let above = 0;
-  let across = 0;
-  let best = 0;
-  let rejected = 0;
-
-  if index tooLong = 4294967294 in text { set rejected = 1; }
-  if index tooLong = 4294967294 in pattern { set rejected = 1; }
-  if rejected { return 4294967295; }
-
-  repeat len(pattern) {
-    set columns = columns + 1;
-    next;
-  }
-  if index last = columns in row {} else { set rejected = 1; }
-  if rejected { return 4294967295; }
-
-  if index first = 0 in row { store row[first] 0; }
-  repeat len(pattern) {
-    set column = column + 1;
-    if index cell = column in row { store row[cell] column; }
-    next;
-  }
-  set best = columns;
-
-  repeat len(text) {
-    if index textIndex = line in text {
-      load text[textIndex] into leftWord;
-      if index first = 0 in row {
-        load row[first] into diagonal;
-        set line = line + 1;
-        set across = select(substring, 0, line);
-        store row[first] across;
-        set column = 0;
-        repeat len(pattern) {
-          if index patternIndex = column in pattern {
-            load pattern[patternIndex] into rightWord;
-            set column = column + 1;
-            if index cell = column in row {
-              // Preserve the old upper value for the next diagonal.
-              load row[cell] into above;
-              set across = min(diagonal + (leftWord != rightWord), min(above, across) + 1);
-              store row[cell] across;
-              set diagonal = above;
-              next;
-            }
-          }
-          break;
-        }
-        set best = select(substring, min(best, across), across);
-        next;
-      }
+  // Check natural lengths before using them as words. A valid last
+  // position also certifies that row[0] exists, even with an empty pattern.
+  if index tooLong = 4294967294 in text { return 4294967295; }
+  if index tooLong = 4294967294 in pattern { return 4294967295; }
+  if index last = len(pattern) in row {
+    if last == 0 {
+      let distance = select(substring, 0, len(text));
+      store row[0] distance;
+      return distance;
     }
-    break;
+
+    // The empty text has distance j to the first j pattern words.
+    store row[0] 0;
+    for i in 0 .. len(pattern) {
+      if index cell = i + 1 in row { store row[cell] cell; }
+    }
+    if len(text) == 0 { return last; }
+
+    let best = last;
+    let across = 0;
+    let diagonal = 0;
+    let above = 0;
+    let rightWord = 0;
+    for leftWord in text {
+      // The first column counts text words, or stays zero for a free prefix.
+      load row[0] into diagonal;
+      set across = select(substring, 0, diagonal + 1);
+      store row[0] across;
+      for j in 0 .. len(pattern) {
+        load pattern[j] into rightWord;
+        if index cell = j + 1 in row {
+          // Preserve the old upper value for the next diagonal.
+          load row[cell] into above;
+          set across = min(diagonal + (leftWord != rightWord), min(above, across) + 1);
+          store row[cell] across;
+          set diagonal = above;
+        }
+      }
+      set best = min(best, across);
+    }
+    return select(substring, best, across);
   }
-  return best;
+  return 4294967295;
 }

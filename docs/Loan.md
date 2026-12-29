@@ -175,7 +175,7 @@ body prices, before argument evaluation and the pool's dispatch and frame.
 | `codec.lor` | `encode` | `9*n + 1` |
 | `codec.lor` | `decode` | `7*n + 1` |
 | `selection-sort.lor` | `selectionSort` | `(28*n + 15)*n + 11` |
-| `distance.lor` | `editDistance` | `6*n + 10*n + (29*n + 30)*n + 47` |
+| `distance.lor` | `editDistance` | `7*n + (23*n + 16)*n + 27` |
 | `heap.lor` | `leaf_path_sum` | `13*bits(n) + 7` |
 | `forest.lor` | `forest_find` | `28*bits(n) + 17` |
 
