@@ -99,7 +99,7 @@ fn sort_min_heap(mut array a) steps infer {
 }
 
 // Sum the labels from the last leaf to the root of a complete binary tree.
-fn leaf_path_sum(mut array tree) returns word steps infer {
+fn leaf_path_sum(array tree) returns word steps infer {
   let total = 0;
   let label = 0;
   ascend i in tree {

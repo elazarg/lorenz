@@ -40,7 +40,7 @@ def Test.bindings (g : Bounds) : Test → Bounds
 
 def Loop.allowed (g : Bounds) (l : Loop) : Bool :=
   match l.mode with
-  | .each x .. | .forward x _ | .reverse x | .walk _ x => free g x
+  | .each x .. | .readEach x .. | .forward x _ | .reverse x | .walk _ x => free g x
   | _ => true
 
 def Loop.bindings (g : Bounds) (l : Loop) : Bounds :=

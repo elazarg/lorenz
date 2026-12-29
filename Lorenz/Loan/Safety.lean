@@ -23,7 +23,7 @@ private def unsafeAction (s : State len) : Action → Bool
 
 private def unsafeVisit (s : State len) (l : Loop) (result : Sum (State len) (State len)) : Bool :=
   match l.mode, result with
-  | .each .., .inl _ => decide (s.cursor.pos ≥ s.size l.src)
+  | .each .., .inl _ | .readEach .., .inl _ => decide (s.cursor.pos ≥ s.size l.src)
   | _, _ => false
 
 private def unsafeAdvance (s : State len) (l : Loop) : Bool :=
@@ -210,7 +210,7 @@ private theorem visit (l : Loop) (h : l.allowed g = true) :
     split
     · cases hm : l.mode <;> simp [fault, unsafeVisit, hm, ok.span]
     · cases hm : l.mode <;> simp [fault, unsafeVisit, hm, ok.span]
-      by_cases hpos : s.cursor.pos < s.size l.src <;> simp [hpos]
+      all_goals by_cases hpos : s.cursor.pos < s.size l.src <;> simp [hpos]
   cases hm : l.mode <;> simp only [Loop.allowed, hm] at h
     <;> simp only [sem, State.visit, Loop.bindings, hm]
     <;> split
@@ -218,6 +218,8 @@ private theorem visit (l : Loop) (h : l.allowed g = true) :
   all_goals try exact ok.reframe ⟨ok.frame, by simp [hm]⟩
   all_goals split
   all_goals try exact ok
+  case readEach.isFalse.isTrue =>
+    exact (ok.put h _).reframe ⟨ok.frame, by simp [hm]⟩
   case each.isFalse.isTrue x b cap _ pos =>
     refine (ok.put h _).reframe ⟨ok.frame, ?_⟩
     intro target _

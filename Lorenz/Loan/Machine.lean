@@ -82,6 +82,8 @@ inductive Mode where
   | fixed (count : Nat)
   | bits
   | each (name : String) (backward : Bool) (cap : Option Expr)
+  /-- Bind the visited word without writing it back on advance. -/
+  | readEach (name : String) (backward : Bool) (cap : Option Expr)
   | forward (name : String) (width : Nat)
   | reverse (name : String)
   | walk (dir : Direction) (name : String)
@@ -100,12 +102,12 @@ def Loop.limit (loop : Loop) : Bound :=
 
 def Loop.setup (loop : Loop) : Nat :=
   match loop.mode with
-  | .each _ _ (some cap) => 1 + cap.cost
+  | .each _ _ (some cap) | .readEach _ _ (some cap) => 1 + cap.cost
   | _ => 1
 
 structure Call where
   target : String
-  readers : List (String × Nat)
+  readers : List (String × Input)
   params : List String
   args : Args
   finish : Option Index
@@ -129,12 +131,12 @@ structure Cursor where
 
 structure Scope where
   span : Nat
-  readers : List (Array Word)
+  readers : List (Subarray Word)
   locals : Std.HashMap String Word
   flow : Flow := .active
   cursor : Cursor := {}
 
-def Scope.start (target : String) (size : Nat) (readers : List (String × Array Word))
+def Scope.start (target : String) (size : Nat) (readers : List (String × Subarray Word))
     (params : List String) (args : List Word) : Scope :=
   let vars : Std.HashMap String Word := {}
   let vars := (params.zip args).foldl (fun vs p => vs.insert p.1 p.2) vars
@@ -157,12 +159,12 @@ def put (s : State len) (name : String) (x : Word) : State len :=
 
 def size (s : State len) : Input → Nat
   | .target => s.span
-  | .reader slot => (s.readers.getD slot #[]).size
+  | .reader slot => (s.readers.getD slot #[].toSubarray).size
 
 def read (s : State len) (src : Input) (i : Nat) : Word :=
   match src with
   | .target => if i < s.span then s.data.getD i 0 else 0
-  | .reader slot => (s.readers.getD slot #[])[i]?.getD 0
+  | .reader slot => (s.readers.getD slot #[].toSubarray)[i]?.getD 0
 
 def write (s : State len) (i : Nat) (x : Word) : State len :=
   if i < s.span then {s with data := s.data.setIfInBounds i x} else s
@@ -210,7 +212,12 @@ def result (s : State len) : Word :=
 
 def enter (s : State len) (call : Call) : State len × Scope :=
   let last := (call.finish.map s.idx).getD s.span
-  let refs := call.readers.map fun (name, i) => (name, s.readers.getD i #[])
+  -- A read-only call may pass the current target as a reader. The view
+  -- ends at the caller's visible endpoint, even in a nested prefix loan.
+  let refs := call.readers.map fun (name, input) =>
+    (name, match input with
+      | .target => s.data.toArray.toSubarray 0 s.span
+      | .reader i => s.readers.getD i #[].toSubarray)
   let scope := Scope.start call.target (min last s.span) refs call.params (call.args.run s.env).1
   (⟨scope, s.data⟩, s.toScope)
 
@@ -226,7 +233,7 @@ def startLoop (s : State len) (loop : Loop) : State len × Cursor :=
     | .count => ⟨0, n⟩
     | .forward _ width => ⟨0, n / width⟩
     | .fixed k => ⟨0, k⟩
-    | .each _ backward cap =>
+    | .each _ backward cap | .readEach _ backward cap =>
       let count := min n ((cap.map fun e => (e.eval s.env).toNat).getD n)
       ⟨if backward then n-1 else 0, count⟩
     | .reverse _ => ⟨n-1, n-1⟩
@@ -241,7 +248,7 @@ def visit (s : State len) (loop : Loop) : Sum (State len) (State len) :=
   else
     match loop.mode with
     | .count | .bits | .fixed _ => .inl s
-    | .each x _ _ =>
+    | .each x _ _ | .readEach x _ _ =>
       if s.cursor.pos < s.size loop.src then .inl (s.put x (s.read loop.src s.cursor.pos))
       else .inr s
     | .forward x width =>
@@ -253,8 +260,9 @@ def visit (s : State len) (loop : Loop) : Sum (State len) (State len) :=
         .inl (s.put x (.ofNat 32 s.cursor.pos))
       else .inr s
 
-/-- Write back a focused word even when the body exits early. A heap walk
-requires an explicit checked successor. Other loops advance by default. -/
+/-- Only a mutable target element is written back, even on an early exit.
+A read-only visit leaves the target untouched. A heap walk requires an
+explicit checked successor. Other loops advance by default. -/
 def advance (s : State len) (loop : Loop) : State len :=
   let i := s.cursor.pos
   let s := match loop.src, loop.mode with
@@ -264,7 +272,7 @@ def advance (s : State len) (loop : Loop) : State len :=
     | .walk .. => match s.flow with
       | .move j => some j
       | _ => none
-    | .reverse _ | .each _ true _ => some (i - 1)
+    | .reverse _ | .each _ true _ | .readEach _ true _ => some (i - 1)
     | _ => some (i + 1)
   match s.flow with
   | .done _ => s

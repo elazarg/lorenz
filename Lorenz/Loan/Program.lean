@@ -25,6 +25,20 @@ inductive Block where
 
 namespace Block
 
+def noWriteback (l : Loop) : Bool :=
+  match l.src, l.mode with
+  | .target, .each .. => false
+  | _, _ => true
+
+/-- A successful check rules out all writes to the primary array. -/
+def readOnly : Block → Bool
+  | .skip | .partition _ => true
+  | .act (.store ..) | .act (.swap ..) => false
+  | .act _ => true
+  | .seq a b | .branch _ a b => a.readOnly && b.readOnly
+  | .loop l body => noWriteback l && body.readOnly
+  | .inlineCall _ body => body.readOnly
+
 /-- Every explicit access needs independent positional evidence. The
 continuation of a branch or loop cannot retain a temporary binding. -/
 def indexOK (g : Bounds) : Block → Bool
@@ -136,6 +150,8 @@ structure Func where
   body : Block
   checked : body.indexOK [] = true
   quote : Quote body.bound
+  readOnly : Bool
+  effect : readOnly = true → body.readOnly = true
   deriving Repr
 
 def limit (buf : List Word) (readers : List (List Word)) : Nat :=
@@ -151,7 +167,7 @@ theorem mono (f : Func) {n m : Nat} (h : n ≤ m) : f.cost n ≤ f.cost m := f.q
 
 def initial (f : Func) (buf : List Word) (readers : List (List Word)) (args : List Word) :
     State buf.length :=
-  let inputs := f.readers.zip (readers.map List.toArray)
+  let inputs := f.readers.zip (readers.map fun xs => xs.toArray.toSubarray)
   let scope := Scope.start f.target buf.length inputs f.params args
   ⟨scope, ⟨buf.toArray, List.size_toArray⟩⟩
 

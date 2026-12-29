@@ -47,7 +47,10 @@ is `[1,7,7]` and the first 7 is at index 1.
 Here `n` bounds every array argument and `b = bits(n)` is its binary digit
 count, with `bits(0) = 0`. These are [body step ceilings](../docs/Loan.md#prices-and-guarantees).
 Add the caller's argument expressions, dispatch and frame. A mutable array
-cannot alias a reader. Two readers can share an array.
+cannot alias a reader. Two readers can share an array. All five search
+operations and `leaf_path_sum` accept a read-only first array. Their
+signatures preserve the caller's knowledge of its contents. Forest
+lookups may compress a path, so they still require write access.
 
 | Module | Public operations | Body steps in the same order |
 | --- | --- | --- |

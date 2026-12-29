@@ -153,6 +153,11 @@ declaring module can seal or open it.
 | Stream | Work for one pass and output width at every length |
 | Procedure | Growth, steps, cells and frames including dispatch |
 
+Loan replacements may give up write access. A client of a [read-only
+loan](Loan.md#read-only-loans) can rely on the primary array's contents
+and can use it as a reader too. Its replacement must retain that guarantee.
+This also applies when a mutable body happens to make no writes today.
+
 The checker also compares [procedure clauses](../Lorenz/Post/Compare.lean).
 Each old `ensures` needs a matching declaration on the same named
 result path. A replacement can raise a lower bound, reduce an upper
@@ -196,6 +201,8 @@ The theorem `Lorenz.Modules.against_sound` covers exported words, loans
 and streams. [`Lorenz.Named.conforms_sound`](../Lorenz/Provider.lean) covers
 procedure signatures, resource bounds and postconditions.
 `Replacement.exact_word` proves preservation of published exact results.
+`Replacement.loan_readOnly` proves that a replacement for a read-only
+loan returns the same array words for all inputs.
 `Replacement.word_run`, `Replacement.loan_run` and
 `Replacement.stream_run` apply those per-function checks to executions.
 Stream costs and widths translate to loan bounds with a proof that

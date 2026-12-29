@@ -8,8 +8,8 @@ import Lorenz.Stream.Meter
 /-!
 # Lexical loans
 
-Removing the target from the context before resolving readers prevents
-a mutable loan from also appearing as a reader. A successful stream
+A read-only loan can use its primary array again as a reader. Mutable
+loans and streams reject such aliases at the call site. A successful stream
 receives a real pending owner. Its write consumes that owner's credit.
 -/
 namespace Lorenz.Named
@@ -98,44 +98,57 @@ def editBuffer (f : Loan.Func) (b : Buffer) (rs : List (List Word)) (args : List
   let out := f.run b.data rs args
   (out.2, ⟨out.1, b.cap, (f.length ..).symm ▸ b.fits⟩)
 
+theorem editBuffer_readOnly (f : Loan.Func) (h : f.readOnly = true) (b : Buffer)
+    (rs : List (List Word)) (args : List Word) : (editBuffer f b rs args).2 = b := by
+  have saved := f.readOnly_run (f.effect h) b.data rs args
+  cases b
+  simp only [editBuffer] at *
+  congr 1
 
-def loan (f : Loan.Func) (xs : Fields) (key : String) (rs : List (Reader xs)) (args : Scalar.Args) :
+def loan (f : Loan.Func) (xs : Fields) (key : String)
+    (rs : List (Reader ((key,.buffer)::xs))) (args : Scalar.Args) :
     Code (.pair .buffer (layout xs)) (.pair .word (.pair .buffer (layout xs))) :=
   .seq (prepay (.pair .buffer (layout xs)) args (fun (b,v) =>
       Scalar.put (env xs v) s!"len({key})" (BitVec.ofNat 32 b.data.length)))
     (.call (liftEdit (a := .pair (.pair .buffer (layout xs)) .writer)
     (b := .pair .word (.pair .buffer (layout xs))) {
       apply := fun ((b,v),table) =>
-        let r := editBuffer f b (inputs rs v) (unpack args table)
+        let r := editBuffer f b (inputs rs (b,v)) (unpack args table)
         (r.1,r.2,v)
       same := by
         rintro ⟨⟨b,v⟩,table⟩
         simp [Kind.measure, Account.totals, pair, free, wordSize, editBuffer, bufferSize, Buffer.stock,
           Buffer.cells, Stock.ofSize, f.length]
-      flow := fun m => [.pair .unknown (.pair (Transfer.overwrite m.fst.fst) m.fst.snd)]
+      flow := fun m => [.pair .unknown (.pair
+        (if f.readOnly then m.fst.fst else Transfer.overwrite m.fst.fst) m.fst.snd)]
       describes := by
         rintro ⟨⟨b,v⟩,table⟩ root m h
         refine ⟨_, List.mem_singleton_self _, trivial, ?_, h.fst.snd⟩
-        exact Transfer.overwrite_ok (b := b)
-          (out := (editBuffer f b (inputs rs v) (unpack args table)).2) h.fst.fst (f.length ..) rfl
+        split
+        · rename_i yes
+          change Fact.Holds root m.fst.fst (Kind.buffer.measure.view
+            (editBuffer f b (inputs rs (b,v)) (unpack args table)).2)
+          erw [editBuffer_readOnly f yes b (inputs rs (b,v)) (unpack args table)]
+          exact h.fst.fst
+        · exact Transfer.overwrite_ok (b := b)
+            (out := (editBuffer f b (inputs rs (b,v)) (unpack args table)).2) h.fst.fst (f.length ..) rfl
       formula := f.quote.bill
       agrees := fun _ => rfl
       price := f.cost
       mono := f.mono
       actual := fun ((b,v),table) =>
-        (f.execute b.data (inputs rs v) (unpack args table)).2.steps.peak
+        (f.execute b.data (inputs rs (b,v)) (unpack args table)).2.steps.peak
       preflight := some fun ((b,v),table) fuel =>
-        f.fitsSteps b.data (inputs rs v) (unpack args table) fuel
+        f.fitsSteps b.data (inputs rs (b,v)) (unpack args table) fuel
       preflight_ok := by
         rintro test yes ⟨⟨b,v⟩,table⟩ fuel
         cases yes
         exact f.fitsSteps_iff _ _ _ _
       paid := by
         rintro ⟨⟨b,v⟩,table⟩
-        refine Nat.le_trans (f.sound b.data (inputs rs v) (unpack args table)).1.1
+        refine Nat.le_trans (f.sound b.data (inputs rs (b,v)) (unpack args table)).1.1
           (f.mono ?_)
-        exact max_le _ _ _ (Nat.le_add_right _ _) (fun bs h =>
-          Nat.le_trans (inputs_bound rs v bs h) (Nat.le_add_left _ _))
+        exact max_le _ _ _ (Nat.le_add_right _ _) (inputs_bound rs (b,v))
     }))
 
 abbrev Packet (xs : Fields) := Kind.pair .buffer (layout xs)

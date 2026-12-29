@@ -111,7 +111,7 @@ def step : Block :=
 def place : Func :=
   let body : Block := .seq (.act (.assign "displaced" (.lit 0)))
     (.loop (Each.loop "item") step)
-  ⟨"place","xs",[],["carry"],false,body,by decide +kernel, .exact _⟩
+  ⟨"place","xs",[],["carry"],false,body,by decide +kernel, .exact _,false,by simp⟩
 
 private def remembers (env : Env) (v : Word) := env "carry" = v
 

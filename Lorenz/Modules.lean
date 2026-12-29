@@ -67,7 +67,7 @@ private def declaration (site : Site) (lib : Library) (head : String) (tail : Li
   if head == "stream" then
     let (f, rest) ← (Stream.parseFunc lib.words).run tail locate
     return ({ lib with streams := lib.streams ++ [f] }, rest)
-  if let _ :: "(" :: "mut" :: _ := tail then
+  if tail[1]? == some "(" && (tail[2]? == some "mut" || tail[2]? == some "array") then
     let (f, rest) ← (Loan.Elab.function lib.words lib.loans).run tail locate
     return ({ lib with loans := lib.loans ++ [f] }, rest)
   let (f, rest) ← (Scalar.Parse.helper lib.words).run tail locate

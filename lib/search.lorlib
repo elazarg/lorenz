@@ -1,19 +1,19 @@
 export bisect_left, bisect_right, closed_interval_count, contains_key, has_exactly;
 
 // The predicates must hold on a prefix of the sorted input.
-fn bisect_left(mut array sorted_words, word key) returns word steps at_most 4*bits(n) + 6 {
+fn bisect_left(array sorted_words, word key) returns word steps at_most 4*bits(n) + 6 {
   let position = 0;
   partition item in sorted_words while item < key into position;
   return position;
 }
 
-fn bisect_right(mut array sorted_words, word key) returns word steps infer {
+fn bisect_right(array sorted_words, word key) returns word steps infer {
   let position = 0;
   partition item in sorted_words while key >= item into position;
   return position;
 }
 
-fn closed_interval_count(mut array sorted_words, word lower, word upper) returns word steps infer {
+fn closed_interval_count(array sorted_words, word lower, word upper) returns word steps infer {
   let left = 0;
   let right = 0;
   call bisect_left(sorted_words, lower) into left;
@@ -21,7 +21,7 @@ fn closed_interval_count(mut array sorted_words, word lower, word upper) returns
   return select(lower <= upper, right - left, 0);
 }
 
-fn contains_key(mut array sorted_words, word key) returns word steps infer {
+fn contains_key(array sorted_words, word key) returns word steps infer {
   let left = 0;
   let right = 0;
   call bisect_left(sorted_words, key) into left;
@@ -29,7 +29,7 @@ fn contains_key(mut array sorted_words, word key) returns word steps infer {
   return left != right;
 }
 
-fn has_exactly(mut array sorted_words, word key, word expected) returns word steps infer {
+fn has_exactly(array sorted_words, word key, word expected) returns word steps infer {
   let count = 0;
   call closed_interval_count(sorted_words, key, key) into count;
   return count == expected;

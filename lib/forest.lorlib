@@ -48,7 +48,7 @@ fn forest_find(mut array forest, word vertex) returns word steps at_most 28*bits
   return root;
 }
 
-fn forest_pair_valid(mut array forest, word first, word second) returns word steps infer {
+fn forest_pair_valid(array forest, word first, word second) returns word steps infer {
   let valid = 0;
   if first >= 2147483648 { return 0; }
   if second >= 2147483648 { return 0; }

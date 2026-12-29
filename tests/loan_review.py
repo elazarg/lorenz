@@ -86,6 +86,110 @@ fn k(mut array a, word w) steps infer {{
             expect("price unproved" if fail else "checked signatures", reply)
 
 
+def read_only(root):
+    search = root / "search.lorlib"
+    old = root / "mutable.lorlib"
+    altered = root / "changed.lorlib"
+    client = root / "client.lor"
+    search.write_text(Path("lib/search.lorlib").read_text())
+    old.write_text(search.read_text().replace("(array sorted_words", "(mut array sorted_words"))
+    expect("fn bisect_left(array sorted_words,", invoke("interface", search))
+    # A cheaper implementation can change all the words when its old
+    # contract allows writes. An inspection contract must exclude it.
+    clause = """  let position = 0;
+  partition item in sorted_words while item < key into position;
+  return position;"""
+    assert old.read_text().count(clause) == 1
+    altered.write_text(old.read_text().replace(clause, """  if index i = 0 in sorted_words {
+    store sorted_words[i] 0;
+  }
+  return 0;"""))
+    invoke("check", altered, "--against", old)
+    invoke("check", search, "--against", old)
+    for candidate in (altered, old):
+        expect("requires a read-only target", invoke("check", candidate, "--against", search, reject=True))
+
+    client.write_text("""use "search.lorlib";
+pool steps 236 cells 11 frames 1 publishes ([7,11,17]) {
+  array a; push a 7; push a 11; push a 17;
+  word x = 0;
+  repeat 12 { call bisect_left(a, 10) into x; }
+  drop x; publish a;
+}""")
+    expect("portable header proved published=[[7,11,17]]", invoke("portable", client, "--header"))
+    expect("requires a read-only target", invoke("relink", client, search, altered, reject=True))
+    source = client.read_text()
+    client.write_text(source.replace("search.lorlib", "mutable.lorlib"))
+    expect("cannot prove published=", invoke("portable", client, "--header", reject=True))
+    client.write_text(source.replace("search.lorlib", "changed.lorlib"))
+    expect("words=[0,11,17]", invoke("trace", client, 236, 11, 1))
+
+    # A price and a read-only contract do not constrain the scalar result.
+    altered.write_text(search.read_text().replace(clause, "  return 0;"))
+    client.write_text(source)
+    invoke("relink", client, search, altered)
+    wrapper = """use "search.lorlib";
+proc lookup(array xs, saved pos, word key)
+    ensures xs.contents == xs.contents {
+  call bisect_left(xs, key) into pos;
+}"""
+    client.write_text(wrapper)
+    invoke("check", client)
+    client.write_text(wrapper.replace("search.lorlib", "mutable.lorlib"))
+    expect("cannot prove ensures xs.contents", invoke("check", client, reject=True))
+
+
+def read_views(root):
+    client = root / "views.lor"
+    src = """fn tailSum(array xs) returns word steps infer {
+  let result = 0;
+  for x in reverse xs limit 2 { set result = result + x; }
+  return result;
+}
+fn countBoth(array xs, array ys) returns word steps infer {
+  return len(xs) * 10 + len(ys);
+}
+fn twice(array xs) returns word steps infer {
+  let result = 0;
+  call countBoth(xs, xs) into result;
+  return result;
+}
+fn firstTwo(array xs) returns word steps infer {
+  let result = 0;
+  if index end = 2 in xs { call twice(xs[0 .. end]) into result; }
+  return result;
+}
+pool {
+  array a; push a 7; push a 11; push a 17;
+  array b; word x = 0;
+  call firstTwo(a) into x; push b x;
+  call tailSum(a) into x; push b x;
+  call countBoth(a, a) into x; push b x;
+  drop x; publish b; publish a;
+}"""
+    client.write_text(src)
+    # An alias in a nested subloan sees just its caller's two words.
+    invoke("verify", client, 78, 13, 1, "--published", "22,28,33", "7,11,17")
+    # Mutable and read-only scans use the same visit price.
+    for declaration in ["array", "mut array"]:
+        client.write_text(src.replace("tailSum(array", f"tailSum({declaration}"))
+        expect("grant=78 work=78", invoke("trace", client, 78, 13, 1))
+
+    for op in ["store a[i] 0;", "swap a[i] a[i];", "if 0 { store a[i] 0; }"]:
+        client.write_text(f"fn edit(array a) {{ if index i = 0 in a {{ {op} }} }}")
+        expect("cannot write", invoke("check", client, reject=True))
+    client.write_text("fn edit(array a) { for x in a { set x = 1; } }")
+    expect("not a mutable word", invoke("check", client, reject=True))
+    for target in ["a", "a[0 .. i]"]:
+        client.write_text("fn edit(mut array a) {}\n"
+                          f"fn inspect(array a) {{ if index i = 1 in a {{ call edit({target}); }} }}")
+        expect("read-only loan", invoke("check", client, reject=True))
+    for call in ["fn caller(mut array a) { call both(a, a); }",
+                 "pool { array a; call both(a, a); drop a; }"]:
+        client.write_text("fn both(mut array a, array b) {}\n" + call)
+        expect("alias", invoke("check", client, reject=True))
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -93,4 +197,6 @@ if __name__ == "__main__":
         syntax(root / "syntax.lor")
         addresses(root / "addresses.lor")
         replacement(root)
-    print("Checked bounded comparisons, traversal grammar, array addresses and branch-order independence")
+        read_only(root)
+        read_views(root)
+    print("Checked loan bounds, traversal, addresses, read-only effects and reader aliases")

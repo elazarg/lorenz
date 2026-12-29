@@ -5,14 +5,16 @@ import Lorenz.Modules
 
 Every old export must retain its kind, name, parameter types and return shape.
 An implementation may reduce a price, result upper bound or output width.
+A read-only target can replace a mutable one. The reverse would expand the
+provider's authority and invalidate facts about the caller's array.
 A published exact word formula must hold for the replacement as well.
 -/
 namespace Lorenz.Modules
 
 namespace Replacement
 
-/-- Streams and loans both take a mutable target, then zero or more readers,
-then words. The function kind is checked separately. -/
+/-- Streams and loans take a primary array, then any readers, then words.
+Function kind and write permission are checked separately. -/
 structure Signature where
   name : String
   readers : Nat
@@ -51,16 +53,23 @@ theorem word_run {a b : Scalar.Helper} (h : wordFits a b = true) (args : List Sc
   exact ⟨Nat.le_trans (a.paid args) work, Nat.le_trans (a.bounded args) val⟩
 
 def loanFits (a b : Loan.Func) : Bool :=
-  decide (signatureLoan a = signatureLoan b) && Loan.fits a b.quote.bill
+  decide (signatureLoan a = signatureLoan b ∧ (b.readOnly = true → a.readOnly = true)) &&
+    Loan.fits a b.quote.bill
 
 theorem loanFits_sound {a b : Loan.Func} (h : loanFits a b = true) :
-    signatureLoan a = signatureLoan b ∧ ∀ n, a.cost n ≤ b.cost n := by
+    signatureLoan a = signatureLoan b ∧ (b.readOnly = true → a.readOnly = true) ∧
+      ∀ n, a.cost n ≤ b.cost n := by
   simp only [loanFits, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨h.1, Loan.fits_sound h.2⟩
+  exact ⟨h.1.1, h.1.2, Loan.fits_sound h.2⟩
+
+theorem loan_readOnly {a b : Loan.Func} (h : loanFits a b = true)
+    (ok : b.readOnly = true) (buf readers args) :
+    (a.run buf readers args).1 = buf :=
+  a.readOnly_run (a.effect ((loanFits_sound h).2.1 ok)) buf readers args
 
 theorem loan_run {a b : Loan.Func} (h : loanFits a b = true) (buf readers args) :
     (a.execute buf readers args).2.Le (.tick (b.cost (Loan.limit buf readers))) :=
-  (a.sound buf readers args).trans (Usage.tick_mono ((loanFits_sound h).2 _))
+  (a.sound buf readers args).trans (Usage.tick_mono ((loanFits_sound h).2.2 _))
 
 def formulaFits (a b : Stream.Formula) : Bool := a.bound.fits b.bound
 
@@ -110,6 +119,7 @@ def reason (impl spec : Library) : String := Id.run do
   for b in spec.loans do
     let some a := impl.loans.find? (·.name == b.name) | return missing impl "loan" b.name
     if signatureLoan a != signatureLoan b then return s!"'{b.name}' changed loan signature"
+    if b.readOnly && !a.readOnly then return s!"'{b.name}' requires a read-only target"
     unless loanFits a b do return s!"'{b.name}' price unproved ({a.formula} <= {b.formula})"
   for b in spec.streams do
     let some a := impl.streams.find? (·.name == b.name) | return missing impl "stream" b.name
@@ -126,14 +136,14 @@ open Replacement
 
 def against (new old : Library) : Except String String :=
   if compatible new old then
-    .ok s!"checked signatures and upper bounds for {old.names.length} exports (exact words checked where specified, array data unchecked)"
+    .ok s!"checked signatures and upper bounds for {old.names.length} exports (exact words and read-only loans checked where specified)"
   else .error (reason new old)
 
 theorem against_sound {new old : Library} {msg : String} (h : against new old = .ok msg) :
     (∀ b ∈ old.words, ∃ a ∈ new.words, a.name = b.name ∧ a.params.length = b.params.length ∧
       a.cost ≤ b.cost ∧ a.upper ≤ b.upper ∧ ExactResult a b) ∧
     (∀ b ∈ old.loans, ∃ a ∈ new.loans, signatureLoan a = signatureLoan b ∧
-      ∀ n, a.cost n ≤ b.cost n) ∧
+      (b.readOnly = true → a.readOnly = true) ∧ ∀ n, a.cost n ≤ b.cost n) ∧
     (∀ b ∈ old.streams, ∃ a ∈ new.streams, signatureStream a = signatureStream b ∧
       ∀ n, a.cost n ≤ b.cost n ∧ a.width n ≤ b.width n) := by
   unfold against at h

@@ -149,6 +149,31 @@ def traversals : IO Unit := do
   verify choose [] [] [1] [] 42
   verify choose [] [] [0] [] 9
 
+def inspection : IO Unit := do
+  let fs ← functions "
+    fn fold(array a, word take) returns word {
+      let value = 0;
+      for item in a limit take { set value = value * 10 + item; }
+      return value;
+    }
+    fn stop(array a, word take) returns word {
+      let value = 0;
+      for item in reverse a limit take {
+        if item == 2 { return value; }
+        set value = value * 10 + item;
+      }
+      return value;
+    }"
+  let fold ← find fs "fold"
+  let stop ← find fs "stop"
+  check (fold.readOnly && stop.readOnly) "missing read-only effect"
+  for xs in [[],[2],[3,2,1],[1,2,3,4],[4294967295,7,1]] do
+    for take in ([0,1,2,3,4,4294967295] : List Word) do
+      let digits := fun (ys : List Word) => ys.foldl (fun a b => a * 10 + b) 0
+      verify fold xs [] [take] xs (digits (xs.take take.toNat))
+      verify stop xs [] [take] xs
+        (digits ((xs.reverse.take take.toNat).takeWhile (· != 2)))
+
 def ranges : IO Unit := do
   let fs ← functions "
     fn mirror(mut array a) {
@@ -282,6 +307,7 @@ def main : IO Unit := do
   LoanTest.heap
   LoanTest.forest
   LoanTest.traversals
+  LoanTest.inspection
   LoanTest.ranges
   LoanTest.scope
   LoanTest.contracts

@@ -1,9 +1,9 @@
 # Fixed-length loans
 
-A kernel can edit one initialized array, inspect any number of readers and
-return an optional word. The pool keeps the target's length, capacity and
-credits. Readers may alias each other. The pool removes the target from
-scope while resolving readers, so it cannot alias a reader.
+A kernel takes a primary array and can inspect additional arrays. It may
+return a word. Only a `mut array` parameter permits writes. In both cases
+the pool keeps the primary array's length, capacity and credits. Readers
+may alias each other. A mutable array must be exclusive.
 
 ```v
 fn encode(mut array buf, word previous) steps at_most 9*n + 1 {
@@ -34,7 +34,7 @@ From the repository root, try these after `lake build`.
 
 ## Writing a kernel
 
-The first parameter is `mut array a`. Follow it with any `array reader`
+The first parameter is `array a` or `mut array a`. Follow it with any `array reader`
 parameters, then `word x` parameters. Use `returns word` for a result and
 `call f(a, reader, x) into result;` to assign it to an existing word.
 Arguments and locals use the same wrapping 32-bit expressions as word
@@ -49,7 +49,7 @@ Loop counts and price calculations use natural numbers.
 | `if index i = e in a { … }` | Bind an immutable word index inside the success arm when it is below the initialized length of `a`. |
 | `load a[i] into x;` | Read through an index checked for this array. |
 | `store a[i] e;` and `swap a[i] a[j];` | Write only to the mutable target. Literal zero is also valid when the array is known nonempty. |
-| `for x in a { … }` | Visit each word. On the target, write the edited word back even on early exit. Other accesses to the target are hidden during this visit. Reader elements are immutable. |
+| `for x in a { … }` | Visit each word. A mutable element is written back even on early exit and hides other accesses to its array during the visit. A read-only element is immutable and has no writeback. |
 | `for x in reverse a limit count { … }` | Visit the last words first and stop after at most `count` visits. The limit expression is evaluated once at entry. Both modifiers are optional. |
 | `for i in 0 .. len(a) { … }` | Visit checked positions in ascending order. |
 | `for end in reverse 1 .. len(a) { … }` | Visit positions from the last to 1 inclusive. |
@@ -62,7 +62,36 @@ locals, loop cursor, readers and visible endpoint on exit. The edited words
 and an optional result cross this boundary. Recursive calls, allocation,
 resizing and borrowing a reader for writing are unavailable in a kernel.
 
-### Grouped positions and binary search
+## Read-only loans
+
+```lorenz
+fn tailSum(array xs) returns word steps infer {
+  let result = 0;
+  for x in reverse xs limit 2 { set result = result + x; }
+  return result;
+}
+```
+
+This kernel can change `result`. It cannot assign to `x`, write a cell
+of `xs`, swap cells or give the array to a mutable callee. The rule covers
+prefix calls and unreachable branches. A read-only callee may also take
+its primary array as a reader. Inside a subloan, reusing the primary
+array as a reader reveals only the caller's visible prefix.
+
+[Search](../lib/search.lorlib) uses this signature. After `call
+bisect_left(xs, key) into pos;` a procedure can prove
+`ensures xs.contents == xs.contents`. A client can likewise publish
+the original words across any number of searches. The index in `pos`
+needs its own evidence. An implementation returning a constant can
+meet this array contract.
+
+[The effect check](../Lorenz/Loan/Program.lean) inspects the resolved
+body and all inline calls. [`Func.readOnly_run`](../Lorenz/Loan/ReadOnly.lean)
+proves preservation for every input. [`Each.runRead`](../Lorenz/Loan/Each.lean)
+relates a full forward scan to a left fold. A [replacement](Modules.md#checking-replacement)
+must keep every published read-only guarantee.
+
+## Grouped positions and binary search
 
 `for i in 0 .. len(a) / 3` visits complete triples, leaving a trailing
 one or two words alone. Positions such as `a[3*i+2]` use exact natural

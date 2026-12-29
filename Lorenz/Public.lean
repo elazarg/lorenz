@@ -80,8 +80,8 @@ def PublicDecl.proc (sig : Named.Signature) : PublicDecl :=
 private def wordFields (params : List String) := params.map ("word " ++ ·)
 
 private def arrayHeading (kw name target : String) (readers params : List String)
-    (returnsWord : Bool) :=
-  let fields := ["mut array " ++ target] ++ readers.map ("array " ++ ·) ++ wordFields params
+    (returnsWord : Bool) (readOnly : Bool := false) :=
+  let fields := [(if readOnly then "array " else "mut array ") ++ target] ++ readers.map ("array " ++ ·) ++ wordFields params
   s!"{kw} {name}({String.intercalate ", " fields})" ++ if returnsWord then " returns word" else ""
 
 def Project.declarations (p : Project) (resources : Bool := false) : List PublicDecl :=
@@ -95,7 +95,7 @@ def Project.declarations (p : Project) (resources : Bool := false) : List Public
       price := s!"steps={f.cost} result<={f.upper}{f.exactText}"
       summary := "word " ++ f.name : PublicDecl }
   let loans := lib.loans.map fun f =>
-    { heading := arrayHeading "fn" f.name f.target f.readers f.params f.returnsWord
+    { heading := arrayHeading "fn" f.name f.target f.readers f.params f.returnsWord f.readOnly
       price := s!"steps={f.formula}"
       summary := "loan " ++ f.name : PublicDecl }
   let streams := lib.streams.map fun f =>

@@ -2,6 +2,7 @@ import Lorenz.Loan.Price
 import Lorenz.Loan.Control
 import Lorenz.Loan.Isolation
 import Lorenz.Loan.Safety
+import Lorenz.Loan.ReadOnly
 
 /-!
 # Elaboration of fixed-length source kernels
@@ -9,7 +10,7 @@ import Lorenz.Loan.Safety
 Only word locals may change. A checked index is an immutable word tied to
 one array, introduced on a successful branch. A mutable element visit hides
 the target until the word is written back. A call must resolve to an earlier
-kernel and cannot pass the target to a reader position.
+kernel. Only a read-only callee can take its primary array as a reader.
 -/
 
 namespace Lorenz.Loan
@@ -32,6 +33,7 @@ structure Context where
   edges : List String := []
   loop : Option Loop := none
   locked : Bool := false
+  readOnly : Bool := false
 
 def Context.fresh (ctx : Context) (key : String) : Parser Unit := do
   if key == ctx.target || ctx.readers.contains key || ctx.vars.contains key ||
@@ -114,7 +116,7 @@ def Context.address (ctx : Context) (src : Input) : Parser Index := do
 
 def Context.cell (ctx : Context) (write : Bool) : Parser (Input × Index) := do
   let src ← ctx.array
-  if write && src != .target then throw "cannot write through a read-only array"
+  if write && (ctx.readOnly || src != .target) then throw "cannot write through a read-only array"
   expect "["
   let i ← ctx.address src
   expect "]"
@@ -172,6 +174,8 @@ def Context.loopHeader (ctx : Context) (keyword : String) : Parser (Loop × Cont
         return (⟨src, .reverse key⟩, inner.bindIndex src key)
     let src ← ctx.array
     let cap ← if ← accept "limit" then pure (some (← ctx.expr)) else pure none
+    if ctx.readOnly && src == .target then
+      return (⟨src, .readEach key backward cap⟩, {inner with immutable := key :: ctx.immutable})
     let mode := Mode.each key backward cap
     if src == .target then
       return (⟨src, mode⟩, {inner with vars := key :: ctx.vars, locked := true})
@@ -184,7 +188,9 @@ def Context.call (ctx : Context) : Parser Block := do
   let fn ← path (← name)
   let some f := ctx.earlier.find? (·.name == fn) | throw s!"unknown earlier kernel '{fn}'"
   expect "("
-  unless (← ctx.array) == .target do throw "kernel call requires the mutable array"
+  if ctx.readOnly && !f.readOnly then
+    throw s!"read-only loan cannot pass '{ctx.target}' to mutable kernel '{fn}'"
+  unless (← ctx.array) == .target do throw "kernel call requires the primary array"
   let mut finish := none
   if ← accept "[" then
     expect "0"
@@ -194,8 +200,9 @@ def Context.call (ctx : Context) : Parser Block := do
   let mut readers := []
   for formal in f.readers do
     expect ","
-    let .reader slot ← ctx.array | throw "the mutable array cannot alias a reader"
-    readers := (formal, slot) :: readers
+    let src ← ctx.array
+    if !f.readOnly && src == .target then throw "the mutable array cannot alias a reader"
+    readers := (formal, src) :: readers
   let mut args := []
   for _ in f.params do
     expect ","
@@ -344,7 +351,7 @@ def function (helpers : List Helper) (earlier : List Func) : Parser Func := do
   if earlier.any (·.name == fn) || helpers.any (·.name == fn) then
     throw s!"duplicate function '{fn}'"
   expect "("
-  expect "mut"
+  let readOnly := !(← accept "mut")
   expect "array"
   let target ← name
   let mut readers := []
@@ -365,12 +372,14 @@ def function (helpers : List Helper) (earlier : List Func) : Parser Func := do
   let returnsWord ← accept "returns"
   if returnsWord then expect "word"
   let policy ← stepPolicy ceiling (optional := true)
-  let ctx : Context := { helpers, earlier, target, readers := readers.reverse,
+  let ctx : Context := { helpers, earlier, target, readOnly, readers := readers.reverse,
                           returnsWord, vars := params.reverse }
   let body ← block 32 ctx
   if returnsWord && !returns body then throw s!"'{fn}' must return a word on every path"
   let checked ← if h : body.indexOK [] then
-    pure (Func.mk fn target ctx.readers ctx.vars returnsWord body h (.exact _))
+    if effect : readOnly = true → body.readOnly = true then
+      pure (Func.mk fn target ctx.readers ctx.vars returnsWord body h (.exact _) readOnly effect)
+    else throw s!"'{fn}' may write through a read-only array"
   else throw s!"'{fn}' has an uncertified array access"
   let estimate := body.compute true
   if paid : fits checked estimate = true then

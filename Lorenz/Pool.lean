@@ -317,7 +317,7 @@ private def call (ps : List Procedure) (lib : Library) (xs : Fields) : Parser Cm
   for _ in [:arity] do
     expect ","
     let arg ← name
-    if arg == key then throw s!"reader '{arg}' aliases the mutable target of '{fn}'"
+    if arg == key && !loanFn.any (·.readOnly) then throw s!"reader '{arg}' aliases the mutable target of '{fn}'"
     readers := arg :: readers
   let mut args := []
   for _ in [:count] do
@@ -552,7 +552,7 @@ private def step (ts : Types) (ps : List Procedure) (build : Build) (xs : Fields
     joinChoice c ready (← build c.right r) limit
   | .loan f key readers args dest =>
     let p ← pickLoan key xs
-    let ⟨rs⟩ ← up (readers.mapM (reader · p.rest))
+    let ⟨rs⟩ ← up (readers.mapM (reader · ((key,Kind.buffer) :: p.rest)))
     let give ← deliver xs dest
     return ⟨xs, .seq p.take (.seq (loan f p.rest key rs args) (.seq (.second p.put) give)), 1, 0⟩
   | .stream f key readers args dest limit l r =>
