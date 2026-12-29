@@ -1,4 +1,5 @@
 import Lorenz.GrantLimit
+import Lorenz.Frame
 import Lorenz.QuotaBounds
 
 /-!
@@ -72,35 +73,16 @@ private theorem primitive_local (op : Op α β) (a : α) (s : Nat) (tag : String
 theorem Shape.locality {p : Prog Op α β} (h : Shape i j p) (inside : p.allowed .pool = true)
     (a : α) (s : Nat) (tag : String) :
     Local tag (i.owners a tag) (j.owners (p.run sem a s).1 tag) (p.history sem observe a s) := by
-  induction h generalizing s with
-  | skip | tick | unit | ununit | inl | inr => exact .nil _
-  | swap =>
-    simp only [Prog.run,pair,Nat.add_comm]
-    exact .nil _
-  | assoc =>
-    simp only [Prog.run,pair,Nat.add_assoc]
-    exact .nil _
-  | dist =>
-    obtain ⟨x,y⟩ := a
-    cases x <;> exact .nil _
-  | prim op => exact primitive_local op a s tag inside
-  | seq _ _ ih ik =>
-    obtain ⟨l,r⟩ := Bool.and_eq_true_iff.mp inside
-    exact (ih l _ _).seq (ik r _ _)
-  | first _ ih => exact (ih inside a.1 s).frame _
-  | branch _ _ ih ik =>
-    obtain ⟨l,r⟩ := Bool.and_eq_true_iff.mp inside
-    cases a with
-    | inl x => exact ih l x s
-    | inr x => exact ik r x s
-  | @loop _ body n _ _ ih =>
-    simp only [Prog.run,Prog.history,Prog.allowed] at inside ⊢
-    induction n generalizing a s with
-    | zero => exact .nil _
-    | succ n hk =>
-      rw [Prog.iter, Prog.historyLoop]
-      exact (ih inside _ _).seq (hk _ _)
-  | call _ ih => exact ih inside a s
+  exact h.frame (R := fun x y _ log flag =>
+      flag = true → Local tag (x.owners tag) (y.owners tag) log) {
+    tick := fun _ _ _ => .nil _
+    seq := fun a b ok =>
+      let both := Bool.and_eq_true_iff.mp ok
+      (a both.1).seq (b both.2)
+    frame := fun step t ok => (step ok).frame (t.owners tag)
+    invoke := fun step => step
+    weaken := fun step f ok => step (f ok)
+  } (fun op x n => primitive_local op x n tag) a s inside
 
 end Lorenz.Static
 

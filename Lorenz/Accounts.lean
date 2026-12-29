@@ -1,4 +1,4 @@
-import Lorenz.Interface
+import Lorenz.Frame
 import Lorenz.QuotaDemand
 
 /-!
@@ -120,32 +120,13 @@ private theorem primitive_accounts (op : Op α β) (a : α) (s : Nat) (tag : Str
 theorem Shape.accounts {p : Prog Op α β} (h : Shape i j p) (a : α) (s : Nat) (tag : String) :
     Accounts tag (i.units a tag) (j.units (p.run sem a s).1 tag)
       (p.history sem observe a s) (p.allowed .pool) := by
-  induction h generalizing s with
-  | skip | tick | unit | ununit | inl | inr => exact .nil _ _
-  | swap =>
-    simp only [Prog.run,pair,Nat.add_comm]
-    exact .nil _ _
-  | assoc =>
-    simp only [Prog.run,pair,Nat.add_assoc]
-    exact .nil _ _
-  | dist =>
-    obtain ⟨x,y⟩ := a
-    cases x <;> exact .nil _ _
-  | prim op => exact primitive_accounts op a s tag
-  | seq _ _ ih ik => exact (ih _ _).seq (ik _ _)
-  | first _ ih => exact (ih a.1 s).frame _
-  | branch _ _ ih ik =>
-    cases a with
-    | inl x => exact (ih x s).weaken fun ok => (Bool.and_eq_true_iff.mp ok).1
-    | inr x => exact (ik x s).weaken fun ok => (Bool.and_eq_true_iff.mp ok).2
-  | @loop _ body n _ _ ih =>
-    simp only [Prog.run,Prog.history,Prog.allowed]
-    induction n generalizing a s with
-    | zero => exact .nil _ _
-    | succ n hk =>
-      rw [Prog.iter, Prog.historyLoop]
-      exact ((ih _ _).seq (hk _ _)).weaken fun ok => Bool.and_eq_true_iff.mpr ⟨ok,ok⟩
-  | call _ ih => exact ih a s
+  exact h.frame (R := fun x y _ log flag => Accounts tag (x.units tag) (y.units tag) log flag) {
+    tick := fun _ _ => .nil _ _
+    seq := fun a b => a.seq b
+    frame := fun step t => step.frame (t.units tag)
+    invoke := fun step => step
+    weaken := fun step => step.weaken
+  } (fun op x n => primitive_accounts op x n tag) a s
 
 end Lorenz.Static
 

@@ -1,4 +1,5 @@
 import Lorenz.Block
+import Lorenz.Frame
 
 /-!
 # Conservation of cells, call frames and spendable credit
@@ -83,33 +84,17 @@ theorem primitive_balanced (op : Op α β) (a : α) (s : Nat) :
 conservation. The conclusion includes executions too expensive to admit. -/
 theorem Shape.balanced {p : Prog Op α β} (h : Shape i j p) (a : α) (s : Nat) :
     Balanced i j a (p.run sem a s) := by
-  induction h generalizing s with
-  | skip | tick | swap | unit | ununit | inl | inr =>
-    simp [Balanced, Prog.run, Usage.zero, Usage.tick, Demand.ofGate, Demand.zero,
-      sum, pair, unitSize, Nat.add_comm] <;> omega
-  | assoc =>
-    obtain ⟨⟨a,b⟩,c⟩ := a
-    simp [Balanced, Prog.run, pair, Usage.zero, Demand.zero, Nat.add_assoc]
-  | dist =>
-    obtain ⟨x,y⟩ := a
-    cases x <;> simp [Balanced, Prog.run, pair, sum, Usage.zero, Demand.zero]
-  | prim op => exact primitive_balanced op a s
-  | seq _ _ ih ik =>
-    simp only [Prog.run, Prog.thenRun]
-    exact (ih _ _).seq (ik _ _)
-  | first _ ih => exact (ih _ _).first _ _
-  | branch _ _ ih ik =>
-    cases a with
-    | inl x => exact ih x s
-    | inr y => exact ik y s
-  | @loop _ body n _ _ ih =>
-    rw [Prog.run]
-    induction n generalizing a s with
-    | zero => simp [Prog.iter, Balanced, Usage.zero, Demand.zero]
-    | succ n hk =>
-      simp only [Prog.iter, Prog.thenRun]
-      exact (ih _ _).seq (hk _ _)
-  | call _ ih => exact (ih a s).invoke
+  -- Balance only reads cells and held credit. Project those fields from
+  -- totals so the same sequence, frame and dispatch lemmas apply.
+  let credit := { free Account.Totals with
+    cells := Account.Totals.cells, held := Account.Totals.held }
+  exact h.frame (R := fun x y u _ _ => Balanced credit credit x (y,u)) {
+    tick := by intros; simp [Balanced,Usage.tick,Demand.zero,Demand.ofGate]; omega
+    seq := fun left right => left.seq right
+    frame := fun step t => step.first credit t
+    invoke := fun step => step.invoke
+    weaken := fun step _ => step
+  } primitive_balanced a s
 
 theorem Block.closed (p : Block unitSize unitSize) (s : Nat) :
     let u := (p.code.run sem () s).2
