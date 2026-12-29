@@ -11,6 +11,7 @@ private def usage : String := String.intercalate "\n" [
   "v check FILE --against LIBRARY       check signatures, prices and declared facts",
   "v portable FILE [STEPS CELLS FRAMES] cover all conforming procedure providers",
   "v relink CLIENT OLD NEW              check a replacement and replay client promises",
+  "v comptime FILE                     show staged values and interpreter steps",
   "v next FILE HANDLE N                 quote resume and cancel at handle size N",
   "v price FILE FN N                    quote a library function at length N",
   "v require FILE STEPS FRAMES [FIRST_PREFIX_CSV | --drops CSV ...]",
@@ -534,6 +535,9 @@ private def dispatch (args : List String) (limits : Limits) : IO (Except String 
   | ["check", path, "--against", ref] =>
     if limits.isSome then return .error "--allow requires a pool"
     return ← against path ref
+  | ["comptime", path] =>
+    return (← withSource path (fun _ => .error "comptime requires named source")
+      (fun root => .ok root.stageReport)).mapError (located path)
   | ["explore", path, cells] => return ← profiles path none cells limits
   | ["compare", a, b, cells] => return ← profiles a (some b) cells limits
   | ["relink", client, old, new] => return ← relink client old new limits

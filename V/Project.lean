@@ -71,8 +71,11 @@ structure Project extends Scope where
   path : FilePath
   tail : List String := []
   site : Site := {}
+  stages : Comptime.File := {}
 
 def Project.types (p : Project) := p.ownerTypes p.path
+
+def Project.stageReport (p : Project) : String := p.stages.report
 
 private def up {α : Type} (r : Except String α) : Except String (ULift.{1} α) :=
   match r with
@@ -121,7 +124,9 @@ private def link (cache : List (FilePath × Project)) (file : SourceFile) :
   if tokens.head? == some "export" then
     throw (file.site.report tokens (if visible.isSome then "duplicate export list"
       else "export list must precede declarations"))
-  let ⟨lib,rest⟩ ← up (parse scope.lib tokens file.site)
+  let ⟨parsed⟩ ← up (parseStaged scope.lib tokens file.site)
+  let lib := parsed.lib
+  let rest := parsed.tail
   for p in ps do
     if lib.names.contains p.key then throw s!"duplicate function '{p.key}'"
   let (allProcs,tail) ← Named.procedures lib rest ps ts file.site
@@ -149,7 +154,7 @@ private def link (cache : List (FilePath × Project)) (file : SourceFile) :
         unless (f.params ++ f.results).all (Named.visible selected ·.2) do
           throw s!"export the owner types in the signature of '{f.key}'"
       publicBindings := (scope.find? d.key).getD ⟨file.path,d⟩ :: publicBindings
-  return ⟨⟨publicBindings.reverse⟩,file.path,tail,file.site⟩
+  return ⟨⟨publicBindings.reverse⟩,file.path,tail,file.site,parsed.stages⟩
 
 abbrev Registry := List (FilePath × Project)
 

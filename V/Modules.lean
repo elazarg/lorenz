@@ -1,4 +1,5 @@
 import V.Diagnostic
+import V.Comptime
 import V.Scalar
 import V.Stream
 import V.Loan
@@ -72,17 +73,28 @@ private def declaration (site : Site) (lib : Library) (head : String) (tail : Li
   let (f, rest) ← (Scalar.Parse.helper lib.words).run tail locate
   return ({ lib with words := lib.words ++ [f] }, rest)
 
-/-- Elaborate only the helper declarations. Project.link owns the module
-header and selects exports after checking every category of declaration. -/
-def parse (lib : Library) (tokens : List String) (site : Site := {}) : Except String (Library × List String) := do
+structure Staged where
+  lib : Library
+  tail : List String
+  stages : Comptime.File
+
+/-- Process declarations in order. An explicit reference can enter a later
+helper or the pool, but no file's compile-time names enter its exports. -/
+def parseStaged (lib : Library) (tokens : List String) (site : Site := {}) : Except String Staged := do
   let mut scope := lib
   let mut input := tokens
   let mut errors := #[]
+  let mut stages : Comptime.File := {}
   for _ in [:maxNames+1] do
     match input with
-    | [] | "pool" :: _ | "proc" :: _ =>
+    | [] | "pool" :: _ | "proc" :: _ | "gpu" :: _ =>
       unless errors.isEmpty do throw (String.intercalate "\n" errors.toList)
-      return (scope, input)
+      return ⟨scope,input,stages⟩
+    | "comptime" :: ts =>
+      unless errors.isEmpty do throw (String.intercalate "\n" errors.toList)
+      let (after,rest) ← (Comptime.declaration stages scope.words).run ts (site.nested 1).report
+      input := after.expand rest
+      stages := after
     | kw :: ts =>
       unless kw == "fn" || kw == "stream" do
         throw (site.report input s!"expected declaration, found '{kw}'")
@@ -94,6 +106,13 @@ def parse (lib : Library) (tokens : List String) (site : Site := {}) : Except St
         if errors.size == 8 && !input.isEmpty then
           throw (String.intercalate "\n" errors.toList ++ "\nstopped after 8 errors")
   throw "too many declarations"
+
+/-- Project.link keeps the stage receipts. Proof clients that only need
+the checked library and residual tokens can use this projection. -/
+def parse (lib : Library) (tokens : List String) (site : Site := {}) :
+    Except String (Library × List String) := do
+  let result ← parseStaged lib tokens site
+  return (result.lib,result.tail)
 
 def maxFiles := 64
 private def maxBytes := 65536

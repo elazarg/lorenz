@@ -1,0 +1,23 @@
+// Select a power-of-two tile. The loop runs at elaboration.
+export lane;
+
+fn chooseTile(word needed) returns word steps infer {
+  let n = 1;
+  repeat 31 {
+    if n >= needed { break; }
+    set n = n << 1;
+  }
+  return n;
+}
+
+comptime tile = chooseTile(93);
+comptime mask = @tile - 1;
+comptime assert @tile >= 93;
+comptime assert (@tile & @mask) == 0;
+
+// "tile" is a runtime argument. "@mask" is the computed literal 127.
+fn lane(word tile) returns word steps at_most 4
+    ensures result <= @mask
+    ensures result == (tile & @mask) {
+  return tile & @mask;
+}

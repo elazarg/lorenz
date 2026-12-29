@@ -33,6 +33,11 @@ private def tokens : Nat → List Char → List String → Except String (List S
     match tail with
     | '"' :: more => tokens n more (("\"" ++ String.ofList path ++ "\"") :: out)
     | _ => .error "unterminated string"
+  | n+1, '@' :: rest, out =>
+    -- An explicit reference occupies one token, just like its literal.
+    let (part, tail) := rest.span nameChar
+    if isName (String.ofList part) then tokens n tail (String.ofList ('@' :: part) :: out)
+    else .error "expected a comptime name immediately after '@'"
   | n+1, c :: rest, out =>
     if c.isWhitespace then tokens n rest out
     else if nameChar c then
