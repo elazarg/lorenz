@@ -43,9 +43,8 @@ lorenz=./lorenz
 "$lorenz" trace examples/ingest.lor 56 9 2     # steps, cells, call frames
 ```
 
-On ARM Linux replace `linux-x86_64` with `linux-arm64`. On Apple silicon use
-`macos-arm64` if the [release page](https://github.com/elazarg/lorenz/releases/tag/nightly)
-lists it, or build from source. On Windows use WSL. `"$lorenz" --help` lists every command.
+Replace `linux-x86_64` with `linux-arm64` on ARM Linux or `macos-arm64` on Apple
+silicon. On Windows use WSL. `"$lorenz" --help` lists every command.
 
 <details>
 <summary>Build from source</summary>
