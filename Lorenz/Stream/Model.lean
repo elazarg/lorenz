@@ -189,6 +189,35 @@ def Block.bound (work : Bool) : Block → Formula
   | .scan s body => .add (.lit (if work then 1 else 0))
       (.visits s.factor (.add (.lit (if work then s.stepCost else 0)) (bound work body)))
 
+def Frame.start (readers params : List String) (rs : Readers) (args : List Word) : Frame :=
+  let sizes := (readers.zip rs).map fun (key,xs) => ("len(" ++ key ++ ")", BitVec.ofNat 32 xs.length)
+  { vars := params.zip args ++ sizes }
+
+/-- `phi[u]` is saved capacity when the tracked word `key` equals `u` at a
+visit boundary. Each visit adds `rate` slots. For a pair decoder the table
+`[0, 4]` with rate four saves four slots while waiting for the second word. -/
+structure Width.Cert where
+  key : String
+  phi : List Nat
+  rate : Nat
+  deriving Repr
+
+/-- A width must cover the highest scratch position on every run.
+Publish a looser ceiling through the same quote used for step budgets.
+Keep the independently checked estimate for price reports. -/
+structure Width (readers params : List String) (body : Block) where
+  inferred : Loan.Bound
+  valid : ∀ rs args n, (∀ xs ∈ rs, xs.length ≤ n) →
+    ((body.code rs).run sem (Frame.start readers params rs args) 0).1.sink.high ≤ inferred.eval n
+  quote : Loan.Quote inferred
+  witness : Option Width.Cert := none
+
+def Width.bill {rs ps b} (w : Width rs ps b) := w.quote.bill
+
+def Width.publish {rs ps b} (w : Width rs ps b) (target : Loan.Bound)
+    (ok : w.bill.fits target = true) : Width rs ps b :=
+  { w with quote := w.quote.publish target ok }
+
 structure Func where
   name : String
   target : String
@@ -197,11 +226,9 @@ structure Func where
   returnsWord : Bool
   body : Block
   work : Loan.Quote (body.bound true).bound
-  output : Loan.Quote (body.bound false).bound
+  output : Width readers params body
 
-def Func.start (f : Func) (rs : Readers) (args : List Word) : Frame :=
-  let sizes := (f.readers.zip rs).map fun (key,xs) => ("len(" ++ key ++ ")", BitVec.ofNat 32 xs.length)
-  { vars := f.params.zip args ++ sizes }
+def Func.start (f : Func) := Frame.start f.readers f.params
 
 def Func.pass (f : Func) (rs : Readers) (args : List Word) : Frame × Usage :=
   (f.body.code rs).run sem (f.start rs args) 0

@@ -1,0 +1,26 @@
+// Decode (count, value) pairs. Each count must be in [1, 8].
+// The count visit saves four slots for the following value visit.
+stream unpack(mut array out, array pairs) returns word steps infer {
+  let haveCount = 0;
+  let count = 0;
+  for x in pairs {
+    if haveCount == 0 {
+      set haveCount = 1;
+      if x - 1 >= 8 { break; }
+      set count = x;
+    } else {
+      emit out x;
+      if count >= 2 { emit out x; }
+      if count >= 3 { emit out x; }
+      if count >= 4 { emit out x; }
+      if count >= 5 { emit out x; }
+      if count >= 6 { emit out x; }
+      if count >= 7 { emit out x; }
+      if count >= 8 { emit out x; }
+      set haveCount = 0;
+    }
+  }
+  return haveCount == 0;
+}
+
+plugin unpack upto 3276 publish with quota(Calls);

@@ -133,10 +133,13 @@ private def describe (d : Definition) (o : Options) : Except String (List String
     return [s!"word {f.name}", ← metric o "public steps" (.lit f.cost),
       ← metric o "expanded steps" (.lit f.inferred)]
   | .stream f =>
+    let proved ← if f.output.witness.isSome then do
+        pure [← metric o "proved width" f.output.inferred]
+      else pure []
     return [s!"stream {f.name}", "n bounds all reader lengths",
       ← metric o "public pass_steps" f.work.bill, ← metric o "public width" f.output.bill,
       ← metric o "expanded pass_steps" (f.body.bound true).bound,
-      ← metric o "expanded width" (f.body.bound false).bound]
+      ← metric o "expanded width" (f.body.bound false).bound] ++ proved
   | .owner .. => throw "expected a function or procedure"
 
 end GrowthReport

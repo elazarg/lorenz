@@ -103,6 +103,50 @@ the count costs 4, comparing against zero costs 1 including the branch, and
 two emissions cost 4. Initialization, opening the scan, the two final words
 and the return account for the remaining 9 steps.
 
+### Saving capacity across visits
+
+The [pair decoder](../examples/plugins/unpack.lor) reads a count, then
+emits up to eight copies of the following word. Its structural estimate
+allows eight writes at every visit. The tighter bound is four per visit.
+
+```sh
+.lake/build/bin/lorenz price examples/plugins/unpack.lor unpack 100
+```
+
+```text
+stream unpack n=100 pass_steps=4809 width=400
+width proof word=haveCount saved=[0, 4] per_visit=4 structural=800
+```
+
+The table gives the capacity already reserved when `haveCount` equals
+zero or one. The count visit writes nothing and saves four slots. The
+value visit spends those four plus its own four. The empty input starts
+with no savings. Every visit must restore the invariant or pay for an
+early exit. The final flush must fit even if the loop took zero visits.
+
+For each possible transition from state `i` to `j`, the checker proves
+
+```text
+live_after + saved[j] <= live_before + saved[i] + rate
+peak_after <= max(peak_before, live_before + saved[i] + rate)
+```
+
+The second check catches an oversized write even when `finish` later
+erases it. These are the same peak and net quantities used by `Demand`.
+[The proof](../Lorenz/Stream/Potential.lean) composes them across the
+actual program. The table search is bounded and incomplete. It tries
+up to eight control words separately, up to eight states each, in
+blocks of up to 512 nodes. It can reason about simple tests on a
+control word during an ordinary scan of the first reader. It takes no
+credit for a potential rollback.
+
+`steps infer` tries to improve the structural width. A published
+`budget steps P width W` uses the structural proof when sufficient and
+can use the tighter proof when necessary. A client still sees exactly
+`W`. If the checker cannot prove the requested width, the declaration
+fails. With `growth`, `expanded width` shows the structural estimate and
+`proved width` reports the tighter estimate when found.
+
 ### Pricing a call
 
 A call reserves space for the words the stream actually emits. For the

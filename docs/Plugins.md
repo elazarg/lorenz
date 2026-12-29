@@ -152,6 +152,26 @@ The admission check still reserves for the whole input before reading
 it. See the [load and instruction counts](../experiments/review/break/README.md)
 on valid, invalid and repeated inputs.
 
+## Reserve space for count and value pairs
+
+[Unpack](../examples/plugins/unpack.lor) expands each pair into one
+through eight copies. An invalid count or an unfinished pair prevents
+publication. Each count visit [saves four slots](Stream.md#saving-capacity-across-visits)
+for the value visit. The host supplies `n` input cells and `4*n` scratch
+cells. The limit of 3,276 words fits one Wasm page.
+
+```sh
+src=examples/plugins/unpack.lor
+"$l" price "$src" unpack 2
+"$l" compile "$src" "$dir/unpack.wasm" --pages 1
+node tools/plugin.mjs "$dir/unpack.wasm" 8,17 109 10 1 1
+node tools/plugin.mjs "$dir/unpack.wasm" 8,17 109 9 1 1
+```
+
+The first call publishes eight copies of 17, using every reserved
+cell. The second is denied before reading the count. See the
+[trial replay](../experiments/review/WIDTH.md) for provider changes.
+
 ## Set a portable price
 
 ```text

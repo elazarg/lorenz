@@ -119,7 +119,7 @@ theorem initial_ok (f : Stream.Func) (reader : String) (xs args : List Wasm.Word
   rw [List.cons_append] at hit
   obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp hit
   rw [List.idxOf?_cons] at hj
-  simp only [initial_env,Scalar.values,Stream.Func.start,one,Stream.Frame.env,
+  simp only [initial_env,Scalar.values,Stream.Func.start,Stream.Frame.start,one,Stream.Frame.env,
     List.zip_cons_cons,List.zip_nil_left,List.map_cons,List.map_nil,List.lookup_append]
   by_cases same : lengthToken reader = name
   · subst name

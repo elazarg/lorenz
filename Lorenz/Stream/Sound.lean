@@ -166,11 +166,18 @@ theorem Func.work_bounded (f : Func) (readers : Readers) (args : List Word) (n :
   (f.body.valid readers n h (f.start readers args) 0).1.trans
     (Usage.tick_mono (by simpa only [Func.cost, Formula.bound_eval] using f.work.valid n))
 
+/-- Structural inference always produces a valid offer. -/
+def Width.structural (readers params : List String) (body : Block) : Width readers params body where
+  inferred := (body.bound false).bound
+  quote := .exact _
+  valid := by
+    intro rs args n h
+    have peak := (body.valid rs n h (Frame.start readers params rs args) 0).2
+    simpa only [Frame.start, Sink.empty, Formula.bound_eval, Nat.zero_add] using peak
+
 theorem Func.peak_bounded (f : Func) (readers : Readers) (args : List Word) (n : Nat)
-    (h : ∀ xs ∈ readers, xs.length ≤ n) : (f.pass readers args).1.sink.high ≤ f.width n := by
-  have peak := (f.body.valid readers n h (f.start readers args) 0).2
-  refine Nat.le_trans ?_ (f.output.valid n)
-  simpa only [pass, start, Sink.empty, Formula.bound_eval, Nat.zero_add] using peak
+    (h : ∀ xs ∈ readers, xs.length ≤ n) : (f.pass readers args).1.sink.high ≤ f.width n :=
+  Nat.le_trans (f.output.valid readers args n h) (f.output.quote.valid n)
 
 theorem Func.bounded (f : Func) (readers : Readers) (args : List Word) (n : Nat)
     (h : ∀ xs ∈ readers, xs.length ≤ n) : (f.run readers args).1.length ≤ f.width n := by

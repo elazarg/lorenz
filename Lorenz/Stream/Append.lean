@@ -102,6 +102,6 @@ theorem Func.peak_eq (f : Func) (rs : Readers) (args : List Scalar.Word)
     (f.pass rs args).1.sink.high = (f.run rs args).1.length := by
   simp only [run, List.length_reverse, Frame.output, Sink.length_eq]
   have peak := f.body.peak_eq rs (f.start rs args) 0 appends
-  simpa only [pass, start, Sink.empty, Nat.zero_max] using peak
+  simpa only [pass, start, Frame.start, Sink.empty, Nat.zero_max] using peak
 
 end Lorenz.Stream

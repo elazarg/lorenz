@@ -1,5 +1,5 @@
 import Lorenz.Loan.Price
-import Lorenz.Stream.Model
+import Lorenz.Stream.Width
 
 /-! Streams share the scalar lexer, word expressions and resolved helpers.
 Readers resolve to fixed slots. Bindings introduced by a scan or probe are
@@ -165,7 +165,6 @@ def parseFunc (helpers : List Helper) : Parser Func := do
   let sizes := readers.map fun r => "len(" ++ r ++ ")"
   let body ← block 16 { helpers, target, readers, names := params ++ sizes } returnsWord .braced
   let work := Loan.Quote.exact (body.bound true).bound
-  let output := Loan.Quote.exact (body.bound false).bound
   let work ← match policy with
     | .infer => pure work
     | .check b | .publish b => do
@@ -173,10 +172,11 @@ def parseFunc (helpers : List Helper) : Parser Func := do
         if let .publish _ := policy then pure (work.publish b ok) else pure work
       else throw s!"cannot prove '{fn}' pass step estimate {work.bill} ≤ {b}"
   let output ← match width with
-    | none => pure output
+    | none => pure (Width.infer readers params body)
     | some w => do
-      if ok : output.bill.fits w = true then pure (output.publish w ok)
-      else throw s!"cannot prove '{fn}' width estimate {output.bill} ≤ {w}"
+      let some q := Width.publish? readers params body w
+        | throw s!"cannot prove '{fn}' width estimate {(body.bound false).bound} ≤ {w}"
+      pure q.val
   return ⟨fn,target,readers,params,returnsWord,body,work,output⟩
 
 /-- Enter just after the declaration keyword. Leave all following tokens intact. -/
