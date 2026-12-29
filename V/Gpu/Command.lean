@@ -1,4 +1,4 @@
-import V.Gpu.Check
+import V.Gpu.Validate
 import V.Project
 
 /-! GPU commands never launch a kernel. Reports concern the selected
@@ -30,12 +30,12 @@ def find (root : Modules.Project) (name : String) : Except String Job := do
     | throw s!"no GPU request for '{name}' in this file"
   return j
 
-private def usage := "v gpu FILE FN [--inspect IMAGE.hsaco [--profile FILE]]"
+private def usage := "v gpu FILE FN [--inspect|--certify IMAGE.hsaco [--profile FILE]]"
 
 def run (job : Job) (args : List String) : IO (Except String String) := do
   if args.isEmpty then return .ok job.describe
   let [mode,file] := args.take 2 | return .error usage
-  if mode != "--inspect" then return .error usage
+  if mode != "--inspect" && mode != "--certify" then return .error usage
   let mut p := none
   match args.drop 2 with
   | [] => pure ()
@@ -46,7 +46,11 @@ def run (job : Job) (args : List String) : IO (Except String String) := do
   | _ => return .error usage
   let bytes ← loadImage file
   return do
-    let r ← inspect job p (← bytes)
+    let image ← bytes
+    if mode == "--certify" then
+      let c ← Native.validate job p image
+      return "certified native map\n" ++ job.launch ++ "\n" ++ c.toInspection.describe
+    let r ← inspect job p image
     return "resource declarations fit (instructions unchecked)\n" ++ r.describe
 
 end V.Gpu.Command

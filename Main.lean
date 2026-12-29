@@ -31,7 +31,7 @@ private def usage : String := String.intercalate "\n" [
   "Add --spends TAG=N,TAG=LOW..HIGH to verify, require or portable for spending bounds.",
   "Portable reports header spending separately. Use --spends to require a proof.",
   "Add --allow TAG=N,TAG=N to a pool command to cap grants. Use --allow - for none.",
-  "v gpu FILE FN [--inspect IMAGE.hsaco [--profile FILE]]  check a GPU map budget",
+  "v gpu FILE FN [--inspect|--certify IMAGE.hsaco [--profile FILE]]  check a GPU map budget",
   "v target FILE [OPTIONS]              compare validated WebAssembly budgets",
   "v compile FILE NEW.wasm [OPTIONS]    write a checked standalone WebAssembly module",
   "v certify FILE MODULE.wasm [CAPS]    check bytes independently against the source",

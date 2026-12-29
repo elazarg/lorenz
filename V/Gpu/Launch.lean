@@ -291,6 +291,23 @@ private theorem payload {x : Inputs s h} {events : List (Action s)} (p : events.
       List.sum_append,List.sum_replicate_nat,List.sum_replicate_nat]
   simp
 
+/-- Any target matching the expected action at every physical lane
+implements a complete map in every permutation of the grid. -/
+theorem map_trace (x : Inputs s h) (ok : s.Valid)
+    (action : Lane s → Option (Action s)) (agrees : ∀ l, action l = some (expected x l))
+    {lanes : List (Lane s)} (order : lanes.Perm (grid ok)) :
+    ∃ events, lanes.mapM action = some events ∧
+      events.Perm (trace x) ∧
+      (events.map Action.readBytes).sum = s.readBytes h.params.length ∧
+      (events.map Action.writeBytes).sum = s.writeBytes := by
+  have steps : action = fun l => pure (expected x l) := funext agrees
+  have emitted := order.map (expected x)
+  rw [grid_trace] at emitted
+  rw [steps,List.mapM_pure]
+  exact ⟨_, rfl, emitted,
+    payload emitted _ _ rfl (fun i => by simp only [reference,Action.readBytes,arity]),
+    payload emitted _ _ rfl (fun _ => rfl)⟩
+
 /-- All effects agree with the map in every enumeration of the physical
 grid. Tail lanes contribute no arguments and no output. -/
 theorem full_trace (x : Inputs s h) (ok : s.Launchable)
@@ -299,15 +316,8 @@ theorem full_trace (x : Inputs s h) (ok : s.Launchable)
     ∃ events, run bytes limit x lanes = some events ∧
       events.Perm (trace x) ∧
       (events.map Action.readBytes).sum = s.readBytes h.params.length ∧
-      (events.map Action.writeBytes).sum = s.writeBytes := by
-  have steps : step bytes limit x = fun l => pure (expected x l) :=
-    funext fun l => correct x l ok c funded
-  have emitted := order.map (expected x)
-  rw [grid_trace] at emitted
-  rw [run,steps,List.mapM_pure]
-  exact ⟨_, rfl, emitted,
-    payload emitted _ _ rfl (fun i => by simp only [reference,Action.readBytes,arity]),
-    payload emitted _ _ rfl (fun _ => rfl)⟩
+      (events.map Action.writeBytes).sum = s.writeBytes :=
+  map_trace x ok.1 _ (fun l => correct x l ok c funded) order
 
 end Launch
 

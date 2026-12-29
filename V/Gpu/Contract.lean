@@ -54,15 +54,17 @@ structure Job where
   within : payload.Fits shape helper
   possible : ∀ n, resident = some n → 0 < n ∧ n ≤ shape.groups
 
-def Job.describe (j : Job) : String :=
+def Job.launch (j : Job) : String :=
   let s := j.shape
   let n := j.helper.params.length
-  let obligations := j.caps.map (fun (k,v) => s!"{k.name}<={v}") ++
-    j.resident.toList.map (fun k => s!"resident_groups>={k}")
   String.intercalate "\n" [
     s!"gpu {j.helper.name} inputs={n} items={s.items} threads={s.threads} groups={s.groups} idle={s.lanes-s.items}",
-    s!"read_bytes={s.readBytes n} write_bytes={s.writeBytes} v_steps<={s.items*j.helper.cost}",
-    String.intercalate " " ("pending" :: "device" :: obligations)]
+    s!"read_bytes={s.readBytes n} write_bytes={s.writeBytes} v_steps<={s.items*j.helper.cost}"]
+
+def Job.describe (j : Job) : String :=
+  let obligations := j.caps.map (fun (k,v) => s!"{k.name}<={v}") ++
+    j.resident.toList.map (fun k => s!"resident_groups>={k}")
+  j.launch ++ "\n" ++ String.intercalate " " ("pending" :: "device" :: obligations)
 
 namespace Parse
 open Scalar.Parse
