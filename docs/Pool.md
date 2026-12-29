@@ -197,6 +197,31 @@ its limit takes the refusal branch before allocation, after expression
 evaluation. A storage refusal pays the reservation charge and preserves
 the entire input array. A failed mandatory gate prevents admission.
 
+To return a choice, build its payload and then name the type of the *other*
+arm. This complete procedure takes a fee or gives both owners back.
+
+```v
+export Slot, reserve_slot;
+
+linear Slot = (array, quota(Uses));
+
+proc reserve_slot(array xs, quota(Uses) q)
+    returns ((Slot | (array, quota(Uses))) out) {
+  if split q 1 as fee {
+    spend fee;
+    pack xs q as out;
+    seal out as Slot;
+    left out (array, quota(Uses));
+  } else {
+    pack xs q as out;
+    right out Slot;
+  }
+}
+```
+
+A packed pair becomes a `Slot` only after `seal`. A call that renames its
+results needs parentheses, as in `call f(a) as (b);`.
+
 ## Private representations
 
 A library can write `linear Ticket = pending;` and publish `Ticket` in

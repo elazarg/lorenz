@@ -146,7 +146,9 @@ without reading the implementation.
 The evidence is early. In [one exercise](trials/03-sampler/runs/opus-5.6/RESULTS.md),
 ten fresh sessions of an AI model saw only a library's interface and the guides.
 All ten predicted 109 steps, 30 cells and 1 frame exactly, by hand, on their
-only attempt. That is one task and one model, and no person has tried it yet.
+only attempt. A [wider study](trials/04-difficulty/RESULTS.md) of 86 small tasks
+found no hard skill for two stronger models and several for a small one. No
+person has tried either yet.
 
 **Status:** version 0.1, a research prototype. The language is still changing.
 The name honors Edward Lorenz, who showed how a small change in starting

@@ -5,7 +5,7 @@ of ten runs. It cannot show where authors fail. This study uses 86 small tasks
 to estimate **which skills are easy, which are hard, and where the language or
 its guides cause the trouble**.
 
-This page was committed before the 441 scored sessions. Results are in a separate file.
+This page was committed before the 441 scored sessions. [Results](RESULTS.md) are in a separate file.
 
 ## Tasks
 

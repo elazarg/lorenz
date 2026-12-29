@@ -177,6 +177,14 @@ admits one or two calls and requires zero slots spent. An exact amount
 is a range with equal endpoints. For an upper limit of two, write
 `0..2`. The same spelling works in `--spends` with decimal endpoints.
 
+The portable interval uses only published clauses. A procedure cannot
+return more units than it received, but the interval ignores that. To
+raise the lower end, publish `ensures q.balance <= q.balance`.
+
+`delivers` lists **every** release, and a replacement may drop private
+arrays. If `portable --header` cannot prove a list that the message also
+shows as the known suffix, remove `delivers` and ask for `--suffix`.
+
 A claim selects names. Unlisted resources are still conserved. An absent
 grant fails even a range containing zero. A portable check requires the
 **entire** inferred interval to lie within the requested bounds.

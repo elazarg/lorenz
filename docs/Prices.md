@@ -70,7 +70,8 @@ a frame increase call depth.
 | Drop an array or saved word | 1 | −(1+c) or −1 |
 | Push with spare capacity | 1 | 0 |
 | Push when full | 2+l | peak max(1,2*c), then release c |
-| Trim or inspect last | 3 or 2 | 0 |
+| Trim, even when empty | 3 | 0 |
+| Inspect last | 2 | 0 |
 | Pop | 2 if empty, 5 on success | 0 |
 | Named checked read | 1 plus index expression | 0 |
 | Structural `testLen` | 2 | 0 |
@@ -138,7 +139,8 @@ two arms can charge an extra cell on every visit to a loop.
 
 For a named `repeat` or `for x in a upto N`, find the range of fixed
 storage needed by the types at the loop boundary. A counted read keeps
-the array and a hidden word counter live, including on empty probes. A saved word, quota, array header or pending
+the array and a hidden word counter live, including on empty probes. That counter
+is a frame word and costs no cell. A saved word, quota, array header or pending
 array header costs one cell. Words in a frame cost zero. Add the two
 ranges for a product. For a choice use the smaller minimum and larger
 maximum of the arms. The [resource view](Modules.md#prices) of a sealed

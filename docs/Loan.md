@@ -47,7 +47,7 @@ Loop counts and price calculations use natural numbers.
 | `state t { first = 0; last = 0; }` | Group word locals under names such as `t.first` and `t.last`. |
 | `if e { … } else { … }` | Choose the first arm for a nonzero word. The else arm is optional. |
 | `if index i = e in a { … }` | Bind an immutable word index inside the success arm when it is below the initialized length of `a`. |
-| `load a[i] into x;` | Read through an index checked for this array. |
+| `load a[i] into x;` | Read into an existing mutable local through an index checked for this array. |
 | `store a[i] e;` and `swap a[i] a[j];` | Write only to the mutable target. Literal zero is also valid when the array is known nonempty. |
 | `for x in a { … }` | Visit each word. A mutable element is written back even on early exit and hides other accesses to its array during the visit. A read-only element is immutable and has no writeback. |
 | `for x in reverse a limit count { … }` | Visit the last words first and stop after at most `count` visits. The limit expression is evaluated once at entry. Both modifiers are optional. |
@@ -94,7 +94,8 @@ must keep every published read-only guarantee.
 ## Grouped positions and binary search
 
 `for i in 0 .. len(a) / 3` visits complete triples, leaving a trailing
-one or two words alone. Positions such as `a[3*i+2]` use exact natural
+one or two words alone. The inferred price still counts `n` visits, since
+a price formula has no division. Positions such as `a[3*i+2]` use exact natural
 arithmetic. Given a positive group width `w`, the checker accepts
 `stride*i + offset` when the nonnegative stride is at most `w` and the
 offset is less than `w`. The same guarantee applies to a reflection

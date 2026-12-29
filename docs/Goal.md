@@ -53,7 +53,8 @@ authors remains an open empirical question. The
 [two-channel sampler](../trials/03-sampler/README.md) supplies a
 separate public packet, reference solution and scoring procedure
 for that test. One AI model [passed it in ten of ten fresh runs](../trials/03-sampler/runs/opus-5.6/RESULTS.md).
-That is too easy to show where authors go wrong, and no person has tried it.
+That is too easy to show where authors go wrong. A [wider study](../trials/04-difficulty/RESULTS.md)
+of 86 tasks and three models does show it for the weakest model. No person has tried either.
 
 ## From a public bill to an executable
 

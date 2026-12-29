@@ -55,12 +55,14 @@ operator.
 | Create saved word | 0 | 1 plus initializer | +1 |
 | Set saved word | 0 | 1 plus expression | 0 |
 | Push | 1 | 4 plus value expression | +3 |
-| Trim | 0 | 3 | 0 |
+| Trim, even when empty | 0 | 3 | 0 |
 | Drop array or saved word, publish array | 0 | 1 | −1 |
 | Pack, unpack, inject, match a tag | 0 | 0 | 0 |
-| Issue a literal width w | w | 2 + 3w | +3w |
+| Issue a literal width w, on both arms of its `match` | w | 2 + 3w | +3w |
 | Fill a ticket | 0 | value expression | 0 |
 | Cancel a ticket directly | 0 | 0 | 0 |
+| Plain `if` test | 0 | 1 plus expression | 0 |
+| `for x in a upto N` | N times the body | N times (1 plus the body) | See loops below. The hidden counter takes no cell. |
 | Procedure or method | public growth | public step polynomial plus word arguments | public cell constant |
 
 Add steps along a sequence. Track a running cell count starting at zero

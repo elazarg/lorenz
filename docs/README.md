@@ -52,4 +52,4 @@ New here? Read the [project README](../README.md), then follow the
 | [Blood](../experiments/compiler/BLOOD.md) | How to check replacement implementations and backend decisions |
 | [Compiler study](../experiments/compiler/REPORT.md) | Measured instruction costs, counterexamples and [checker limits](../experiments/compiler/LIMITS.md) |
 | [Quota study](../experiments/quotas/REPORT.md) | Experiments, failed predictions and a [language survey](../experiments/quotas/SURVEY.md) |
-| Author trials | [Observatory](../trials/01-observatory/REPORT.md), [label press](../trials/02-handoff/REPORT.md), [sampler](../trials/03-sampler/README.md) ([ten runs](../trials/03-sampler/runs/opus-5.6/RESULTS.md)) |
+| Author trials | [Observatory](../trials/01-observatory/REPORT.md), [label press](../trials/02-handoff/REPORT.md), [sampler](../trials/03-sampler/README.md) ([ten runs](../trials/03-sampler/runs/opus-5.6/RESULTS.md)), [what is hard](../trials/04-difficulty/RESULTS.md) |
