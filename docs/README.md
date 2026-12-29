@@ -49,6 +49,7 @@ New here? Read the [project README](../README.md), then follow the
 | [Refinement](Refinement.md) | From a Lorenz source file to an exact functional proof |
 | [Goal](Goal.md) | The research question and the commitments for 0.1 |
 | [Rattle](Rattle.md) | Comparison with Anthropic's Rattle |
+| [Research](Research.md) | Related work, evidence about AI authors and real failures, with how each was checked |
 | [Blood](../experiments/compiler/BLOOD.md) | How to check replacement implementations and backend decisions |
 | [Composition review](../experiments/review/REPORT.md) | Which guarantees survive provider replacement and deployment on fresh inputs |
 | [Compiler study](../experiments/compiler/REPORT.md) | Measured instruction costs, counterexamples and [checker limits](../experiments/compiler/LIMITS.md) |
