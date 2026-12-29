@@ -66,7 +66,7 @@ jobs:
         run: |
           mkdir -p "$BUNDLE/tools" "$BUNDLE/licenses"
           cp .lake/build/bin/v "$BUNDLE/"
-          cp -R lib examples docs README.md "$BUNDLE/"
+          cp -R lib examples docs README.md LICENSE "$BUNDLE/"
           cp tools/run.mjs "$BUNDLE/tools/"
           # The executable statically links the Lean runtime.
           cp "$(lean --print-prefix)"/LICENSE* "$BUNDLE/licenses/"
