@@ -13,6 +13,12 @@ sessions with the guides and no tools.
 The tasks are small and fully specified. They do not test designing an
 application, and no person has taken them.
 
+> **Correction, 29 December 2026.** Our prompt told authors they could "reason before
+> the first marker". A Haiku safeguard can take that sentence for a request to
+> reveal its private reasoning and stop the answer. Some of Haiku's 18 declined
+> answers were therefore caused by our wording. We are repeating all 147 Haiku
+> sessions without that sentence. Until then, read the Haiku figures as too low.
+
 ## Easy and hard for the weakest model
 
 First attempts by Haiku. Opus and Sonnet passed six of six everywhere, except

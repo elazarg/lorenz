@@ -88,6 +88,15 @@ It expects
 
 These are AI authors. The study says nothing direct about people.
 
+## Second Haiku run
+
+Added after the first results. The first prompt contained the sentence "You may
+reason before the first marker", which could trigger a safeguard in Haiku. All
+147 Haiku sessions are repeated with that sentence removed and everything else
+the same, including the checker and guides of commit `2a144c4`. We repeat all of
+them because repeating only the failures would raise the score unfairly.
+Both runs will be reported. The other two models never declined.
+
 ## Run it
 
 ```sh

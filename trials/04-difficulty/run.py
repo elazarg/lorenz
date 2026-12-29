@@ -23,8 +23,7 @@ exact resource budgets. The guides below are complete copies of its documentatio
 You have no tools. Answer in text only, and work by hand.
 """
 FORM = """
-Reply with your final answer in exactly this form, each marker on its own line. You may
-reason before the first marker.
+Reply with only the final answer in exactly this form, each marker on its own line.
 
 {sections}
 === confidence ===
@@ -93,6 +92,7 @@ def ask(model, guide, prompt):
     use = (out.get("modelUsage") or {}).get(MODELS[model], {})
     return out.get("result") or "", {
         "outcome": out.get("subtype"), "service_error": bool(out.get("is_error")),
+        "stop_reason": out.get("stop_reason"), "turns": out.get("num_turns"),
         "seconds": round(time.time() - start), "output_tokens": use.get("outputTokens"),
         "list_cost": round(out.get("total_cost_usd") or 0, 4)}
 
