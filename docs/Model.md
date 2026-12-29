@@ -174,6 +174,9 @@ does not change source admission.
 
 ## What did the caller get?
 
+[What does a caller buy?](Purchase.md) follows the same worker through
+success and refusal and asks how much of the grant can fund a fallback.
+
 The [paired provider](../examples/quotas/pair.lorlib) advertises a
 result of type `Worker | (Worker | Worker)`. Let `k` be its actual
 payment, `c` the initial credit, `r` the initial spare positions,

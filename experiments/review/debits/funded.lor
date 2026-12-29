@@ -1,0 +1,6 @@
+use "attempt.lorlib";
+pool steps 21 cells 7 frames 2 publishes ([17]) {
+  array out;
+  call attempt(out, 0);
+  publish out;
+}

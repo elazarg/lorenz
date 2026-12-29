@@ -1,0 +1,12 @@
+use "fast.lorlib";
+export attempt;
+proc attempt(array out, word ready)
+  ensures out.contents == out.contents ++ [17] {
+  call offer(out, ready);
+  match out {
+    left {}
+    right {
+      push out 1 + 2 + 3 + 4 + 7;
+    }
+  }
+}

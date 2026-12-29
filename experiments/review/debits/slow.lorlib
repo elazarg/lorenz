@@ -1,0 +1,14 @@
+export offer;
+proc offer(array out, word ready) returns ((array | array) out)
+  budget steps s + 16 cells 2*s + 3 frames 1 growth 1
+  ensures out.left.contents == out.contents ++ [17]
+  ensures out.right.contents == out.contents {
+  if ready {
+    push out 1 + 2 + 3 + 4 + 7;
+    left out array;
+  } else {
+    word lost = 1 + 2 + 3 + 4 + 7;
+    drop lost;
+    right out array;
+  }
+}
