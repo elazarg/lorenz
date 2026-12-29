@@ -1,4 +1,5 @@
 import V.Wasm
+import V.Ingest
 
 /-! Direct checks of the target. No native decision procedure is used. -/
 namespace TargetTests
@@ -50,8 +51,30 @@ def binary (out : Option String) : IO Unit := do
   for bad in bytes.push 0 :: invalid.map Module.encode do
     if let .ok _ := decode bad then throw (IO.userError "accepted malformed module")
 
+def receipts : IO Unit := do
+  let sample : Receipt := ⟨⟨⟨2^70,-2^32⟩,⟨3,2⟩,⟨1,0⟩⟩,
+    [.quota "α" (.grant 0),.quota "α" (.short 255 255),.ready 128,.refused 5 2,
+      .drop ⟨[0,127,128,4294967295],2^33,by decide⟩]⟩
+  let bytes := (sample.anchor 10).write header
+  let .ok (some recovered) := output bytes 4 10 | throw (IO.userError "reading receipt")
+  unless sample = recovered do throw (IO.userError "lossy record")
+  for n in [:bytes.size] do
+    if let .ok _ := output (bytes.extract 0 n) 4 10 then
+      throw (IO.userError "accepted a truncated receipt")
+  for early in [false,true] do
+    let p := V.Ingest.program early
+    let .ok t := Pool.partition p | throw (IO.userError "storage partition failed")
+    for cells in (List.range 20 ++ [Pool.top - 1]) do
+      let [r] := t.rows.filter fun r => r.lo ≤ cells && cells < r.hi
+        | throw (IO.userError "overlap or gap")
+      for steps in [0,50,56,100] do
+        let b : V.Budget := ⟨steps,cells,3⟩
+        let planned := (r.result b).map (Receipt.restore cells)
+        unless planned = Pool.reference p b do throw (IO.userError "interval mismatch")
+
 end TargetTests
 
 def main (args : List String) : IO Unit := do
   TargetTests.binary args.head?
+  TargetTests.receipts
   IO.println "WebAssembly target laws passed"
