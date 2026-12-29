@@ -80,9 +80,34 @@ def receipts : IO Unit := do
         let planned := (r.result b).map (Receipt.restore cells)
         unless planned = Pool.reference p b do throw (IO.userError "interval mismatch")
 
+-- Handwritten code outside the search procedure. Validation must accept
+-- both lowerings, and reject a changed gate even with a valid body.
+def validate : IO Unit := do
+  let p : V.Verify.Program := .tick 5
+  let .ok table := Pool.partition p | throw (IO.userError "no tick table")
+  let image := Receipt.write header ⟨.tick 5,[]⟩
+  let gate : Expr := .bin .lt (.get 0) (.const 5)
+  let ready : Expr := .const 4
+  let deny : Expr := .const 0
+  let module := fun e data => Module.encode ⟨3,.ret e,data⟩
+  for e in [Expr.branch gate deny ready, .select deny ready gate] do
+    let bytes := module e image
+    match Pool.validate table bytes with
+    | .error msg => throw (IO.userError msg)
+    | .ok c =>
+      for n in [4,5,6,Pool.top-1] do
+        let b : V.Budget := ⟨n,0,0⟩
+        unless Pool.run bytes (Pool.inputs b) c.bill = some (Pool.reference p b) do
+          throw (IO.userError "bad hand-coded entry")
+  let wrong := Receipt.write header ⟨.tick 4,[]⟩
+  for bytes in [module (.branch gate ready deny) image,module (.select deny ready gate) wrong,
+      module ready image,module deny image,module trap image] do
+    if let .ok _ := Pool.validate table bytes then throw (IO.userError "accepted invalid target")
+
 end TargetTests
 
 def main (args : List String) : IO Unit := do
   TargetTests.binary args.head?
   TargetTests.receipts
+  TargetTests.validate
   IO.println "WebAssembly target laws passed"
