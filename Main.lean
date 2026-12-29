@@ -33,6 +33,7 @@ private def usage : String := String.intercalate "\n" [
   "v compile FILE NEW.wasm [OPTIONS]    write a checked standalone WebAssembly module",
   "v certify FILE MODULE.wasm [CAPS]    check bytes independently against the source",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
+  "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
   "Use --word FN for a visible word helper and --result N for a result ceiling.",
   "v demo --help                       list the reference demonstrations",
@@ -514,15 +515,22 @@ private def target (op path : String) (args : List String) (limits : Limits) :
     match ← Wasm.Command.read file with
     | .error e => return .error e
     | .ok b => bytes := some b
-  let compile := fun (block : Named.Program) =>
-    Wasm.Command.pool block.code req.search (op == "target") bytes
+  let mut submitted := []
+  for candidate in req.candidates, i in [1:9] do
+    match ← Wasm.Command.read candidate with
+    | .error e => return .error e
+    | .ok data => submitted := Wasm.Proposal.mk s!"external-{i}" data :: submitted
+  let extra := submitted.reverse
+  let compile := fun (block : Named.Program) => do
+    let s ← Wasm.Command.poolSolution block.code req.search bytes extra
+    return Wasm.Command.report s "pool" (op == "target")
   let result ← match req.word with
   | none => withSource path compile fun root => withPool root limits fun p => do
       let _ ← checkPool p []
       compile p.block
   | some fn => withSource path (fun _ => .error "--word requires a named word function") fun root => do
       let some h := root.lib.words.find? (·.name == fn) | throw s!"unknown word helper '{fn}'"
-      Wasm.Command.word h req (op == "target") bytes
+      Wasm.Command.word h req (op == "target") bytes extra
   match result with
   | .error e => return .error (located path e)
   | .ok out =>

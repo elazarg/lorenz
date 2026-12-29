@@ -78,9 +78,16 @@ private def explainMiss (req : Request) (bills : List String) : String :=
   s!"no validated candidate fits {limits}\n" ++ String.intercalate "\n" bills
 
 def solve {spec : Spec} (req : Request) (proposals : List Proposal)
-    (validate : (bytes : ByteArray) → Except String (Certificate spec bytes)) :
+    (validate : (bytes : ByteArray) → Except String (Certificate spec bytes))
+    (submitted : List Proposal := []) :
     Except String (Solution spec req) := do
   let mut frontier : List (Artifact spec) := []
+  -- Explicit submissions must all validate. An invalid file cannot be
+  -- hidden by a successful internally generated candidate.
+  for plan in submitted do
+    let cert ← (validate plan.bytes).mapError (fun e => s!"{plan.label} rejected: {e}")
+    let candidate : Artifact spec := ⟨plan,cert⟩
+    frontier := insertBest (fun a b => decide (a.bill.Fits b.bill)) frontier candidate
   let mut failure := "empty target search"
   for plan in proposals do
     match validate plan.bytes with

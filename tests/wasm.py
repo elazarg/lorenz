@@ -127,6 +127,15 @@ def changes(root):
     assert flat["control"] == 0 and flat["ops"] > best["ops"]
     assert shallow["stack"] <= 2 and shallow["ops"] == best["ops"]
     original = chosen.read_bytes()
+    # Explicit submissions must pass even if a built-in choice wins.
+    flags = ["--candidate", root / "alt0.wasm"]
+    assert price(call("target", SAMPLE, *flags)) == best
+    assert "external-2" in call("target", SAMPLE, *flags, "--candidate", chosen)
+    call("certify", SAMPLE, chosen, *flags, error="only applies when generating")
+    call("target", SAMPLE, "--candidate", error="missing path")
+    call("target", SAMPLE, *flags * 9, error="at most eight")
+    call("target", SAMPLE, "--baseline", *flags, error="choose --baseline")
+    call("target", SAMPLE, *flags, "--candidate", unit, error="external-2 rejected")
     call("compile", SAMPLE, chosen, "--baseline", error="exists")
     assert chosen.read_bytes() == original
     call("certify", SAMPLE, chosen, "--min", "bytes", error="generating code")
@@ -240,6 +249,7 @@ def words(root):
     if NODE:
         assert engine(changed, [(71, 32)]) == ["71"]
     call("certify", fields, changed, "--word", "shiftWord", error="inconclusive")
+    call("target", fields, "--word", "shiftWord", "--candidate", changed, error="external-1 rejected")
     return count
 
 

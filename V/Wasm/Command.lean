@@ -31,6 +31,7 @@ structure Options where
   word : Option String
   result : Option Nat
   search : Request
+  candidates : List String
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
@@ -40,13 +41,26 @@ private def take (flag : String) (args : List String) : Except String (List Stri
   return (before ++ more,some value)
 
 def parse (review : Bool) (args : List String) : Except String Options := do
-  let (args,word) ← take "--word" args
+  let mut rest := args
+  let mut extra := []
+  for _ in [:9] do
+    let (before,after) := rest.span (· != "--candidate")
+    if after.isEmpty then break
+    if review then throw "--candidate only applies when generating code"
+    if extra.length == 8 then throw "at most eight external candidates"
+    let _ :: path :: tail := after | throw "missing path after --candidate"
+    if path.startsWith "--" || path.isEmpty then throw "missing path after --candidate"
+    extra := path :: extra
+    rest := before ++ tail
+  let (args,word) ← take "--word" rest
   let (args,bound) ← take "--result" args
   let mut result := none
   if let some n := bound then
     if word.isNone then throw "--result requires --word"
     result := some (← CLI.parseWord n).toNat
-  return ⟨word,result,← request review args⟩
+  let search ← request review args
+  if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
+  return ⟨word,result,search,extra.reverse⟩
 
 structure Result where
   message : String
@@ -59,17 +73,17 @@ def report {spec req} (s : Solution spec req) (kind : String) (list : Bool) : Re
   let heading := s!"certified {kind} {s.best.describe}"
   ⟨String.intercalate "\n" (heading :: alternatives),s.best.bytes⟩
 
-def pool (p : Verify.Program) (req : Request) (list : Bool) (input : Option ByteArray) :
-    Except String Result := do
+def poolSolution (p : Verify.Program) (req : Request) (input : Option ByteArray)
+    (submitted : List Proposal) : Except String (Solution (Pool.spec p) req) := do
   let t ← Pool.partition p
-  let s ← match input with
-  | none => Pool.compile t req
-  | some bytes => solve req [⟨"binary",bytes⟩] (Pool.validate t)
-  return report s "pool" list
+  let choices ← match input with
+  | some bytes => pure [⟨"binary",bytes⟩]
+  | none => Pool.proposals t.rows req.baseline
+  solve req choices (Pool.validate t) submitted
 
-def word (h : Scalar.Helper) (opt : Options) (list : Bool) (input : Option ByteArray) :
-    Except String Result := do
-  let s ← Kernel.compile h opt.search opt.result input
+def word (h : Scalar.Helper) (opt : Options) (list : Bool) (input : Option ByteArray)
+    (submitted : List Proposal) : Except String Result := do
+  let s ← Kernel.compile h opt.search opt.result input submitted
   let upper := (Kernel.feedback s.best.checked).val
   let label := s!"word {h.name} result<={upper} v_steps<={h.cost}"
   return report s label list

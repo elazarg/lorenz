@@ -168,12 +168,13 @@ def check {h : Scalar.Helper} (original : Source h) (goal : Option Nat) (bytes :
   return c
 
 def compile (h : Scalar.Helper) (req : Request) (goal : Option Nat := none)
-    (input : Option ByteArray := none) : Except String (Solution (spec h) req) := do
+    (input : Option ByteArray := none) (submitted : List Proposal := []) :
+    Except String (Solution (spec h) req) := do
   let original ← source h
   let candidates := match input with
     | some bytes => [⟨"binary",bytes⟩]
     | none => proposals h.params.length original.val req.baseline
-  solve req candidates (check original goal)
+  solve req candidates (check original goal) submitted
 
 structure Witness (h : Scalar.Helper) where
   bytes : ByteArray

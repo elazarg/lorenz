@@ -62,6 +62,15 @@ refuses to overwrite an existing file.
 node tools/run.mjs "$out/stock.wasm" 85 8 1
 ```
 
+## Submitting a competing implementation
+
+Pass `--candidate FILE.wasm` to `target` or `compile` to add an external
+proposal to the search. You can submit up to eight. Every submitted file
+must validate against the source and any `--result` clause. A rejected
+submission fails the command even if the built-in optimizer finds a
+valid alternative. The machine caps apply to the winner. The order of
+submission breaks exact ties. Use `certify` to examine just one file.
+
 ## What is compiled
 
 A closed linked pool has no input arrays or external services. The only
