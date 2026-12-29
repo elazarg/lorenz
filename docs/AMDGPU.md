@@ -52,7 +52,7 @@ two proposals for the same Lorenz operation.
 | --- | --- | --- | --- |
 | `triplePlus` in the test | O1, 5 VGPR, 104 bytes | O2, 4 VGPR, 104 bytes | Only O2 fits 4 VGPR |
 | [`shiftWord`](../examples/compiler/fields.lorlib) | O1, 11 SGPR, 140 bytes | O2, 12 SGPR, 136 bytes | An 11 SGPR cap favors O1. A 136 byte cap favors O2. |
-| [`pairScore`](../examples/words.lor) at O2 | Baseline Wasm, 24 VGPR, 22 SGPR | Default Wasm, 32 VGPR, 16 SGPR | A target with a tight vector register budget can favor the larger Wasm lowering. |
+| [`pairScore`](../examples/words.lor) at O2 | Baseline Wasm, 24 VGPR, 22 SGPR | Default Wasm, 30 VGPR, 16 SGPR | A target with a tight vector register budget can favor the larger Wasm lowering. |
 
 These choices are observations for this toolchain. A different code
 generator may make different choices. The same Lorenz price applies to both

@@ -38,6 +38,20 @@ private def count (t : Term) (m : Counts) : Counts :=
   | .bin _ a b => count b (count a m)
   | .select c a b => count b (count a (count c m))
 
+-- Some source operations read a value once but their lowering reads it
+-- again for a comparison or a safety guard. Keep the source count as
+-- well, since saving a cheap operand can lose on other resource axes.
+private def machineUses (uses : Counts) : Counts :=
+  let twice := fun (m : Counts) (x : Term) => match x with
+    | .lit _ | .var _ => m
+    | _ => if m.getD x 0 < 2 then m.insert x 2 else m
+  uses.fold (fun m t _ => match t with
+    | .bin .min x y | .bin .max x y => twice (twice m x) y
+    | .bin .mod x y => if direct .rem y then m else twice (twice m x) y
+    | .bin .div _ y => if direct .div y then m else twice m y
+    | .bin .shr _ y | .bin .shl _ y => if direct .shr y then m else twice m y
+    | _ => m) uses
+
 private structure Locals where
   next : Nat
   uses : Counts
@@ -152,6 +166,26 @@ private def variants (name : String) (m : Module) (baseline : Bool) : List Propo
       ps := ps ++ [⟨"reuse-" ++ name,compact.encode⟩]
   return ps
 
+-- A loop can stop at zero because all later updates would be inert.
+-- Try continuing through such exits. No syntactic test can justify that
+-- assumption. Ask the existing word solver about the whole result.
+private def continuePastZero : Term → Term
+  | .select c x y =>
+    let keep : Unit → Term := fun _ : Unit => .select (continuePastZero c) (continuePastZero x) (continuePastZero y)
+    match c with
+    | .bin .eq _ (.lit z) | .bin .eq (.lit z) _ => if z = 0 then continuePastZero y else keep ()
+    | .bin .ne _ (.lit z) | .bin .ne (.lit z) _ => if z = 0 then continuePastZero x else keep ()
+    | _ => keep ()
+  | .bin op x y => .bin op (continuePastZero x) (continuePastZero y)
+  | .unary op x => .unary op (continuePastZero x)
+  | x => x
+
+private def continuations (t s : Term) : List (String × Term) := Id.run do
+  unless Affine.fits 8192 [t] do return []
+  let u := continuePastZero s
+  if u == s || !same t u then return []
+  return [("continue-",u),("continue-",u.canonical)]
+
 /-- A proved public formula is another implementation candidate. Only the
 ordinary byte validator may approve the code it produces. -/
 def proposals (arity : Nat) (t : Term) (baseline : Bool) (promise : Option Term := none) :
@@ -159,15 +193,22 @@ def proposals (arity : Nat) (t : Term) (baseline : Bool) (promise : Option Term 
   let mut seen : Std.HashSet ByteArray := {}
   let mut choices := []
   let terms := if baseline then [("",t)] else
-    [("",t),("",(simplify t).canonical)] ++ promise.toList.map ("promise-",·)
+    let s := simplify t
+    [("",t),("",s.canonical)] ++ promise.toList.map ("promise-",·) ++ continuations t s
+  let mut tried : Std.HashSet Term := {}
   for (origin,term) in terms do
+    if tried.contains term then continue
+    tried := tried.insert term
     let uses := count term {}
-    let modes := if baseline then [Sharing.storeAll] else [.inlineAll,.repeated,.storeAll]
-    for share in modes do
+    let modes : List (String × Sharing × Counts) := if baseline then [("",.storeAll,uses)] else
+      let extra := machineUses uses
+      [("",.inlineAll,uses),("",.repeated,uses),("",.storeAll,uses)] ++
+        if extra == uses then [] else [("guard-",.repeated,extra)]
+    for (kind,share,counts) in modes do
       for branch in (if baseline then [false] else [false,true]) do
         let plan : Strategy := ⟨share,branch,!baseline⟩
-        if let some m := build arity term uses plan then
-          for p in variants (origin ++ label plan) m baseline do
+        if let some m := build arity term counts plan then
+          for p in variants (origin ++ kind ++ label plan) m baseline do
             unless seen.contains p.bytes do
               seen := seen.insert p.bytes
               choices := p :: choices

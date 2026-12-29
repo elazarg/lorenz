@@ -179,6 +179,48 @@ def reconstruction(root):
     word(root, "x", kernel(tree + ZERO + b"\x6a" + dead, stores=1), failure)
 
 
+def stopping(root):
+    """A zero test can be redundant on one recurrence and essential on another."""
+    digits = Path("examples/words.lor")
+    for name, ops, slots in (("score", 80, 9), ("pairScore", 160, 10)):
+        report = call("target", digits, "--word", name, "--ops", ops,
+                      "--control", 1, "--locals", slots)
+        assert price(report)["ops"] <= ops
+        # Retain a legal alternative with less stack, even if its run takes longer.
+        call("target", digits, "--word", name, "--stack", 2, "--ops", 3*ops//2 + 2,
+             "--locals", 4, "--control", 1)
+
+    stopped = root / "stopped.lorlib"
+    continued = root / "continued.lorlib"
+    args = ("--word", "sum")
+    for surcharge in (False, True):
+        stop = "if n == 0 { break; }"
+        step = "r + n % 10" + (" + 1" if surcharge else "")
+        source = f"""fn sum(word x) returns word steps infer {{
+          let n = x; let r = 0;
+          repeat 6 {{ {stop} set r = {step}; set n = n / 10; }}
+          return r;
+        }}"""
+        stopped.write_text(source)
+        continued.write_text(source.replace(stop, ""))
+        original = root / f"stopped-{surcharge}.wasm"
+        eager = root / f"continued-{surcharge}.wasm"
+        call("compile", continued, eager, *args)
+        call("compile", stopped, original, *args)
+        if surcharge:
+            call("certify", stopped, eager, *args, error="cannot prove")
+        else:
+            call("certify", stopped, eager, *args)
+            call("target", stopped, *args, "--ops", 42, "--control", 0, "--result", 54)
+        if NODE:
+            xs = [(x,) for x in (0, 1, 10, 1000, 100000, 1000000, MAX)]
+            expected = [sum(map(int, str(x)[-6:])) for x, in xs]
+            actual = [v + surcharge * min(6, len(str(x)) if x else 0)
+                      for v, (x,) in zip(expected, xs)]
+            assert engine(original, xs) == list(map(str, actual))
+            assert engine(eager, xs) == [str(v + 6*surcharge) for v in expected]
+
+
 def sharing(root):
     src = root / "grow.lorlib"
     args = ["--word", "grow"]
@@ -561,6 +603,7 @@ if __name__ == "__main__":
         code_limit(root)
         reconstruction(root)
         sharing(root)
+        stopping(root)
         receipts(root)
         publications(root)
         result_contract(root)

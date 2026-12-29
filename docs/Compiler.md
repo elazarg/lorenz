@@ -197,6 +197,21 @@ and choosing between branches and eager selection. It handles division by
 zero and large shifts explicitly. For `shiftWindow` the count is masked
 to 31 so the guard can be omitted. The linked view may unfold callees.
 
+The generator also asks whether going past a zero test would leave the
+answer unchanged. With `score`, after `x` reaches zero every future digit
+is zero and every division leaves zero. The word solver proves the two
+results equal for all inputs. A loop that also adds one per visit fails
+this check. The original source price still includes every guard.
+
+A lowering can introduce additional reads. For example, `min(total, 15)`
+compares `total` and can then return it. The generator tries saving
+that computation and recycling the slot when both reads are finished.
+Together these choices give `score` a validated candidate with 80
+instructions, 9 locals and 3 stack entries. With `--stack 2` the solver
+can use a different schedule with 120 instructions and 3 locals. The
+[replay](../experiments/review/reuse.py) compares this choice with the
+earlier default on a fixed list of helpers.
+
 The [validator](../Lorenz/Wasm/WordCheck.lean) follows assignments in the
 decoded module and proves that the computation is total, including unused
 instructions. [Rewrites](../Lorenz/Wasm/Rewrite.lean) establish equality with
