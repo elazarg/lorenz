@@ -1,0 +1,14 @@
+export priorWeek;
+
+// Bit zero is today. Higher bits record earlier days, one event flag per day.
+// Each output bit gives the parity of the preceding seven days.
+fn priorWeek(word x) returns word steps infer {
+  return (x >> 1) ^ (x >> 2) ^ (x >> 3) ^ (x >> 4) ^
+         (x >> 5) ^ (x >> 6) ^ (x >> 7);
+}
+
+gpu priorWeek {
+  items 1001;
+  threads 128;
+  resident_groups >= 4;
+}

@@ -58,12 +58,20 @@ python3 -B tools/gpu.py "$src" lane "$out/lane.hsaco" --profile "$profile"
 The [solver](../tools/gpu.py) starts with a checked Lorenz word module.
 [LLVM](AMDGPU.md) proposes GPU objects at O1, O2 and O3 by default.
 Use `--mode O1 --mode O2` to try just those two. O0 is also available.
+With `--schedules`, each selected level above O0 also tries LLVM's
+[iterative ILP and minimum-register schedulers](https://github.com/llvm/llvm-project/blob/release/21.x/llvm/lib/Target/AMDGPU/AMDGPUTargetMachine.cpp#L617-L635).
+These experimental schedules add two proposals per level. The ordinary
+search does no extra builds.
+
 Lorenz certifies each candidate against the requested function, all source
 limits and the optional allocation profile. Only successful candidates
 enter the ranking. `--min` chooses one machine cost, defaulting to
-`code_bytes`. Ties use the other costs in the order shown by `--help` and
-then proposal order. The tool rechecks the winner immediately before
-publishing it and refuses to overwrite an existing path.
+`code_bytes`. With a profile, `--max resident_groups` chooses the largest
+certified group count after rounding. Ties use the machine costs in the
+order shown by `--help` and then proposal order. For a residency ranking,
+the solver rechecks every competing certificate. It always rechecks the
+winner immediately before publishing and refuses to overwrite an existing
+path.
 
 A miss only rules out the candidates that failed their checks. An
 unsupported instruction sequence can make validation inconclusive even
@@ -98,6 +106,8 @@ accepted 43 of 60 objects at 1,001 items and 50 of 60 at 1,024 items.
 At each size, 25 of the 30 functions had a certified implementation.
 After adding overlapping address calculations, partial waits, fused
 shifts and unsigned comparisons, all 120 objects passed on LLVM 21.1.8.
+The coverage test requires all 120 builds and native certificates on
+that toolchain. On other versions it reports coverage for comparison.
 The partial wait makes only the first of two ordered global reads
 available. The checker rejects reading or overwriting the second
 destination until the full wait, including an implicit high word write.
@@ -151,6 +161,38 @@ can fit simultaneously. Reducing the capacity to 4,095 leaves room for
 only three groups and rejects `lane`. The [resource model](../Lorenz/Gpu/Model.lean)
 proves this maximum for the given profile. The profile makes no
 prediction about hardware scheduling or execution time.
+
+## Finding a schedule that fits
+
+In [prior-week.lorlib](../examples/compiler/prior-week.lorlib) a word
+records one event flag per day. Each output bit indicates whether an
+odd number of events occurred in the preceding seven days. Days before
+the start of the record count as zero. This map requires four simultaneous
+groups under the same `small.profile`.
+
+```sh
+week=examples/compiler/prior-week.lorlib
+profile=examples/compiler/small.profile
+week_out=$(mktemp -d)
+# On LLVM 21.1.8 the ordinary search fails and leaves no output.
+python3 -B tools/gpu.py "$week" priorWeek "$week_out/ordinary.hsaco" --profile "$profile"
+python3 -B tools/gpu.py "$week" priorWeek "$week_out/week.hsaco" \
+  --profile "$profile" --mode O2 --schedules --max resident_groups
+.lake/build/bin/lorenz gpu "$week" priorWeek --certify "$week_out/week.hsaco" --profile "$profile"
+```
+
+On LLVM 21.1.8 all three ordinary levels used ten vector registers per
+lane. The profile rounds ten to sixteen, so each group uses 2,048 slots
+and only two fit. The iterative ILP schedule uses six registers, rounded
+to eight. Its 1,024 slots per group allow four groups to fit. Both
+versions have 148 code bytes and eleven scalar registers per wave.
+
+The minimum-register schedule reports five vector registers. Its
+address calculation falls outside the native instruction grammar.
+Even `--min vgprs` must skip it. The [separate replay](../experiments/review/NATIVE.md)
+checks all five schedules, reads the register blocks from the linked
+files and tests the results on sample data. The group counts describe
+the supplied model. No device throughput has been measured.
 
 ## What the checks establish
 

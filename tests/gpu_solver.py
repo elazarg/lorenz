@@ -1,6 +1,8 @@
 """End-to-end offline GPU solver tests. Run after lake build with LLVM 21."""
 import os
 from pathlib import Path
+import re
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -13,6 +15,7 @@ from tools import gpu
 LORENZ = Path(".lake/build/bin/lorenz")
 MAPS = Path("examples/compiler/maps.lorlib")
 PROFILE = Path("examples/compiler/small.profile")
+WEEK = Path("examples/compiler/prior-week.lorlib")
 
 
 def invoke(fn, out, *flags, source=MAPS, error=None, status=1):
@@ -36,18 +39,49 @@ def invoke(fn, out, *flags, source=MAPS, error=None, status=1):
     return p.stdout
 
 
-def change_instruction(path, fn, old, new):
-    # A nearby constant leaves the ELF layout and resource report intact.
-    image = path.read_bytes()
+def replace_word(image, old, new):
     src, dst = old.to_bytes(4, "little"), new.to_bytes(4, "little")
     assert image.count(src) == 1
-    changed = path.with_suffix(".changed.hsaco")
-    changed.write_bytes(image.replace(src, dst))
-    args = [LORENZ, "gpu", MAPS, fn]
+    return image.replace(src, dst)
+
+
+def rejected_image(changed, image, fn, *, source=MAPS, reason=None):
+    changed.write_bytes(image)
+    args = [LORENZ, "gpu", source, fn]
     ok = subprocess.check_output([*args, "--inspect", changed], text=True, timeout=30)
     assert "instructions unchecked" in ok
-    rv = subprocess.run([*args, "--certify", changed], capture_output=True, timeout=30)
+    rv = subprocess.run([*args, "--certify", changed], capture_output=True, text=True, timeout=30)
     assert rv.returncode == 1
+    assert reason is None or reason in rv.stderr, rv.stderr
+
+
+def change_instruction(path, fn, old, new):
+    # A nearby constant leaves the ELF layout and resource report intact.
+    rejected_image(path.with_suffix(".changed.hsaco"), replace_word(path.read_bytes(), old, new), fn)
+
+
+def linked_registers(root):
+    src = root / "registers.lorlib"
+    src.write_text("fn calc(word x) returns word steps infer { return x * 3 + 7; }\n"
+                   "gpu calc { items 1001; threads 128; }")
+    obj = root / "five.hsaco"
+    result = invoke("calc", obj, "--mode", "O1", source=src)
+    assert "vgprs=5" in result
+    data = obj.read_bytes()
+    # Move the MAD result from v[2:3] to v[3:4] and store its new low
+    # word. Both registers fit the bill, but gfx90a requires an even pair.
+    odd = replace_word(data, 0xD1E80002, 0xD1E80003)
+    odd = replace_word(odd, 0x007F0200, 0x007F0300)
+    rejected_image(root / "odd.hsaco", odd, "calc", source=src, reason="unaligned VGPR pair")
+    # In the accepted ELF layout, section 12 is .symtab and symbol 5
+    # is run.uses_vcc. Keep the instructions and their vector count.
+    sections, = struct.unpack_from("<Q", data, 40)
+    symbols, = struct.unpack_from("<Q", data, sections + 12 * 64 + 24)
+    flag = symbols + 5 * 24 + 8
+    assert data[flag] == 1
+    no_vcc = data[:flag] + b"\0" + data[flag + 1:]
+    rejected_image(root / "no-vcc.hsaco", no_vcc, "calc", source=src,
+                   reason="native instruction footprint or ABI")
 
 
 def search(root):
@@ -102,13 +136,68 @@ def allocation(root):
     assert bad.returncode == 1
 
 
+def scheduling(root):
+    missing = root / "missing.hsaco"
+    ordinary = invoke("priorWeek", missing, "--profile", PROFILE, source=WEEK,
+                      error="no certified GPU candidate")
+    assert ordinary.count("profile fits 2 resident groups, need 4") == 3
+    assert "iterative" not in ordinary
+    flags = ("--mode", "O2", "--schedules", "--profile", PROFILE)
+    out = root / "week.hsaco"
+    result = invoke("priorWeek", out, *flags, "--min", "vgprs", source=WEEK)
+    assert "O2-gcn-iterative-minreg rejected (LLVM reports 5 VGPRs)" in result
+    assert "unsupported gfx90a code" in result
+    assert "selected O2-gcn-iterative-ilp by vgprs" in result
+    assert "vgprs=6 sgprs=11" in result and "profile resident_groups=4" in result
+    assert "vgpr_slots=1024" in result
+
+    # Relax only the requested minimum. The profile stays the same. Both
+    # ordinary O2 and iterative ILP now fit, with different rounded costs.
+    loose = root / "week.lorlib"
+    loose.write_text(WEEK.read_text().replace("resident_groups >= 4;", "resident_groups >= 1;"))
+    goal = ("--max", "resident_groups")
+    invoke("priorWeek", missing, *goal, source=loose, error="requires --profile")
+    invoke("priorWeek", missing, *flags, *goal, "--min", "code_bytes", source=loose,
+           error="not allowed with argument", status=2)
+    winner = root / "winner.hsaco"
+    rank = invoke("priorWeek", winner, *flags, *goal, source=loose)
+    assert re.search(r"^O2 fits .* resident_groups=2$", rank, re.M)
+    assert re.search(r"^O2-gcn-iterative-ilp fits .* resident_groups=4$", rank, re.M)
+    assert "selected O2-gcn-iterative-ilp by resident_groups" in rank
+    assert out.read_bytes() == winner.read_bytes()
+
+    # Only the losing report changes between the original and final checks.
+    # Publishing the winner based on incomparable counts must fail.
+    profile = root / "changing.profile"
+    profile.write_text(PROFILE.read_text().replace("vgpr_slots 4096;", "vgpr_slots 2048;"))
+    args = SimpleNamespace(lorenz=LORENZ, source=loose, name="priorWeek", output=missing,
+                           mode=["O2"], min="code_bytes", max="resident_groups",
+                           schedules=True, profile=profile)
+    check = gpu.check
+
+    def changed(args, *flags):
+        receipt = check(args, *flags)
+        if flags and flags[0] == "--certify":
+            profile.write_text(PROFILE.read_text())
+        return receipt
+
+    with patch.object(gpu, "check", changed):
+        try:
+            gpu.solve(args)
+        except ValueError as e:
+            assert "certificate changed during search" in str(e)
+        else:
+            raise AssertionError("ranked stale residency data")
+    assert not missing.exists()
+
+
 def fail_closed(root):
     dest = root / "unverified.hsaco"
     src = root / "source.lorlib"
     src.write_text("fn calc(word x) returns word steps infer { return x * 3 + 7; }\n"
                    "gpu calc { items 1001; threads 128; }")
     args = SimpleNamespace(lorenz=LORENZ, source=src, name="calc", output=dest,
-                           mode=["O2"], min="vgprs", profile=None)
+                           mode=["O2"], min="vgprs", max=None, schedules=False, profile=None)
     check = gpu.check
 
     def inspect_only(args, *flags):
@@ -138,7 +227,7 @@ def fail_closed(root):
 
 
 def coverage(root):
-    """Survey the native proof fragment independently of the three examples."""
+    """Return built and certified counts so replay can still see all proposals."""
     terms = [
         "x", "x + 7", "x - 7", "-x", "~x", "x * 3 + 7", "x * 5", "x & 15",
         "x | 15", "x ^ 15", "x >> 4", "x << 3", "x >> (y & 31)", "x >> y",
@@ -147,6 +236,7 @@ def coverage(root):
         "(x & 3) | (x & 12)", "x + 2147483643",
     ]
     src = root / "survey.lorlib"
+    built = certified = 0
     helpers = []
     for i, expr in enumerate(terms):
         args = "word x, word y" if "y" in expr else "word x"
@@ -161,13 +251,31 @@ def coverage(root):
             for mode in ["O1", "O2"]:
                 obj = root / f"{key}-{items}-{mode}.hsaco"
                 gpu.amdgpu.build(word.wasm, items, 128, obj, mode=mode)
+                built += 1
                 p = subprocess.run([LORENZ, "gpu", src, key, "--certify", obj], text=True,
                                    capture_output=True, timeout=30)
                 assert p.returncode in (0, 1), (expr, mode, p.stderr)
                 if not p.returncode:
                     assert p.stdout.startswith("certified")
                     accepted.append(mode)
+                    certified += 1
+                else:
+                    print(f"{obj.name} built but uncertified: {p.stderr.strip()}")
             print(f"items={items} expr={expr!r} certified={','.join(accepted) or '-'}")
+    print(f"GPU coverage built {built} objects and certified {certified}")
+    return built, certified
+
+
+def check_coverage(root):
+    counts = coverage(root)
+    tools = ["opt-21", "llc-21", "ld.lld-21", "llvm-readelf-21"]
+    versions = [subprocess.check_output([tool, "--version"], text=True, timeout=10).splitlines()[0]
+                for tool in tools]
+    if all(re.search(r"\b21\.1\.8\b", version) for version in versions):
+        if counts != (120, 120):
+            raise AssertionError(f"LLVM 21.1.8 regression, expected 120 builds and certificates, got {counts}")
+    else:
+        print("Coverage measured outside the LLVM 21.1.8 reference toolchain")
 
 
 def kernel(root):
@@ -185,12 +293,14 @@ def main():
     with TemporaryDirectory() as name:
         root = Path(name)
         search(root)
+        linked_registers(root)
         allocation(root)
+        scheduling(root)
         fail_closed(root)
         if "--kernel" in sys.argv:
             kernel(root)
         if "--coverage" in sys.argv:
-            coverage(root)
+            check_coverage(root)
     print("GPU solver passed native checks, cap tradeoffs and stale-source tests")
 
 
