@@ -20,7 +20,7 @@ jobs:
           if [[ ! -s "$sources" ]]; then sources=/etc/apt/sources.list; fi
           sudo apt-get -o Dir::Etc::sourcelist="$sources" \
             -o Dir::Etc::sourceparts=- -o Acquire::Retries=3 update
-          sudo apt-get install -y elan
+          sudo apt-get install -y elan nodejs wabt
           elan toolchain install "$(cat lean-toolchain)"
           lake --version
       - name: Build and identify the checker
@@ -30,6 +30,8 @@ jobs:
           sha256sum .lake/build/bin/v
       - name: Check proofs, examples, libraries and provider substitutions
         run: lake test
+      - name: Execute compiled pools on WebAssembly across storage boundaries
+        run: python3 -B tests/wasm.py --all
       - name: Audit axioms in the library and CLI
         run: lake env lean tests/Audit.lean
       - name: Replay the frozen observatory client
