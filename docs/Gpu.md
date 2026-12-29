@@ -104,6 +104,8 @@ destination until the full wait, including an implicit high word write.
 See [the instruction tests](../tests/GpuNative.lean) and the
 [MI200 ISA, pp. 30–31](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf).
 A change in instruction scheduling alone can affect coverage.
+[Independent replay](../experiments/compiler/GFX90A.md) exercises the
+actual registers, addresses and control masks using LLVM's disassembly.
 
 ## Units and lifetime
 

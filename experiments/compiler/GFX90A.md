@@ -1,0 +1,68 @@
+# Replaying the emitted GPU instructions
+
+Does the image that LLVM actually linked perform the same operation
+as the [Lorenz map](../../docs/Gpu.md)? The source checker, native
+validator and host replay could agree while missing an error in register
+allocation, lane masking or address construction. This experiment takes
+a separate route through the linked object.
+
+```sh
+lake build
+python3 -B experiments/compiler/gfx90a.py
+```
+
+Run from the repository root with LLVM 21, including the AMDGPU target,
+LLD, `llvm-objdump-21` and `llvm-mc-21`. The script runs the
+[coverage generator](../../tests/gpu_solver.py), then replays every
+proposal regardless of its proof status. For a trusted local directory
+containing the generator's `survey.vlib` and objects, use `--corpus DIR`
+to bypass generation. That path needs only Python and the disassembler
+and assembler. No GPU is required.
+
+## Method
+
+The [simulator](gfx90a.py) reads instruction text and program counters
+from LLVM's disassembly. It uses no Lorenz instruction decoder, formula
+rewriter or expected results from the checker. It follows the
+[MI200 instruction set](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf)
+for the instructions used here.
+
+* Each wave starts with 64 active lanes, one shared scalar register
+  file and a separate vector register file per lane. Comparisons,
+  conditional masks and additions with carry use the individual bits of
+  the wave's condition mask. A branch on empty EXEC uses a byte address
+  calculated from its signed word displacement.
+* Kernel arguments hold full 64-bit pointers. Three different low-word
+  boundaries force carries at different indices in the two inputs and
+  the output. Vector loads can remain pending through a partial wait.
+  A dependent read without a sufficient wait fails the experiment.
+* Each function sees the same inputs. The first 144 pairs cover a
+  product of twelve edge values including zero, 31, 32, 33 and the
+  largest word. Seeded unsigned words fill the remaining positions.
+  Independent Python functions supply the expected output words.
+  Every lane must read the right addresses and write exactly once
+  to its assigned address, or perform no array accesses if inactive.
+
+## Results
+
+The LLVM 21.1.8 run covered 30 helpers, O1 and O2, and 1,001 and 1,024
+items per map. All **120 linked images** matched the expected trace for
+1,920 waves, 121,500 active lanes and 1,380 idle lanes. These totals
+count repeated inputs across implementations.
+
+The assembler supplied same-size replacements in copies of the linked
+images. Changing an addend from seven to eight kept every address valid
+and produced the wrong word at index zero. Admitting a shift by 32
+first failed at index 17. Extending the tail by one caused an invalid
+read. Relaxing a load wait exposed an unavailable register.
+
+Neither survey size has an entirely inactive wave. Changing both the
+tail test and logical length to 935 supplied one. The correct branch
+skipped to termination. Moving its target back one instruction word
+landed inside the preceding store and the simulator rejected it.
+
+This is a finite comparison under a fixed ABI and launch shape. It
+assumes the disassembly is faithful, uses a conservative delayed-load
+schedule and models only these integer and memory instructions. It
+does not test hardware execution, cache behavior, timing, occupancy or
+arbitrary binaries. Simulation cannot substitute for `v gpu --certify`.

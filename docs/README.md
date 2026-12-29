@@ -38,7 +38,7 @@ New here? Read the [project README](../README.md), then follow the
 | [Compiler proof](CompilerProof.md) | Proving a receipt for fixed source files and 153 bytes of WebAssembly |
 | [LLVM](LLVM.md) | Using an external optimizer to prove a tighter result bound |
 | [GPU contracts](Gpu.md) | Declaring a map and finding native code that fits its register budget |
-| [AMDGPU](AMDGPU.md) | Comparing linked GPU code objects without a GPU |
+| [AMDGPU](AMDGPU.md) | Comparing linked GPU code objects and [replaying wave instructions](../experiments/compiler/GFX90A.md) without a GPU |
 
 ## Theory and evidence
 
