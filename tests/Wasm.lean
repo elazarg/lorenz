@@ -1,5 +1,6 @@
 import V.Wasm
 import V.Ingest
+import V.Scalar
 
 /-! Direct checks of the target. No native decision procedure is used. -/
 namespace TargetTests
@@ -128,6 +129,33 @@ def dispatch : IO Unit := do
   if let .ok _ := Pool.validate alt candidate.best.bytes then
     throw (IO.userError "validated against different cleanup order")
 
+def helper (body : String) : IO V.Scalar.Helper := do
+  let src := "f(word x, word y) returns word steps infer { return " ++ body ++ "; }"
+  let (h,[]) ← IO.ofExcept (V.Scalar.parseHelper [] (← IO.ofExcept (V.Scalar.lex src)))
+    | throw (IO.userError "leftover tokens")
+  return h
+
+def words : IO Unit := do
+  let binary := fun body => Module.encode ⟨2,body,.empty⟩
+  let constant ← helper "x + 4294967295 + 8"
+  let original ← IO.ofExcept (Kernel.source constant)
+  let seven : Body := .ret (.bin .add (.get 0) (.const 7))
+  let _ ← IO.ofExcept (Kernel.validate original (binary seven))
+  let eight : Body := .ret (.bin .add (.get 0) (.const 8))
+  if let .ok _ := Kernel.validate original (binary eight) then throw (IO.userError "wrong offset")
+  for (op,s) in [(Bin.shl,"<<"),(.shr,">>"),(.div,"/"),(.rem,"%")] do
+    let f ← helper ("x " ++ s ++ " y")
+    let t ← IO.ofExcept (Kernel.source f)
+    let unsafeCode := binary (.ret (.bin op (.get 0) (.get 1)))
+    if let .ok _ := Kernel.validate t unsafeCode then throw (IO.userError "unchecked operand")
+    let safeCode := binary (.ret (Kernel.guardOp op (.get 0) (.get 1)))
+    let _ ← IO.ofExcept (Kernel.validate t safeCode)
+  let reduced ← helper "(x & 3) | (x & 12)"
+  let t ← IO.ofExcept (Kernel.source reduced)
+  let c ← IO.ofExcept (Kernel.validate t (binary (.ret (.bin .band (.get 0) (.const 15)))))
+  unless (Kernel.feedback c).val == 15 && reduced.upper > 15 do
+    throw (IO.userError "target result inference")
+
 end TargetTests
 
 def main (args : List String) : IO Unit := do
@@ -135,4 +163,5 @@ def main (args : List String) : IO Unit := do
   TargetTests.receipts
   TargetTests.validate
   TargetTests.dispatch
+  TargetTests.words
   IO.println "WebAssembly target laws passed"
