@@ -77,6 +77,22 @@ helper triggers fresh evaluation. A replacement can meet its
 published price while changing a generated literal. If the expanded pool
 tokens change, `lorenz relink` rejects the replacement.
 
+## When a storage estimate closes the profile
+
+[`Store.boundedPeak_iff`](../Lorenz/Bounded.lean) characterizes a uniform
+ceiling `s` on the storage peak for every pool of size at least `s`.
+The run at `s` must fit its storage and have no allocation refusals.
+Otherwise more space would let the first refused reservation succeed,
+exceeding the proposed ceiling. Conversely the absence of refusals fixes
+the path for every larger size.
+
+[`Block.portableClear`](../Lorenz/Bounded.lean) applies this equivalence to
+each conforming provider at the portable quote. Each provider can still
+choose a different path. From size `start` the reference profile needs
+at most `quote.cells.peak − start` jumps, with subtraction truncated
+at zero. `Block.uniformProfileBound` proves this even for paths where
+some allocation is unpaid. Executable search retains its own work limits.
+
 ## Compiled WebAssembly
 
 [`lorenz target`, `lorenz compile` and `lorenz certify`](Compiler.md) distinguish the
