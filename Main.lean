@@ -1,5 +1,6 @@
 import Lorenz
 import Lorenz.Demo
+import Lorenz.Growth
 import Lorenz.Wasm.Command
 import Lorenz.Wasm.Source
 import Lorenz.Gpu.Command
@@ -18,6 +19,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz comptime FILE                       show staged values and interpreter steps",
   "lorenz next FILE HANDLE N                  quote resume and cancel at handle size N",
   "lorenz price FILE FN N                     quote a library function at length N",
+  "lorenz growth FILE FN [--fixed ARRAY N]... [--at N]   classify public and expanded prices",
   "lorenz require FILE STEPS FRAMES [FIRST_PREFIX_CSV | --drops CSV ...]",
   "                                           find the least sufficient storage",
   "lorenz explore FILE MIN_CELLS              find exact funding across all larger pools",
@@ -344,6 +346,7 @@ private def namedCommand (mode : String) (root : Modules.Project) (args : List S
   if mode == "next" then
     let [tag, size] := args | throw usage
     return ← describeNext root tag (← CLI.natural "handle size" size)
+  if mode == "growth" then return ← Modules.growth root args
   if mode == "price" then
     let [fn, size] := args | throw usage
     let n ← CLI.natural "length" size
@@ -605,7 +608,7 @@ private def dispatch (args : List String) (limits : Limits) : IO (Except String 
     if ["compile","target","certify"].contains op then
       try return ← target op path more limits
       catch e => return .error (toString e)
-    if op == "check" || op == "interface" || op == "portable" || op == "run" || op == "trace" || op == "verify" || op == "require" || op == "price" || op == "next" || op == "funding" then
+    if op == "check" || op == "interface" || op == "portable" || op == "run" || op == "trace" || op == "verify" || op == "require" || op == "price" || op == "growth" || op == "next" || op == "funding" then
       try
         return (← sourceCommand op path more limits).mapError (located path)
       catch e => return .error (toString e)

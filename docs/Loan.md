@@ -230,6 +230,54 @@ during parsing. A comparison that exceeds it cannot establish conformance.
 This is a conservative guard on polynomial expansion. It does not model
 the running time of the compiler or change any program's step charge.
 
+### Growth and execution
+
+Run `growth` on a library function with the same name as in `price`.
+
+```sh
+lorenz=.lake/build/bin/lorenz
+"$lorenz" growth lib/distance.lorlib editDistance --fixed pattern 1 --at 512
+"$lorenz" growth lib/search.lorlib bisect_left --at 8
+"$lorenz" growth lib/framing.lorlib stuffFrame
+"$lorenz" growth examples/quotas/failover.lorlib failover
+```
+
+For `editDistance` the public formula is `23n² + 23n + 27`. At
+length 512 that allows 6,041,115 steps. Bound the pattern by one word
+and the expanded quote becomes `39n + 34`, or 20,002 steps. Pinning
+the text length too makes the quote constant even if the row grows.
+`--fixed` accepts a loan's array parameter and a ceiling. It follows
+aliases through inline calls. The remaining lengths are bounded by `n`.
+At a sample point, the public quote uses the larger of `n` and any fixed
+length. The public growth class still describes its uniform formula.
+
+[The classifier](../Lorenz/Loan/Asymptotic.lean) distinguishes a zero
+function from a positive constant. For a nonzero formula it computes
+a pair of exponents `(p,q)`. Beyond some length, `n^p · bits(n)^q`
+bounds the formula from below and a fixed multiple bounds it from
+above. Sums and maxima keep the larger pair in lexicographic order.
+Products add exponents unless a factor vanishes. No cancellation is
+possible. This argument applies over natural lengths. A finite target
+still needs concrete address and overflow checks.
+
+The result is Θ for the **formula**. It gives an upper bound on
+execution. Branches, early returns, overestimated schedules and
+published slack can all make the work smaller. A [separate structural
+check](../Lorenz/Loan/Fixed.lean) proves equality when every scheduled
+charge is paid and the inputs have the indicated lengths. For all
+five [search functions](../Proofs/SearchPrice.lean), every partition
+probe costs the same even when the window has already closed.
+`bisect_left` pays exactly `4*bits(n)+6` before caller dispatch,
+including 6 steps on an empty array. This is a tight logarithmic
+execution charge in the Lorenz model. A time measurement on a CPU
+would require a different experiment.
+
+The command also shows a stream's pass price and width independently,
+a word helper's public and expanded prices, and a procedure's step,
+cell and frame ceilings. A procedure's constant extra size allowance
+does not change the asymptotic order of its formula. Always check
+the full price for admission and replacement.
+
 ### What Lean checks
 
 * `Loan.Block.quote` identifies the symbolic price with the core

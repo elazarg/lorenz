@@ -1,0 +1,157 @@
+import Lorenz.Project
+import Lorenz.Loan.Fixed
+import Lorenz.Loan.Asymptotic
+import Lorenz.CLI
+
+/-! Classify the bounds used by `price`. Only an exact charge certificate
+transfers both sides of a formula's growth class to execution. -/
+namespace Lorenz
+
+namespace Named.Bill
+
+/-- The isolated caller grants s + q(s+k). Keep the linear term even if
+the procedure has a constant offer. -/
+def stepGrowth (b : Bill) : Loan.Growth :=
+  (Loan.Bound.add .size b.offer.steps).growth
+
+theorem stepGrowth_spec (b : Bill) :
+    ∃ C N : Nat, 0 < C ∧ ∀ s ≥ N, b.stepGrowth.eval s ≤ (b.budget s).steps ∧
+      (b.budget s).steps ≤ C * b.stepGrowth.eval s := by
+  apply Loan.Bound.growth_between (.add .size b.offer.steps) b.growth
+  · intro s
+    exact Nat.add_le_add_left (b.offer.steps.mono (Nat.le_add_right s b.growth)) s
+  · intro s
+    exact Nat.add_le_add_right (Nat.le_add_right s b.growth) _
+
+end Named.Bill
+
+namespace Modules
+namespace GrowthReport
+open Loan
+
+private def usage := "expected growth FILE FN [--fixed ARRAY N]... [--at N]"
+
+private structure Options where
+  point : Option Nat := none
+  fixed : List (String × Nat) := []
+
+private def parse (arrays : List String) (o : Options) : List String → Except String Options
+  | [] => pure o
+  | "--at" :: n :: rest => do
+    if o.point.isSome then throw "duplicate --at"
+    parse arrays {o with point := some (← CLI.natural "size" n)} rest
+  | "--fixed" :: key :: n :: rest => do
+    if arrays.isEmpty then throw "--fixed requires a loan"
+    unless arrays.contains key do throw "unknown loan array for --fixed"
+    if (o.fixed.lookup key).isSome then throw s!"duplicate --fixed for '{key}'"
+    let len ← CLI.natural "array length" n
+    parse arrays {o with fixed := (key,len) :: o.fixed} rest
+  | _ => throw usage
+
+/-- The exact charge premise quantifies over all reader slots. The
+initial state gives absent slots size zero, including at positive n. -/
+private def sizes (f : Loan.Func) (o : Options) : Input → Option Nat
+  | .target => o.fixed.lookup f.target
+  | .reader i => match f.readers[i]? with
+    | some key => o.fixed.lookup key
+    | none => some 0
+
+private theorem absent_size (f : Loan.Func) (o : Options) (buf readers args) (n i : Nat)
+    (outside : f.readers.length ≤ i) :
+    (f.initial buf readers args).size (.reader i) = (sizes f o (.reader i)).getD n := by
+  let arrays := (f.readers.zip (readers.map fun xs => xs.toArray.toSubarray)).map Prod.snd
+  have short : arrays.length ≤ i := by simp [arrays]; omega
+  change (arrays[i]?.getD #[].toSubarray).size = _
+  rw [List.getElem?_eq_none short]
+  simp [sizes, List.getElem?_eq_none outside, Subarray.size_eq, Array.toSubarray,
+    Subarray.stop, Subarray.start]
+
+private def order (x : String) : Growth → String
+  | .zero => "zero"
+  | .term 0 0 => "Theta(1)"
+  | .term a b =>
+    let factor := fun (name : String) (n : Nat) =>
+      if n == 0 then [] else [if n == 1 then name else s!"{name}^{n}"]
+    let factors := factor x a ++ factor s!"bits({x})" b
+    "Theta(" ++ String.intercalate "*" factors ++ ")"
+
+/-- Bound work before rendering a shared expression as a tree. A literal
+takes at most one decimal digit per three bits, rounded up. -/
+private def room : Bound → Nat → Option Nat
+  | .add a b, fuel | .mul a b, fuel | .join a b, fuel => do
+    guard (fuel ≥ 7)
+    room b (← room a (fuel - 7))
+  | b, fuel => do
+    let cost := match b with
+      | .lit n => n.log2 / 3 + 1
+      | _ => 7
+    guard (cost ≤ fuel)
+    return fuel - cost
+
+private def formula (b : Bound) : Except String String := do
+  if (room b 16384).isNone then throw "inconclusive: growth formula too large"
+  return (toString b).replace " " ""
+
+private def row (o : Options) (label expr x : String) (g : Growth) (value : Nat → Nat) :
+    Except String String := do
+  let line := s!"{label}<={expr} growth={order x g}"
+  let some n := o.point | return line
+  let v := value n
+  if v.log2 ≥ 16384 then throw "inconclusive: growth value too large"
+  return line ++ s!" {x}={n} value={v}"
+
+private def metric (o : Options) (label : String) (b : Bound) (x := "n") : Except String String := do
+  let expr ← formula b
+  row o label (expr.replace "n" x) x b.growth (fun n => b.eval n)
+
+private def loan (f : Loan.Func) (o : Options) : Except String (List String) := do
+  let pins := o.fixed.reverse.map fun (key,n) => s!"{key}={n}"
+  let largest := o.fixed.foldl (fun n pair => max n pair.2) 0
+  let uniform := {o with point := o.point.map (max largest)}
+  let scope := if pins.isEmpty then [] else
+    ["expanded n bounds unfixed array lengths, fixed=[" ++ String.intercalate "," pins ++ "]"]
+  let exact := if f.body.fixedCost false then
+    ["expanded steps are exact when each array has its indicated length"] else []
+  return [s!"loan {f.name}", if pins.isEmpty then "n bounds all array lengths"
+    else "public n bounds every array, including fixed lengths",
+    ← metric uniform "public steps" f.quote.bill] ++ scope ++
+    [← metric o "expanded steps" (f.body.boundFor (sizes f o))] ++ exact
+
+private def proc (p : Named.Procedure) (o : Options) : Except String (List String) := do
+  let b := p.bill
+  let q ← formula b.offer.steps
+  return [s!"proc {p.key}", s!"s bounds total input size, q(n)={q}",
+    ← row o "public steps" s!"s+q(s+{b.growth})" "s" b.stepGrowth (fun s => (b.budget s).steps),
+    ← metric o "public cells" (.add (.mul (.lit 2) .size) (.lit b.offer.cells.peak)) "s",
+    ← metric o "public frames" (.lit b.offer.frames.peak) "s"]
+
+private def describe (d : Definition) (o : Options) : Except String (List String) := do
+  match d with
+  | .loan f => loan f o
+  | .proc p => proc p o
+  | .word f =>
+    return [s!"word {f.name}", ← metric o "public steps" (.lit f.cost),
+      ← metric o "expanded steps" (.lit f.inferred)]
+  | .stream f =>
+    return [s!"stream {f.name}", "n bounds all reader lengths",
+      ← metric o "public pass_steps" f.work.bill, ← metric o "public width" f.output.bill,
+      ← metric o "expanded pass_steps" (f.body.bound true).bound,
+      ← metric o "expanded width" (f.body.bound false).bound]
+  | .owner .. => throw "expected a function or procedure"
+
+end GrowthReport
+
+open GrowthReport in
+def growth (root : Project) (args : List String) : Except String String := do
+  let fn :: rest := args | throw usage
+  let some entry := root.find? fn | throw "unknown function or procedure"
+  let arrays := match entry.decl with
+    | .loan f => f.target :: f.readers
+    | _ => []
+  let rows ← describe entry.decl (← GrowthReport.parse arrays {} rest)
+  let report := String.intercalate "\n" (rows ++ ["ceiling growth alone gives no execution lower bound"])
+  if report.utf8ByteSize > 65536 then throw "inconclusive: growth report exceeds 65536 bytes"
+  return report
+
+end Modules
+end Lorenz
