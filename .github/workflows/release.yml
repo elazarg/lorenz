@@ -1,0 +1,92 @@
+# Prebuilt checkers, so trying V needs no Lean toolchain.
+# Daily and manual runs refresh the `nightly` prerelease.
+# Pushing a tag such as v0.1.0 publishes a release under that name.
+name: Release
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: macos-15, name: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      BUNDLE: v-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the toolchain from lean-toolchain
+        run: |
+          curl -sSfL https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build the checker and its proofs
+        run: lake build
+      - name: Bundle the checker with its libraries, examples and guides
+        run: |
+          mkdir -p "$BUNDLE/tools" "$BUNDLE/licenses"
+          cp .lake/build/bin/v "$BUNDLE/"
+          cp -R lib examples docs README.md "$BUNDLE/"
+          cp tools/run.mjs "$BUNDLE/tools/"
+          # The executable statically links the Lean runtime.
+          cp "$(lean --print-prefix)"/LICENSE* "$BUNDLE/licenses/"
+          git rev-parse HEAD > "$BUNDLE/COMMIT"
+          tar czf "$BUNDLE.tar.gz" "$BUNDLE"
+      - name: Run the README example from the archive without Lean
+        run: |
+          dir=$(mktemp -d)
+          tar xzf "$BUNDLE.tar.gz" -C "$dir"
+          cd "$dir/$BUNDLE"
+          run() { env -i PATH=/usr/bin:/bin ./v "$@"; }
+          run explore examples/ingest.v 7 | tee out.txt
+          grep -q '^cells=9..10 draw=56 ' out.txt
+          run check examples/telemetry.v
+          run compile examples/ingest.v ingest.wasm
+          node tools/run.mjs ingest.wasm 56 9 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: v-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        run: |
+          sha256sum v-*.tar.gz > SHA256SUMS
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes v-*.tar.gz SHA256SUMS
+            exit
+          fi
+          notes="Built from $GITHUB_SHA. Unpack the archive and run \`./v explore examples/ingest.v 7\`."
+          if gh release view nightly >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
+            gh release upload nightly --clobber v-*.tar.gz SHA256SUMS
+            gh release edit nightly --prerelease --notes "$notes"
+          else
+            gh release create nightly --prerelease --target "$GITHUB_SHA" \
+              --title "Nightly build" --notes "$notes" v-*.tar.gz SHA256SUMS
+          fi
