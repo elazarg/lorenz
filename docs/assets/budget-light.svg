@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 380" width="840" height="380" role="img" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Minimum steps needed by examples/ingest.v at each memory size</title>
+<rect width="840" height="380" fill="#ffffff"/>
+<text x="20" y="34" fill="#191919" font-size="20" font-weight="700">More memory can break a program that was within budget</text>
+<text x="20" y="58" fill="#666666" font-size="14">Exact minimum steps for examples/ingest.v at every memory size, computed by v explore</text>
+<line x1="56" y1="318.0" x2="816" y2="318.0" stroke="#e6e6e6"/>
+<text x="46.0" y="322.9" text-anchor="end" fill="#666666" font-size="14" font-weight="400">40</text>
+<line x1="56" y1="259.5" x2="816" y2="259.5" stroke="#e6e6e6"/>
+<text x="46.0" y="264.4" text-anchor="end" fill="#666666" font-size="14" font-weight="400">45</text>
+<line x1="56" y1="201.0" x2="816" y2="201.0" stroke="#e6e6e6"/>
+<text x="46.0" y="205.9" text-anchor="end" fill="#666666" font-size="14" font-weight="400">50</text>
+<line x1="56" y1="142.5" x2="816" y2="142.5" stroke="#e6e6e6"/>
+<text x="46.0" y="147.4" text-anchor="end" fill="#666666" font-size="14" font-weight="400">55</text>
+<line x1="56" y1="84.0" x2="816" y2="84.0" stroke="#e6e6e6"/>
+<text x="46.0" y="88.9" text-anchor="end" fill="#666666" font-size="14" font-weight="400">60</text>
+<text x="103.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">7</text>
+<text x="198.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">8</text>
+<text x="293.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">9</text>
+<text x="388.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">10</text>
+<text x="483.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">11</text>
+<text x="578.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">12</text>
+<text x="673.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">13</text>
+<text x="768.5" y="340.4" text-anchor="middle" fill="#666666" font-size="14" font-weight="400">14+</text>
+<line x1="56" y1="201.0" x2="816" y2="201.0" stroke="#666666" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="816.0" y="194.0" text-anchor="end" fill="#191919" font-size="14" font-weight="600">budget: 50 steps</text>
+<line x1="61.0" y1="212.7" x2="241.0" y2="212.7" stroke="#257de0" stroke-width="5" stroke-linecap="round"/>
+<text x="151.0" y="235.1" text-anchor="middle" fill="#191919" font-size="14" font-weight="600">✓ runs · needs 49</text>
+<line x1="251.0" y1="130.8" x2="431.0" y2="130.8" stroke="#dc3c3d" stroke-width="5" stroke-linecap="round"/>
+<text x="341.0" y="118.2" text-anchor="middle" fill="#191919" font-size="14" font-weight="600">✕ rejected · needs 56</text>
+<line x1="441.0" y1="247.8" x2="816.0" y2="247.8" stroke="#257de0" stroke-width="5" stroke-linecap="round"/>
+<text x="628.5" y="235.2" text-anchor="middle" fill="#191919" font-size="14" font-weight="600">✓ runs · needs 46</text>
+<text x="436.0" y="368" text-anchor="middle" fill="#666666" font-size="14">memory available (cells)</text>
+</svg>

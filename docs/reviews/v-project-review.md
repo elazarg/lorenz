@@ -140,7 +140,7 @@ Five hand-built models (`Booking`, `Codec`, `Ingest`, `Retry`, `SampleLog`) acco
 
 ### 8. Review capacity is the scarce resource and nothing is budgeting it
 
-The research focus says a human reviewer should be able to work through an example and inspect the assumptions. The repository now holds 49,000 lines of Lean and about 1,700 theorems written in four days, and every review of it so far, this one included, was written by an AI session. The original language has a [verification map](docs/Verification.md) that tells a reviewer which statement backs which claim. V2 has a "What Lean checks" section in its README and nothing that says which twenty definitions a person must read to trust the rest.
+The research focus says a human reviewer should be able to work through an example and inspect the assumptions. The repository now holds 49,000 lines of Lean and about 1,700 theorems written in four days, and every review of it so far, this one included, was written by an AI session. The original language has a [verification map](../Verification.md) that tells a reviewer which statement backs which claim. V2 has a "What Lean checks" section in its README and nothing that says which twenty definitions a person must read to trust the rest.
 
 ### Smaller points
 

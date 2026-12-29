@@ -1,0 +1,4 @@
+# V shares its extension with Verilog, Rocq and vlang. Borrow the vlang
+# highlighter and leave the files out of GitHub's language statistics.
+*.v    linguist-language=V linguist-detectable=false
+*.vlib linguist-language=V linguist-detectable=false

@@ -38,7 +38,7 @@ inspect the entire release history.
 The current target is checked library code. A V step carries no claim
 about elapsed time on a machine. The `pre-greenfield` snapshot preserves
 the original trials, pipes, terminals, task slots and hardware studies.
-See the [migration notes](../README.md#earlier-programs) for the comparison.
+See the [migration notes](Tour.md#earlier-programs) for the comparison.
 
 ## Can a caller delegate a bound?
 
