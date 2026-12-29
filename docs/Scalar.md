@@ -126,7 +126,10 @@ as a witness. This proof is independent of the V step price.
 A helper can also publish one `ensures result == EXPR` clause. The
 formula can mention parameters and operators. Use either order when
 publishing both a range and an exact result. Each promise must pass its
-own check.
+own check. The checker establishes an exact formula before it can use
+the formula's unsigned range to prove a ceiling. You can ask an
+[optimized implementation](LLVM.md#recovering-a-source-promise) to
+suggest these clauses.
 
 ```v
 fn remaining(word ticks) returns word steps infer
@@ -148,12 +151,15 @@ an earlier helper's published exact formula. The checker normalizes a few
 common identities. It accepts swapped operands of addition,
 multiplication, equality, inequality, minima, maxima and bitwise AND,
 OR and XOR. It simplifies neutral operations such as `x + 0` and `x * 1`,
-zero tests and three successive equal increments. It can unfold bounded loops with assignments,
+zero tests and three successive equal increments. It can also check
+affine word identities modulo 2³² and split bounded cases by argument
+order or a threshold. It can unfold bounded loops with assignments,
 branches, `next` and `break`. An unresolved comparison fails. This can happen even
 when the claim is true, for example with a callee lacking a published
 formula or a loop whose symbolic expansion exceeds the budget. The exact checker limits repeat counts to 128, checks symbolic
-terms against a 1024-node limit, and uses a 65,536-unit proof search
-budget. These limits only apply to the optional proof.
+terms against a 1024-node limit, and uses a 65,536-unit symbolic
+evaluation budget. [Algebraic comparisons](../V/Wasm/Algebra.lean)
+have their own work limits. Exhaustion leaves a claim unproved.
 
 `Helper.correct` links the published positional formula to the executed
 word for all inputs. `Replacement.exact_word` in `V.Modules` proves

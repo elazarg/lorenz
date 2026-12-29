@@ -178,6 +178,32 @@ submitted file. It proves each output slot is written once and bounds
 the sum of the actual source charges for those writes. It also checks
 the machine resource limits and, when provided, the allocation profile.
 
+[`GpuProof.launch`](../tests/GpuProof.lean) checks a particular source
+text and the 104 bytes of `triplePlus` in Lean's kernel. For any matching
+inspected image it proves 4,004 bytes read, 4,004 written, at most 6,006
+source steps and 23 idle lanes. Each store computes `x * 3 + 7` modulo 2³².
+The proof keeps the linked wrapper as a premise. The executable checks
+that wrapper for the supplied file.
+
+To discharge the wrapper premise in Lean too, run
+
+```sh
+python3 -B tests/gpu_solver.py --kernel
+```
+
+[`GpuProof.concrete`](../tests/GpuImage.lean) embeds all the bytes
+of the selected file and proves that the production ELF reader and
+resource checks accept it. The observed LLVM 21.1.8 file had 4,376 bytes.
+The proof uses an equivalent packed representation to avoid repeatedly
+traversing array prefixes during kernel reduction. The test requires the
+104-byte instruction body in the example. A different valid compiler
+output can pass `--certify` while failing this specific regression test.
+
+Add `--suggest` after `--certify IMAGE` to recover a candidate source
+formula from a successful native check. This option uses the same
+[public proof](LLVM.md#recovering-a-source-promise) as WebAssembly.
+Inspection alone cannot produce a formula.
+
 Coverage is limited to a subset of `gfx90a` code objects and integer
 instructions. For example, the compiler can generate a `quotient`
 kernel using instructions the native checker cannot yet validate. The

@@ -1,4 +1,5 @@
 """End-to-end offline GPU solver tests. Run after lake build with LLVM 21."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -169,12 +170,25 @@ def coverage(root):
             print(f"items={items} expr={expr!r} certified={','.join(accepted) or '-'}")
 
 
+def kernel(root):
+    """Specialize the closed Lean proof to the complete linked code object."""
+    image = root / "triple.hsaco"
+    cmd = ["lake", "env", "lean"]
+    subprocess.run([*cmd, "--root=tests", "-o", root / "GpuProof.olean", "tests/GpuProof.lean"],
+                   check=True, timeout=90)
+    env = dict(os.environ, LORENZ_TEST_HSACO=str(image), LEAN_PATH=str(root))
+    subprocess.run([*cmd, "-s32000", "tests/GpuImage.lean"], check=True, timeout=180, env=env)
+    print(f"Lean checked the complete {image.stat().st_size}-byte triplePlus image")
+
+
 def main():
     with TemporaryDirectory() as name:
         root = Path(name)
         search(root)
         allocation(root)
         fail_closed(root)
+        if "--kernel" in sys.argv:
+            kernel(root)
         if "--coverage" in sys.argv:
             coverage(root)
     print("GPU solver passed native checks, cap tradeoffs and stale-source tests")

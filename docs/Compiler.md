@@ -146,6 +146,12 @@ contract view, where calls have only their published formulas, so no
 hidden body becomes part of another library's argument. A different
 target can reuse the resulting mathematical fact about the V helper.
 
+For an external implementation, add `--suggest` to a word command.
+The [LLVM example](LLVM.md#recovering-a-source-promise) shows how to
+recover an exact source formula, prove it again without LLVM and use it
+in another compilation. The same option works on
+[certified GPU maps](Gpu.md#what-the-checks-establish).
+
 ## Evidence and assumptions
 
 1. [Specialization](../V/Wasm/Pool.lean) proves coverage and exact behavior

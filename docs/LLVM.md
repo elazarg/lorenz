@@ -35,6 +35,52 @@ missed both operation limits and the second result ceiling. Both solver
 queries apply to **every** input. Trying `--result 6` on `cancelScale`
 fails before the file is created. The V source price stays the same.
 
+## Recovering a source promise
+
+Add `--suggest` to the LLVM command, or ask the checker to read an
+existing module. With the files from the first example, run
+
+```sh
+"$v" certify "$src" "$out/fold.wasm" --word cancelScale --suggest
+```
+
+The final two lines are ordinary Lorenz source.
+
+```v
+ensures result == 7
+ensures result <= 7
+```
+
+The first clause commits future implementations to the same result for
+every input. Add it only if that is part of the intended interface.
+The second publishes a ceiling usable directly in a caller's arithmetic.
+The checker never edits your file. If the function already has a result
+clause of the same kind, review the suggestion as a replacement.
+
+[feedback.vlib](../examples/compiler/feedback.vlib) adopts these
+clauses and adds a caller. Check it in a fresh process. This part
+requires only Lorenz.
+
+```sh
+src2=examples/compiler/feedback.vlib
+"$v" check "$src2"
+"$v" price "$src2" successor 0
+"$v" target "$src2" --word cancelScale --ops 2
+```
+
+The caller proves eight. The original helper still costs fourteen
+source steps. Its checked public formula gives the compiler another
+candidate that meets the two-instruction limit. In
+[the round-trip test](../tests/feedback.py), this rebuild reproduces
+the same 38 bytes after the external module is deleted. Changing either
+the formula or one of the multipliers breaks the proof.
+
+[Suggestion recovery](../V/Wasm/Suggest.lean) renders the decoded term,
+parses it with the ordinary expression grammar and checks it against the
+function body with only public callee facts. A successful linked build
+can still lack a usable public formula. Requesting `--suggest` then fails
+without writing a file. Omitting it leaves linked validation available.
+
 ## Selecting an implementation under two limits
 
 A different optimization can cost more instructions and save control
@@ -93,3 +139,8 @@ unproved equality can make a correct candidate inconclusive.
 `wasm-validate`. It compares both implementations on edge cases and
 seeded inputs, tests a deliberately incorrect backend, and reports
 engine agreement separately for any candidate rejected by the checker.
+On LLVM 21.1.8 the original checker accepted 11 of 14 outputs. Splitting
+[unsigned comparisons and intervals](../V/Wasm/Algebra.lean) let it
+prove the remaining three, including the two digit-sum helpers. All
+8,545 engine comparisons agreed. Different optimizer versions can
+produce different candidates.

@@ -119,6 +119,13 @@ can unfold it. For [`lane`](../examples/compiler/fields.vlib), run
 `v price examples/compiler/fields.vlib lane 0` to see the original bound
 and the size of the module that proves the tighter bound of 15.
 
+With `--suggest`, [`Wasm.Kernel.Suggestion`](../V/Wasm/Suggest.lean)
+relates the parsed source formula to all returns of the original helper.
+Its `bounded` theorem justifies the recovered ceiling. Exact claims,
+including those proposed by a compiler, are
+[checked separately](../V/ScalarExact.lean) before any use of their
+ranges or reuse in code generation.
+
 ## GPU maps
 
 The [GPU commands](Gpu.md) have three distinct conclusions.
@@ -132,6 +139,9 @@ The [GPU commands](Gpu.md) have three distinct conclusions.
 [`Gpu.Native.Certificate.end_to_end`](../V/Gpu/Certified.lean)
 connects the submitted bytes to a complete trace. Each output slot
 occurs once, and actual source charges fit the declared budget.
+[`GpuProof.concrete`](../tests/GpuImage.lean) specializes this to the
+[checked source](../tests/GpuProof.lean) and a complete file from the
+offline [GPU solver](Gpu.md#what-the-checks-establish).
 
 With a caller-supplied `--profile`,
 [`Gpu.Shape.feasible_iff`](../V/Gpu/Model.lean) characterizes how many
