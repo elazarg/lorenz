@@ -12,6 +12,7 @@ New here? Read the [project README](../README.md), then follow the
 | [Tour](Tour.md) | Every major feature with commands and expected output |
 | [Pool](Pool.md) | Named pools, linear types and procedures |
 | [Scalar](Scalar.md) | Word helpers and exact result promises |
+| [Compile-time evaluation](Comptime.md) | Metered constants, assertions and file-local references |
 | [Loan](Loan.md) | Array loans and checked positions |
 | [Stream](Stream.md) | Streams, cursors and atomic writes |
 | [Resumption](Resumption.md) | Suspending, resuming and cancelling work |
@@ -34,6 +35,10 @@ New here? Read the [project README](../README.md), then follow the
 | Guide | What it covers |
 | --- | --- |
 | [Compiler](Compiler.md) | Target budgets, certified WebAssembly and its assumptions |
+| [Compiler proof](CompilerProof.md) | Proving a receipt for fixed source files and 153 bytes of WebAssembly |
+| [LLVM](LLVM.md) | Using an external optimizer to prove a tighter result bound |
+| [GPU contracts](Gpu.md) | Declaring a map and finding native code that fits its register budget |
+| [AMDGPU](AMDGPU.md) | Comparing linked GPU code objects without a GPU |
 
 ## Theory and evidence
 
@@ -45,5 +50,7 @@ New here? Read the [project README](../README.md), then follow the
 | [Refinement](Refinement.md) | From a V source file to an exact functional proof |
 | [Goal](Goal.md) | The research question and the commitments for 0.1 |
 | [Rattle](Rattle.md) | Comparison with Anthropic's Rattle |
+| [Blood](../experiments/compiler/BLOOD.md) | How to check replacement implementations and backend decisions |
+| [Compiler study](../experiments/compiler/REPORT.md) | Measured instruction costs, counterexamples and [checker limits](../experiments/compiler/LIMITS.md) |
 | [Quota study](../experiments/quotas/REPORT.md) | Experiments, failed predictions and a [language survey](../experiments/quotas/SURVEY.md) |
 | Author trials | [Observatory](../trials/01-observatory/REPORT.md), [label press](../trials/02-handoff/REPORT.md), [sampler](../trials/03-sampler/README.md) |
