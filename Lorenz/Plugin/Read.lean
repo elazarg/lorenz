@@ -1,0 +1,204 @@
+import Lorenz.Plugin.Plan
+import Lorenz.Wasm.Decode
+
+/-!
+# Checking an open WebAssembly module against a plan
+
+The plan fixes the shape of every block and expression. Parse the operands
+from the submitted module so valid padded integer encodings remain legal.
+Section lengths refer to the bytes actually consumed, including padding.
+-/
+namespace Lorenz.Plugin
+open Wasm.Read
+
+namespace Binary
+
+private def sized (body : Parser Unit) : Parser Unit := do
+  let size ← unsigned
+  let r ← get
+  let stop := r.pos + size
+  need (stop ≤ r.bytes.size) "truncated section or function body"
+  body
+  need ((← get).pos == stop) "incorrect section or function body size"
+
+private def count (expected : Nat) : Parser Unit := do
+  let n ← unsigned
+  if n != expected then reject s!"expected {expected}, found {n}"
+
+private def name (expected : String) : Parser Unit := do
+  let bytes := expected.toUTF8
+  count bytes.size
+  need ((← slice bytes.size) == bytes) s!"expected name '{expected}'"
+
+private def signature (arity : Nat) : Parser Unit := do
+  tag 0x60
+  count arity
+  for _ in [:arity] do tag 0x7f
+  count 1
+  tag 0x7f
+
+private def binary : Parser Wasm.Bin := do
+  match ← byte with
+  | 0x46 => return .eq  | 0x47 => return .ne  | 0x49 => return .lt  | 0x4b => return .gt
+  | 0x4d => return .le  | 0x4f => return .ge  | 0x6a => return .add | 0x6b => return .sub
+  | 0x6c => return .mul | 0x6e => return .div | 0x70 => return .rem | 0x71 => return .band
+  | 0x72 => return .bor | 0x73 => return .xor | 0x74 => return .shl | 0x76 => return .shr
+  | _ => reject "expected an i32 binary instruction"
+
+private def constant (n : Nat) : Parser Unit := do
+  tag 0x41
+  need ((← signed).toNat == n) "incorrect i32 constant"
+
+private def localGet (i : Nat) : Parser Unit := do tag 0x20; count i
+private def localSet (i : Nat) : Parser Unit := do tag 0x21; count i
+
+private def expression : Wasm.Expr → Parser Unit
+  | .const w => constant w.toNat
+  | .get i => localGet i
+  | .eqz a => do expression a; tag 0x45
+  | .bin op a b => do
+    expression a
+    expression b
+    need ((← binary) == op) "wrong i32 binary instruction"
+  | .select a b t => do expression a; expression b; expression t; tag 0x1b
+  | .branch t y n => do
+    expression t
+    literal [0x04,0x7f]
+    expression y
+    tag 0x05
+    expression n
+    tag 0x0b
+
+private def address (i : Nat) : Parser Unit := do
+  localGet i
+  constant 2
+  tag 0x74
+
+private def increment (i : Nat) : Parser Unit := do
+  localGet i
+  constant 1
+  tag 0x6a
+  localSet i
+
+private def commands (p : Plan) (cursor : Nat) : Code → Parser Unit
+  | .skip => pure ()
+  | .set i e => do expression e; localSet i
+  | .emit e => do
+    address p.slots
+    expression e
+    tag 0x36
+    count 2
+    count (4 * p.limit)
+    increment p.slots
+  | .seq a b => do commands p cursor a; commands p cursor b
+  | .branch t y n => do
+    expression t
+    literal [0x04,0x40]
+    commands p cursor y
+    tag 0x05
+    commands p cursor n
+    tag 0x0b
+  | .scan i b => do
+    constant 0
+    localSet cursor
+    literal [0x02,0x40,0x03,0x40]
+    localGet cursor
+    localGet 0
+    literal [0x4f,0x0d]
+    count 1
+    address cursor
+    tag 0x28
+    count 2
+    count 0
+    localSet i
+    commands p (cursor+1) b
+    increment cursor
+    tag 0x0c
+    count 0
+    literal [0x0b,0x0b]
+
+private def returnIf (status : Nat) : Parser Unit := do
+  literal [0x04,0x40]
+  constant status
+  literal [0x0f,0x0b]
+
+private def function (p : Plan) : Parser Unit := do
+  count 1
+  count (p.locals - p.arity)
+  tag 0x7f
+  localGet 0
+  constant p.limit
+  tag 0x4b
+  returnIf 0
+  localGet 1
+  expression p.steps
+  tag 0x49
+  returnIf 0
+  localGet 2
+  expression p.cells
+  tag 0x49
+  returnIf 0
+  localGet 3
+  tag 0x45
+  returnIf 0
+  commands p (p.slots+1) p.body
+  localGet p.result
+  tag 0x45
+  returnIf 1
+  localGet 4
+  tag 0x45
+  returnIf 2
+  constant (4 * p.limit)
+  localGet p.slots
+  tag 0x10
+  count 0
+  returnIf 4
+  constant 3
+  literal [0x0f,0x0b]
+
+private def module (p : Plan) : Parser Unit := do
+  literal [0,97,115,109,1,0,0,0]
+  tag 1
+  sized do
+    count 2
+    signature 2
+    signature p.arity
+  tag 2
+  sized do
+    count 1
+    name "lorenz"
+    name "publish"
+    tag 0
+    count 0
+  tag 3
+  sized do count 1; count 1
+  tag 5
+  sized do
+    count 1
+    tag 1
+    count p.pages
+    count p.pages
+  tag 7
+  sized do
+    count 2
+    name "run"
+    tag 0
+    count 1
+    name "memory"
+    tag 2
+    count 0
+  tag 10
+  sized do
+    count 1
+    sized (function p)
+  let r ← get
+  need (r.pos == r.bytes.size) "trailing bytes"
+
+end Binary
+
+/-- Check the entire binary against an independently supplied plan.
+Plan well-formedness is a separate obligation of the caller. -/
+def read (guide : Plan) (bytes : ByteArray) : Except String Unit :=
+  (Binary.module guide |>.run {bytes}).map Prod.fst
+
+end Lorenz.Plugin

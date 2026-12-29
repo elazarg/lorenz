@@ -23,5 +23,6 @@ import Lorenz.Refinement
 import Lorenz.Cases
 import Lorenz.Stream.Merge
 import Lorenz.Wasm
+import Lorenz.Plugin
 import Lorenz.Gpu.Launch
 import Lorenz.Gpu.Source

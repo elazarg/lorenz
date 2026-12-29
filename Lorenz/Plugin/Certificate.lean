@@ -1,0 +1,106 @@
+import Lorenz.Plugin.Correct
+
+/-!
+# Meter the decoded operations and relate the result to the source
+
+A gate uses a comparison followed by a conditional return. Only the
+successful prefix of gates and the first failing gate are executed.
+The call instruction costs one operation. The host implementation
+has a separate budget.
+-/
+namespace Lorenz.Plugin
+open Wasm
+
+private def total (a b body : Cost) (base : Nat) : Cost :=
+  ⟨base + a.ops + b.ops + body.ops, max (max 2 body.stack) (max (a.stack+1) (b.stack+1)),
+   max (max 1 body.control) (max a.control b.control)⟩
+
+/-- The gates cost 4 + 3 + 3 + 3 operations plus both prices.
+The full terminal sequence costs 3 + 3 + 6. -/
+def Plan.bound (p : Plan) (n : Nat) : Cost :=
+  total p.steps.cost p.cells.cost (p.body.cost n) 25
+
+private def empty : Cost := ⟨0,0,0⟩
+
+private theorem empty_le (c : Cost) : empty.Le c := by simp [Cost.Le, empty]
+
+private theorem total_le {a b c x y z : Cost} {k : Nat} (left : a.Le x) (right : b.Le y)
+    (body : c.Le z) (ops : k ≤ 25) : (total a b c k).Le (total x y z 25) := by
+  simp only [total,Cost.Le] at *
+  omega
+
+/-- Count gates, statements and the path taken through settlement.
+`getD` is only a totalization for plans that would trap. `Prepared.gates`
+and `Prepared.pass` exclude such paths for checked runs. -/
+def Plan.tally (p : Plan) (xs args : List Word) (steps cells frames calls : Word) : Cost :=
+  let s := initial xs args steps cells frames calls
+  if p.limit < xs.length then total empty empty empty 6 else
+  let a := p.steps.spent s.env
+  if steps < (p.steps.eval s.env).getD 0 then total a empty empty 9 else
+  let b := p.cells.spent s.env
+  if cells < (p.cells.eval s.env).getD 0 then total a b empty 12 else
+  if frames = 0 then total a b empty 15 else
+  let pass := p.body.meter xs s
+  let flag := (pass.1.getD s).env p.result
+  let tail := if flag = 0 then 5 else if calls = 0 then 8 else 12
+  total a b pass.2 (13 + tail)
+
+theorem Plan.tally_le (p : Plan) (xs args : List Word) (steps cells frames calls : Word)
+    {n : Nat} (le : xs.length ≤ n ∨ p.limit < xs.length) :
+    (p.tally xs args steps cells frames calls).Le (p.bound n) := by
+  let s := initial xs args steps cells frames calls
+  have left := p.steps.spent_le s.env
+  have right := p.cells.spent_le s.env
+  unfold tally bound
+  dsimp only
+  split
+  · exact total_le (empty_le _) (empty_le _) (empty_le _) (by decide)
+  split
+  · exact total_le left (empty_le _) (empty_le _) (by decide)
+  split
+  · exact total_le left right (empty_le _) (by decide)
+  split
+  · exact total_le left right (empty_le _) (by decide)
+  exact total_le left right (p.body.spent_le xs s (n := n) (by omega))
+    (by split <;> (try split) <;> decide)
+
+def Plan.bill (p : Plan) (size : Nat) : Bill :=
+  ⟨p.bound p.limit,p.locals,p.pages,size⟩
+
+/-- Read using the structured plan as a grammar, validating every operand
+and consuming the entire binary before interpreting the decoded operations. -/
+def execute (p : Plan) (bytes : ByteArray) (xs args : List Word)
+    (steps cells frames calls : Word) (host : List Word → Bool) : Option Outcome :=
+  match read p bytes with
+  | .ok () => p.execute xs args steps cells frames calls host
+  | .error _ => none
+
+structure Certificate (e : Entry) (bytes : ByteArray) extends Prepared e where
+  decoded : read plan bytes = .ok ()
+
+namespace Certificate
+variable {e : Entry} {bytes : ByteArray}
+
+def bill (c : Certificate e bytes) : Bill := c.plan.bill bytes.size
+
+theorem checked (c : Certificate e bytes) (xs args : List Word) (steps cells frames calls : Word)
+    (host : List Word → Bool) (len : xs.length < 2^32)
+    (arity : args.length = e.provider.params.length) :
+    execute c.plan bytes xs args steps cells frames calls host =
+      some (e.run xs args (allowance steps cells frames) calls.toNat host) ∧
+    (c.plan.tally xs args steps cells frames calls).Le c.bill.toCost := by
+  constructor
+  · rw [execute,c.decoded]
+    exact c.correct xs args steps cells frames calls host len arity
+  · exact c.plan.tally_le xs args steps cells frames calls (n := c.plan.limit) (by omega)
+
+end Certificate
+
+def certify {e : Entry} (c : Prepared e) (bytes : ByteArray) :
+    Except String (Certificate e bytes) :=
+  if bytes.size > Wasm.maxModuleBytes then .error "WebAssembly module too large" else
+  match ok : read c.plan bytes with
+  | .error msg => .error msg
+  | .ok () => .ok ⟨c,ok⟩
+
+end Lorenz.Plugin
