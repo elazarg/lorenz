@@ -1,0 +1,252 @@
+"""Feed fresh runtime data to unchanged Lorenz binaries and compare independent engines."""
+from itertools import product
+import json
+from pathlib import Path
+import random
+import re
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+from plugin_meter import MASK, Module
+from plugin_meter_test import check as check_meter
+from source import ROOT, expect, invoke
+
+NODE = shutil.which("node")
+WABT = shutil.which("wasm2wat")
+EX = ROOT / "examples/plugins"
+ENTRY = EX / "receive.lor"
+BASE = EX / "decode-frame.lorlib"
+FAST = EX / "decode-frame-fast.lorlib"
+SWAP = ("--replace", BASE, FAST)
+ENGINE = """
+import {readFileSync} from 'node:fs';
+import {load} from './tools/plugin.mjs';
+const run = load(readFileSync(process.argv[1]));
+const samples = JSON.parse(readFileSync(0, 'utf8'));
+console.log(JSON.stringify(samples.map(([xs, args, ack]) => run(xs, args, () => ack))));
+"""
+
+
+def engine(file, rows):
+    p = subprocess.run([NODE, "--input-type=module", "-e", ENGINE, str(file)], cwd=ROOT,
+                       input=json.dumps(rows), text=True, capture_output=True, timeout=30)
+    assert not p.returncode, p.stderr
+    return json.loads(p.stdout)
+
+
+def report(text):
+    return {k: int(v) for k, v in re.findall(r"\b(ops|bytes|stack|control|locals|pages)=(\d+)", text)}
+
+
+def wire(payload):
+    return [x for w in payload for x in ([w] if w else [0, 0])] + [0, 1]
+
+
+def samples():
+    # These inputs are generated only after compiling both providers.
+    alphabet = (0, 1, 2, MASK)
+    valid = {tuple(wire(xs)): list(xs) for n in range(4) for xs in product(alphabet, repeat=n)}
+    for n in range(6):
+        for xs in product(alphabet, repeat=n):
+            valid.setdefault(xs, None)
+    rng = random.Random(0xCA11)
+    for _ in range(64):
+        payload = [rng.choice([0, 1, rng.getrandbits(32)]) for _ in range(rng.randrange(60))]
+        ys = tuple(wire(payload))
+        valid[ys] = payload
+        valid[ys + (0,)] = None
+    valid[tuple([MASK] * 4094 + [0, 1])] = [MASK] * 4094
+    valid[tuple([0] * 4096)] = None
+    valid[tuple([1] * 4097)] = None
+    for xs, payload in valid.items():
+        n = len(xs)
+        allowed = n <= 4096
+        yield (xs, [8*n + 11, 2*n, 1, 1], True), (4 if payload is not None else 1 if allowed else 0, payload)
+    for xs, result in [([42, 0, 0, 7, 0, 1], [42, 0, 7]), ([0, 1], []), ([0, 1, 7], None)]:
+        work, cells = 8*len(xs) + 11, 2*len(xs)
+        for paid, room, frame, calls, ack in product(
+                (work - 1, work, MASK), (cells - 1, cells, MASK), (0, 1), (0, 1, MASK), (False, True)):
+            if paid < work or room < cells or frame < 1:
+                status = 0
+            elif result is None:
+                status = 1
+            elif not calls:
+                status = 2
+            else:
+                status = 4 if ack else 3
+            yield (xs, [paid, room, frame, calls], ack), (status, result if status >= 3 else None)
+
+
+def replay(file, bill, data):
+    meter = Module(file.read_bytes()) if WABT else None
+    if meter:
+        assert (meter.locals, meter.pages) == (bill["locals"], bill["pages"])
+        assert sum(op == "call" for op, _ in meter.code) == 1
+        assert {"loop", "i32.load", "i32.store"} <= {op for op, _ in meter.code}
+        for n in (4097, MASK):
+            denied = meter.run([], [n, MASK, MASK, MASK, MASK])
+            assert (denied.status, denied.ops, denied.loads, denied.stores) == (0, 6, 0, 0)
+    received = engine(file, [case for case, _ in data]) if NODE else None
+    for i, ((xs, args, ack), (status, sent)) in enumerate(data):
+        spent = int(sent is not None)
+        expected = dict(status=status, sent=sent, spent=spent, remaining=args[3] - spent)
+        if received is not None:
+            assert received[i] == expected, (xs, args, ack, received[i], expected)
+        if meter:
+            r = meter.run(xs, [len(xs), *args], ack, limit=bill["ops"])
+            assert (r.status, r.sent) == (status, sent)
+            assert r.stack <= bill["stack"] and r.control <= bill["control"]
+            assert r.loads == (len(xs) if status else 0)
+            assert r.stores <= len(xs)
+            if not status:
+                assert r.stores == 0
+            if sent is not None:
+                assert r.stores == len(sent)
+    assert bill["bytes"] == file.stat().st_size
+
+
+def cli_run(source, xs, args, ack, extra=()):
+    csv = ",".join(map(str, xs)) or "-"
+    return invoke("trace", source, csv, *args, *extra, *([] if ack else ["--refuse"]))
+
+
+def trace(source, file, rows, extra=()):
+    meter = Module(file.read_bytes()) if WABT else None
+    for xs, args, ack in rows:
+        text = cli_run(source, xs, args, ack, extra)
+        if meter:
+            observed = meter.run(xs, [len(xs), *args], ack)
+            payload = "none" if observed.sent is None else json.dumps(observed.sent, separators=(",", ":"))
+            expect(f"status={observed.status} sent={payload}", text)
+            expect(f"ops={observed.ops} stack={observed.stack} control={observed.control}", text)
+
+
+def host_file(tmp, file):
+    if not NODE:
+        return
+    raw, out = tmp / "wire", tmp / "payload"
+    raw.write_bytes(bytes([42, 0, 0, 7, 0, 1]))
+
+    def publish(steps, status):
+        call = [NODE, ROOT / "tools/plugin.mjs", file, "--bytes", raw, str(steps),
+                "12", "1", "1", "--write", out]
+        result = json.loads(subprocess.check_output(call, timeout=10))
+        assert result["status"] == status and result["spent"] == int(status > 2)
+
+    publish(58, 0)
+    assert not out.exists()
+    publish(59, 4)
+    assert out.read_bytes() == bytes([42, 0, 7])
+    out.write_bytes(b"retained")
+    publish(59, 3)
+    assert out.read_bytes() == b"retained"
+
+
+def framing(tmp):
+    unchanged = ENTRY.read_bytes()
+    expect("identical admission gates", invoke("relink", ENTRY, BASE, FAST))
+    expect("steps<=59 cells<=12 frames<=1", invoke("price", ENTRY, 6))
+    expect("Calls needs 1", invoke("target", ENTRY, "--allow", "-", reject=True))
+    expect("Calls needs 2", invoke("run", ENTRY, "-", 11, 0, 1, 2, "--allow", "Calls=1", reject=True))
+    builds = []
+    for variant, extra in [("first", ()), ("second", SWAP)]:
+        file = tmp / f"{variant}.wasm"
+        text = invoke("compile", ENTRY, file, *extra)
+        expect("import=lorenz.publish", text)
+        bill = report(text)
+        assert len(bill) == 6
+        assert text == invoke("certify", ENTRY, file, *extra)
+        for key, value in bill.items():
+            invoke("certify", ENTRY, file, *extra, "--" + key, value)
+            expect("exceeds target limits",
+                   invoke("certify", ENTRY, file, *extra, "--" + key, value - 1, reject=True))
+        builds.append((file, bill, extra))
+    assert ENTRY.read_bytes() == unchanged
+    assert builds[0][1]["ops"] > builds[1][1]["ops"]
+    invoke("certify", ENTRY, builds[0][0], *SWAP, reject=True)
+    invoke("certify", ENTRY, builds[1][0], reject=True)
+    data = list(samples())
+    for file, bill, extra in builds:
+        replay(file, bill, data)
+        subset = [(xs, args, ack) for (xs, args, ack), _ in data[-324::19]]
+        subset += [([42, 0, 0, 7, 0, 1], [59, 12, 1, 1], True),
+                   ([42, 0, 0, 7, 0, 1], [58, 12, 1, 1], True),
+                   ([], [11, 0, 1, 1], True)]
+        trace(ENTRY, file, subset, extra)
+    host_file(tmp, builds[0][0])
+    # Well-typed unauthorized variants must fail even if our examples happen
+    # to give the same result. Change a guard, loop, access or host operation.
+    binary = builds[0][0].read_bytes()
+    altered = tmp / "altered.wasm"
+    for token, change in [(b"\x4b\x04\x40", b"\x4f\x04\x40"),
+                          (b"\x0d\x01", b"\x0d\x00"),
+                          (b"\x28\x02\x00", b"\x28\x02\x04"),
+                          (b"\x20\x04\x45", b"\x20\x03\x45"),
+                          (b"publish", b"discard")]:
+        assert token in binary
+        altered.write_bytes(binary.replace(token, change, 1))
+        if shutil.which("wasm-validate"):
+            subprocess.run(["wasm-validate", altered], check=True)
+        invoke("certify", ENTRY, altered, reject=True)
+        invoke("target", ENTRY, "--candidate", altered, reject=True)
+    print(f"Two frame plugins checked on {len(data)} calls each (Node={bool(NODE)}, WABT={bool(WABT)})")
+
+
+GRID = """fn adjust(word x, word y) returns word steps infer {
+  return (x / y) + (x << y);
+}
+stream grid(mut array out, array xs, word y) returns word steps infer {
+  for x in xs {
+    for z in xs {
+      if x < z { emit out adjust(x, y); }
+    }
+  }
+  return len(xs);
+}
+plugin grid upto 128 publish with quota(Calls);
+"""
+
+
+def independent(tmp):
+    """A different plugin, a word argument, linked helpers and nested scans."""
+    src, wasm = tmp / "grid.lor", tmp / "grid.wasm"
+    src.write_text(GRID)
+    bill = report(invoke("compile", src, wasm))
+    assert bill["pages"] == 2
+    rows = []
+    for n in (0, 1, 2, 11, 100, 128, 129):
+        for y in (0, 1, 32, MASK):
+            xs = [i * 10000003 & MASK for i in range(n)]
+            args = [n * (16*n + 2) + 7, n + n*n, 1, 1, y]
+            rows.append((xs, args, True))
+    if NODE:
+        for (xs, args, _), result in zip(rows, engine(wasm, rows), strict=True):
+            y = args[-1]
+            expected = [((x // y if y else 0) + (x << y if y < 32 else 0)) & MASK
+                        for x in xs for z in xs if x < z]
+            assert result["status"] == (0 if len(xs) > 128 else 4 if xs else 1)
+            assert result["sent"] == (expected if 0 < len(xs) <= 128 else None)
+    trace(src, wasm, rows[:16] + [rows[-1]])
+    expect("word arguments", invoke("run", src, "1,2", 100, 6, 1, 1, reject=True))
+
+    # Exercise both the mathematical allowance and the physical address limits.
+    for bad, message in [
+        (GRID.replace("128", "100000"), "step budget exceeds a 32-bit word"),
+        (GRID.replace("128", "1073741824"), "input region exceeds"),
+        (GRID.replace("128", "32768").replace("emit out adjust(x, y);", "emit out x;")
+         .replace("if x < z { emit out x; }", "emit out x;"), "address space"),
+        (GRID.replace("quota(Calls)", "quota(Other)"), "quota(Calls)"),
+        (GRID.replace("upto 128", "upto 128 budget steps 1 width n"), "cannot prove"),
+        (GRID + "pool {}", "unexpected tokens"),
+    ]:
+        src.write_text(bad)
+        expect(message, invoke("target", src, reject=True))
+
+
+if __name__ == "__main__":
+    if shutil.which("wat2wasm") and WABT:
+        check_meter()
+    with TemporaryDirectory() as folder:
+        framing(Path(folder))
+        independent(Path(folder))

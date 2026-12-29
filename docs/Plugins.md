@@ -1,0 +1,168 @@
+# Run a plugin on new input
+
+A plugin gives a host one operation on an immutable array and any
+number of word arguments. A [stream](Stream.md) decodes or transforms
+the data. A nonzero return value authorizes a single attempt to
+publish the output if the host supplied a `Calls` unit. All gates,
+scans, loads, stores and the call run in WebAssembly.
+
+## Try a framed message
+
+Build once. The [client](../examples/plugins/receive.lor) contains
+no input data.
+
+```sh
+lake build lorenz
+l=.lake/build/bin/lorenz
+src=examples/plugins/receive.lor
+dir=$(mktemp -d)
+"$l" check "$src"
+"$l" price "$src" 6
+"$l" compile "$src" "$dir/read.wasm" --pages 1 --ops 151599
+"$l" certify "$src" "$dir/read.wasm" --pages 1 --ops 151599
+```
+
+The framing format doubles a zero in the payload. A single `0,1`
+terminates the frame. The decoder accepts exactly one complete frame.
+Create the input **after** compilation and use the same binary for
+each call.
+
+```sh
+node tools/plugin.mjs "$dir/read.wasm" 42,0,0,7,0,1 59 12 1 1
+node tools/plugin.mjs "$dir/read.wasm" 42,0,0,7,0,1 58 12 1 1
+node tools/plugin.mjs "$dir/read.wasm" 0,1,7 35 6 1 1
+node tools/plugin.mjs "$dir/read.wasm" 0,1 27 4 1 0
+node tools/plugin.mjs "$dir/read.wasm" 0,1 27 4 1 1 --refuse
+```
+
+The arguments after the input are steps, cells, frames, call credits,
+then any word parameters. The first call delivers `[42,0,7]` and spends
+one credit. The next call is short one step. The third has trailing
+data. The last two present a valid empty payload.
+
+| Status | Meaning | Attempted payload | Calls spent |
+| --- | --- | --- | ---: |
+| 0 | Length or budget denied before the first load | none | 0 |
+| 1 | Validation failed | none | 0 |
+| 2 | Valid data, no call credit | none | 0 |
+| 3 | Host refused | present | 1 |
+| 4 | Host accepted | present | 1 |
+
+The host can perform a real effect. To pass bytes as words and ask the
+host to write a new byte file, run
+
+```sh
+printf '\052\000\000\007\000\001' > "$dir/wire"
+node tools/plugin.mjs "$dir/read.wasm" --bytes "$dir/wire" 59 12 1 1 --write "$dir/payload"
+od -An -t u1 "$dir/payload"
+```
+
+Expect `42 0 7`. Repeating the command with the same destination
+returns status 3. The sample host refuses an existing path or a word
+outside the byte range. A refused call has already used the credit.
+The host owns file permissions and handles I/O failures. Lorenz makes
+no guarantee of rollback, durability or elapsed time in the host.
+
+## Set a portable price
+
+```text
+use "decode-frame.lorlib";
+plugin decodeFrame upto 4096 budget steps 8*n + 7 width n
+  publish with quota(Calls);
+```
+
+`upto` bounds the input length in words. The optional `budget` fixes
+the pass and scratch ceilings the client is willing to reserve.
+Omitting it uses the provider's published amounts. Either way, at
+the **actual** length `n` the plugin requires
+
+- the pass ceiling plus four steps for dispatch, the flag test, a
+  split attempt and the invocation,
+- `n` cells for input plus the width ceiling for scratch,
+- one frame.
+
+Zero credits still permit a funded pass. The [source model](../Lorenz/Plugin/Entry.lean)
+splits one unit from the host's `Calls` quota only on a valid result.
+The amount belongs to this invocation. For a shared allowance across
+requests, the host passes the remaining amount to the next invocation.
+`--allow Calls=1` permits a target with at most one call. On a source
+run `--allow` caps the supplied grant.
+
+The public quote is sufficient for every input of that length. It can
+be larger than actual work. Use `trace` to see both the realized Lorenz
+charges and the modeled target work on one input.
+
+```sh
+"$l" trace "$src" 42,0,0,7,0,1 59 12 1 1
+```
+
+Here the source uses 46 steps, nine cells and one frame. The complete
+pass needs a grant of 59 steps and 12 cells under this policy. The
+binary executes 226 instructions. Denial still executes the gate
+instructions even though it has zero source charge.
+
+## Change the provider without editing the client
+
+```sh
+old=examples/plugins/decode-frame.lorlib
+new=examples/plugins/decode-frame-fast.lorlib
+"$l" check "$new" --against "$old"
+"$l" relink "$src" "$old" "$new"
+"$l" compile "$src" "$dir/other.wasm" --replace "$old" "$new"
+"$l" certify "$src" "$dir/other.wasm" --replace "$old" "$new"
+node tools/plugin.mjs "$dir/other.wasm" 42,0,0,7,0,1 59 12 1 1
+```
+
+Both binaries deny at 58 steps and accept at 59. Without the client's
+fixed budget, the replacement's `7*n+7` pass would already allow
+a call at 53 steps. Resource compatibility preserves admission.
+It need not preserve denial, validation or the payload. The
+[framing proof](../Proofs/Frames.lean) separately establishes equal
+results for these two bodies, including invalid inputs.
+
+| Decoder | Bytes | Worst ops up to 4,096 words | Ops on the six-word sample | Peak control depth |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 321 | 151,599 | 226 | 6 |
+| Replacement | 321 | 143,407 | 234 | 5 |
+
+The second decoder tests for an escape first. It saves a comparison
+on the longest path and adds one on ordinary nonzero words. Recheck
+target caps on every replacement.
+
+## Boundary and current limits
+
+The exported `run(n,steps,cells,frames,calls,...words) -> i32` uses
+unsigned 32-bit values. Word input starts at byte zero of the fixed,
+exported `memory`. Word output starts at `4 * limit`. The only import
+is `lorenz.publish(byteOffset,wordCount) -> i32`. A zero reply refuses.
+The [Node host](../tools/plugin.mjs) supplies a synchronous callback,
+checks the output interval, spends a credit before invoking it, and
+prevents reentry on the same instance. A fresh instance is unnecessary.
+Stage the next input explicitly. Unused memory can retain old data.
+The trusted host can see scratch on invalid input. Only the length
+passed to `publish` identifies the current attempted payload.
+
+Use `certify` with the intended source and caps before instantiating a
+submitted binary. Bounds cover guest instructions, memory pages,
+locals and stack resources. They exclude input staging, compilation,
+instantiation, host work and scheduling. A call credit limits attempts.
+A host that needs a deadline must enforce its own.
+
+The first target supports one reader, word parameters, linked scalar
+helpers, local assignments, conditionals, emissions, and nested
+single-reader scans. Use a polynomial budget for both work and width.
+The input, scratch and 32-bit step ceiling must fit at the declared
+limit. General owning pools, multiple readers, indexed probes, zip and
+merge are outside this open target. A closed pool still uses its
+[receipt ABI](Compiler.md). A source test supplied as CSV is limited
+to 4,096 words. The guest length limit comes from the entry.
+
+[The binary reader](../Lorenz/Plugin/Read.lean) recognizes a structured
+instruction grammar guided by the prepared plan. It reads operands
+and section sizes from the submitted bytes. It can reject equivalent
+binaries using a different loop structure. [The proof](../Lorenz/Plugin/Certificate.lean)
+uses the semantics of those instruction sequences and the existing
+scalar machine. The correspondence between that model and a real
+Wasm implementation is tested separately. Run
+`python3 -B tests/plugins.py` with Node and WABT installed to repeat
+the external checks.

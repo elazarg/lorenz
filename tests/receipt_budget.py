@@ -5,7 +5,7 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 
-from wasm import MAX, NODE, SAMPLE, boundaries, call, engine, price, reference
+from wasm import MAX, NODE, SAMPLE, boundaries, call, engine, pool_examples, price, reference
 from wasm_limits import CONST, GET, ZERO, Machine, decode_receipt, kernel
 
 CAP = "--receipt-bytes"
@@ -129,7 +129,7 @@ def submitted(root):
 def examples(root):
     assert NODE and shutil.which("wasm2wat"), "the full replay requires Node and WABT"
     modules = samples = 0
-    for src in sorted(Path("examples").rglob("*.lor")):
+    for src in pool_examples():
         points = boundaries(src)
         modes = [()]
         if re.search(r"\bpool\s+steps\b", src.read_text()):

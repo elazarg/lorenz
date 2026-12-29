@@ -8,6 +8,7 @@ New here? Read the [project README](../README.md), then follow the
 | Guide | What it covers |
 | --- | --- |
 | [Tour](Tour.md) | Every major feature with commands and expected output |
+| [Plugins](Plugins.md) | Open input, metered host calls and checked WebAssembly loops |
 | [Pool](Pool.md) | Named pools, linear types and procedures |
 | [Scalar](Scalar.md) | Word helpers and exact result promises |
 | [Compile-time evaluation](Comptime.md) | Metered constants, assertions and file-local references |

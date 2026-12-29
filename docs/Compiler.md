@@ -1,5 +1,10 @@
 # From Lorenz source to checked WebAssembly
 
+For data supplied after compilation, start with [plugins](Plugins.md).
+A plugin loops over the host's input and can spend a call credit to
+publish the result. The pool examples below are closed programs. Their
+runtime arguments are allowances, and they return a receipt.
+
 After `lake build`, run these commands from the repository root. The Lorenz
 executable builds and checks the binary. Node runs it without Lorenz or Lean.
 

@@ -59,7 +59,7 @@ def measure(kind, name, mode, path, bill, cases, expected):
 
 
 def pools(root, old):
-    for src in sorted(Path("examples").rglob("*.lor")):
+    for src in wasm.pool_examples():
         points = set(wasm.boundaries(src))
         modes = MODES.copy()
         if src == wasm.SAMPLE:

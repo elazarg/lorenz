@@ -253,11 +253,18 @@ def words(root):
     return count
 
 
+def pool_examples():
+    """Closed clients use the three-budget ABI. Open entries have their own driver."""
+    for path in sorted(Path("examples").rglob("*.lor")):
+        if not call("check", path).startswith("plugin "):
+            yield path
+
+
 def main():
     extended = "--all" in sys.argv
     if extended or "--require-engine" in sys.argv:
         assert NODE and WABT, "the full experiment needs Node and wasm-validate"
-    paths = sorted(Path("examples").rglob("*.lor")) if extended else [
+    paths = list(pool_examples()) if extended else [
         Path("examples") / name for name in
         ["booking.lor", "ingest.lor", "ingest-structural.lor", "median.lor", "words.lor",
          "quotas/retry.lor", "quotas/pair.lor", "stock/receipts.lor"]]

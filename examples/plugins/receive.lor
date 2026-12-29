@@ -1,0 +1,5 @@
+use "decode-frame.lorlib";
+
+// Keep the same admission threshold when the decoder is replaced.
+plugin decodeFrame upto 4096 budget steps 8*n + 7 width n
+  publish with quota(Calls);

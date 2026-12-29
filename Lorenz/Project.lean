@@ -132,8 +132,8 @@ private def link (cache : List (FilePath × Project)) (file : SourceFile) :
   for p in ps do
     if lib.names.contains p.key then throw s!"duplicate function '{p.key}'"
   let (allProcs,tail) ← Named.procedures lib rest ps ts file.site
-  if !tail.isEmpty && tail.head? != some "pool" then
-    throw (file.site.report tail "expected a procedure or pool")
+  if !tail.isEmpty && tail.head? != some "pool" && tail.head? != some "plugin" then
+    throw (file.site.report tail "expected a procedure or pool or plugin")
   let functions := lib.names ++ allProcs.map (·.key)
   for (key,_) in ts.entries do
     if functions.contains key then throw s!"owner type '{key}' conflicts with a function"
@@ -176,7 +176,8 @@ def registry (files : List SourceFile) : Except String Registry := do
     if depth > 32 then throw "import nesting exceeds 32 files"
     let p ← (link cache file).mapError (file.site.report file.tokens)
     if !p.tail.isEmpty && some file.path != root then
-      throw s!"imported '{file.path.fileName.getD "source"}' contains a pool"
+      let entry := if p.tail.head? == some "plugin" then "plugin" else "pool"
+      throw s!"imported '{file.path.fileName.getD "source"}' contains a {entry}"
     cache := (file.path,p)::cache
     depths := (file.path,depth)::depths
   return cache

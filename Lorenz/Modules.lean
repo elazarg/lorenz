@@ -89,7 +89,7 @@ def parseStaged (lib : Library) (tokens : List String) (site : Site := {}) : Exc
     if i == maxNames && input.head?.any (["comptime","fn","stream"].contains ·) then
       throw (site.report input "too many declarations")
     match input with
-    | [] | "pool" :: _ | "proc" :: _ | "gpu" :: _ =>
+    | [] | "pool" :: _ | "plugin" :: _ | "proc" :: _ | "gpu" :: _ =>
       unless errors.isEmpty do throw (String.intercalate "\n" errors.toList)
       return ⟨scope,input,stages⟩
     | "comptime" :: ts =>

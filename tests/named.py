@@ -15,8 +15,13 @@ def programs():
     # Exercise both inferred budgets. The linked header can be tighter
     # than a portable quote, so supply ample limits to inspect that quote.
     for path in sorted(EX.rglob("*.lor")):
-        for mode, args in (("check", ()), ("portable", (10**15, 10**15, 10**6))):
-            estimate = invoke(mode, path, *args)
+        checked = invoke("check", path)
+        if checked.startswith("plugin "):
+            assert checked == invoke("portable", path)
+            expect("n=0", invoke("price", path, 0))
+            continue
+        for mode, estimate in [("check", checked),
+                               ("portable", invoke("portable", path, 10**15, 10**15, 10**6))]:
             budget = re.search(r"steps<=(\d+) cells<=(\d+) frames<=(\d+)", estimate)
             assert budget, (path, estimate)
             if mode == "portable":
