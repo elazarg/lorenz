@@ -1,0 +1,12 @@
+export scaleEight, cancelScale;
+
+// The two products can share one shift, even when they wrap.
+fn scaleEight(word x) returns word steps infer {
+  return x * 3 + x * 5;
+}
+
+// The range of this function can be established from an equivalent
+// constant implementation. Keep the source range open for the experiment.
+fn cancelScale(word x) returns word steps infer {
+  return x * 3 + x * 5 - (x << 3) + 7;
+}
