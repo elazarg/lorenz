@@ -85,7 +85,9 @@ def parseStaged (lib : Library) (tokens : List String) (site : Site := {}) : Exc
   let mut input := tokens
   let mut errors := #[]
   let mut stages : Comptime.File := {}
-  for _ in [:maxNames+1] do
+  for i in [:maxNames+1] do
+    if i == maxNames && input.head?.any (["comptime","fn","stream"].contains ·) then
+      throw (site.report input "too many declarations")
     match input with
     | [] | "pool" :: _ | "proc" :: _ | "gpu" :: _ =>
       unless errors.isEmpty do throw (String.intercalate "\n" errors.toList)
