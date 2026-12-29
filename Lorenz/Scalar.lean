@@ -70,9 +70,9 @@ private def locals (helpers : List Helper) (params : List String) :
   throw "more than 256 locals"
 
 private def statements (helpers : List Helper) (params xs : List String) :
-    Nat → Bool → Parser Stmt
-  | 0, _ => throw "word helper blocks nested too deeply"
-  | depth+1, inLoop => do
+    Nat → Bool → BranchForm → Parser Stmt
+  | 0, _, _ => throw "word helper blocks nested too deeply"
+  | depth+1, inLoop, form => do
     let read := expression helpers (xs ++ params)
     let mut body := Stmt.skip
     for _ in [:1025] do
@@ -90,17 +90,16 @@ private def statements (helpers : List Helper) (params xs : List String) :
         expect ";"
       | "if" =>
         let c ← read
-        expect "{"
-        let yes ← statements helpers params xs depth inLoop
-        let no ← if ← accept "else" then do
-          expect "{"
-          statements helpers params xs depth inLoop
-        else pure Stmt.skip
+        let arm : BranchForm → Parser Stmt := fun kind => do
+          if kind == .braced then expect "{"
+          statements helpers params xs depth inLoop kind
+        let (yes,no) ← ifBranches arm arm .skip
         body := .seq body (.branch c yes no)
+        if form == .elseIf then return body
       | "repeat" =>
         let n ← naturalLiteral
         expect "{"
-        body := .seq body (.rep n (← statements helpers params xs depth true))
+        body := .seq body (.rep n (← statements helpers params xs depth true .braced))
       | "break" =>
         unless inLoop do throw "break outside repeat"
         body := .seq body (.mark .stop)
@@ -136,7 +135,7 @@ def helper (helpers : List Helper) : Parser Helper := do
   let upper := bound.getD largest
   expect "{"
   let (xs, init) ← locals helpers params
-  let body ← statements helpers params xs 64 false
+  let body ← statements helpers params xs 64 false .braced
   let some a := (lower (.seq init body)).bind (·.finish none)
     | throw s!"'{fn}' must return a word on every path"
   let h ← match claim with

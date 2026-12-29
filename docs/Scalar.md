@@ -80,6 +80,10 @@ call before finishing it. Both the returned word and the charged work of
 an admitted call agree with the reference semantics. An early return
 before a loop skips that loop altogether.
 
+An `else if` chain has the same scope and price as writing each
+following conditional inside an `else` block. Only tests reached on
+the selected path contribute to the measured steps.
+
 ## Rules for words
 
 - Decimal and hexadecimal literals must fit in 32 bits. Arithmetic wraps

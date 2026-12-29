@@ -189,6 +189,11 @@ take their declared names. A result cannot overwrite another live owner.
 | `match a { left { ... } right { ... } }` | Select the active arm and bind its payload under the original name. |
 | `drop a;` | Release an array or saved word. The pool must close every owner except its returned grants. |
 
+Anywhere a command accepts an `else` block, `else if` can start another
+conditional. A successful `if read`, `if pop` or `if split` introduces
+names only in its own arm. A chain must agree on live outputs just like
+a nested conditional.
+
 `len(a)` counts initialized words. `a.spare` reads the unused capacity of
 an array, `a.width` reads a pending ticket's obligation and `q.balance` reads a quota. A call saves
 its destination's entry spare count across planning and writing. A

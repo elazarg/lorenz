@@ -87,6 +87,21 @@ def expect (token : String) : Parser Unit := do
   let found ← pop
   unless found == token do throw s!"expected '{token}', found '{found}'"
 
+inductive BranchForm where
+  | braced
+  | elseIf
+  deriving BEq
+
+/-- An `else if` is a block containing just that conditional. Leave the
+`if` token in place for the ordinary statement parser, which consumes one
+level of nesting. Only the first arm gets any bindings from the test. -/
+def ifBranches (yes other : BranchForm → Parser α) (empty : α) :
+    Parser (α × α) := do
+  let first ← yes .braced
+  unless ← accept "else" do return (first, empty)
+  let form := if (← get).head? == some "if" then BranchForm.elseIf else .braced
+  return (first, ← other form)
+
 def amount : Parser Nat := do
   let token ← pop
   if token.length > 20 then throw "amount exceeds 20 digits"

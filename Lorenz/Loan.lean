@@ -263,7 +263,8 @@ def Context.simple (ctx : Context) (op : String) : Parser (Block × Context) := 
   | "call" => return (← ctx.call, ctx)
   | _ => throw s!"unexpected fixed-length kernel statement '{op}'"
 
-private def statement (sub : Context → Parser Block) (ctx : Context) : Parser (Block × Context) := do
+private def statement (sub : Context → BranchForm → Parser Block) (ctx : Context) :
+    Parser (Block × Context) := do
   let op ← pop
   match op with
   | "state" =>
@@ -284,12 +285,11 @@ private def statement (sub : Context → Parser Block) (ctx : Context) : Parser 
   | "if" | "index" =>
     let checked ← if op == "index" then pure true else accept "index"
     let (test, inner) ← ctx.test checked
-    let yes ← sub inner
-    let no ← if ← accept "else" then sub ctx else pure .skip
+    let (yes,no) ← ifBranches (sub inner) (sub ctx) .skip
     return (.branch test yes no, ctx)
   | "for" | "repeat" | "ascend" | "descend" =>
     let (kind, inner) ← ctx.loopHeader op
-    let body ← sub {inner with loop := some kind}
+    let body ← sub {inner with loop := some kind} .braced
     return (.loop kind body, ctx)
   | _ =>
     let stmt ← ctx.simple op
@@ -316,10 +316,10 @@ private def joinStatements (ctx : Context) (last : Block) (more : List Block) : 
       | .branch (.index ..) _ _ => .seq stmt tail
       | _ => stmt.follow tail) last
 
-private def block : Nat → Context → Parser Block
-  | 0, _ => throw "kernel nested too deeply"
-  | depth+1, ctx => do
-    expect "{"
+private def block : Nat → Context → BranchForm → Parser Block
+  | 0, _, _ => throw "kernel nested too deeply"
+  | depth+1, ctx, form => do
+    if form == .braced then expect "{"
     let mut current := ctx
     let mut out : List Block := []
     let mut total := 0
@@ -330,6 +330,7 @@ private def block : Nat → Context → Parser Block
       let (stmt, after) ← statement (block depth) current
       total := total + weight stmt
       if total > 2048 then throw "expanded kernel exceeds 2048 operations"
+      if form == .elseIf then return stmt
       current := after
       out := stmt :: out
     throw "too many statements in kernel"
@@ -376,7 +377,7 @@ def function (helpers : List Helper) (earlier : List Func) : Parser Func := do
   let policy ← stepPolicy ceiling (optional := true)
   let ctx : Context := { helpers, earlier, target, readOnly, readers := readers.reverse,
                           returnsWord, vars := params.reverse }
-  let body ← block 32 ctx
+  let body ← block 32 ctx .braced
   if returnsWord && !returns body then throw s!"'{fn}' must return a word on every path"
   let checked ← if h : body.indexOK [] then
     if effect : readOnly = true → body.readOnly = true then

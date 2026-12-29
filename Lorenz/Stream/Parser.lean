@@ -75,10 +75,10 @@ private def Scope.test (s : Scope) : Parser (Test × Scope) := do
     return (.probe (← s.reader) e x, sx)
   return (.cond (← s.expr), s)
 
-private def block : Nat → Scope → Bool → Parser Block
-  | 0, _, _ => throw "stream blocks nested too deeply"
-  | depth+1, s, result => do
-    expect "{"
+private def block : Nat → Scope → Bool → BranchForm → Parser Block
+  | 0, _, _, _ => throw "stream blocks nested too deeply"
+  | depth+1, s, result, form => do
+    if form == .braced then expect "{"
     let mut scope := s
     let mut body := Block.skip
     for _ in [:257] do
@@ -115,13 +115,13 @@ private def block : Nat → Scope → Bool → Parser Block
         body := .seq body (.step (if op == "emit" then .emit e else .finish e))
       | "for" =>
         let (source,inner) ← scope.scan
-        let loop ← block depth inner false
+        let loop ← block depth inner false .braced
         body := .seq body (.scan source loop)
       | "if" =>
         let (g,inner) ← scope.test
-        let yes ← block depth inner false
-        let no ← if ← accept "else" then block depth scope false else pure .skip
+        let (yes,no) ← ifBranches (block depth inner false) (block depth scope false) .skip
         body := .seq body (.branch g yes no)
+        if form == .elseIf then return body
       | t => throw s!"unexpected stream statement '{t}'"
     throw "more than 256 statements in a stream block"
 
@@ -158,7 +158,7 @@ def parseFunc (helpers : List Helper) : Parser Func := do
     pure (some (← Loan.Elab.ceiling))
   else pure none
   let sizes := readers.map fun r => "len(" ++ r ++ ")"
-  let body ← block 16 { helpers, target, readers, names := params ++ sizes } returnsWord
+  let body ← block 16 { helpers, target, readers, names := params ++ sizes } returnsWord .braced
   let work := Loan.Quote.exact (body.bound true).bound
   let output := Loan.Quote.exact (body.bound false).bound
   let work ← match policy with

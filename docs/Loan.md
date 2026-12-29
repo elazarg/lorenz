@@ -45,7 +45,7 @@ Loop counts and price calculations use natural numbers.
 | --- | --- |
 | `let x = e;` and `set x = e;` | Declare and assign local words. A word parameter is a local copy. |
 | `state t { first = 0; last = 0; }` | Group word locals under names such as `t.first` and `t.last`. |
-| `if e { … } else { … }` | Choose the first arm for a nonzero word. The else arm is optional. |
+| `if e { … } else { … }` | Choose the first arm for a nonzero word. The else arm is optional. Use `else if` to chain tests. Each successful index binding stays local to its arm. |
 | `if index i = e in a { … }` | Bind an immutable word index inside the success arm when it is below the initialized length of `a`. |
 | `load a[i] into x;` | Read into an existing mutable local through an index checked for this array. |
 | `store a[i] e;` and `swap a[i] a[j];` | Write only to the mutable target. Literal zero is also valid when the array is known nonempty. |

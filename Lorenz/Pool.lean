@@ -115,21 +115,32 @@ def deliver (xs : Fields) (dest : Option String) : Except String
   | none => return eraseWord (layout xs)
   | some key => return .seq (.tick 1) (← updateWord xs key)
 
-private def block : Parser Body := do
-  expect "{"
+/-- Deferred pool commands keep the original token suffix for diagnostics.
+A conditional following `else` is one command, including any later arms. -/
+private def readBody (chain : Bool) : Parser Body := do
+  unless chain do expect "{"
   let mut depth := 0
   let mut rev := []
   for _ in [:65536] do
     let tok ← pop
     if tok == "}" then
-      if depth == 0 then return ⟨rev.reverse,(← get).length+1⟩
+      if depth == 0 then
+        if chain then throw "expected a block after else if"
+        return ⟨rev.reverse,(← get).length+1⟩
       depth := depth - 1
+      if chain && depth == 0 && (← get).head? != some "else" then
+        return ⟨(tok :: rev).reverse,(← get).length⟩
     if tok == "{" then depth := depth + 1
     rev := tok :: rev
   throw "unclosed block"
 
+private def block := readBody false
+
+private def alternative : Parser Body := do
+  readBody ((← get).head? == some "if")
+
 private def otherwise : Parser Body := do
-  if ← accept "else" then block else return ⟨[],0⟩
+  if ← accept "else" then alternative else return ⟨[],0⟩
 
 structure Procedure where
   key : String
@@ -404,7 +415,7 @@ private def command (ts : Types) (ps : List Procedure) (lib : Library) (xs : Fie
         liftM (fresh xs part)
         let yes ← block
         expect "else"
-        return .ifSplit key n part yes (← block)
+        return .ifSplit key n part yes (← alternative)
     if ← accept "pop" then
       let item ← name
       liftM (fresh xs item)
@@ -444,7 +455,7 @@ private def command (ts : Types) (ps : List Procedure) (lib : Library) (xs : Fie
     let (e,limit) ← width lib xs
     let yes ← block
     expect "else"
-    return .reserve key e limit yes (← block)
+    return .reserve key e limit yes (← alternative)
   | _ =>
     let key ← name
     let cmd ← match op with
