@@ -142,10 +142,47 @@ abbrev Packet (xs : Fields) := Kind.pair .buffer (layout xs)
 abbrev Ticket (xs : Fields) := Kind.pair .pending (layout xs)
 abbrev Sized (xs : Fields) := Kind.pair (.pair .buffer .word) (layout xs)
 
+section Width
+
+variable {xs : Fields} (f : Stream.Func) (rs : List (Reader xs))
+
+/-- With no readers the public width applies at zero. Otherwise that value
+is usable only after proving it covers the public formula at every size.
+Checking the value at one avoids expanding most nonconstant polynomials. -/
+private def fixedWidth : Bool :=
+  rs.isEmpty || (f.width 1 == f.width 0 && f.output.bill.fits (.lit (f.width 0)))
+
+private theorem fixedWidth_le (ok : fixedWidth f rs = true) (v : Value xs) (args : List Word) :
+    (f.run (inputs rs v) args).1.length ≤ f.width 0 := by
+  simp only [fixedWidth, Bool.or_eq_true, Bool.and_eq_true] at ok
+  rcases ok with empty | fixed
+  · obtain rfl := List.isEmpty_iff.mp empty
+    exact f.bounded _ args 0 (by simp [inputs])
+  · exact Nat.le_trans (f.bounded _ args _ (inputs_bound rs v))
+      (Loan.Bound.fits_sound fixed.2 _)
+
+/-- Tighten the reservation and the caller's local growth together. Only
+the public width is available across stream implementation changes. -/
+def streamLimit (limit : Nat) : Nat :=
+  if fixedWidth f rs then min limit (f.width 0) else limit
+
+theorem streamLimit_iff (v : Value xs) (args : List Word) (limit : Nat) :
+    (f.run (inputs rs v) args).1.length ≤ streamLimit f rs limit ↔
+      (f.run (inputs rs v) args).1.length ≤ limit := by
+  unfold streamLimit
+  split
+  · rename_i ok
+    have := fixedWidth_le f rs ok v args
+    omega
+  · rfl
+
+end Width
+
 /-- A plan over the explicit output limit takes the failure arm without
 making any edits. In range the conversion to 32 bits is exact. -/
 def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
     (args : Scalar.Args) (limit : Nat) : Code (Packet xs) (.sum (Sized xs) (Packet xs)) :=
+  let always := fixedWidth f rs && decide (f.width 0 ≤ limit ∧ f.width 0 < 2^32)
   .seq (prepay (Packet xs) args (fun (b,v) =>
       Scalar.put (env xs v) s!"len({key})" (BitVec.ofNat 32 b.data.length)))
     (liftEdit (a := .pair (Packet xs) .writer) (b := .sum (Sized xs) (Packet xs)) {
@@ -157,7 +194,8 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       by_cases h : (f.run (inputs rs v) (unpack args table)).1.length ≤ limit ∧
           (f.run (inputs rs v) (unpack args table)).1.length < 2^32
       all_goals simp [h, Packet, Sized, Kind.measure, Account.totals, pair, free, wordSize, sum] <;> repeat' constructor
-    flow := fun m => [.inl (.pair (.pair m.fst.fst .unknown) m.fst.snd), .inr m.fst]
+    flow := fun m => .inl (.pair (.pair m.fst.fst .unknown) m.fst.snd) ::
+      if always then [] else [.inr m.fst]
     describes := by
       rintro ⟨⟨b,v⟩,table⟩ root m h
       dsimp only
@@ -166,7 +204,13 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       · erw [ite_eq_left fits]
         exact ⟨_, List.mem_cons_self, ⟨h.fst.fst, trivial⟩, h.fst.snd⟩
       · erw [ite_eq_right fits]
-        exact ⟨.inr m.fst, by simp, h.fst⟩
+        have no : always = false := by
+          apply Bool.eq_false_iff.mpr
+          intro yes
+          simp only [always, Bool.and_eq_true, decide_eq_true_eq] at yes
+          have le := fixedWidth_le f rs yes.1 v (unpack args table)
+          exact fits ⟨Nat.le_trans le yes.2.1, Nat.lt_of_le_of_lt le yes.2.2⟩
+        exact ⟨.inr m.fst, by simp [no], h.fst⟩
     formula := f.work.bill
     agrees := fun _ => rfl
     price := f.cost

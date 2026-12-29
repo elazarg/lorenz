@@ -117,6 +117,70 @@ def contracts(folder):
     expect("drops=[[5,0]]", invoke("verify", path, 16, 4, 1, "--drops", "5,0"))
 
 
+def stream_limits(folder):
+    path = folder / "width.lor"
+    once = "stream once(mut array dst) budget steps 2 width 1 { emit dst 42; }"
+
+    def report(stream, count, limit):
+        calls = f"call once(out) upto {limit} {{}} else {{}} " * count
+        path.write_text(stream + "pool { array out; " + calls + "drop out; }")
+        return invoke("check", path), invoke("portable", path), invoke("explore", path, 1)
+
+    # Five calls at the source limit would exceed the local slot allowance.
+    for count in [1, 5]:
+        tight = report(once, count, 1)
+        assert report(once, count, 4096) == tight
+        expect(f"steps<={2 + count * 10} cells<={1 + count * 3} frames<=1", tight[1])
+        expect("drops=[[" + ",".join(["42"] * count) + "]]", tight[2])
+    # With no readers n=0 also discharges a size-dependent public width.
+    assert report(once.replace("width 1", "width 2*n + 1"), 1, 4096) == report(once, 1, 1)
+
+    # The planner must still reject an oversized output before any reservation.
+    path.write_text(once + "pool { array out; call once(out) upto 0 {} else {} drop out; }")
+    trace = invoke("trace", path, 5, 1, 1)
+    expect("words=[]", trace)
+    assert "reserve" not in trace, trace
+
+    # A width ceiling rules out planner refusal when it fits, but supplies no
+    # lower bound on the number of words actually appended.
+    src = """stream maybe(mut array dst, array src) budget steps 4 width 0*n + 1 {
+        if len(src) { emit dst 42; }
+    }
+    proc append(array a, array src) returns ((array | array) a, array src)
+        ensures a.left when a.spare >= 1
+        ensures a.left.length <= a.length + 1
+        ensures a.right.contents == a.contents {
+      call maybe(a, src) upto 4096 { left a array; } else { right a array; }
+    }"""
+    path.write_text(src)
+    expect("n=s+1", invoke("check", path))
+    for unproved in [src.replace("upto 4096", "upto 0"),
+                     src.replace("length <=", "length =="),
+                     src.replace("width 0*n + 1", "width 2")]:
+        path.write_text(unproved)
+        expect("cannot prove ensures", invoke("check", path, reject=True))
+
+    path.write_text("""stream noWords(mut array d) steps infer {}
+    proc emptyAppend(array d) returns ((array | array) d)
+        ensures d.left
+        ensures d.left.length == d.length {
+      call noWords(d) upto 4096 { left d array; } else { right d array; }
+    }""")
+    expect("n=s+0", invoke("check", path))
+
+    # max(1,n) agrees at zero and one. Only a proof for every reader length
+    # may reduce the cap to one for this call.
+    path.write_text("""stream choose(mut array d, array src, word all) steps infer {
+      if all { for x in src { emit d x; } } else { emit d 0; }
+    }
+    pool {
+      array d; array src; push src 4; push src 7;
+      call choose(d, src, 1) upto 4096 {} else {}
+      drop d; drop src;
+    }""")
+    expect("drops=[[4,7],[4,7]]", invoke("verify", path, 100, 6, 1, "--drops", "4,7", "4,7"))
+
+
 def tickets(folder):
     ticket = EX / "lib/ticket.lorlib"
     expect("linear Ticket", invoke("check", ticket))
@@ -140,6 +204,6 @@ def tickets(folder):
 if __name__ == "__main__":
     programs()
     with TemporaryDirectory() as directory:
-        for test in [scopes, replacement, contracts, tickets]:
+        for test in [scopes, replacement, contracts, stream_limits, tickets]:
             test(Path(directory))
     print("Named examples, delivery, relinking and private owner tests passed.")

@@ -84,6 +84,32 @@ the count costs 4, comparing against zero costs 1 including the branch, and
 two emissions cost 4. Initialization, opening the scan, the two final words
 and the return account for the remaining 9 steps.
 
+### Pricing a call
+
+A call reserves space for the words the stream actually emits. For the
+static budget, the checker uses the smaller of the caller's `upto` limit
+and any constant ceiling it proves from the public width. For example,
+
+```v
+stream once(mut array dst) budget steps 2 width 1 { emit dst 42; }
+pool {
+  array out;
+  call once(out) upto 4096 {} else {}
+  drop out;
+}
+```
+
+This has the same price and local growth as `upto 1`. The portable
+estimate is 12 steps, 4 cells and one frame. A call with `upto 0` still
+rejects the planned word before reservation.
+
+For a stream without readers, use the public width at `n = 0`. With
+readers, the checker must prove that this value covers the formula
+at every length. If the proof fails, the budget uses `upto`. A proved
+ceiling can also establish that the planner accepts and that enough
+spare capacity guarantees delivery. The number of emitted words can
+be smaller than the ceiling.
+
 ## What Lean checks
 
 `Lorenz/Stream/Model.lean` lowers control to `Prog` with typed stream actions and
@@ -125,6 +151,10 @@ independent of contents, `stream_progress` substitutes the published width
 at a bound on reader lengths. For example, when framing three words into an
 empty destination, a limit of 8 and eight free cells guarantee delivery.
 The payload `[42, 0, 7]` itself requires only six.
+
+`streamLimit_trace` proves that tightening a call's limit preserves the
+result, resource use and reservation events at every pool size, including
+the shortfall on refusal.
 
 Run the stream tests from the repository root with
 

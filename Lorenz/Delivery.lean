@@ -17,8 +17,12 @@ abbrev StreamResult (xs : Fields) := Sum (Word × Buffer × Value xs) (Buffer ×
 def streamResult : StreamResult xs :=
   ((stream f xs key rs args limit).code.run sem (b,v) space).1
 
+private def planCode : Prog Op (Buffer × Value xs)
+    (Sum ((Buffer × Word) × Value xs) (Buffer × Value xs)) :=
+  (plan f xs key rs args limit).code
+
 private theorem plan_run :
-    (plan f xs key rs args limit).code.run sem (b,v) space =
+    (planCode f key rs args limit).run sem (b,v) space =
     let w := (emission f key rs args b v).1.length
     ((if w ≤ limit ∧ w < 2^32 then .inl ((b,BitVec.ofNat 32 w),v) else .inr (b,v) :
       Sum ((Buffer × Word) × Value xs) (Buffer × Value xs)),
@@ -44,6 +48,36 @@ private def attempt (writeCode : Prog Op (Pending × Value xs) (Word × Buffer �
     (limit : Nat) : Prog Op ((Buffer × Word) × Value xs) (StreamResult xs) :=
   .seq (.first (.prim (.request limit))) (.seq .dist (.branch (.seq writeCode .inl) .inr))
 
+private def assembled : Prog Op (Buffer × Value xs) (StreamResult xs) :=
+  .call (.seq (planCode f key rs args limit)
+    (.branch (attempt (commit f xs key rs args).code limit) .inr))
+
+private theorem plan_quiet :
+    (planCode f key rs args limit).history sem observe (b,v) space = [] := rfl
+
+/-- Lowering a call with a tighter public width preserves the exact result,
+charges and reservation events, including a refusal's shortfall. -/
+theorem streamLimit_trace :
+    (stream f xs key rs args (streamLimit f rs limit)).code.trace sem observe (b,v) space =
+      (stream f xs key rs args limit).code.trace sem observe (b,v) space := by
+  change (assembled f key rs args (streamLimit f rs limit)).trace sem observe (b,v) space =
+    (assembled f key rs args limit).trace sem observe (b,v) space
+  rw [Prog.trace_eq, Prog.trace_eq]
+  have fit : (emission f key rs args b v).1.length ≤ streamLimit f rs limit ↔
+      (emission f key rs args b v).1.length ≤ limit :=
+    streamLimit_iff f rs v (arguments xs key args b v) limit
+  have orig := plan_run f key rs args b v limit space
+  have cut := plan_run f key rs args b v (streamLimit f rs limit) space
+  simp only [fit] at cut
+  by_cases hw : (emission f key rs args b v).1.length ≤ limit ∧
+      (emission f key rs args b v).1.length < 2^32
+  · simp only [ite_eq_left hw] at orig cut
+    simp only [assembled, attempt, Prog.run, Prog.thenRun, Prog.history, plan_quiet, orig, cut,
+      Sum.elim_inl, sem, observe, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hw.2,
+      Nat.min_eq_left hw.1, Nat.min_eq_left (fit.mpr hw.1)]
+  · simp only [ite_eq_right hw] at orig cut
+    simp only [assembled, Prog.run, Prog.thenRun, Prog.history, plan_quiet, orig, cut, Sum.elim_inr]
+
 private theorem run_plan :
     streamResult f key rs args b v limit space =
     let w := (emission f key rs args b v).1.length
@@ -52,11 +86,12 @@ private theorem run_plan :
         (fun p => .inl ((commit f xs key rs args).code.run sem (p,v) 0).1)
         (fun out => .inr (out,v))
     else .inr (b,v) := by
+  change ((assembled f key rs args limit).run sem (b,v) space).1 = _
   have hp := plan_run f key rs args b v limit space
   by_cases hw : (emission f key rs args b v).1.length ≤ limit ∧
       (emission f key rs args b v).1.length < 2^32
   · simp only [ite_eq_left hw] at hp ⊢
-    simp only [streamResult, stream, Block.call, Block.seq, Prog.run, Prog.thenRun, hp,
+    simp only [assembled, Prog.run, Prog.thenRun, hp,
       Usage.tick, Demand.remaining, Demand.zero, Int.sub_zero, Int.toNat_natCast]
     let w := (emission f key rs args b v).1.length
     change ((attempt (xs := xs) (commit f xs key rs args).code limit).run sem
@@ -68,9 +103,7 @@ private theorem run_plan :
     rename_i p
     exact congrArg Sum.inl (commit_run f key rs args v _ p)
   · simp only [ite_eq_right hw] at hp ⊢
-    simp only [streamResult, stream, Block.call, Block.seq, Block.branch, Block.inr,
-      Prog.run, Prog.thenRun, hp]
-    rfl
+    simp only [assembled, Prog.run, Prog.thenRun, hp, Sum.elim_inr]
 
 /-- Exactly the three preconditions for a stream to append. A zero-width
 append needs no fresh backing block. -/

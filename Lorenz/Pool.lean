@@ -558,6 +558,7 @@ private def step (ts : Types) (ps : List Procedure) (build : Build) (xs : Fields
     let p ← pickLoan key xs
     let ⟨rs⟩ ← up (readers.mapM (reader · p.rest))
     let give ← deliver xs dest
+    let limit := streamLimit f rs limit
     let restore : Code (.pair .word (Packet p.rest)) (layout xs) := .seq (.second p.put) give
     branches build xs l r (.seq p.take (.seq (stream f p.rest key rs args limit)
       (.branch (.seq restore .inl) (.seq p.put .inr)))) limit
