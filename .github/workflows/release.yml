@@ -67,7 +67,7 @@ jobs:
           mkdir -p "$BUNDLE/tools" "$BUNDLE/licenses"
           cp .lake/build/bin/lorenz "$BUNDLE/"
           cp -R lib examples docs README.md LICENSE "$BUNDLE/"
-          cp tools/run.mjs "$BUNDLE/tools/"
+          cp tools/run.mjs tools/plugin.mjs "$BUNDLE/tools/"
           # The executable statically links the Lean runtime.
           cp "$(lean --print-prefix)"/LICENSE* "$BUNDLE/licenses/"
           git rev-parse HEAD > "$BUNDLE/COMMIT"
@@ -83,6 +83,8 @@ jobs:
           run check examples/telemetry.lor
           run compile examples/ingest.lor ingest.wasm
           node tools/run.mjs ingest.wasm 56 9 2
+          run compile examples/plugins/receive.lor receive.wasm
+          node tools/plugin.mjs receive.wasm 42,0,0,7,0,1 59 12 1 1 | grep -F '"sent":[42,0,7]'
       - name: Upload the archive and its checksum
         env:
           GH_TOKEN: ${{ github.token }}
