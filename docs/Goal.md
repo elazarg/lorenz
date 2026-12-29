@@ -52,7 +52,8 @@ These experiments and proofs test the design. The effect on first-time
 authors remains an open empirical question. The
 [two-channel sampler](../trials/03-sampler/README.md) supplies a
 separate public packet, reference solution and scoring procedure
-for that test. It has no participant result yet.
+for that test. One AI model [passed it in ten of ten fresh runs](../trials/03-sampler/runs/opus-5.6/RESULTS.md).
+That is too easy to show where authors go wrong, and no person has tried it.
 
 ## From a public bill to an executable
 

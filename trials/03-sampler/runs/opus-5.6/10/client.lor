@@ -1,0 +1,35 @@
+use "provider.lorlib";
+
+pool steps 109 cells 30 frames 1 spends (Ticks = 2, Energy = 4)
+  with (quota(Ticks) tickBank = 5, quota(Energy) energyBank = 9) {
+  array log;
+  push log 97;
+  if split tickBank 3 as t {
+    if split energyBank 5 as e {
+      call connect(t, e, log);
+      resume(job, 11, 29);
+      match job {
+        left {}
+        right {}
+      }
+      resume(job, 31, 13);
+      match job {
+        left {}
+        right {}
+      }
+      resume(job, 41, 43);
+      match job {
+        left {}
+        right {}
+      }
+      cancel(job) as (t, e, log);
+      merge e into energyBank;
+      merge t into tickBank;
+    } else {
+      merge t into tickBank;
+    }
+  } else {}
+  push log tickBank.balance;
+  push log energyBank.balance;
+  drop log;
+}

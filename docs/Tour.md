@@ -109,7 +109,8 @@ explains the difference.
 The [experiment report](../experiments/quotas/REPORT.md) includes the failed
 predictions, separate reference models and [language survey](../experiments/quotas/SURVEY.md).
 The [sampler exercise](../trials/03-sampler/README.md) is ready for an
-independent author. Its reference solution is a calibration.
+independent author. Its reference solution is a calibration. Claude Opus 5.6
+[passed it in ten of ten runs](../trials/03-sampler/runs/opus-5.6/RESULTS.md).
 
 ## Use a library
 

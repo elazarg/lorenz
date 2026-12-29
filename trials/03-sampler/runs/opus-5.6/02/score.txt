@@ -1,0 +1,6 @@
+client.lor a481748c56eaac4d8479d6e49f100c0ef4edecaafcc770c873a661045ce73083
+Prediction.md 261ba90d9dc9483da821602c92b5f27e96d80bcdc385f56f5c71d1256d7d188c
+Reference calibration passed 30 queries
+client.lor dd90765c7a3e36c2e37d43ef0d08e9c7aa8f447e122e7f30b27f5c8a072dbd7a
+Prediction.md 04cf6dd0bb65c9d1522e8dfccff3388fdca61085565ce8e70789f2823290df64
+Submission passed 23 queries. Manual review remains.

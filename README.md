@@ -143,9 +143,10 @@ question is whether an author who sees only a library's public contract can
 [predict a budget](docs/Goal.md), and whether a reviewer can check that promise
 without reading the implementation.
 
-The evidence is early. In [one pilot](trials/02-handoff/REPORT.md) an AI author
-worked out 108 steps, 33 cells and 2 frames by hand and matched the checker
-exactly on its first attempt. That is one task.
+The evidence is early. In [one exercise](trials/03-sampler/runs/opus-5.6/RESULTS.md),
+ten fresh sessions of an AI model saw only a library's interface and the guides.
+All ten predicted 109 steps, 30 cells and 1 frame exactly, by hand, on their
+only attempt. That is one task and one model, and no person has tried it yet.
 
 **Status:** version 0.1, a research prototype. The language is still changing.
 The name honors Edward Lorenz, who showed how a small change in starting

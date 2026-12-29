@@ -1,0 +1,14 @@
+{
+  "model": "claude-opus-5-6",
+  "effort": "high",
+  "outcome": "success",
+  "service_error": false,
+  "turns": 1,
+  "seconds": 42,
+  "tokens": {
+    "claude-opus-5-6": {
+      "outputTokens": 4500,
+      "thinkingTokens": 2382
+    }
+  }
+}

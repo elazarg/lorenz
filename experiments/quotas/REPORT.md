@@ -1291,5 +1291,6 @@ histories differ at every sufficiently large storage size. A
 [Lean proof](../../trials/03-sampler/score/Calibration.lean) uses the
 same compiled pool with two provider environments to show that no
 complete release list is a public guarantee. The reference
-and scorer controls calibrate the task. There is no independent
-author result or usability conclusion yet.
+and scorer controls calibrate the task. A later set of
+[ten runs by one AI model](../../trials/03-sampler/runs/opus-5.6/RESULTS.md)
+all passed. There is no result from a human author yet.
