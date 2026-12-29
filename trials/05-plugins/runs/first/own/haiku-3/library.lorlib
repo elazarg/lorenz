@@ -1,0 +1,16 @@
+export app;
+
+stream app(mut array dst, array wire, word key) returns word budget steps 12*n + 20 width n {
+  let held = 0;
+  let have = 0;
+  let sum = 0;
+  for x in wire {
+    if have == 1 {
+      emit dst held;
+      set sum = sum + held;
+    }
+    set held = x;
+    set have = 1;
+  }
+  return have * (held == sum + key);
+}

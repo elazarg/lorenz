@@ -1,0 +1,52 @@
+export app;
+
+// Input: payout lines as pairs  payee, cents, payee, cents, ...
+// Output: one pair per payee, in order of first appearance, with that
+// payee's lines added together.
+// The result is nonzero only if the whole batch may be paid:
+//   - at least one line, and every payee has an amount,
+//   - no payee id and no amount is zero,
+//   - no payee receives more than payeeLimit in total,
+//   - the batch does not exceed batchLimit.
+// The batch check subtracts from the room that remains, so it cannot wrap.
+// A payee total could wrap only in a batch that this check already rejects.
+stream app(mut array dst, array lines, word payeeLimit, word batchLimit) returns word
+    budget steps 24*n*n + 40*n + 40 width n {
+  let ok = 1;
+  let room = batchLimit;
+  let i = 0;
+  let total = 0;
+  let fresh = 0;
+  for x in lines {
+    if x == 0 { set ok = 0; }
+    if i % 2 {
+      // x is an amount. total and fresh still describe its payee.
+      if x > room { set ok = 0; }
+      else { set room = room - x; }
+      if fresh == 1 { emit dst total; }
+    } else {
+      // x is a payee. Add up all its lines and look for an earlier one.
+      let j = 0;
+      let same = 0;
+      set total = 0;
+      set fresh = 1;
+      for y in lines {
+        if j % 2 {
+          if same == 1 { set total = total + y; }
+        } else {
+          set same = y == x;
+          if same == 1 {
+            if j < i { set fresh = 0; }
+          }
+        }
+        set j = j + 1;
+      }
+      if fresh == 1 { emit dst x; }
+      if total > payeeLimit { set ok = 0; }
+    }
+    set i = i + 1;
+  }
+  if i == 0 { set ok = 0; }
+  if i % 2 { set ok = 0; }
+  return ok;
+}

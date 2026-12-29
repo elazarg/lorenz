@@ -43,6 +43,10 @@ The caller's `upto` still limits the requested output allocation.
   previously defined word helpers and `len(reader)`.
 - `if condition { ... } else { ... }` takes the first branch on a nonzero
   word. The else block is optional. Both branches are checked.
+- Combine tests with `&` and `|`, as in `if (x == 1) & (len(a) > 3) { ... }`.
+  Comparisons produce zero or one. Both sides are always evaluated and charged.
+- Streams have no `else if`, `&&`, `break`, early `return` or counted `repeat`. Nest an
+  `if` inside `else`, and keep a flag to ignore the rest of a rejected input.
 - `for x in a { ... }` visits each word, in order. Consecutive scans
   concatenate results. Nested scans restart each inner reader.
 - `for x in a, y in b { emit dst x + y; }` zips to the shorter length.

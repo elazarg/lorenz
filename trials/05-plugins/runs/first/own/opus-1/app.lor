@@ -1,0 +1,5 @@
+use "library.lorlib";
+
+// Up to 256 invoice lines of three words each.
+plugin app upto 768 budget steps 24*n*n + 40*n + 48 width n
+  publish with quota(Calls);

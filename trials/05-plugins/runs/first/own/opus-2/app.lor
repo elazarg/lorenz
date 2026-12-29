@@ -1,0 +1,5 @@
+use "library.lorlib";
+
+// Up to 256 payments (512 words) in one batch, released at most once per credit.
+plugin app upto 512 budget steps 16*n*n + 32*n + 32 width n
+  publish with quota(Calls);

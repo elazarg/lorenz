@@ -1,0 +1,81 @@
+export app;
+
+// Turn a list of approved invoices into one payment per payee.
+//
+// Input: three words per invoice line, namely payee, invoice number, amount.
+// Output: two words per payee, namely payee and the sum of its amounts,
+// in order of first appearance.
+//
+// The whole batch is refused (result 0) when
+//   - a line is incomplete or any of its words is zero,
+//   - one payee has the same invoice number twice,
+//   - the amounts for one payee exceed payeeCap,
+//   - the amounts do not add up to exactly batchTotal,
+//   - there is nothing to pay.
+// Sums are compared with the room left before adding, so they never wrap.
+stream app(mut array dst, array lines, word batchTotal, word payeeCap) returns word
+    budget steps 24*n*n + 40*n + 48 width n {
+  let valid = 1;
+  let field = 0;
+  let line = 0;
+  let payee = 0;
+  let paid = 0;
+  // Facts about the current payee, gathered by the inner scan.
+  let owed = 0;
+  let first = 0;
+  let copies = 0;
+  let mine = 0;
+  let spot = 0;
+  let row = 0;
+  for x in lines {
+    if x == 0 { set valid = 0; }
+    if field == 0 {
+      set payee = x;
+      set field = 1;
+    } else {
+      if field == 1 {
+        // x is the invoice number. Visit every line of the same payee.
+        set owed = 0;
+        set first = 1;
+        set copies = 0;
+        set mine = 0;
+        set spot = 0;
+        set row = 0;
+        for y in lines {
+          if spot == 0 {
+            set mine = y == payee;
+            if mine != 0 {
+              if row < line { set first = 0; }
+            }
+            set spot = 1;
+          } else {
+            if spot == 1 {
+              if mine != 0 {
+                if y == x { set copies = copies + 1; }
+              }
+              set spot = 2;
+            } else {
+              if mine != 0 {
+                if y > payeeCap - owed { set valid = 0; }
+                else { set owed = owed + y; }
+              }
+              set row = row + 1;
+              set spot = 0;
+            }
+          }
+        }
+        if copies != 1 { set valid = 0; }
+        if first != 0 { emit dst payee; }
+        set field = 2;
+      } else {
+        // x is the amount. The payee's sum is already known.
+        if first != 0 { emit dst owed; }
+        if x > batchTotal - paid { set valid = 0; }
+        else { set paid = paid + x; }
+        set line = line + 1;
+        set field = 0;
+      }
+    }
+  }
+  return (valid != 0) & (field == 0) & (paid == batchTotal) & (batchTotal != 0);
+}

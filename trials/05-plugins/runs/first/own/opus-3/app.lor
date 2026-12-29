@@ -1,0 +1,5 @@
+use "library.lorlib";
+
+// Up to 256 payout lines, paid all together or not at all.
+plugin app upto 512 budget steps 24*n*n + 40*n + 40 width n
+  publish with quota(Calls);

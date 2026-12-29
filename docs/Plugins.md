@@ -107,6 +107,8 @@ plugin decodeFrame upto 4096 budget steps 8*n + 7 width n
   publish with quota(Calls);
 ```
 
+A nested scan needs a quadratic budget, written like `budget steps 15*n*n + 13*n + 5 width n`.
+
 `upto` bounds the input length in words. The optional `budget` fixes
 the pass and scratch ceilings the client is willing to reserve.
 Omitting it uses the provider's published amounts. Either way, at

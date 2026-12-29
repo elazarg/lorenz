@@ -1,0 +1,129 @@
+export app;
+
+// Turns untrusted bytes (one per word) into one safe, reversible line of UTF-8.
+//   backslash                      -> \\
+//   C0 controls and DEL            -> \xHH   (tab is kept if tabs is nonzero)
+//   C1 controls U+0080..U+009F     -> \u00HH
+//   U+2028..U+202E, U+2066..U+2069 -> \u20HH (line breaks and bidi overrides)
+// Everything else is copied. Malformed UTF-8 and words above 255 are rejected.
+
+// Number of continuation bytes after a non-ASCII lead byte, or 0 if invalid.
+fn followers(word x) returns word steps infer {
+  return select((x >= 194) & (x <= 223), 1,
+         select((x >= 224) & (x <= 239), 2,
+         select((x >= 240) & (x <= 244), 3, 0)));
+}
+
+// Allowed range of the first continuation byte. This excludes overlong forms,
+// surrogates and code points above U+10FFFF.
+fn firstLow(word x) returns word steps infer {
+  return select(x == 224, 160, select(x == 240, 144, 128));
+}
+
+fn firstHigh(word x) returns word steps infer {
+  return select(x == 237, 159, select(x == 244, 143, 191));
+}
+
+fn hexDigit(word d) returns word steps infer {
+  return select(d < 10, d + 48, d + 55);
+}
+
+// held: 0 nothing, 1 after C2, 2 after E2, 3 after E2 80, 4 after E2 81.
+stream app(mut array dst, array wire, word tabs) returns word budget steps 200*n + 40 width 6*n {
+  let need = 0;
+  let lo = 128;
+  let hi = 191;
+  let held = 0;
+  let bad = 0;
+  let code = 0;
+  for x in wire {
+    if need == 0 {
+      if x < 128 {
+        if ((x >= 32) & (x != 92) & (x != 127)) | ((x == 9) & (tabs != 0)) {
+          emit dst x;
+        } else {
+          if x == 92 {
+            emit dst 92;
+            emit dst 92;
+          } else {
+            emit dst 92;
+            emit dst 120;
+            emit dst hexDigit(x >> 4);
+            emit dst hexDigit(x & 15);
+          }
+        }
+      } else {
+        set need = followers(x);
+        if need == 0 {
+          set bad = 1;
+        } else {
+          set lo = firstLow(x);
+          set hi = firstHigh(x);
+          if x == 194 {
+            set held = 1;
+          } else {
+            if x == 226 {
+              set held = 2;
+            } else {
+              emit dst x;
+            }
+          }
+        }
+      }
+    } else {
+      if (x < lo) | (x > hi) {
+        set bad = 1;
+        set need = 0;
+        set held = 0;
+      } else {
+        set need = need - 1;
+        set lo = 128;
+        set hi = 191;
+        if held == 0 {
+          emit dst x;
+        } else {
+          if held == 1 {
+            if x < 160 {
+              emit dst 92;
+              emit dst 117;
+              emit dst 48;
+              emit dst 48;
+              emit dst hexDigit(x >> 4);
+              emit dst hexDigit(x & 15);
+            } else {
+              emit dst 194;
+              emit dst x;
+            }
+            set held = 0;
+          } else {
+            if held == 2 {
+              if x < 130 {
+                set held = x - 125;
+              } else {
+                emit dst 226;
+                emit dst x;
+                set held = 0;
+              }
+            } else {
+              if ((held == 3) & (x >= 168) & (x <= 174)) | ((held == 4) & (x >= 166) & (x <= 169)) {
+                set code = select(held == 3, x - 128, x - 64);
+                emit dst 92;
+                emit dst 117;
+                emit dst 50;
+                emit dst 48;
+                emit dst hexDigit(code >> 4);
+                emit dst hexDigit(code & 15);
+              } else {
+                emit dst 226;
+                emit dst held + 125;
+                emit dst x;
+              }
+              set held = 0;
+            }
+          }
+        }
+      }
+    }
+  }
+  return (need == 0) & (bad == 0);
+}

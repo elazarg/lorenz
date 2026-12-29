@@ -1,0 +1,57 @@
+export app;
+
+// Consolidate a payout batch and approve it as a whole.
+// The batch is a flat list of pairs: payee, amount, payee, amount, ...
+// The output has one pair per distinct payee, in order of first appearance,
+// carrying the sum of all amounts for that payee.
+//
+// The result is 1 only if all of these hold.
+//   - every payee is followed by an amount, and no amount is zero
+//   - the amounts add up to exactly `control`, without wrapping
+//   - no payee receives more than `perPayee` in total, however it was split
+//
+// `total` never exceeds `control`, so in an approved batch no sum can wrap.
+stream app(mut array dst, array batch, word perPayee, word control) returns word
+    budget steps 16*n*n + 32*n + 32 width n {
+  let good = 1;
+  let total = 0;
+  let row = 0;       // number of the current pair, counting from 1
+  let odd = 0;       // 1 when the next word of the batch is an amount
+  let earlier = 0;   // 1 when the current payee appeared in a previous pair
+  let sum = 0;       // everything the batch pays to the current payee
+  let seek = 0;      // the same as row, for the inner scan
+  let tick = 0;      // the same as odd, for the inner scan
+  let same = 0;      // 1 when the inner pair names the current payee
+  for x in batch {
+    if odd == 0 {
+      set row = row + 1;
+      set earlier = 0;
+      set sum = 0;
+      set seek = 0;
+      set tick = 0;
+      for y in batch {
+        if tick == 0 {
+          set seek = seek + 1;
+          set same = y == x;
+          set tick = 1;
+        } else {
+          if same != 0 {
+            set sum = sum + y;
+            if seek < row { set earlier = 1; }
+          }
+          set tick = 0;
+        }
+      }
+      if sum > perPayee { set good = 0; }
+      if earlier == 0 { emit dst x; }
+      set odd = 1;
+    } else {
+      if x == 0 { set good = 0; }
+      if x > control - total { set good = 0; }
+      else { set total = total + x; }
+      if earlier == 0 { emit dst sum; }
+      set odd = 0;
+    }
+  }
+  return good & (odd == 0) & (total == control);
+}

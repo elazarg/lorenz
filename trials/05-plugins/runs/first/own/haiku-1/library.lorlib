@@ -1,0 +1,22 @@
+export app;
+
+// Publish the payload only when the trailing word equals seed plus the sum of the
+// payload words (mod 2^32), and the payload has at most limit words.
+// Input: payload words followed by one trailer word.
+// Every word except the last is emitted. The last word is held back as the trailer.
+stream app(mut array dst, array wire, word seed, word limit) returns word budget steps 20*n + 32 width n {
+  let sum = seed;
+  let held = 0;
+  let has = 0;
+  let count = 0;
+  for x in wire {
+    if has == 1 {
+      emit dst held;
+      set sum = sum + held;
+      set count = count + 1;
+    }
+    set held = x;
+    set has = 1;
+  }
+  return ((has == 1) & (sum == held)) & (count <= limit);
+}

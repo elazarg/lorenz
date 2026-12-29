@@ -1,0 +1,4 @@
+use "library.lorlib";
+
+plugin app upto 4096 budget steps 100*n + 60 width n
+  publish with quota(Calls);

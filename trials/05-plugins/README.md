@@ -5,7 +5,7 @@ right answer. This one asks for working [plugins](../../docs/Plugins.md). The
 description says what a plugin must do. The author chooses the algorithm, the
 budget and the split between library and client.
 
-This page was committed before the scored runs.
+This page was committed before the scored runs. See the [results](RESULTS.md).
 
 ## Stages
 
