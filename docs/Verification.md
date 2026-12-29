@@ -120,6 +120,10 @@ some allocation is unpaid. Executable search retains its own work limits.
 
 ## Compiled WebAssembly
 
+The [closed byte proofs](CompilerProof.md) replay the unrestricted
+and header-restricted policies against literal source graphs and
+binaries. The second also checks the caller's receipt limit.
+
 [`lorenz target`, `lorenz compile` and `lorenz certify`](Compiler.md) distinguish the
 source budget from the resources needed to run a binary. The first two
 search for a fitting implementation. The third checks supplied bytes

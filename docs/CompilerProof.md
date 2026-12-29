@@ -10,7 +10,7 @@ compiler invocation appears in `CompilerProof.refund`.
 Run the proof and its negative controls from the repository root.
 
 ```sh
-lake build Lorenz.Wasm.Source
+lake build Lorenz.Wasm.Replay
 lake env lean --run tests/CompilerProof.lean
 ```
 
@@ -48,6 +48,39 @@ the linked header at any storage size in the ABI. The test separately
 checks the declared grant, since an allowance of five would also
 authorize a request for four. `Verified.settles` accounts for each
 granted unit, which determines the refund from the payment.
+
+## An explicit deployment floor
+
+The second proof in [CompilerProof.lean](../tests/CompilerProof.lean) fixes
+the [two-result client](../examples/quotas/results.lor) and a different
+161-byte module. Its header grants three calls and requires exactly two
+payments and two publications, `[17]` followed by `[23]`. The source check
+also proves those publications and payments under every conforming binding.
+The byte proof concerns the linked provider in the source graph.
+
+[`Source.checkWasmFromHeader_sound`](../Lorenz/Wasm/Replay.lean) connects
+the source check to a module with a five-cell floor. `HeaderReplay.reads`
+bounds each receipt read by 73 bytes, separately from the machine's
+12 instructions, two operands, two control labels, three parameters
+and one page. `CompilerProof.Published.below` proves denial at **every**
+smaller storage size, for all ABI step and frame budgets. At or above
+the floor, `HeaderReplay.exact_run` preserves the linked result for
+all budgets. `Published.delivery` specializes this to successful calls
+with 26 steps and one frame. The header itself is a representable request.
+
+Try both sides of the gate with the variables set above.
+
+```sh
+"$lorenz" compile examples/quotas/results.lor "$out/two.wasm" \
+  --from-header --allow Calls=3 --receipt-bytes 73
+node tools/run.mjs "$out/two.wasm" 26 4 1
+node tools/run.mjs "$out/two.wasm" 26 5 1
+```
+
+The linked source can already run at three cells. The fixed binary
+therefore fails the unrestricted check. The proof also rejects a
+72-byte receipt cap. A separate executable control changes the first
+publication tag to a private drop while keeping its words and charge.
 
 ## Other clients
 

@@ -1,4 +1,4 @@
-import Lorenz.Wasm.Source
+import Lorenz.Wasm.Replay
 
 /-! Kernel check of fixed source texts and fixed bytes. No optimizer,
 filesystem loader or external proof procedure participates. -/
@@ -57,6 +57,52 @@ theorem refund (cells : Nat) (room : 3 ≤ cells) (fits : cells < top) :
   rw [amount,paid] at balanced
   exact ⟨r,out,paid,by omega⟩
 
+namespace Published
+
+def source : Lorenz.Named.Source :=
+  ⟨"results.lor", [("exact.lorlib", include_str "../examples/quotas/exact.lorlib"),
+    ("results.lor", include_str "../examples/quotas/results.lor")]⟩
+
+def caps : Spending := [("Calls", 3)]
+def expected : Claim := ⟨⟨26,5,1⟩, .published [[17],[23]], [("Calls", .exact 2)]⟩
+def limit : Wasm.Bill := ⟨⟨12,2,2⟩,3,1,161⟩
+def bytes := ByteArray.mk #[
+  0x00,0x61,0x73,0x6d,0x01,0x00,0x00,0x00,0x01,0x08,0x01,0x60,0x03,0x7f,0x7f,0x7f,
+  0x01,0x7f,0x03,0x02,0x01,0x00,0x05,0x04,0x01,0x01,0x01,0x01,0x07,0x10,0x02,0x03,
+  0x72,0x75,0x6e,0x00,0x00,0x06,0x6d,0x65,0x6d,0x6f,0x72,0x79,0x02,0x00,0x0a,0x20,
+  0x01,0x1e,0x00,0x20,0x01,0x41,0x05,0x49,0x04,0x7f,0x41,0x00,0x05,0x20,0x00,0x41,
+  0x16,0x4f,0x20,0x02,0x04,0x7f,0x41,0x04,0x05,0x41,0x00,0x0b,0x6c,0x0b,0x0f,0x0b,
+  0x0b,0x4f,0x01,0x00,0x41,0x00,0x0b,0x49,0x56,0x52,0x01,0x00,0x16,0x2c,0x03,0x00,
+  0x01,0x00,0x08,0x00,0x05,0x43,0x61,0x6c,0x6c,0x73,0x00,0x03,0x00,0x05,0x43,0x61,
+  0x6c,0x6c,0x73,0x01,0x01,0x00,0x05,0x43,0x61,0x6c,0x6c,0x73,0x04,0x01,0x04,0x01,
+  0x01,0x11,0x00,0x05,0x43,0x61,0x6c,0x6c,0x73,0x01,0x01,0x00,0x05,0x43,0x61,0x6c,
+  0x6c,0x73,0x04,0x01,0x04,0x01,0x01,0x17,0x00,0x05,0x43,0x61,0x6c,0x6c,0x73,0x05,
+  0x01]
+
+theorem source_ok : source.checkPool caps expected expected.observation = true :=
+  by decide +kernel
+
+theorem binary_ok : source.checkWasmFromHeader bytes limit 73 = true := by decide +kernel
+
+theorem checked : ∃ x : source.Client,
+    Lorenz.Named.Source.HeaderReplay x caps expected expected.observation bytes limit 73 :=
+  Lorenz.Named.Source.checkWasmFromHeader_sound source_ok binary_ok
+
+theorem delivery (cells : Nat) (room : 5 ≤ cells) (fits : cells < top) :
+    Delivers bytes limit expected.goal cells := by
+  obtain ⟨x,proof⟩ := checked
+  exact proof.headerAt room fits
+
+theorem below (b : Budget) (abi : InABI b) (small : b.cells < 5) :
+    run bytes (inputs b) limit = some none := by
+  obtain ⟨x,proof⟩ := checked
+  exact proof.denied abi small
+
+-- A full-domain module would admit this same call at three cells.
+example : source.checkWasm bytes limit = false := by decide +kernel
+example : source.checkWasmFromHeader bytes limit 72 = false := by decide +kernel
+
+end Published
 end CompilerProof
 
 open CompilerProof in
@@ -70,4 +116,10 @@ def main : IO Unit := do
   -- Change only the returned amount in the final quota event.
   if source.checkWasm (bytes.set! (bytes.size-1) 3) limit then
     throw (IO.userError "accepted an incorrect refund")
-  IO.println "Checked source and WebAssembly refund proof"
+  unless Published.source.checkWasmFromHeader Published.bytes Published.limit 73 do
+    throw (IO.userError "failed to replay the publication proof")
+  -- Preserve every word and charge. Turn just the first publication into a drop.
+  let hidden := Published.bytes.set! 0x7e 1
+  if Published.source.checkWasmFromHeader hidden Published.limit 73 then
+    throw (IO.userError "accepted a missing publication")
+  IO.println "Checked source and WebAssembly refund and publication proofs"
