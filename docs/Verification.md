@@ -1,9 +1,15 @@
-# What a V result proves
+# What a Lorenz result proves
 
 Lean checks claims about the **typed program returned by elaboration**.
-The command line runs the checks and formats their answers. The tables
-below give the premises a reviewer must connect to a particular answer.
-Names omit the `V` prefix.
+Some checks also fix the source texts, the bytes of a compiled module
+or the resources available for a particular launch. The command line
+runs the checks and formats their answers. Names below omit the Lean
+namespace prefix `V`.
+
+Start with a [source claim](#review-one-claim), a [compile-time
+value](#compile-time-values), a [WebAssembly module](#compiled-webassembly)
+or a [GPU map](#gpu-maps). The [proof boundaries](#proof-boundaries)
+apply throughout.
 
 ## Review one claim
 
@@ -32,9 +38,9 @@ lake env lean tests/Audit.lean
    evidence that the reference sweep succeeded. [`Store.interval`](../V/Stable.lean)
    explains why the sweep may skip cell counts between allocation changes.
 4. Read [`Parsed.header_sound`](../V/SourceClaims.lean) for the conclusion.
-   The [axiom audit](../tests/Audit.lean) checks imported V, Proofs and Main
-   declarations against `propext`, `Classical.choice` and `Quot.sound`.
-   It does not check that a file expresses its author's intent.
+   The [axiom audit](../tests/Audit.lean) checks declarations imported
+   from `V`, `Proofs` and `Main` against `propext`, `Classical.choice` and
+   `Quot.sound`. It does not check that a file expresses its author's intent.
 
 ## Source certificates in Lean
 
@@ -44,14 +50,96 @@ lexer, imports, resolved root and pool parser to `compileGraph`.
 `Source.checkPool_sound` checks an independently supplied header and
 grant ceilings. Its conclusion includes portable admission, spending and
 an optional data observation under all conforming procedures, plus the
-full goal for the original
-implementations. `Source.checkMinimum_sound` checks a prediction for
+full goal for the original implementations.
+`Source.checkMinimum_sound` checks a prediction for
 the least storage threshold or impossibility. Success requires a complete
 profile. See the [receipts proof](../Proofs/Receipts.lean) and the
 [embedding guide](Lean.md#check-a-complete-client).
 
 The chosen texts are part of the proposition. Which files the OS loads,
 the CLI's formatting and a source author's intentions are outside it.
+
+## Compile-time values
+
+[`v comptime FILE`](Comptime.md) reports declarations in the requested
+file. It evaluates closed word expressions using earlier linked helpers.
+Use `v check` to verify a pool header separately.
+
+| Evidence in [Comptime.lean](../V/Comptime.lean) | Conclusion |
+| --- | --- |
+| `Comptime.Stage.exactRun`, `Stage.assertion` | The recorded value and step debit are the same in every runtime environment. A successful assertion has a nonzero value. |
+| `Stage.literal`, `File.expand_reference` | The literal gives the same value. Expanding a newly declared `@name` produces one token that reads back as that word, count or amount. |
+| `File.exactWork`, `File.paid` | Actual expression debits across all declarations and assertions in one file sum to at most 65,536 steps. Each imported file has its own allowance. |
+
+The meter covers expression evaluation. Parsing and other compiler work
+have separate [limits](../experiments/compiler/LIMITS.md). Rebinding a
+helper triggers fresh evaluation. A replacement can meet its
+published price while changing a generated literal. If the expanded pool
+tokens change, `v relink` rejects the replacement.
+
+## Compiled WebAssembly
+
+[`v target`, `v compile` and `v certify`](Compiler.md) distinguish the
+source budget from the resources needed to run a binary. The first two
+search for a fitting implementation. The third checks supplied bytes
+directly. An [LLVM proposal](LLVM.md) faces the same checks as a built-in
+candidate.
+
+[`Wasm.Certificate.run`](../V/Wasm/Certificate.lean) proves successful
+metered execution on every input under any target budget covering the
+validated bill. The [decoder](../V/Wasm/Decode.lean) and
+[analysis](../V/Wasm/Analyze.lean) cover a single function in a restricted
+subset. The bill counts executed instructions including the return,
+peak operand stack and control depths, locals including parameters,
+fixed memory pages and complete module bytes.
+[`Wasm.Solution.run`](../V/Wasm/Search.lean) applies this to the selected
+module under the requested limits. Search gives no optimality guarantee.
+
+| Source | What the certificate adds |
+| --- | --- |
+| Closed pool | [`Wasm.Pool.refines` and `delivers_iff`](../V/Wasm/Validate.lean) cover all unsigned 32-bit triples of steps, cells and frames. Denial is a successful return of zero. On admission the receipt gives the exact peaks, net debits, dropped arrays and capacities, reservation outcomes, shortfalls and ordered quota movements. |
+| Named pool | [`Wasm.Pool.deploy`](../V/Wasm/Source.lean) checks any declared header and optional `--allow` caps. `Verified.settles` accounts for payment and refund. `Verified.authorized` covers every prefix of the quota trace when caps are supplied. `Verified.relink` requires unchanged pool tokens and a freshly validated replacement. The bills and traces can differ while both modules meet the same header. |
+| Open `--word FN` | [`Wasm.Kernel.paid`](../V/Wasm/WordCheck.lean) connects a call funded at the source price to the same result in the module for arbitrary arguments. `feedback` can tighten the published upper bound using the decoded result range. A cheaper target leaves the source price unchanged. |
+
+To fix a source and a module independently, combine `checkPool` and
+`checkWasm` in [`Named.Source.checkWasm_sound`](../V/Wasm/Source.lean).
+Both checks select the same client and typed program. The
+[refund proof](CompilerProof.md) fixes two source texts and 153 bytes,
+then derives one unit spent and four returned at every covered storage
+size. For arbitrary conforming provider substitutions,
+`Named.Source.Guarantees.compiled` transfers the portable observation
+after validation against the new environment.
+
+The compiler can also help [check a source bound](../V/Scalar.lean).
+[`Wasm.Kernel.proveBound`](../V/Wasm/WordEmit.lean) tries to establish
+`ensures result <= N` before publishing the proposed clause. Calls use
+the published formulas available to the client. This keeps a hidden
+callee body out of the proof even when a separate linked `--word` build
+can unfold it. For [`lane`](../examples/compiler/fields.vlib), run
+`v price examples/compiler/fields.vlib lane 0` to see the original bound
+and the size of the module that proves the tighter bound of 15.
+
+## GPU maps
+
+The [GPU commands](Gpu.md) have three distinct conclusions.
+
+| Check | Evidence and scope |
+| --- | --- |
+| `v check` or `v gpu FILE FN` | [`Gpu.Job`](../V/Gpu/Contract.lean) checks that the rounded grid fits the 32-bit index space and that logical reads, writes and the sum of helper prices fit the requested caps. Device limits remain pending. |
+| `--inspect IMAGE` | [`Gpu.Inspection.linked`](../V/Gpu/Check.lean) ties the metadata, descriptor and code to the [submitted image](../V/Gpu/ElfProof.lean). Inspection checks arity, workgroup size, reported resources and any allocation requirement. A different computation can pass these checks. |
+| `--certify IMAGE` | [`Gpu.Native.Certificate`](../V/Gpu/Validate.lean) adds instruction decoding and checks the register footprint, indexing, tail guard and word computation. `step` gives the linked helper's result for each active lane and no access for an idle lane. `address_ok` proves aligned, in-bounds addressing for valid regions. `full_trace` gives the exact logical byte totals in any permutation of the grid. |
+
+[`Gpu.Native.Certificate.end_to_end`](../V/Gpu/Certified.lean)
+connects the submitted bytes to a complete trace. Each output slot
+occurs once, and actual source charges fit the declared budget.
+
+With a caller-supplied `--profile`,
+[`Gpu.Shape.feasible_iff`](../V/Gpu/Model.lean) characterizes how many
+whole groups fit after allocation rounding. `Inspection.required`
+establishes the requested minimum, defaulting to one group. An explicit
+`resident_groups` requirement needs a profile when inspecting or
+certifying the image. The [GPU search tool](../tools/gpu.py) proposes
+images and can rank the ones that pass these checks.
 
 ## Pool commands
 
@@ -357,7 +445,7 @@ applies the same continuation transformer at these boundaries.
 [Primed.fromDrain](../Proofs/Primed.lean) composes two levels of source calls
 under a single provider environment. Its assumptions identify which
 bodies stay in place and which selected procedures must satisfy extra laws.
-These proofs depend on the included source text and V elaboration.
+These proofs depend on the included source text and Lorenz elaboration.
 They do not verify the filesystem loader or establish an independent
 semantics for the source language.
 
@@ -407,7 +495,16 @@ execute separate Lean programs.
   cover the linked procedure call on a resolved handle with packed word
   arguments. Identifying that method and staging those arguments from
   [source](../V/Pool.lean) remain elaborator responsibilities.
-- **Cost model.** Steps, cells and frames measure V execution. They give
+- **WebAssembly.** The theorem ends at the metered model of the decoded
+  subset. The host must use the certified bytes and ABI and preserve
+  initialized memory. [Engine tests](../experiments/compiler/REPORT.md)
+  provide empirical evidence about execution outside the model.
+- **GPU.** Native validation covers a subset of `gfx90a` integer maps.
+  The [launch model](../V/Gpu/Launch.lean) assumes the indicated grid and
+  valid, aligned, disjoint buffers. Device selection, actual dispatch,
+  correspondence with hardware, scheduling and cache traffic are outside
+  the proof.
+- **Cost model.** Steps, cells and frames measure Lorenz execution. They give
   no host time or memory guarantee. [Checker limits](Prices.md#checker-limits)
   can stop evaluation even for a funded program. An inconclusive search
   establishes no negative result.
