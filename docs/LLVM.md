@@ -1,0 +1,92 @@
+# Asking LLVM for a word implementation
+
+Can a compiler find a way to meet a resource limit that V's own search
+misses? In [affine.vlib](../examples/compiler/affine.vlib) the two products
+`x * 3 + x * 5` wrap modulo 2³². The implementation of `cancelScale`
+subtracts `x << 3` and adds seven. The high bits lost by the shift are
+exactly the high bits lost by wrapping the products and sum.
+
+After `lake build`, use Python 3 and LLVM with the WebAssembly backend.
+The [generator](../tools/llvm_word.py) defaults to `opt-21` and `llc-21`.
+`--opt` and `--llc` select alternative executables. Node can run the result.
+
+```sh
+v=.lake/build/bin/v
+src=examples/compiler/affine.vlib
+out=$(mktemp -d)
+"$v" target "$src" --word cancelScale
+python3 -B tools/llvm_word.py "$src" cancelScale "$out/fold.wasm" --ops 2 --result 7
+"$v" certify "$src" "$out/fold.wasm" --word cancelScale --ops 2 --result 7
+node tools/run.mjs "$out/fold.wasm" 4294967295
+python3 -B tools/llvm_word.py "$src" scaleEight "$out/scale.wasm" --ops 4
+node tools/run.mjs "$out/scale.wasm" 4294967295
+```
+
+Observed with LLVM 21.1.8 and the six [target costs](Compiler.md#choose-a-target-budget).
+
+| Function | V steps | Built-in best ops | LLVM ops | LLVM bytes | Certified result ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `scaleEight` | 8 | 8 | 4 | 41 | 4294967295 |
+| `cancelScale` | 14 | 14 | 2 | 38 | 7 |
+
+The first call prints 7. The second prints 4294967288. LLVM found a
+shift and a constant return, respectively. V's built-in search alone
+missed both operation limits and the second result ceiling. Both solver
+queries apply to **every** input. Trying `--result 6` on `cancelScale`
+fails before the file is created. The V source price stays the same.
+
+## Selecting an implementation under two limits
+
+A different optimization can cost more instructions and save control
+depth. With `shiftWord(value, position)`, V requires zero whenever
+`position` is 32 or larger. The default V lowering spends at most eight
+WebAssembly operations with one conditional. LLVM supplies an eager
+selection in nine operations with zero conditional nesting.
+
+```sh
+fields=examples/compiler/fields.vlib
+python3 -B tools/llvm_word.py "$fields" shiftWord "$out/shift.wasm"
+"$v" target "$fields" --word shiftWord --candidate "$out/shift.wasm"
+"$v" compile "$fields" "$out/flat.wasm" --word shiftWord \
+  --candidate "$out/shift.wasm" --control 0 --ops 9
+node tools/run.mjs "$out/flat.wasm" 71 32
+```
+
+Here `--control 0` chooses the LLVM code, which returns zero. On
+`shiftWindow` the V source explicitly masks `position` with 31. LLVM
+removes that mask, because a WebAssembly shift already uses the low five
+bits. The [checker](../V/Wasm/Reify.lean) reconstructs this implicit mask.
+The resulting four-operation module passes for `shiftWindow` and fails
+for `shiftWord`. On the same inputs it would return 71.
+
+## Evidence flow
+
+1. V produces a [checked word module](Compiler.md#open-words-and-compiler-feedback).
+   `--baseline` starts the experiment with the simple lowering.
+2. Python translates those bytes to target-independent LLVM i32 IR.
+   Arithmetic wraps. Both arms of a pure conditional can run eagerly.
+   To make this safe, mask every WebAssembly shift count to five bits
+   and replace a zero machine divisor with one *before* the division
+   or remainder. The original V guard still selects the defined answer.
+   This avoids [LLVM poison from large shifts](https://llvm.org/docs/LangRef.html#shl-instruction)
+   and [undefined division](https://llvm.org/docs/LangRef.html#udiv-instruction).
+3. `opt` runs its O2 pipeline. `llc` produces a WebAssembly object. The
+   wrapper keeps the function body, adds the required explicit return,
+   and exports only `run`. It drops linker metadata and the unused
+   memory import. This is an untrusted proposal.
+4. `v certify` decodes the proposed bytes again against the V helper.
+   The [affine proof](../V/Wasm/Affine.lean) collects the difference of
+   the original and reconstructed expressions using word coefficients.
+   A zero difference proves equality even on overflow. The bound and
+   resource checks use the certified bytes. A failed check leaves no
+   output file. An existing file is never overwritten.
+
+The wrapper has no authority to declare a function correct. Recheck the
+artifact with your own V executable and source before use. LLVM versions
+can generate different code. Unsupported opcodes, a different ABI or an
+unproved equality can make a correct candidate inconclusive.
+
+`python3 -B tests/llvm_word.py` additionally requires Node and
+`wasm-validate`. It compares both implementations on edge cases and
+seeded inputs, tests a deliberately incorrect backend, and reports
+engine agreement separately for any candidate rejected by the checker.
