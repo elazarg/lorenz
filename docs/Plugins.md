@@ -184,4 +184,6 @@ scratch data cannot influence the result.
 The correspondence between that model and a real
 Wasm implementation is tested separately. Run
 `python3 -B tests/plugins.py` with Node and WABT installed to repeat
-the external checks.
+the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
+compares both decoders on the same 32 requests. It counts executed
+operations, operands, labels, loads and stores in two more interpreters.
