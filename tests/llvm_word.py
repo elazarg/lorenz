@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from wasm import MAX, NODE, V, WABT, call, engine, price
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.llvm_word import lower_wasm, lower_word, propose
+from tools.llvm_word import _fresh_slots, lower_wasm, lower_word, propose
 
 
 AFFINE = Path("examples/compiler/affine.vlib")
@@ -80,10 +80,27 @@ def solver(root, tools):
     return 2 * len(xs)
 
 
+def local_assignments():
+    # Preserve the old argument on the operand stack across two writes.
+    # The tee yields 15. The set replaces it with 7 for the next read.
+    raw = bytes.fromhex("00 2000 410f 2200 4107 2100 2000 6a 6a 0b")
+    expected = bytes.fromhex("01 02 7f 410f 2101 4107 2102 2000 2001 2002 6a 6a 0b")
+    assert _fresh_slots(raw, 1) == expected
+    assert _fresh_slots(expected, 1) == expected
+    # An i32.const payload of 15 has the same byte as return.
+    for end in ["0b", "0f 0b"]:
+        assert _fresh_slots(bytes.fromhex("00 410f " + end), 0) == bytes.fromhex("00 410f 0b")
+
+
 def differential(root, tools):
     mixed = root / "mixed.vlib"
     mixed.write_text("""
         fn literal() returns word steps infer { return 15; }
+        fn reuse(word x, word y) returns word steps infer {
+          let t = x + y;
+          let u = x * y;
+          return (t ^ u) + (t | u);
+        }
         fn ops(word x, word y) returns word steps infer {
           let mask = (x == y) + (x != y) * 2 + (x < y) * 4 + (x >= y) * 8;
           let bound = select(!x, max(~x, -y), min(x, y));
@@ -92,7 +109,7 @@ def differential(root, tools):
         }
     """)
     count, checked = 0, 0
-    for path, names in [(mixed, "literal ops"),
+    for path, names in [(mixed, "literal reuse ops"),
                         (FIELDS, "lane laneNumber offset shiftWindow shiftWord quotient remainder"),
                         (DIGITS, "score pairScore")]:
         for name in names.split():
@@ -143,11 +160,12 @@ def main():
     parser.add_argument("--llc", default="llc-21")
     args = parser.parse_args()
     assert NODE and WABT, "requires node and wasm-validate"
+    local_assignments()
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         cases = solver(root, args)
         count, checked = differential(root, args)
-    print(f"LLVM: {2 + checked}/13 candidates certified, {cases + count} runtime checks")
+    print(f"LLVM: {2 + checked}/14 candidates certified, {cases + count} runtime checks")
 
 
 if __name__ == "__main__":

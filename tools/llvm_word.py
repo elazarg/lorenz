@@ -220,14 +220,73 @@ def lower_word(source: Path | str, name: str, *, v: Path | str = V, baseline: bo
         return lower_wasm(wasm.read_bytes())
 
 
-def _sized(data):
-    size = len(data)
+def _u32(size):
     out = bytearray()
     while size >= 128:
         out.append(128 | (size & 127))
         size >>= 7
     out.append(size)
-    return bytes(out) + data
+    return bytes(out)
+
+
+def _sized(data):
+    return _u32(len(data)) + data
+
+
+def _fresh_slots(body, arity):
+    # Only straight-line arithmetic. Keep the operands as slices of
+    # pending postfix code. A write materializes just the top operand in
+    # a fresh local. Older stack entries already refer to their old slots.
+    src = _Reader(body)
+    groups = src.leb()
+    count = src.leb() if groups else 0
+    if groups > 1 or (groups and src.byte() != 0x7F):
+        return body
+    names = {i: i for i in range(arity)}
+    pending, writes = bytearray(), bytearray()
+    marks = []
+    next_slot = arity
+    while not src.done():
+        start = src.pos
+        op = src.byte()
+        if op == 0x20:
+            i = src.leb()
+            if i not in names:
+                return body
+            marks.append(len(pending))
+            pending += b"\x20" + _u32(names[i])
+        elif op == 0x41:
+            src.leb(signed=True)
+            marks.append(len(pending))
+            pending += body[start:src.pos]
+        elif op in (0x21, 0x22):  # local.set or local.tee
+            i = src.leb()
+            if not marks or i >= arity + count or next_slot >= 4096:
+                return body
+            a = marks.pop()
+            writes += pending[a:] + b"\x21" + _u32(next_slot)
+            del pending[a:]
+            names[i] = next_slot
+            if op == 0x22:
+                marks.append(a)
+                pending += b"\x20" + _u32(next_slot)
+            next_slot += 1
+        elif op in _CMPS or op in _OPS or op in (0x45, 0x1B):
+            n = 3 if op == 0x1B else 1 if op == 0x45 else 2
+            if len(marks) < n:
+                return body
+            del marks[len(marks) - n + 1:]
+            pending.append(op)
+        elif op in (0x0B, 0x0F):
+            if op == 0x0F and src.byte() != 0x0B:
+                return body
+            if len(marks) != 1 or not src.done():
+                return body
+            locals_ = b"\x01" + _u32(next_slot - arity) + b"\x7f" if writes else b"\x00"
+            return locals_ + writes + pending + b"\x0b"
+        else:
+            return body
+    return body
 
 
 def _standalone(obj, arity):
@@ -240,7 +299,7 @@ def _standalone(obj, arity):
     (_, sig), (_, fn), (_, code) = sections
     if sig != _signature(arity) or fn != FUNCTION:
         raise ValueError("LLVM changed the function signature")
-    body = _body(code)
+    body = _fresh_slots(_body(code), arity)
     if body[-1:] != b"\x0b":
         raise ValueError("missing LLVM function end")
     # LLVM uses fall-through, V requires an explicit return.

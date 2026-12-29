@@ -71,9 +71,12 @@ for `shiftWord`. On the same inputs it would return 71.
    This avoids [LLVM poison from large shifts](https://llvm.org/docs/LangRef.html#shl-instruction)
    and [undefined division](https://llvm.org/docs/LangRef.html#udiv-instruction).
 3. `opt` runs its O2 pipeline. `llc` produces a WebAssembly object. The
-   wrapper keeps the function body, adds the required explicit return,
-   and exports only `run`. It drops linker metadata and the unused
-   memory import. This is an untrusted proposal.
+   wrapper takes the function body and adds the required explicit return.
+   LLVM sometimes overwrites parameters or uses `local.tee` to save and
+   reuse a value. On straight-line code the wrapper gives each write a
+   fresh slot and redirects subsequent reads, preserving earlier values
+   still on the operand stack. It exports only `run` and drops linker
+   metadata and the unused memory import. This is an untrusted proposal.
 4. `v certify` decodes the proposed bytes again against the V helper.
    The [affine proof](../V/Wasm/Affine.lean) collects the difference of
    the original and reconstructed expressions using word coefficients.
