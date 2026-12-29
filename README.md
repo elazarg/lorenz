@@ -31,6 +31,24 @@ delivery of sample 31 and retirement of packet 42. At eleven cells the
 first attempt succeeds and saves ten steps. With a 50-step draw a larger
 pool can turn an admitted call into a rejected one.
 
+## Compile a checked pool
+
+Search for a [WebAssembly implementation](docs/Compiler.md) that
+fits a target budget. Check the actual bytes against the source and
+run them with Node.
+
+```sh
+out=$(mktemp -d)
+"$v" target examples/ingest.v
+"$v" compile examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
+"$v" certify examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
+node tools/run.mjs "$out/ingest.wasm" 56 9 2
+```
+
+The target budget counts WebAssembly instructions and live operands.
+The input still grants 56 V steps, nine cells and two V frames. The
+binary checker preserves admission and every event on admitted paths.
+
 ## Delegate part of a resource
 
 Give a procedure two calls out of five. It can split those two, spend

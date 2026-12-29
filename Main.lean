@@ -1,5 +1,6 @@
 import V
 import V.Demo
+import V.Wasm.Command
 
 open V
 
@@ -27,6 +28,11 @@ private def usage : String := String.intercalate "\n" [
   "Add --spends TAG=N,TAG=LOW..HIGH to verify, require or portable for spending bounds.",
   "Portable reports header spending separately. Use --spends to require a proof.",
   "Add --allow TAG=N,TAG=N to a pool command to cap grants. Use --allow - for none.",
+  "v target FILE [OPTIONS]              compare validated WebAssembly budgets",
+  "v compile FILE NEW.wasm [OPTIONS]    write a checked standalone WebAssembly module",
+  "v certify FILE MODULE.wasm [CAPS]    check bytes independently against the source",
+  "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
+  "Target costs are ops, bytes, stack, control, locals and pages.",
   "v demo --help                       list the reference demonstrations",
   "Use '-' for an empty CSV. Supply decimal 32-bit words, up to 4096 per array.",
   "Proofs, assumptions and limits for these commands are in docs/Verification.md."]
@@ -493,6 +499,27 @@ private def profiles (left : String) (right : Option String) (cells : String) (l
       let some path := right | return .ok (explore rows n)
       return (← profile path n limits).bind (comparePrograms rows · n)
 
+private def target (op path : String) (args : List String) (limits : Limits) :
+    IO (Except String String) := do
+  let (file,opts) := if op == "target" then ("",args) else (args.headD "",args.drop 1)
+  if op != "target" && (file.isEmpty || file.startsWith "--") then return .error usage
+  let request := Wasm.Command.parse (op == "certify") opts
+  let .ok req := request | return request.map fun _ => ""
+  let mut bytes := none
+  if op == "certify" then
+    match ← Wasm.Command.read file with
+    | .error e => return .error e
+    | .ok b => bytes := some b
+  let compile := fun (block : Named.Program) => Wasm.Command.pool block.code req (op == "target") bytes
+  let result ← withSource path compile fun root => withPool root limits fun p => do
+    let _ ← checkPool p []
+    compile p.block
+  match result with
+  | .error e => return .error (located path e)
+  | .ok out =>
+    if op == "compile" then return ← Wasm.Command.write file out
+    return .ok out.message
+
 private def dispatch (args : List String) (limits : Limits) : IO (Except String String) := do
   match args with
   | ["--help"] | ["-h"] => return .ok usage
@@ -504,6 +531,9 @@ private def dispatch (args : List String) (limits : Limits) : IO (Except String 
   | ["relink", client, old, new] => return ← relink client old new limits
   | "demo" :: rest => return Demo.dispatch rest
   | op :: path :: more =>
+    if ["compile","target","certify"].contains op then
+      try return ← target op path more limits
+      catch e => return .error (toString e)
     if op == "check" || op == "interface" || op == "portable" || op == "run" || op == "trace" || op == "verify" || op == "require" || op == "price" || op == "next" || op == "funding" then
       try
         return (← sourceCommand op path more limits).mapError (located path)
@@ -514,7 +544,7 @@ private def dispatch (args : List String) (limits : Limits) : IO (Except String 
 private def command (args : List String) : IO (Except String String) := do
   if let op :: path :: rest := args then
     if ["check","portable","run","trace","verify","require","funding",
-        "explore","compare","relink"].contains op then
+        "explore","compare","relink","compile","target","certify"].contains op then
       match quotaOption "--allow" wordAmount rest with
       | .error e => return .error e
       | .ok (more,limits) => return ← dispatch (op :: path :: more) limits
