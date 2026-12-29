@@ -28,9 +28,9 @@ def query(cli, mode, file, *args, misses=(), cwd=ROOT):
     raise AssertionError((mode, file, args, result.returncode, result.stderr))
 
 
-def measure(cli, name, baseline):
-    file = f"examples/{name}.lor"
-    source = (ROOT / file).read_text()
+def measure(cli, name, baseline, corpus):
+    file = corpus / f"examples/{name}.lor"
+    source = file.read_text()
     header = re.search(r"^pool steps (\d+) cells (\d+) frames (\d+)([^{]*)\{", source, re.M)
     if not header:
         raise ValueError(f"Expected a numeric header in {file}")
@@ -64,9 +64,9 @@ def measure(cli, name, baseline):
             prove(*drops) if data else None, prove("--suffix", *arrays) if arrays else None)
 
 
-def wrong_header(cli, baseline):
+def wrong_header(cli, baseline, corpus):
     # Start with the example whose entire drop history is provable.
-    source = (ROOT / "examples/quotas/cache.lor").read_text()
+    source = (corpus / "examples/quotas/cache.lor").read_text()
     with TemporaryDirectory() as tmp:
         file = "wrong.lor"
         Path(tmp, file).write_text(source.replace("delivers ([])", "delivers ([17])"))
@@ -88,11 +88,14 @@ def wrong_header(cli, baseline):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--lorenz", type=Path, default=ROOT / ".lake/build/bin/lorenz")
+    parser.add_argument("--corpus", type=Path, default=ROOT,
+                        help="tree with examples/ and lib/ from a fixed revision")
     parser.add_argument("--baseline-only", action="store_true", help="skip the new --header checks")
     parser.add_argument("--details", action="store_true", help="print each example in summary order")
     args = parser.parse_args()
     cli = args.lorenz.resolve()
-    rows = [measure(cli, name, args.baseline_only) for name in POOLS]
+    corpus = args.corpus.resolve()
+    rows = [measure(cli, name, args.baseline_only, corpus) for name in POOLS]
     if args.details:
         for name, row in zip(POOLS, rows):
             print(name, *[{True: "yes", False: "no", None: "-"}[x] for x in row])
@@ -112,7 +115,7 @@ def main():
             raise AssertionError((label, count, (expected, total)))
     if not args.baseline_only:
         print("portable --header agrees with explicit observations on all 28 examples")
-    wrong_header(cli, args.baseline_only)
+    wrong_header(cli, args.baseline_only, corpus)
 
 
 if __name__ == "__main__":
