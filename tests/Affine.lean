@@ -37,6 +37,38 @@ example : Affine.same (.bin .sub (.bin .add product x) (.bin .mul x x)) x = fals
   by decide
 example : Affine.same (.bin .shl x (.lit 1)) (.bin .shr x (.lit 1)) = false := by decide
 
+-- Eager and lazy guards have different safety requirements. A raw shift
+-- must represent an explicitly masked operation, or be used under a guard.
+open V.Wasm (Bin Expr)
+
+private def accepts (t : Term) (e : Expr) : Bool :=
+  match (reify V.Scalar.Term.var e).run 4096 with
+  | none => false
+  | some (result,_) => same t result.val
+
+private def shift (op check : Bin) : Expr :=
+  .select (.bin op (.get 0) (.get 1)) (.const 0) (.bin check (.get 1) (.const 32))
+
+example : accepts (.bin .shr x (.bin .band y (.lit 31))) (.bin .shr (.get 0) (.get 1)) :=
+  by decide
+example : accepts (.bin .shr x y) (.bin .shr (.get 0) (.get 1)) = false := by decide
+example : accepts (.bin .shl x y) (.bin .shl (.get 0) (.get 1)) = false := by decide
+example : accepts (.bin .shr x y) (shift .shr .lt) := by decide
+example : accepts (.bin .shl x y) (shift .shl .lt) := by decide
+example : accepts (.bin .shr x y) (shift .shr .le) = false := by decide
+
+private def division (op : Bin) (d fallback : Expr) : Expr :=
+  .select (.bin op (.get 0) d) fallback (.get 1)
+
+private def clamp (c : Nat) : Expr :=
+  .select (.get 1) (.const (BitVec.ofNat 32 c)) (.bin .gt (.get 1) (.const 1))
+
+example : accepts (.bin .div x y) (division .div (clamp 1) (.const 0)) := by decide
+example : accepts (.bin .mod x y) (division .rem (clamp 1) (.get 0)) := by decide
+example : accepts (.bin .mod x y) (division .rem (clamp 1) (.const 0)) = false := by decide
+example : accepts (.bin .div x y) (division .div (clamp 0) (.const 0)) = false := by decide
+example : accepts (.bin .div x y) (division .div (.get 1) (.const 0)) = false := by decide
+
 -- The expanded size of this shared tree is exponential in its height.
 private def double : Nat → Term
   | 0 => .lit 0
@@ -56,4 +88,4 @@ end AffineTests
 
 def main : IO Unit := do
   AffineTests.limits
-  IO.println "Affine word comparison checks passed"
+  IO.println "Affine word comparison and guard checks passed"

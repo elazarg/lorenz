@@ -5,9 +5,10 @@ import V.Wasm.Function
 # Reconstruct a V word formula from decoded code
 
 A successful reconstruction proves that the machine expression cannot
-trap and denotes the returned term for every input. A raw shift needs a
-strict count bound. Division needs a nonzero divisor. We also recognize
-guarded implementations of the total V operations. Substitution through
+trap and denotes the returned term for every input. A raw shift with an
+unbounded count denotes a shift with an explicit mask. Division needs a
+nonzero divisor. We recognize both lazy and eager guarded forms of the
+total V operations. Substitution through
 local assignments accounts for shared values and checks dead stores too.
 -/
 namespace V.Wasm.Kernel
@@ -76,6 +77,16 @@ private theorem direct_ok {op : Bin} {b : Term} (h : direct op b) (env : Env) (a
     have lt := Nat.lt_of_le_of_lt (upper_ok env b) (of_decide_eq_true h)
     simp only [Bin.apply,meaning,Scalar.Bin.eval,Nat.mod_eq_of_lt lt,lt,ite_true]
 
+-- The unguarded machine operation can implement a source shift that
+-- deliberately masks its count, including counts at or above 32.
+private theorem raw_shift_ok (op : Bin) (h : op = .shl ∨ op = .shr) (a b : Word) :
+    op.apply a b = some ((meaning op).eval a (b &&& 31)) := by
+  have mask : (b &&& 31).toNat = b.toNat % 32 := by
+    rw [BitVec.toNat_and]
+    exact Nat.and_two_pow_sub_one_eq_mod b.toNat 5
+  have lt := Nat.mod_lt b.toNat (by decide : 0 < 32)
+  rcases h with rfl | rfl <;> simp only [Bin.apply,meaning,Scalar.Bin.eval,mask,lt,ite_true]
+
 def guardOp (op : Bin) (x y : Expr) : Expr :=
   match op with
   | .div => .branch y (.bin .div x y) (.const 0)
@@ -99,13 +110,56 @@ private theorem guard_ok (op : Bin) {env : Env} {x y : Expr} {a b : Word}
     · simp [truth,BitVec.lt_def,Scalar.Bin.eval,small]
   all_goals rfl
 
+/-- Eager division must be safe even on the unselected path. This
+implementation clamps a zero divisor to one before the operation. -/
+private def divisor (d : Expr) : Expr := .select d (.const 1) (.bin .gt d (.const 1))
+
+private theorem divisor_ok {env : Env} {d : Expr} {b : Word} (hd : d.eval env = some b) :
+    (divisor d).eval env = some (if b = 0 then 1 else b) := by
+  simp only [divisor,Expr.eval,hd,bind,Option.bind_some,pure,Bin.apply,truth]
+  by_cases z : b = 0
+  · subst b
+    decide
+  by_cases g : b > 1
+  · simp only [ite_eq_right z,decide_eq_true g,ite_true]
+    simp
+  · have one : b = 1 := by
+      have n : b.toNat ≠ 0 := fun h => z (BitVec.eq_of_toNat_eq h)
+      simp [BitVec.lt_def] at g
+      exact BitVec.eq_of_toNat_eq (show b.toNat = 1 by omega)
+    subst b
+    decide
+
+private def eagerOp (op : Bin) (x y : Expr) : Expr :=
+  match op with
+  | .div => .select (.bin .div x (divisor y)) (.const 0) y
+  | .rem => .select (.bin .rem x (divisor y)) x y
+  | .shl | .shr => .select (.bin op x y) (.const 0) (.bin .lt y (.const 32))
+  | _ => .bin op x y
+
+private theorem eager_ok (op : Bin) {env : Env} {x y : Expr} {a b : Word}
+    (hx : x.eval env = some a) (hy : y.eval env = some b) :
+    (eagerOp op x y).eval env = some ((meaning op).eval a b) := by
+  cases op <;> simp only [eagerOp,Expr.eval,hx,hy,divisor_ok hy,bind,Option.bind_some,pure,
+    meaning,Bin.apply]
+  case div | rem =>
+    by_cases z : b = 0
+    · subst b
+      simp [Scalar.Bin.eval]
+    · simp only [ite_eq_right z, Scalar.Bin.eval, Option.bind_some]
+  case shl | shr =>
+    by_cases small : b.toNat < 32
+    · simp [truth,BitVec.lt_def,Scalar.Bin.eval,small,Nat.mod_eq_of_lt small]
+    · simp [truth,BitVec.lt_def,Scalar.Bin.eval,small]
+  all_goals rfl
+
 private abbrev Represents (σ : Scope) (e : Expr) (t : Term) :=
   ∀ env, e.eval (σ.eval env) = some (t.eval env)
 
 private abbrev Reify (σ : Scope) (e : Expr) :=
   Scalar.Check {t : Term // Represents σ e t}
 
-private def admit {σ : Scope} {e : Expr} (t : Term) (proof : Represents σ e t) : Reify σ e := do
+private def recordTerm {σ : Scope} {e : Expr} (t : Term) (proof : Represents σ e t) : Reify σ e := do
   t.check .linked
   return ⟨t,proof⟩
 
@@ -114,10 +168,15 @@ private def binary {σ : Scope} {x y : Expr} (op : Bin) (rx : Reify σ x) (ry : 
   let ⟨a,ha⟩ ← rx
   let ⟨b,hb⟩ ← ry
   if h : direct op b then
-    admit (.bin (meaning op) a b) (by
+    recordTerm (.bin (meaning op) a b) (by
       intro env
       simp only [Expr.eval,ha,hb,bind,Option.bind_some]
       exact direct_ok h _ _)
+  else if shift : op = .shl ∨ op = .shr then
+    recordTerm (.bin (meaning op) a (.bin .band b (.lit 31))) (by
+      intro env
+      simp only [Expr.eval,ha,hb,bind,Option.bind_some]
+      exact raw_shift_ok op shift _ _)
   else failure
 
 private def conditional {σ : Scope} {c x y : Expr} (rc : Reify σ c) (rx : Reify σ x)
@@ -125,42 +184,61 @@ private def conditional {σ : Scope} {c x y : Expr} (rc : Reify σ c) (rx : Reif
   let ⟨test,hc⟩ ← rc
   let ⟨a,ha⟩ ← rx
   let ⟨b,hb⟩ ← ry
-  admit (.select test a b) (by
+  recordTerm (.select test a b) (by
     intro env
     simp only [Expr.eval,hc,ha,hb,bind,Option.bind_some,Scalar.Term.eval,bne_iff_ne]
     split <;> simp_all)
 
-private def guarded {σ : Scope} {c x y no : Expr} (op : Bin) (rx : Reify σ x) (ry : Reify σ y)
-    (h : Expr.branch c (.bin op x y) no = guardOp op x y) :
-    Reify σ (.branch c (.bin op x y) no) := do
+private def guarded {σ : Scope} {x y e : Expr} (op : Bin) (rx : Reify σ x) (ry : Reify σ y)
+    (h : e = guardOp op x y ∨ e = eagerOp op x y) : Reify σ e := do
   let ⟨a,ha⟩ ← rx
   let ⟨b,hb⟩ ← ry
-  admit (.bin (meaning op) a b) (by
+  recordTerm (.bin (meaning op) a b) (by
     intro env
-    rw [h]
-    exact guard_ok op (ha env) (hb env))
+    rcases h with h | h
+    · rw [h]
+      exact guard_ok op (ha env) (hb env)
+    · rw [h]
+      exact eager_ok op (ha env) (hb env))
+
+private def strict {σ : Scope} {x y c : Expr} (rx : Reify σ x) (ry : Reify σ y)
+    (rc : Reify σ c) : Reify σ (.select x y c) := do
+  let ⟨test,hc⟩ ← rc
+  let ⟨a,ha⟩ ← rx
+  let ⟨b,hb⟩ ← ry
+  recordTerm (.select test a b) (by
+    intro env
+    simp only [Expr.eval,hc,ha,hb,bind,Option.bind_some,pure,Scalar.Term.eval,bne_iff_ne]
+    split <;> simp_all)
+
+/-- For eager division the original divisor is the test. For a shift it
+is the unmasked right operand. Require the entire operation to match,
+including the fallback, before replacing it with the V operator. -/
+private def selectBin {σ : Scope} {x d no c : Expr} (op : Bin)
+    (rx : Reify σ x) (rd : Reify σ d) (rn : Reify σ no) (rc : Reify σ c) :
+    Reify σ (.select (.bin op x d) no c) :=
+  let y := if op == .div || op == .rem then c else d
+  if h : Expr.select (.bin op x d) no c = eagerOp op x y then
+    have ry : Reify σ y := by unfold y; split <;> assumption
+    guarded op rx ry (.inr h)
+  else strict (binary op rx rd) rn rc
 
 def reify (σ : Scope) : (e : Expr) → Reify σ e
-  | .const w => admit (.lit w) (fun _ => rfl)
-  | .get i => admit (σ i) (fun _ => rfl)
+  | .const w => recordTerm (.lit w) (fun _ => rfl)
+  | .get i => recordTerm (σ i) (fun _ => rfl)
   | .eqz x => do
     let ⟨t,h⟩ ← reify σ x
-    admit (.unary .not t) (by
+    recordTerm (.unary .not t) (by
       intro env
       simp only [Expr.eval,h,Option.map_some]
       rfl)
   | .bin op x y => binary op (reify σ x) (reify σ y)
-  | .select x y c => do
-    let ⟨test,hc⟩ ← reify σ c
-    let ⟨a,ha⟩ ← reify σ x
-    let ⟨b,hb⟩ ← reify σ y
-    admit (.select test a b) (by
-      intro env
-      simp only [Expr.eval,hc,ha,hb,bind,Option.bind_some,pure,Scalar.Term.eval,bne_iff_ne]
-      split <;> simp_all)
+  | .select (.bin op x d) no c =>
+    selectBin op (reify σ x) (reify σ d) (reify σ no) (reify σ c)
+  | .select x y c => strict (reify σ x) (reify σ y) (reify σ c)
   | .branch c (.bin op x y) no =>
     if h : Expr.branch c (.bin op x y) no = guardOp op x y then
-      guarded op (reify σ x) (reify σ y) h
+      guarded op (reify σ x) (reify σ y) (.inl h)
     else conditional (reify σ c) (binary op (reify σ x) (reify σ y)) (reify σ no)
   | .branch c x y => conditional (reify σ c) (reify σ x) (reify σ y)
 
