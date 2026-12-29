@@ -41,6 +41,33 @@ structure Certificate (j : Job) (p : Option Profile) (bytes : ByteArray) extends
   tail : code.bound.getD j.shape.lanes = j.shape.items
   computed : ∀ xs, code.value.eval (Scalar.values xs) = j.helper.eval xs
 
+/-- The tail and arithmetic have the same proof for any wrapper carrying
+this exact instruction stream. The ABI and storage declaration are
+checked against the particular linked image at attachment time. -/
+structure Code.Implements (c : Code) (j : Job) : Prop where
+  tail : c.bound.getD j.shape.lanes = j.shape.items
+  computed : ∀ xs, c.value.eval (Scalar.values xs) = j.helper.eval xs
+
+def Code.check (c : Code) (j : Job) : Except String { _ok : Unit // c.Implements j } := do
+  if tail : c.bound.getD j.shape.lanes = j.shape.items then
+    let src ← Wasm.Kernel.source j.helper
+    let some (⟨t,meaning⟩,_) := (Wasm.Kernel.reify Scalar.Term.var c.value.expr).run 1048576
+      | throw "inconclusive: native formula too large"
+    if equal : Wasm.Kernel.same src.val t then
+      return ⟨(),tail,by
+        intro xs
+        let env := Scalar.values xs
+        have read : c.value.expr.eval env = some (t.eval env) := meaning env
+        have val := Option.some.inj ((c.value.equiv env).symm.trans read)
+        exact val.trans ((Wasm.Kernel.same_sound equal env).symm.trans (src.property xs).symm)⟩
+    throw s!"inconclusive: native arithmetic does not establish '{j.helper.name}'"
+  throw s!"native tail guard does not match {j.shape.items} items"
+
+def Code.Implements.attach {c : Code} {j : Job} {p : Option Profile} {bytes : ByteArray}
+    (body : c.Implements j) (r : Inspection j p bytes) (d : Read.decode r.image.code = .ok c)
+    (abi : c.Compatible r.image) : Certificate j p bytes :=
+  ⟨r,c,d,abi,body.tail,body.computed⟩
+
 def validate (j : Job) (p : Option Profile) (bytes : ByteArray) :
     Except String (Certificate j p bytes) := do
   let r ← inspect j p bytes
@@ -48,19 +75,7 @@ def validate (j : Job) (p : Option Profile) (bytes : ByteArray) :
   | .error msg => throw msg
   | .ok c =>
     if abi : c.Compatible r.image then
-      if tail : c.bound.getD j.shape.lanes = j.shape.items then
-        let src ← Wasm.Kernel.source j.helper
-        let some (⟨t,meaning⟩,_) := (Wasm.Kernel.reify Scalar.Term.var c.value.expr).run 1048576
-          | throw "inconclusive: native formula too large"
-        if equal : Wasm.Kernel.same src.val t then
-          return ⟨r,c,d,abi,tail,by
-            intro xs
-            let env := Scalar.values xs
-            have read : c.value.expr.eval env = some (t.eval env) := meaning env
-            have val := Option.some.inj ((c.value.equiv env).symm.trans read)
-            exact val.trans ((Wasm.Kernel.same_sound equal env).symm.trans (src.property xs).symm)⟩
-        throw s!"inconclusive: native arithmetic does not establish '{j.helper.name}'"
-      throw s!"native tail guard does not match {j.shape.items} items"
+      return (← c.check j).property.attach r d abi
     throw "native instruction footprint or ABI does not match the device report"
 
 namespace Certificate
