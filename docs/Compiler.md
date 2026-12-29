@@ -167,6 +167,10 @@ target can reuse the resulting mathematical fact about the V helper.
    budgets. `Pool.delivers_iff` transports a V goal in either direction,
    including spending and ordered data. A relink needs fresh validation.
 
+A [source-to-binary proof](CompilerProof.md) fixes two V files and the
+153 bytes of a module. It derives the exact spending and refund for
+every admissible storage size.
+
 The theorem ends at V's executable model of the decoded subset. It assumes
 that the host supplies the indicated arguments, sufficient resources
 and the certified bytes, and leaves the data segment intact. The mapping

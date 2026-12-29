@@ -1,6 +1,7 @@
 import V
 import V.Demo
 import V.Wasm.Command
+import V.Wasm.Source
 
 open V
 
@@ -525,9 +526,13 @@ private def target (op path : String) (args : List String) (limits : Limits) :
     let s ← Wasm.Command.poolSolution block.code req.search bytes extra
     return Wasm.Command.report s "pool" (op == "target")
   let result ← match req.word with
-  | none => withSource path compile fun root => withPool root limits fun p => do
-      let _ ← checkPool p []
-      compile p.block
+  | none => withSource path compile fun root =>
+    match Named.parsePool root with
+    | .error e => .error e
+    | .ok p => do
+      let d ← Wasm.Pool.deploy p req.search limits (fun _ => checkPool p [])
+        (fun _ => Wasm.Command.poolSolution p.block.code req.search bytes extra)
+      return Wasm.Command.report d.solution "pool" (op == "target")
   | some fn => withSource path (fun _ => .error "--word requires a named word function") fun root => do
       let some h := root.lib.words.find? (·.name == fn) | throw s!"unknown word helper '{fn}'"
       Wasm.Command.word h req (op == "target") bytes extra
