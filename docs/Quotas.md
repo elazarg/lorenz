@@ -177,13 +177,20 @@ admits one or two calls and requires zero slots spent. An exact amount
 is a range with equal endpoints. For an upper limit of two, write
 `0..2`. The same spelling works in `--spends` with decimal endpoints.
 
-The portable interval uses only published clauses. A procedure cannot
-return more units than it received, but the interval ignores that. To
-raise the lower end, publish `ensures q.balance <= q.balance`.
+The checker also uses [conservation at calls](../Lorenz/QuotaFacts.lean).
+With one `Calls` input, each returned `Calls` balance is at most that
+input. For example, give a procedure one unit and spend it on return
+if it is still available. The total is exactly one for every provider.
+
+Several inputs of the same name can be merged. The checker uses their
+sum when it knows a numeric ceiling for each. It can still lose track
+of the total after a procedure splits one input into several outputs.
 
 `delivers` lists **every** release, and a replacement may drop private
 arrays. If `portable --header` cannot prove a list that the message also
-shows as the known suffix, remove `delivers` and ask for `--suffix`.
+shows as the known suffix, use `--suffix` if only those final releases
+matter. For a complete public result mark the intended arrays with
+`publish` and use `publishes` or `--published`.
 
 A claim selects names. Unlisted resources are still conserved. An absent
 grant fails even a range containing zero. A portable check requires the
@@ -191,8 +198,10 @@ grant fails even a range containing zero. A portable check requires the
 Only `check` and `relink`, plus `run`, `trace` and `verify` without explicit
 budgets, enforce the original linked header. The portable check uses the
 header's budget by default. Its optional `--spends` is a separate request.
-Its intervals hold for every free-cell count, including values too small
-for admission. An interval can be wider than the set of reachable spends.
+The reported intervals hold at every storage size at or above the
+portable quote. [The checker](../Lorenz/QuotaBounds.lean) starts with
+all storage sizes, then narrows the range by ruling out allocation
+failures at the quote. An interval can still include unreachable spends.
 
 ## Who chooses the grant?
 

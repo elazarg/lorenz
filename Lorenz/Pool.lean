@@ -5,6 +5,7 @@ import Lorenz.Pop
 import Lorenz.Borrow
 import Lorenz.Modules
 import Lorenz.Quota
+import Lorenz.QuotaFacts
 import Lorenz.Post.Split
 import Lorenz.NextTest
 
@@ -178,7 +179,7 @@ private def Procedure.localPrice (p : Procedure) :
   cost mode n ms := match mode with
     | .linked => p.body.code.localPrice.call.cost .linked n ms
     | .portable => ⟨p.bill.demand n,p.bill.allowance.plan.atSize (n + p.bill.growth),n + p.bill.growth,
-      LocalPrice.advance (.single (Fact.publish (layout p.body.ys) p.clauses)) 1 ms⟩
+      LocalPrice.advance (.single p.signature.publish) 1 ms⟩
   sound mode env a s n root ms size h := by
     cases mode
     · exact p.body.code.localPrice.call.sound .linked env a s n root ms size h
@@ -186,9 +187,9 @@ private def Procedure.localPrice (p : Procedure) :
     obtain ⟨direct,growth⟩ := f.isolated n a s size
     have amortized := (f.priced.paid a s (n + p.bill.growth) (Nat.add_le_add size (Nat.le_refl _))).2
     exact ⟨direct,amortized,Nat.le_trans growth (Nat.add_le_add size (Nat.le_refl _)),
-      LocalPrice.advance_ok (w := 1) (Fact.Describes.single (Fact.publish_sound _ _ (f.facts a s))) h⟩
+      LocalPrice.advance_ok (w := 1) (Fact.Describes.single (f.publish_sound a s)) h⟩
 
-/-- Only declared facts and the public price cross a procedure boundary.
+/-- The public transfer includes the quota consequences of the signature.
 A concrete quote may additionally use the selected code. A portable quote
 covers every implementation at this call site. -/
 def Procedure.invoke (p : Procedure) : Code (layout p.params) (layout p.body.ys) :=
@@ -198,12 +199,12 @@ def Procedure.invoke (p : Procedure) : Code (layout p.params) (layout p.body.ys)
     allowed := fun _ => true
     allowed_ok := fun env => Prog.allowed_of_internal (choose env).internal
     flowWeight := 1
-    summarize := Fact.Analysis.single (Fact.publish (layout p.body.ys) p.clauses)
+    summarize := Fact.Analysis.single p.signature.publish
     link := fun env => (choose env).code
     view := .invoke p.signature (fun env => (choose env).code)
     effects := .invoke (b := p.signature) choose
-    releases := .provider (Fact.publish (layout p.body.ys) p.clauses)
-      (fun env x s => Fact.publish_sound _ _ ((choose env).facts x s))
+    releases := .provider p.signature.publish
+      (fun env x s => (choose env).publish_sound x s)
       (fun env => (choose env).internal)
     calls := .single ⟨p.signature, fun env => (choose env).code, by
       intro env f yes
@@ -213,14 +214,14 @@ def Procedure.invoke (p : Procedure) : Code (layout p.params) (layout p.body.ys)
       rw [p.body.code.original]
     localPrice := p.localPrice.cut
     stepAnalysis := StepAnalysis.summary (u := p.bill.allowance)
-      (fun e => (choose e).priced) (Fact.publish (layout p.body.ys) p.clauses)
-      (fun e x s => Fact.publish_sound _ _ ((choose e).facts x s))
+      (fun e => (choose e).priced) p.signature.publish
+      (fun e x s => (choose e).publish_sound x s)
       p.bill.debits (fun e => (choose e).debited)
     portable := p.bill.allowance
     shaped := fun env => (choose env).shaped
     priced := fun env => (choose env).priced
     covers := fun env n x s => Fact.Describes.single
-      (Fact.publish_sound _ _ ((choose env).facts x s)) n }
+      ((choose env).publish_sound x s) n }
 
 inductive Method where
   | resume | cancel

@@ -641,6 +641,68 @@ def allowances(tmp):
     invoke("check", idle, "--against", process, "--allow", "-", reject=True)
 
 
+def portable_conservation(tmp):
+    # A fee after an opaque call consumes the last unit if the callee left it.
+    client = tmp / "last.lor"
+    relay = """proc relay(quota(Calls) q) {}
+    pool with (quota(Calls) q = 1) { call relay(q);
+    """
+    fee = "if split q 1 as tip { spend tip; } else {}"
+    client.write_text(relay + "}")
+    expect("Calls=0..1", invoke("portable", client))
+    client.write_text(relay + fee + "}")
+    expect("portable spending=[Calls=1]", invoke("portable", client, "--spends", "Calls=1"))
+
+    # Two Calls owners may be merged, including inside a sealed representation.
+    join = """linear Wallet = (quota(Calls), quota(Calls));
+    proc combine(Wallet both) returns (quota(Calls) leftOver) {
+      open both; unpack both as leftOver rest; merge rest into leftOver;
+    }
+    pool with (quota(Calls) q = 4) {
+      if split q 2 as part {
+        pack q part as both; seal both as Wallet; call combine(both) as (q);
+      } else {}
+    """
+    client.write_text(join + "}")
+    expect("Calls=0..4", invoke("portable", client))
+    invoke("portable", client, "--spends", "Calls=1..4", reject=True)
+    client.write_text(join + fee + "}")
+    expect("Calls=1..4", invoke("portable", client, "--spends", "Calls=1..4"))
+
+    # Both ends of the interval are reached by conforming substitutes.
+    spec = tmp / "meter.lorlib"
+    body = """export poll;
+    proc poll(quota(Calls) q, array out) returns (quota(Calls) q, array out)
+      budget steps s + 12 cells 2*s + 4 frames 1 growth 1
+      ensures q.balance >= q.balance - 2 {
+      if split q 1 as fee { spend fee; push out 1; } else {}
+    }"""
+    spec.write_text(body)
+    client.write_text("""use "meter.lorlib";
+    pool with (quota(Calls) q = 9) {
+      array out;
+      repeat 3 {
+        if split q 2 as part {
+          call poll(part, out) as (part, out);
+          merge part into q;
+        } else {}
+      }
+      if split q 1 as tip { spend tip; } else {}
+      drop out;
+    }""")
+    expect("Calls=1..7", invoke("portable", client, 59, 13, 1, "--spends", "Calls=1..7"))
+    for limits in ["2..7", "1..6"]:
+        invoke("portable", client, 59, 13, 1, "--spends", f"Calls={limits}", reject=True)
+    invoke("verify", client, 59, 13, 1, "--spends", "Calls=4")
+    candidate = tmp / "other.lorlib"
+    swapped = tmp / "swapped.lor"
+    swapped.write_text(client.read_text().replace("meter.lorlib", "other.lorlib"))
+    for amount in [0, 2]:
+        candidate.write_text(body.replace("q 1 as", f"q {amount} as"))
+        invoke("check", candidate, "--against", spec)
+        invoke("verify", swapped, 59, 13, 1, "--spends", f"Calls={1 + 3 * amount}")
+
+
 def portable(tmp):
     base = EX / "delegate.lor"
     exact = EX / "exact.lor"
@@ -922,6 +984,7 @@ if __name__ == "__main__":
         examples(Path(folder))
         allowances(Path(folder))
         portable(Path(folder))
+        portable_conservation(Path(folder))
         compare_reports(Path(folder))
         spending_ranges(Path(folder))
         funded_paths(Path(folder))
