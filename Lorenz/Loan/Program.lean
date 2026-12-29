@@ -57,20 +57,37 @@ def indexOK (g : Bounds) : Block → Bool
   | .partition q => free g q.result
   | .inlineCall c x => c.allowed g && x.indexOK []
 
-/-- The executable quote follows the expanded body. The interface quote
-stops at each inlined call and uses the callee's published price. -/
-def compute (useBills : Bool) : Block → Bound
+private def specialize (size : Option Nat) (b : Bound) : Bound :=
+  match size with
+  | none => b
+  | some k => .lit (b.eval k)
+
+private theorem eval_specialize (size : Option Nat) (b : Bound) (n : Nat) :
+    (specialize size b).eval n = b.eval (size.getD n) := by
+  cases size <;> rfl
+
+/-- One symbolic interpreter for both pricing modes. At a call, the
+interface stops at the published price. The executable quote follows the
+expanded body and resolves each formal to its source in the caller. -/
+private def estimate (useBills : Bool) (fixed : Input → Option Nat) : Block → Bound
   | .skip => .lit 0
   | .act a => .lit a.cost
-  | .seq x y => (compute useBills x).plus (compute useBills y)
+  | .seq x y => (estimate useBills fixed x).plus (estimate useBills fixed y)
   | .branch t yes no => (Bound.lit t.cost).plus
-      ((compute useBills yes).choice (compute useBills no))
-  | .loop l body => .add (.mul ((Bound.lit 1).plus (compute useBills body)) l.limit) (.lit l.setup)
-  | .partition q => .add (.mul (.lit q.cost) .depth) (.lit 2)
+      ((estimate useBills fixed yes).choice (estimate useBills fixed no))
+  | .loop l body => .add (.mul ((Bound.lit 1).plus (estimate useBills fixed body))
+      (specialize (fixed l.src) l.limit)) (.lit l.setup)
+  | .partition q => .add (.mul (.lit q.cost) (specialize (fixed q.src) .depth)) (.lit 2)
   | .inlineCall c body => (Bound.lit (c.args.cost + 1)).plus
-      (if useBills then c.bill else compute useBills body)
+      (if useBills then c.bill else estimate useBills (fun src => fixed (c.source src)) body)
+
+def compute (useBills : Bool) (b : Block) : Bound := b.estimate useBills (fun _ => none)
 
 def bound (b : Block) := b.compute false
+
+/-- Vary all unpinned lengths together up to n. Each fixed length is an
+independent ceiling and may exceed n, including when n is zero. -/
+def boundFor (fixed : Input → Option Nat) (b : Block) := b.estimate false fixed
 
 abbrev Program (len : Nat) := Prog (Op len) (State len) (State len)
 
@@ -127,58 +144,83 @@ private theorem tick_join (a b : Nat) :
     Nat.max_def, Int.max_def]
   split <;> rfl
 
-theorem quote (p : Block) (len n : Nat) :
-    (p.compile len n).quote price = Usage.tick (p.bound.eval n) := by
-  unfold bound compile
+theorem bound_seq (x y : Block) :
+    (x.seq y).bound = x.bound.plus y.bound := rfl
+
+theorem bound_branch (t : Test) (x y : Block) :
+    (branch t x y).bound = (Bound.lit t.cost).plus (x.bound.choice y.bound) := rfl
+
+/-- Exact symbolic quote for the chosen schedule. The actual run can take
+a cheaper branch or finish early. -/
+theorem quoteFor (p : Block) (len n : Nat) (fixed : Input → Option Nat) :
+    (p.compileFor len (fun src => (fixed src).getD n)).quote price =
+      Usage.tick ((p.boundFor fixed).eval n) := by
+  unfold boundFor
   have zero : Usage.zero = Usage.tick 0 := rfl
-  induction p with
+  induction p generalizing fixed with
   | skip | act => rfl
   | seq x y hx hy =>
     simp only [compileFor, Prog.quote, price, hx, hy, zero, tick_join, Nat.max_zero,
-      Usage.tick_seq, Nat.zero_add, compute, Bound.eval_plus]
+      Usage.tick_seq, Nat.zero_add, estimate, Bound.eval_plus]
   | branch t yes no hy hn =>
-    simp only [compileFor, Prog.quote, price, hy, hn, tick_join, Usage.tick_seq, compute,
+    simp only [compileFor, Prog.quote, price, hy, hn, tick_join, Usage.tick_seq, estimate,
       Bound.eval_plus, Bound.eval_choice, Bound.eval]
   | loop l body ih =>
     simp only [compileFor, Prog.quote, price, ih, zero, tick_join, Nat.max_zero,
-      Usage.tick_seq, Usage.times_tick, Nat.add_zero, compute, Bound.eval, Bound.eval_plus]
+      Usage.tick_seq, Usage.times_tick, Nat.add_zero, estimate, Bound.eval, Bound.eval_plus,
+      eval_specialize]
     rw [Nat.add_comm l.setup]
   | inlineCall c body ih =>
-    simp only [compileFor, Prog.quote, price, ih, Usage.tick_seq, Nat.add_zero, compute,
-      Bound.eval_plus, Bound.eval, Bool.false_eq_true, ite_false]
+    simp only [compileFor, Prog.quote, price, ih (fun src => fixed (c.source src)),
+      Usage.tick_seq, Nat.add_zero, estimate, Bound.eval_plus, Bound.eval, Bool.false_eq_true, ite_false]
   | partition q =>
-    simp only [compileFor, Prog.quote, price, Usage.times_tick, Usage.tick_seq, compute, Bound.eval]
+    simp only [compileFor, Prog.quote, price, Usage.times_tick, Usage.tick_seq, estimate,
+      Bound.eval, eval_specialize]
     rw [Nat.add_comm 1, Nat.add_assoc]
 
-/-- Specializing probe counts only decreases the core quote. Unlike
-state equivalence, this inequality needs no lower bound on the sizes. -/
-theorem quoteFor_le (p : Block) (len n : Nat) (sizes : Input → Nat)
-    (le : ∀ src, sizes src ≤ n) :
-    ((p.compileFor len sizes).quote price).Le ((p.compile len n).quote price) := by
-  induction p generalizing sizes with
+theorem quote (p : Block) (len n : Nat) :
+    (p.compile len n).quote price = Usage.tick (p.bound.eval n) :=
+  p.quoteFor len n (fun _ => none)
+
+/-- Raising any of the input ceilings can only increase the quote.
+Unlike state equivalence, this needs no lower bound on the sizes. -/
+theorem quoteFor_mono (p : Block) (len : Nat) (sizes upper : Input → Nat)
+    (le : ∀ src, sizes src ≤ upper src) :
+    ((p.compileFor len sizes).quote price).Le ((p.compileFor len upper).quote price) := by
+  induction p generalizing sizes upper with
   | skip | act => exact .refl _
   | seq a b ha hb =>
-    exact Usage.seq_mono (ha sizes le)
-      (Usage.seq_mono (.refl _) (Usage.join_mono (hb sizes le) (.refl _)))
+    exact Usage.seq_mono (ha sizes upper le)
+      (Usage.seq_mono (.refl _) (Usage.join_mono (hb sizes upper le) (.refl _)))
   | branch _ a b ha hb =>
-    exact Usage.seq_mono (.refl _) (Usage.join_mono (ha sizes le) (hb sizes le))
+    exact Usage.seq_mono (.refl _) (Usage.join_mono (ha sizes upper le) (hb sizes upper le))
   | inlineCall c b ih =>
     exact Usage.seq_mono (.refl _)
-      (Usage.seq_mono (ih (fun src => sizes (c.source src)) (fun _ => le _)) (.refl _))
+      (Usage.seq_mono (ih (fun src => sizes (c.source src))
+        (fun src => upper (c.source src)) (fun _ => le _)) (.refl _))
   | loop l b ih =>
     have visit := Usage.seq_mono (.refl (Usage.tick 1)) (Usage.join_mono
-      (Usage.seq_mono (ih sizes le) (.refl .zero)) (.refl .zero))
+      (Usage.seq_mono (ih sizes upper le) (.refl .zero)) (.refl .zero))
     refine Usage.seq_mono (.refl _) (Usage.seq_mono ((Usage.times_mono visit _).trans ?_) (.refl _))
-    let upper := (Usage.tick 1).seq ((((b.compile len n).quote price).seq .zero).join .zero)
-    change (upper.times (l.limit.eval (sizes l.src))).Le (upper.times (l.limit.eval n))
+    let cost := (Usage.tick 1).seq ((((b.compileFor len upper).quote price).seq .zero).join .zero)
+    change (cost.times (l.limit.eval (sizes l.src))).Le (cost.times (l.limit.eval (upper l.src)))
     have zero : Usage.zero = Usage.tick 0 := rfl
-    simp only [upper, b.quote, zero, tick_join, Nat.max_zero, Usage.tick_seq, Usage.times_tick]
+    have bound : (b.compileFor len upper).quote price =
+        Usage.tick ((b.boundFor (fun src => some (upper src))).eval 0) :=
+      b.quoteFor len 0 (fun src => some (upper src))
+    simp only [cost, bound, zero, tick_join, Nat.max_zero, Usage.tick_seq, Usage.times_tick]
     exact Usage.tick_mono (Nat.mul_le_mul_left _ (l.limit.mono (le _)))
   | partition q =>
     refine Usage.seq_mono (.refl _) (Usage.seq_mono ?_ (.refl _))
-    change ((Usage.tick q.cost).times (bits (sizes q.src))).Le ((Usage.tick q.cost).times (bits n))
+    change ((Usage.tick q.cost).times (bits (sizes q.src))).Le
+      ((Usage.tick q.cost).times (bits (upper q.src)))
     rw [Usage.times_tick, Usage.times_tick]
     exact Usage.tick_mono (Nat.mul_le_mul_left _ (bits_mono (le _)))
+
+theorem quoteFor_le (p : Block) (len n : Nat) (sizes : Input → Nat)
+    (le : ∀ src, sizes src ≤ n) :
+    ((p.compileFor len sizes).quote price).Le ((p.compile len n).quote price) :=
+  p.quoteFor_mono len sizes (fun _ => n) le
 
 theorem sound (p : Block) {len : Nat} (n : Nat) (s : State len) (space : Nat) :
     ((p.compile len n).run sem s space).2.Le (Usage.tick (p.bound.eval n)) := by
@@ -259,6 +301,15 @@ theorem initial_size (f : Func) (buf readers args) (src : Input) :
       obtain ⟨ys,hys,rfl⟩ := List.mem_map.mp (List.of_mem_zip mem).2
       simpa [limit, Subarray.size_eq, Array.toSubarray, Subarray.stop, Subarray.start]
         using bound.2 ys hys
+
+/-- Every run with the stated input ceilings respects the growth report's
+underlying formula, including below its asymptotic cutoff. -/
+theorem soundFor (f : Func) (buf readers args) (n : Nat) (fixed : Input → Option Nat)
+    (le : ∀ src, (f.initial buf readers args).size src ≤ (fixed src).getD n) :
+    (f.execute buf readers args).2.Le (Usage.tick ((f.body.boundFor fixed).eval n)) := by
+  have upper := f.body.quoteFor_mono buf.length _ (fun src => (fixed src).getD n) le
+  rw [f.body.quoteFor] at upper
+  exact (Prog.quote_sound priced _ _ _).trans upper
 
 theorem sound (f : Func) (buf readers args) :
     (f.execute buf readers args).2.Le (Usage.tick (f.cost (limit buf readers))) := by

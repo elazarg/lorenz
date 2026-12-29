@@ -18,6 +18,7 @@ import Lorenz.Portable
 import Lorenz.Next
 import Lorenz.Public
 import Lorenz.Loan.Each
+import Lorenz.Loan.Fixed
 import Lorenz.Refinement
 import Lorenz.Cases
 import Lorenz.Stream.Merge

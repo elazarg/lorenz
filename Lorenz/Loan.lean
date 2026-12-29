@@ -344,7 +344,9 @@ private def failure (f : Func) (b : Bound) : String :=
   let msg := s!"cannot prove '{f.name}' step estimate {f.formula} ≤ {b}"
   match (List.range 9).find? (fun i => f.cost i > b.eval i) with
   | some i => s!"{msg} (at n={i}, estimate {f.cost i} exceeds {b.eval i})"
-  | none => msg ++ " by coefficient comparison"
+  | none => if b.growth < f.quote.bill.growth then
+      msg ++ " (the estimate eventually exceeds every constant multiple of this ceiling)"
+    else msg ++ " by coefficient comparison"
 
 def function (helpers : List Helper) (earlier : List Func) : Parser Func := do
   let fn ← name

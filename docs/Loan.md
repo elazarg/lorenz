@@ -203,13 +203,23 @@ when the compiler expands the callee's body. The expanded
 body retains an independent checked estimate for execution.
 The checker first compares matching syntax, allowing smaller constants
 and either pairing of the arms of a maximum. This also applies to stream
-and procedure replacement. If that comparison fails, it tries shifts 0,
+and procedure replacement. A higher growth class than the limit rules
+out an all-length comparison. Otherwise the checker tries shifts 0,
 1, 2, 4 and 8. For a shift `k`, it checks each length below `k` and
 then compares coefficients in `n-k` and `bits(n)`. It uses a conservative
 coefficient envelope for branch maxima on the left and a single
 deterministically ordered arm on the right. Some true inequalities remain
 unproved. A failed comparison carries a small counterexample when one is
 found.
+
+For formulas with `bits(n)`, a second comparison uses both variables
+together. Beyond `2^k`, put `d = floor(log₂ n) - k`. Since
+`n ≥ 2^k · 2^d ≥ 2^k · (1 + d)`, write `n = 2^k · (1 + d) + r`
+and `bits(n) = k + 1 + d` with nonnegative `r` and `d`. Compare
+coefficients in those variables and check smaller lengths directly.
+The checker tries `k` from 0 through 3. This proves
+`4*bits(n) + 6 ≤ n + 14` for all lengths. At `n = 4` the two prices
+coincide, so `n + 13` is insufficient.
 
 Source ceilings and each attempted polynomial comparison have a work
 limit of 131,072 units. For two sparse polynomials of lengths `m` and `n`,

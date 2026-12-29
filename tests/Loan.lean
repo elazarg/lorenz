@@ -8,6 +8,24 @@ open Lorenz Lorenz.Scalar
 
 namespace LoanTest
 
+section
+open Lorenz.Loan
+
+private def searchWork : Bound := .add (.mul (.lit 4) .depth) (.lit 6)
+
+-- An independent depth variable cannot pay for this search with a linear bill.
+example : Compare.verify searchWork (.add .size (.lit 14)) 4 = false := by decide +kernel
+example : searchWork.fits (.add .size (.lit 14)) = true := by decide +kernel
+example : searchWork.fits (.add .size (.lit 13)) = false := by decide +kernel
+example : (Bound.mul .depth .size).fits (.mul .size .size) = true := by decide +kernel
+example : (Bound.mul .depth (.lit 0)).growth = .zero := by decide +kernel
+example : (Bound.join (.mul .depth .depth) (.mul .size .depth)).growth =
+    .term 1 1 := by decide +kernel
+example : (Bound.join (.lit 0) (.lit 1)).growth = .term 0 0 := by decide +kernel
+example : ¬∀ n, searchWork.eval n ≤ (Bound.lit 9999).eval n :=
+  Bound.growth_refutes (by decide +kernel)
+end
+
 def check (ok : Bool) (msg : String) : IO Unit := do
   unless ok do throw (IO.userError msg)
 
