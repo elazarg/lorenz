@@ -18,3 +18,4 @@ import V.Loan.Each
 import V.Refinement
 import V.Cases
 import V.Stream.Merge
+import V.Wasm
