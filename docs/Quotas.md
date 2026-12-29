@@ -357,11 +357,17 @@ prove its spending range from the published promises alone.
 
 ```sh
 "$lorenz" interface "$q/record.lorlib"
+"$lorenz" portable "$q/log.lor" --allow Credits=801 --spends Credits=800
 "$lorenz" portable "$q/batch.lor" --allow Credits=801 --spends Credits=0..800
 "$lorenz" compare "$q/log.lor" "$q/batch.lor" 3
 "$lorenz" funding "$q/batch.lor" 386
 "$lorenz" require "$q/batch.lor" 2260 1 --spends Credits=800
 ```
+
+The portable estimate buys enough room for every reservation.
+In the inline loop this proves an exact debit of **800**. At the
+call boundary the five promises still allow a provider that records
+nothing and spends nothing. The portable range there is **0..800**.
 
 Calling the library adds one step and one frame. The portable estimate
 goes from 2,404 steps to 2,405. Both versions have a 603-cell bound
@@ -582,7 +588,11 @@ cannot be fabricated from a saved word. [QuotaNames.lean](../Lorenz/QuotaNames.l
 proves the receipt includes exactly the declared names. The
 [portable analysis](../Lorenz/QuotaBounds.lean) subtracts the possible returned
 amounts from the grant on each symbolic exit and takes the interval
-covering all those outcomes.
+covering all those outcomes. For `portable`, the estimate also rules
+out refusals caused by insufficient storage. The checker intersects
+both spending ranges. A request larger than its `upto` limit or a
+payment larger than the balance can still fail. Use `explore` to see
+how smaller pools change the possible payments.
 
 There is also a [direct test for zero](../Lorenz/Effects.lean). Suppose a
 loop writes `slots.balance` into an array, charges `Calls` on successful

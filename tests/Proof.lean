@@ -259,6 +259,35 @@ example : visible.checkMinimum { results.goal with observation := .suffix [[17],
 example : visible.checkMinimum { results.goal with observation := .published [[17],[23]] }
     none = true := by decide +kernel
 
+-- A client has enough room for the reservation on every run covered by
+-- its header. The same payment and publication are false at two cells.
+def charged : Source := .single
+  "proc take(quota(Calls) q) ensures q.balance == q.balance - 1 {
+     if split q 1 as fee { spend fee; } else {}
+   }
+   pool steps 16 cells 6 frames 1 publishes ([42]) spends (Calls = 1)
+     with (quota(Calls) q = 1) {
+     array out;
+     reserve out 1 { fill out 42; call take(q); } else {}
+     publish out;
+   }"
+
+def payment : Claim := ⟨⟨16,6,1⟩,.published [[42]],[("Calls",.exact 1)]⟩
+
+example : ∃ x : charged.Client,
+    Source.Guarantees x [("Calls",1)] payment payment.observation := by
+  apply Source.checkPool_sound
+  decide +kernel
+
+example : charged.checkMinimum payment.goal (some 4) = true := by decide +kernel
+
+-- Without the budget, both the empty publication and a zero debit must
+-- remain possible. No assumption about successful allocation leaks out.
+example : (charged.client?.map fun c =>
+    let p := c.parsed
+    (p.block.outputsFor .published).all (·.proves payment.observation) ||
+    coversSpending p.pool.ranges payment.spends) = some false := by decide +kernel
+
 end ClientCheck
 
 namespace ProjectionCheck

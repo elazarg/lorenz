@@ -290,12 +290,19 @@ def optional_payments(tmp):
         invoke("verify", client, 2409, 386, 0, "--spends", f"Calls={maximum}")
         if maximum:
             invoke("portable", client, "--spends", f"Calls=0..{maximum - 1}", reject=True)
-            invoke("portable", client, "--spends", f"Calls=1..{maximum}", reject=True)
+            invoke("portable", client, "--spends", f"Calls={maximum}")
+            invoke("portable", client, "--spends", f"Calls={maximum + 1}..{maximum + 2}", reject=True)
+            invoke("verify", client, 2409, 4, 0, "--spends", f"Calls=1..{maximum}", reject=True)
 
-    # Each change invalidates a different premise. A refusal can cost
-    # more, a residue can still be spent, or the last debit can change.
+    # At four cells a refused reservation can be more expensive than a
+    # success. Only the funded range rules out allocator refusal.
+    write(1500, pay(4), pay(6))
+    invoke("portable", client, "--spends", "Calls=800")
+    invoke("portable", client, "--spends", "Calls=1200", reject=True)
+    expect("net=1200 returned=300", invoke("funding", client, 4))
+
+    # A residue can still be spent, or the last debit can change.
     for grant, success, refusal, false_limit, cells, paid in [
-        (1500, pay(4), pay(6), 800, 4, 1200),
         (11, pay(4, pay(1)), "", 8, 386, 11),
         (801, pay("select(c.balance - 5, 4, 5)"), "", 800, 386, 801),
     ]:
@@ -328,7 +335,9 @@ def record_batch(tmp):
     direct, batch = EX / "log.lor", EX / "batch.lor"
     for file, depth in [(direct, 0), (batch, 1)]:
         expect(f"steps<={2404 + depth} cells<=603 frames<={depth}", invoke("check", file))
-        expect("portable spending=[Credits=0..800]", invoke("portable", file))
+        expected = "800" if file == direct else "0..800"
+        expect(f"portable spending=[Credits={expected}]", invoke("portable", file))
+        invoke("portable", file, "--spends", "Credits=800", reject=file != direct)
         invoke("portable", file, "--spends", "Credits=0..799", reject=True)
         for cells, paid in [(3, 0), (4, 4), (386, 512), (387, 800)]:
             expect(f"peak=801 net={paid} returned={801 - paid}", invoke("funding", file, cells))
@@ -567,7 +576,10 @@ def long_loops(tmp):
       }
       drop a;
     }""")
-    expect("portable spending=[Calls=0..16]", invoke("portable", client))
+    # At the proved portable price every allocation can succeed.
+    expect("portable spending=[Calls=16]", invoke("portable", client))
+    invoke("portable", client, 196, 51, 0, "--spends", "Calls=16")
+    invoke("portable", client, 196, 51, 0, "--spends", "Calls=0..15", reject=True)
     schedule = invoke("explore", client, 0)
     expect("cells=2..2 draw=68 work=68 peak=2 frames=0 drops=[[]] spends=[Calls=0]", schedule)
     expect("cells=3..3 need 4 cells", schedule)

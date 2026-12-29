@@ -97,6 +97,13 @@ growth and the choice of private body.
 
 ## When a storage estimate closes the profile
 
+Every finite core program at a fixed input has a sufficiently large
+pool with no allocator refusals. [`Store.exists_clear`](../Lorenz/Stable.lean)
+first finds enough space for a prefix. Extra space then keeps the prefix
+stable and pays for the continuation at the same input. As a result,
+[`Profile.table_complete`](../Lorenz/Bounded.lean) proves a finite reference
+table exists even for a core program without a price.
+
 [`Store.boundedPeak_iff`](../Lorenz/Bounded.lean) characterizes a uniform
 ceiling `s` on the storage peak for every pool of size at least `s`.
 The run at `s` must fit its storage and have no allocation refusals.
@@ -241,6 +248,14 @@ the same sequence, choice and iteration rules as other facts. A local
 release after the call can establish a suffix. Forgetting arrays on an
 analysis limit discards any claim of completeness.
 
+[`Releases.sound_if`](../Lorenz/Releases.lean) also accepts evidence
+that no allocation was refused. At the [portable storage quote](#when-a-storage-estimate-closes-the-profile),
+this rules out the insufficient-storage arm of `reserve` and `issue`.
+A request exceeding its `upto` limit can still fail. A procedure can
+still make any choice its public clauses permit. The iteration proof
+uses a total step on arbitrary inputs and proves agreement on every
+visited step. No extra storage is supplied by the executable.
+
 An array created in the client can have a [repeated prefix](../Lorenz/Period.lean).
 The content invariant says its words equal `B` repeated some number of
 times followed by `T`. A separate proof gives the length `L`. For
@@ -258,7 +273,10 @@ reconstruction when the length is exact and the result fits the limit.
 the selected projection in execution order for every environment and
 cell count. `Block.published_eq` proves exact agreement on all public
 results. `Output.proves_sound` checks one description. `Parsed.portable_output`
-combines all exits with admission and spending. Its conclusion is the
+combines unconditional exit facts with admission and spending.
+`Block.provesAtQuote_sound` allows either analysis to establish the
+result. The CLI and `Source.checkPool` use `Parsed.funded_output` to
+combine that result and the debit bounds at the given budget. Its conclusion is the
 same `Verify.Holds` as a successful linked check, universally quantified
 over providers. For `--suffix`, [`Verify.Holds.suffix`](../Lorenz/Verify.lean)
 says that some earlier list followed by the requested arrays is the
@@ -366,11 +384,14 @@ each seal. A provider's current body is irrelevant to that test.
 [`Enclosed.range_sound` and `Parsed.portable_range`](../Lorenz/QuotaBounds.lean)
 bound the actual history and establish every requested spending
 claim when `coversSpending` succeeds. `Parsed.portable_spends` gives
-the single-amount case. Their premise is independent of
-the admission budget. The `header spending` line tests the source
-claim's own bounds, independently of the command's requested
-`--spends` bounds. Use the portable admission theorem as well to
-conclude that the run is funded. A wide interval is insufficient evidence
+the single-amount case. Their premise is independent of the admission
+budget. At or above the portable storage quote, `Enclosed.fundedRange_sound`
+also justifies intersecting the range with a second estimate that
+excludes allocator refusals. Each analysis can prove facts the other
+misses. For example, the unconditional analysis can skip long runs of
+uniform payments. `portable` uses the intersection. The `header spending`
+line tests the header's own bounds, independently of the command's
+requested `--spends` bounds. A wide interval is insufficient evidence
 for a precise spend. It need not have witnesses at both endpoints.
 [`Parsed.portable_goal`](../Lorenz/QuotaNames.lean) combines a portable budget
 and portable spending bounds into `Verify.Holds` with no array observation

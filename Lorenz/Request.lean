@@ -42,6 +42,22 @@ private theorem request_run (k : Kind) (limit : Nat) (x : Word) (b : Buffer) (re
   · erw [ite_eq_right h, ite_eq_right h]
     rfl
 
+/-- A width within the ceiling reaches the allocator. This implication
+deliberately has no converse for a width rejected by the planner. -/
+private theorem request_no_refusal (k : Kind) (limit : Nat) (x : Word) (b : Buffer)
+    (rest : k.denote) (s : Nat) (le : x.toNat ≤ limit)
+    (clear : Clear ((requestCode k limit).code.history sem observe (x,b,rest) s))
+    (bad : b.reserve x.toNat s = .inr b) : False := by
+  simp only [requestCode, pureEdit, observedEdit, liftEdit, group, Block.seq, Block.branch, Block.prim,
+    Block.first, Block.swap, Block.assoc, Block.dist, Block.inr, Block.leaf, Prog.history,
+    Prog.run, Prog.thenRun, sem, observe] at clear
+  erw [ite_eq_left le] at clear
+  change Clear ((Prog.prim (.reserve (min x.toNat limit))).history sem observe b
+    (Demand.zero.remaining (Demand.zero.remaining s))) at clear
+  simp [Demand.remaining, Demand.zero, Nat.min_eq_left le] at clear
+  simp only [Prog.history,observe,sem,bad] at clear
+  contradiction
+
 open Fact
 
 private def over (limit : Nat) (word : Mark) : Bool :=
@@ -52,45 +68,50 @@ private theorem over_sound {root : Tree} {m : Mark} {limit n : Nat}
   Nat.lt_of_lt_of_le (of_decide_eq_true yes)
     (Nat.le_trans (Amount.floor_le root _) (Transfer.lower_ok h))
 
-private def certain (limit : Nat) (word spare : Mark) : Bool :=
+private def certain (funded : Bool) (limit : Nat) (word spare : Mark) : Bool :=
   (decide (2^32 ≤ limit+1) || Transfer.covered word (.lit limit)) &&
-    (Transfer.covered word (Transfer.lower spare) || (Amount.lit limit).le (Transfer.lower spare))
+    (funded || Transfer.covered word (Transfer.lower spare) ||
+      (Amount.lit limit).le (Transfer.lower spare))
 
-private theorem certain_sound {root : Tree} {m spare : Mark} {x : Word} {limit n : Nat}
+private theorem certain_sound {funded : Bool} {root : Tree} {m spare : Mark} {x : Word} {limit n : Nat}
     (h : Holds root m (.atom x.toNat)) (hb : Holds root spare (.atom n))
-    (yes : certain limit m spare = true) : x.toNat ≤ limit ∧ x.toNat ≤ n := by
+    (yes : certain funded limit m spare = true) : x.toNat ≤ limit ∧ (funded = false → x.toNat ≤ n) := by
   simp only [certain, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at yes
   have le : x.toNat ≤ limit := by
     rcases yes.1 with large | covered
     · have := x.isLt
       omega
     · exact Transfer.covered_ok h covered
-  refine ⟨le, Nat.le_trans ?_ (Transfer.lower_ok hb)⟩
-  rcases yes.2 with exactWidth | maximum
+  refine ⟨le, fun no => Nat.le_trans ?_ (Transfer.lower_ok hb)⟩
+  rcases yes.2 with (paid | exactWidth) | maximum
+  · exact (Bool.false_ne_true (no.symm.trans paid)).elim
   · exact Transfer.covered_ok h exactWidth
   · exact Nat.le_trans le (Amount.le_sound maximum root)
 
-def requestFlow (limit : Nat) : Flow := fun m =>
+private def requestFlowIf (limit : Nat) (funded : Bool) : Flow := fun m =>
   let success := Mark.inl (.pair (Transfer.pending m.snd.fst (Transfer.atMost m.fst limit)) m.snd.snd)
   let refusal := Mark.inr m.snd
   if over limit m.fst then [refusal]
-  else if certain limit m.fst m.snd.fst.fst then [success]
+  else if certain funded limit m.fst m.snd.fst.fst then [success]
   else [success,refusal]
 
-private theorem request_sound (k : Kind) (limit : Nat)
-    (a : Word × Buffer × k.denote) (s : Nat) :
-    Describes (requestFlow limit) ((Kind.pair .word (.pair .buffer k)).measure.view a)
+def requestFlow (limit : Nat) : Flow := requestFlowIf limit false
+
+private theorem request_sound (k : Kind) (limit : Nat) (funded : Bool)
+    (a : Word × Buffer × k.denote) (s : Nat)
+    (clear : funded = true → Clear ((requestCode k limit).code.history sem observe a s)) :
+    Describes (requestFlowIf limit funded) ((Kind.pair .word (.pair .buffer k)).measure.view a)
       ((Kind.sum (.pair .pending k) (.pair .buffer k)).measure.view
         ((requestCode k limit).code.run sem a s).1) := by
   obtain ⟨x,b,rest⟩ := a
   erw [request_run k limit x b rest s]
   intro root m h
   change Holds root m (.pair (.atom x.toNat) (.pair (.pair (.atom b.spare) (.words b.data)) (k.measure.view rest))) at h
-  have refuse (no : certain limit m.fst m.snd.fst.fst = false) :
-      .inr m.snd ∈ requestFlow limit m := by
-    unfold requestFlow
+  have refuse (no : certain funded limit m.fst m.snd.fst.fst = false) :
+      .inr m.snd ∈ requestFlowIf limit funded m := by
+    unfold requestFlowIf
     split <;> simp [no]
-  have fits := certain_sound (x := x) (limit := limit) h.fst h.snd.fst.fst
+  have fits := certain_sound (funded := funded) (x := x) (limit := limit) h.fst h.snd.fst.fst
   by_cases le : x.toNat ≤ limit
   · erw [ite_eq_left le]
     cases e : b.reserve x.toNat s with
@@ -98,16 +119,18 @@ private theorem request_sound (k : Kind) (limit : Nat)
       have valid : over limit m.fst = false :=
         Bool.eq_false_iff.mpr fun bad => Nat.not_lt_of_ge le (over_sound h.fst bad)
       refine ⟨.inl (.pair (Transfer.pending m.snd.fst (Transfer.atMost m.fst limit)) m.snd.snd), ?_, ?_⟩
-      · simp only [requestFlow,valid,Bool.false_eq_true,ite_false]
+      · simp only [requestFlowIf,valid,Bool.false_eq_true,ite_false]
         split <;> simp
       · exact ⟨Transfer.pending_ok h.snd.fst (Transfer.atMost_ok h.fst le) e, h.snd.snd⟩
     | inr old =>
       obtain ⟨eq,lt⟩ := (Buffer.refused_iff ..).mp e
       subst old
-      have no : certain limit m.fst m.snd.fst.fst = false := by
+      have no : certain funded limit m.fst m.snd.fst.fst = false := by
         apply Bool.eq_false_iff.mpr
         intro yes
-        have spare := (fits yes).2
+        have unpaid : funded = false := Bool.eq_false_iff.mpr fun paid =>
+          request_no_refusal k limit x b rest s le (clear paid) e
+        have spare := (fits yes).2 unpaid
         have := b.fits
         unfold Buffer.spare at spare
         unfold Buffer.required at lt
@@ -118,7 +141,9 @@ private theorem request_sound (k : Kind) (limit : Nat)
 
 def request (k : Kind) (limit : Nat) :
     Code (.pair .word (.pair .buffer k)) (.sum (.pair .pending k) (.pair .buffer k)) :=
-  (requestCode k limit).withFlow (requestFlow limit) (request_sound k limit)
+  let p := requestCode k limit
+  { p.withFlow (requestFlow limit) (fun a s => request_sound k limit false a s (by simp)) with
+    releases := .closedIf p.code (requestFlowIf limit) (request_sound k limit) }
 
 /-- A bounded expression always pays for computing and testing the width.
 Both scoped and first-class dynamic requests use this same operation. -/

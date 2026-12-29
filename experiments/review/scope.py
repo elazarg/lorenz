@@ -103,7 +103,7 @@ def main():
         ("portable with all header observations repeated", 6, 28),
         ("portable --spends at the portable estimate", 11, 13),
         ("portable --drops at the portable estimate", 1, 21),
-        ("portable --suffix for the same arrays at the portable estimate", 5, 21),
+        ("portable --suffix for the same arrays at the portable estimate", 5 if args.baseline_only else 7, 21),
     ]
     for (label, expected, total), column in zip(questions, zip(*rows), strict=True):
         count = column.count(True), len(column) - column.count(None)

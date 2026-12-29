@@ -191,12 +191,14 @@ private def storage (p : Verify.Program) (args : List String) : Except String St
 private def beforeDrops (s : String) := !["--drops", "--published", "--suffix"].contains s
 
 private def portableResult (block : Named.Program) (o : Verify.Observation) :
-    Except String { _msg : String // (block.outputsFor o.channel).all (·.proves o) = true } := do
+    Except String { _msg : String // block.provesAtQuote o = true } := do
   if h : o = .any then
-    return ⟨"", by subst o; exact List.all_eq_true.mpr (fun _ _ => rfl)⟩
-  let exits := block.outputsFor o.channel
-  if ok : exits.all (·.proves o) = true then
+    return ⟨"", by
+      subst o
+      exact Bool.or_eq_true_iff.mpr (.inl (List.all_eq_true.mpr (fun _ _ => rfl)))⟩
+  if ok : block.provesAtQuote o = true then
     return ⟨s!"\nportable{describeGoal o} proved",ok⟩
+  let exits := block.fundedOutputs o.channel
   let detail := match exits.find? (fun x => !(x.proves o)) with
     | none => ""
     | some r =>
@@ -299,11 +301,11 @@ private def portableHeader {root} (p : Named.Parsed root) (c : Named.Claim) :
       Verify.Holds (p.block.link env) c.goal s } := do
   if budget : p.block.portableCheck c.budget = true then
     let output ← portableResult p.block c.observation
-    let bounds := p.pool.ranges
+    let bounds := p.pool.fundedRanges
     if paid : Named.coversSpending bounds c.spends = true then
       let msg := estimate p.block.portableQuote ++ "\nportable header proved" ++
         describeClaim c.goal
-      return ⟨msg,p.portable_output c.budget budget paid output.property⟩
+      return ⟨msg,p.funded_output c.budget budget paid output.property⟩
     throw (s!"cannot prove{showSpending c.spends} across procedure changes\n" ++
       s!"portable spending=[{showAmounts bounds}]")
   throw (exceeds "portable" p.block.portableQuote c.budget)
@@ -320,7 +322,7 @@ private def portablePool {root} (p : Named.Parsed root) (args : List String) : E
       [toString c.budget.steps, toString c.budget.cells, toString c.budget.frames] ++ limits
     | _, _ => limits
   let cost ← evalBlock "portable" p.block budget
-  let bounds := p.pool.ranges
+  let bounds := p.pool.fundedRanges
   let detail := s!"portable spending=[{showAmounts bounds}]"
   unless Named.coversSpending bounds asked do
     throw s!"cannot prove{showSpending asked} across procedure changes\n{detail}"

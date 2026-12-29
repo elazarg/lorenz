@@ -146,20 +146,30 @@ end Output
 
 namespace Block
 
-def outputsFor (p : Block unitSize unitSize) (ch : Channel) : List Output :=
+def resultsAt (p : Block unitSize unitSize) (funded : Bool) (ch : Channel) : List Output :=
   let initial := Mark.known (.lit 0)
-  let exits := p.releases.analysis ch Analysis.allowance (.pair initial initial)
+  let exits := p.releases.analyze funded ch Analysis.allowance (.pair initial initial)
   exits.map fun m => Output.read m.snd
+
+def outputsFor (p : Block unitSize unitSize) := p.resultsAt false
+
+def fundedOutputs (p : Block unitSize unitSize) := p.resultsAt true
 
 def outputs (p : Block unitSize unitSize) := p.outputsFor .audit
 
-theorem outputsFor_cover (p : Block unitSize unitSize) (ch : Channel) (e : Providers) (s : Nat) :
-    ∃ r ∈ p.outputsFor ch, r.Describes ((observations ch (p.link e) s).map Buffer.data) := by
+theorem resultsAt_cover (p : Block unitSize unitSize) (funded : Bool)
+    (ch : Channel) (e : Providers) (s : Nat)
+    (clear : funded = true → Clear ((p.link e).history sem observe () s)) :
+    ∃ r ∈ p.resultsAt funded ch, r.Describes ((observations ch (p.link e) s).map Buffer.data) := by
   let initial := Mark.known (.lit 0)
-  obtain ⟨m,mem,ok⟩ := p.releases.sound ch e Analysis.allowance () s (.atom 0) (.atom 0)
+  obtain ⟨m,mem,ok⟩ := p.releases.sound_if funded ch e Analysis.allowance () s (.atom 0) clear (.atom 0)
     (.pair initial initial) ⟨known_ok rfl,known_ok rfl⟩
   rw [observations_eq]
   exact ⟨_,List.mem_map.mpr ⟨m,mem,rfl⟩,Output.read_record ok.snd⟩
+
+theorem outputsFor_cover (p : Block unitSize unitSize) (ch : Channel) (e : Providers) (s : Nat) :
+    ∃ r ∈ p.outputsFor ch, r.Describes ((observations ch (p.link e) s).map Buffer.data) :=
+  p.resultsAt_cover false ch e s (by simp)
 
 theorem outputs_cover (p : Block unitSize unitSize) (e : Providers) (s : Nat) :
     ∃ r ∈ p.outputs, r.Describes ((drops (p.link e) s).map Buffer.data) :=
@@ -170,6 +180,29 @@ theorem proves_output {p : Block unitSize unitSize} {o : Verify.Observation}
     o.accepts (observations o.channel (p.link e) s) = true := by
   obtain ⟨_,mem,facts⟩ := p.outputsFor_cover o.channel e s
   exact Output.proves_sound (List.all_eq_true.mp ok _ mem) facts
+
+/-- At or above the portable storage quote, no allocation refusal can
+occur. Over-limit requests and opaque calls still need separate evidence. -/
+theorem proves_funded {p : Block unitSize unitSize} {o : Verify.Observation}
+    (ok : (p.fundedOutputs o.channel).all (·.proves o) = true) (e : Providers) (s : Nat)
+    (above : p.portableQuote.cells.peak ≤ s) :
+    o.accepts (observations o.channel (p.link e) s) = true := by
+  obtain ⟨_,mem,facts⟩ := p.resultsAt_cover true o.channel e s (fun _ => p.portableClear e s above)
+  exact Output.proves_sound (List.all_eq_true.mp ok _ mem) facts
+
+/-- Keep every unconditional proof. The two searches can hit their
+analysis limits at different places in the same program. -/
+def provesAtQuote (p : Block unitSize unitSize) (o : Verify.Observation) : Bool :=
+  (p.fundedOutputs o.channel).all (·.proves o) ||
+  (p.outputsFor o.channel).all (·.proves o)
+
+theorem provesAtQuote_sound {p : Block unitSize unitSize} {o : Verify.Observation}
+    (ok : p.provesAtQuote o = true) (e : Providers) (s : Nat)
+    (above : p.portableQuote.cells.peak ≤ s) :
+    o.accepts (observations o.channel (p.link e) s) = true := by
+  cases Bool.or_eq_true_iff.mp ok with
+  | inl yes => exact proves_funded yes e s above
+  | inr yes => exact proves_output yes e s
 
 /-- The entire published list, including its order and length, is fixed
 across conforming calls even when private releases vary. -/
@@ -194,5 +227,17 @@ theorem Parsed.portable_output {root : Modules.Project} (p : Parsed root) (b : B
   have ok := p.portable_goal b budget paid env s more
   exact ⟨ok.1,Bool.and_eq_true_iff.mpr ⟨(Bool.and_eq_true_iff.mp ok.2).1,
     Block.proves_output result env s⟩⟩
+
+/-- One budget discharges both conditional analyses. -/
+theorem Parsed.funded_output {root : Modules.Project} (p : Parsed root) (b : Budget)
+    (budget : p.block.portableCheck b = true) {costs : SpendingGoals}
+    (paid : coversSpending p.pool.fundedRanges costs = true) {o : Verify.Observation}
+    (result : p.block.provesAtQuote o = true) (env : Providers)
+    (s : Nat) (more : b.cells ≤ s) :
+    Verify.Holds (p.block.link env) ⟨b.steps,b.frames,o,costs⟩ s := by
+  have ok := p.goalAt true b budget paid env s more
+  have fits : p.block.portableQuote.Fits b := of_decide_eq_true budget
+  exact ⟨ok.1,Bool.and_eq_true_iff.mpr ⟨(Bool.and_eq_true_iff.mp ok.2).1,
+    Block.provesAtQuote_sound result env s (Nat.le_trans fits.2.1 more)⟩⟩
 
 end Lorenz.Named

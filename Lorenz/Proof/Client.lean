@@ -58,8 +58,8 @@ def checkPool (src : Source) (limits : Spending) (c : Claim)
     decide (p.claim = some c) &&
     (Grant.checkLimits p.pool.grants limits).toOption.isSome &&
     p.block.portableCheck c.budget &&
-    coversSpending p.pool.ranges c.spends &&
-    (p.block.outputsFor result.channel).all (·.proves result) &&
+    coversSpending p.pool.fundedRanges c.spends &&
+    p.block.provesAtQuote result &&
     (c.check p.block Evaluate.changes).toOption.isSome
 
 /-- All the conclusions hold for the same client. The actual loaded
@@ -82,7 +82,7 @@ theorem checkPool_sound {src : Source} {limits : Spending} {c : Claim}
   rename_i x loaded
   simp only [Bool.and_eq_true, decide_eq_true_eq] at accepted
   obtain ⟨⟨⟨⟨⟨declared,allowed⟩,funded⟩,paid⟩,output⟩,linked⟩ := accepted
-  refine ⟨x,loaded,declared,?_,x.parsed.portable_output _ funded paid output,?_⟩
+  refine ⟨x,loaded,declared,?_,x.parsed.funded_output _ funded paid output,?_⟩
   · cases e : Grant.checkLimits x.parsed.pool.grants limits with
     | error _ => simp [e, Except.toOption] at allowed
     | ok u => cases u; rfl

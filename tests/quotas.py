@@ -700,9 +700,10 @@ def portable(tmp):
       }
       drop a;
     }""")
-    expect("portable spending=[Calls=2,Pages=0..2]", invoke("portable", client, "--spends", "Calls=2"))
+    expect("portable spending=[Calls=2,Pages=2]", invoke("portable", client, "--spends", "Calls=2"))
     invoke("verify", client, 36, 14, 0, "--spends", "Calls=2,Pages=2")
-    invoke("portable", client, "--spends", "Pages=2", reject=True)
+    invoke("portable", client, "--spends", "Pages=2")
+    invoke("portable", client, "--spends", "Pages=0..1", reject=True)
 
 
 def compare_reports(tmp):
@@ -874,6 +875,44 @@ def word_budget(tmp):
     check("select(1, 2, 3 + 0 + 0)", "2", 2, 13)
 
 
+def funded_paths(folder):
+    """Only storage refusals disappear once the portable price fits."""
+    path = folder / "paid.lor"
+    client = """proc take(quota(Calls) q) ensures q.balance == q.balance - 1 {
+      if split q 1 as fee { spend fee; } else {}
+    }
+    pool steps 16 cells 6 frames 1 publishes ([42]) spends (Calls = 1)
+        with (quota(Calls) q = 1) {
+      array out;
+      reserve out 1 { fill out 42; call take(q); } else {}
+      publish out;
+    }"""
+    path.write_text(client)
+    expect("portable header proved published=[[42]] spends=[Calls=1]",
+           invoke("portable", path, "--header"))
+    invoke("portable", path, 16, 5, 1, "--published", "42", reject=True)
+    invoke("portable", path, 16, 6, 1, "--published", "42", "--spends", "Calls=0", reject=True)
+    expect("published=[[]] spends=[Calls=0]", invoke("explore", path, 0))
+    invoke("verify", path, 14, 4, 1, "--published", "42", "--spends", "Calls=1")
+    invoke("verify", path, 16, 2, 1, "--published", "42", reject=True)
+
+    # Rebinding is opaque even when the linked provider always charges.
+    path.write_text(client.replace(" ensures q.balance == q.balance - 1", ""))
+    invoke("check", path)
+    expect("cannot prove spends=", invoke("portable", path, "--header", reject=True))
+    expect("portable spending=[Calls=0..1]", invoke("portable", path, "--published", "42"))
+    # A comparison against a user limit is still observable at any size,
+    # both for a directly matched reservation and a first-class issue.
+    for width, limit, result in [(0, 0, "-"), (2, 2, "7,7"), (2, 1, "99")]:
+        for statement in [f"reserve a n upto {limit} {{ fill a 7; }} else {{ push a 99; }}",
+                          f"issue a n upto {limit}; match a {{ left {{ fill a 7; }} "
+                          "right { push a 99; } }"]:
+            path.write_text(f"pool {{ array a; word n = {width}; {statement} publish a; drop n; }}")
+            invoke("portable", path, "--published", result)
+            invoke("verify", path, 100, 100, 0, "--published", result)
+            invoke("portable", path, "--published", "99" if result != "99" else "7,7", reject=True)
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         reject_ownership(Path(folder) / "bad.lor")
@@ -885,6 +924,7 @@ if __name__ == "__main__":
         portable(Path(folder))
         compare_reports(Path(folder))
         spending_ranges(Path(folder))
+        funded_paths(Path(folder))
         word_budget(Path(folder))
         scoped_requests(Path(folder))
         workers(Path(folder))

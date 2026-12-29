@@ -282,9 +282,9 @@ theorem Parsed.authorized {root : Modules.Project} (p : Parsed root) {limits : S
 
 /-- Portable admission plus spending bounds implies the same goal used by
 the linked checker, for every provider and every larger storage size. -/
-theorem Parsed.portable_goal {root : Modules.Project} (p : Parsed root) (b : Budget)
+theorem Parsed.goalAt {root : Modules.Project} (p : Parsed root) (funded : Bool) (b : Budget)
     (budget : p.block.portableCheck b = true) {costs : SpendingGoals}
-    (paid : coversSpending p.pool.ranges costs = true) (env : Providers)
+    (paid : coversSpending (p.pool.rangesAt funded) costs = true) (env : Providers)
     (s : Nat) (more : b.cells ≤ s) :
     Verify.Holds (p.block.link env) ⟨b.steps,b.frames,.any,costs⟩ s := by
   have fits : p.block.portableQuote.Fits b := of_decide_eq_true budget
@@ -293,9 +293,9 @@ theorem Parsed.portable_goal {root : Modules.Project} (p : Parsed root) (b : Bud
   refine ⟨p.portable_sound _ (decide_eq_true room) env,?_⟩
   simp only [Verify.Goal.accepts, Verify.Observation.accepts, Bool.and_true, List.all_eq_true]
   rintro ⟨tag,r⟩ mem
-  obtain ⟨_,present,_⟩ := coversSpending.entry paid mem
+  obtain ⟨_,present,covers⟩ := coversSpending.entry paid mem
   have declared : tag ∈ p.pool.grants.map Grant.tag := by
-    unfold Enclosed.ranges at present
+    unfold Enclosed.rangesAt at present
     split at present
     · contradiction
     obtain ⟨g,h,eq⟩ := List.mem_map.mp present
@@ -304,6 +304,14 @@ theorem Parsed.portable_goal {root : Modules.Project} (p : Parsed root) (b : Bud
   rw [spending,events_eq]
   have lookup := p.pool.report_lookup env s tag
   simp only [declared,ite_true] at lookup
-  exact ⟨_,lookup,p.portable_range paid env s mem⟩
+  exact ⟨_,lookup,SpendRange.contains_of_covers covers
+    (p.pool.range_soundAt funded present env s (fun _ => p.block.portableClear env s room.2.1))⟩
+
+theorem Parsed.portable_goal {root : Modules.Project} (p : Parsed root) (b : Budget)
+    (budget : p.block.portableCheck b = true) {costs : SpendingGoals}
+    (paid : coversSpending p.pool.ranges costs = true) (env : Providers)
+    (s : Nat) (more : b.cells ≤ s) :
+    Verify.Holds (p.block.link env) ⟨b.steps,b.frames,.any,costs⟩ s :=
+  p.goalAt false b budget paid env s more
 
 end Lorenz.Named

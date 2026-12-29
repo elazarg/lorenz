@@ -1642,8 +1642,8 @@ def a_refusal_can_change_the_guaranteed_suffix(t):
     """
     path = t.file("resize.lor", source)
     t.ok("portable", path, "--suffix", "11")
-    for optional in ["7", "-"]:
-        t.no("portable", path, "--suffix", optional, "11")
+    t.ok("portable", path, "--suffix", "7", "11")
+    t.no("portable", path, "--suffix", "-", "11")
     t.ok("verify", path, *AMPLE, "--suffix", "7", "11")
     t.no("verify", path, *AMPLE, "--suffix", "-", "11")
     t.no("require", path, AMPLE[0], 0, "--suffix", "-", "11")
@@ -1719,7 +1719,7 @@ def pop_can_recover_the_last_word_of_a_nonempty_period(t):
 
 @law("release histories")
 def a_successful_first_write_does_not_prove_a_period(t):
-    """Values can change after several visits and reservations can fail."""
+    """Later values can differ. A fully funded reservation cannot fail for storage."""
     path = t.file("change.lor", "")
     for step, result in [
         ("push a len(a);", list(range(100))),
@@ -1728,9 +1728,14 @@ def a_successful_first_write_does_not_prove_a_period(t):
     ]:
         path.write_text("pool { array a; repeat 100 { " + step + " } drop a; }")
         t.ok("verify", path, *AMPLE, "--drops", ",".join(map(str, result)))
-        wrong = ",".join([str(result[0])] * len(result))
-        require("cannot prove suffix=" in t.no("portable", path, "--suffix", wrong),
-                "missing refusal or change of value")
+        uniform = ",".join([str(result[0])] * len(result))
+        if step.startswith("reserve"):
+            t.ok("portable", path, "--suffix", uniform)
+            t.no("portable", path, "--suffix", uniform + ",7")
+            t.no("verify", path, 10000, 2, 0, "--suffix", uniform)
+        else:
+            require("cannot prove suffix=" in t.no("portable", path, "--suffix", uniform),
+                    "missing change of value")
 
 
 @law("procedure facts")

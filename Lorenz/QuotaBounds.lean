@@ -1,5 +1,6 @@
 import Lorenz.Ledger
 import Lorenz.Portable
+import Lorenz.Bounded
 
 /-!
 # Spending from a public contract
@@ -7,7 +8,9 @@ import Lorenz.Portable
 Compute an interval on each possible exit using the same public transfer
 as procedure postconditions. A lower bound on what comes back is an
 upper bound on what can be spent. Unknown paths can always fall back to
-the full grant. The proof covers all storage sizes and all bindings.
+the full grant. One analysis covers all storage sizes and all bindings.
+At the portable storage quote a second analysis can exclude allocator
+refusals. Intersect the intervals so that either analysis can be decisive.
 -/
 namespace Lorenz.Store.SpendRange
 open Named Static Ledger Fact Static.Transfer
@@ -76,31 +79,103 @@ end Lorenz.Store.SpendRange
 namespace Lorenz.Named
 open Static Store Ledger Fact
 
-/-- Share one symbolic traversal across all names. -/
-def Enclosed.ranges (p : Enclosed) : SpendingGoals :=
-  if p.grants.isEmpty then [] else
-    let exits := p.work.flow (.known (.lit 0))
-    let may := p.program.effects.maySpend
-    p.grants.map fun g => (g.tag, if may g.tag = false then SpendRange.exact 0
-      else SpendRange.estimate p.grants exits g.tag)
+/-- The grant wrapper only returns balances after the client body. -/
+private theorem Enclosed.work_clear (p : Enclosed) (env : Providers) (s : Nat)
+    (ok : Clear ((p.program.link env).history sem observe () s)) :
+    Clear ((p.work.link env).history sem observe () s) := by
+  obtain ⟨_ | ⟨g,gs⟩,body,inside⟩ := p
+  · exact ok
+  · simp only [program, work, Block.seq, Prog.history, clear_append] at ok ⊢
+    exact ⟨ok.1,ok.2.1⟩
 
-theorem Enclosed.range_sound (p : Enclosed) {tag : String} {r : SpendRange}
-    (listed : (tag,r) ∈ p.ranges) (env : Providers) (s : Nat) :
+/-- A funded analysis follows the same abstract transfers used to prove a
+result. The final balance is the first component of the exit mark. -/
+private def Enclosed.exits (p : Enclosed) (funded : Bool) : List Mark :=
+  let init := Mark.known (.lit 0)
+  if funded then
+    (p.work.releases.analyze true .published Analysis.allowance (.pair init init)).map Mark.fst
+  else p.work.flow init
+
+private theorem Enclosed.exits_sound (p : Enclosed) (funded : Bool) (env : Providers) (s : Nat)
+    (clear : funded = true → Clear ((p.program.link env).history sem observe () s)) :
+    ∃ out ∈ p.exits funded, Holds (.atom 0) out
+      ((layout (Grant.fields p.grants)).measure.view ((p.work.link env).run sem () s).1) := by
+  let init := Mark.known (.lit 0)
+  cases funded with
+  | false => exact p.work.linked_describes env () s (.atom 0) init (known_ok rfl)
+  | true =>
+    obtain ⟨m,mem,ok⟩ := p.work.releases.sound_if true .published env Analysis.allowance () s
+      (.atom 0) (fun _ => p.work_clear env s (clear rfl)) (.atom 0) (.pair init init)
+      ⟨known_ok rfl,known_ok rfl⟩
+    exact ⟨_,List.mem_map.mpr ⟨m,mem,rfl⟩,ok.fst⟩
+
+/-- The unconditioned analysis can accelerate long loops that a paired
+release stack cannot summarize. Intersect both sound intervals whenever
+the initial one still leaves a choice. Each traversal serves every tag. -/
+private def Enclosed.bounds (p : Enclosed) (exits : List Mark) (tag : String) : SpendRange :=
+  if p.program.effects.maySpend tag = false then .exact 0
+  else SpendRange.estimate p.grants exits tag
+
+private def intersect (a b : SpendRange) : SpendRange :=
+  ⟨max a.least b.least, min a.most b.most⟩
+
+def Enclosed.rangesAt (p : Enclosed) (funded : Bool) : SpendingGoals :=
+  if p.grants.isEmpty then [] else
+    let base := p.bounds (p.exits false)
+    let refine := funded && p.grants.any fun g =>
+      let r := base g.tag
+      r.least != r.most
+    let paths := if refine then p.exits true else []
+    p.grants.map fun g => (g.tag, if refine then intersect (base g.tag) (p.bounds paths g.tag)
+      else base g.tag)
+
+def Enclosed.ranges (p : Enclosed) := p.rangesAt false
+
+def Enclosed.fundedRanges (p : Enclosed) := p.rangesAt true
+
+private theorem Enclosed.bounds_sound (p : Enclosed) (funded : Bool) (tag : String)
+    (env : Providers) (s : Nat)
+    (clear : funded = true → Clear ((p.program.link env).history sem observe () s)) :
+    (p.bounds (p.exits funded) tag).Contains
+      (total spend tag ((p.program.link env).history sem observe () s)) := by
+  unfold bounds
+  split
+  · rename_i no
+    exact (SpendRange.exact_iff _ _).mpr (p.program.effects.quiet tag no env () s)
+  have facts := p.exits_sound funded env s clear
+  have ok := SpendRange.estimate_ok tag p.grants _ _ facts
+  have paid := (p.settles env s tag).2
+  rw [(p.transfers env s tag).2] at paid
+  rw [← Nat.eq_sub_of_add_eq paid] at ok
+  exact ok
+
+theorem Enclosed.range_soundAt (p : Enclosed) (funded : Bool) {tag : String} {r : SpendRange}
+    (listed : (tag,r) ∈ p.rangesAt funded) (env : Providers) (s : Nat)
+    (clear : funded = true → Clear ((p.program.link env).history sem observe () s)) :
     r.Contains (total spend tag ((p.program.link env).history sem observe () s)) := by
-  unfold ranges at listed
+  unfold rangesAt at listed
   split at listed
   · contradiction
   obtain ⟨g,_,eq⟩ := List.mem_map.mp listed
   cases eq
+  have base := p.bounds_sound false g.tag env s (by simp)
   split
-  · rename_i no
-    exact (SpendRange.exact_iff _ _).mpr (p.program.effects.quiet g.tag no env () s)
-  have facts := p.work.linked_describes env () s (.atom 0) (.known (.lit 0)) (known_ok rfl)
-  have ok := SpendRange.estimate_ok g.tag p.grants _ _ facts
-  have paid := (p.settles env s g.tag).2
-  rw [(p.transfers env s g.tag).2] at paid
-  rw [← Nat.eq_sub_of_add_eq paid] at ok
-  exact ok
+  · rename_i combined
+    have next := p.bounds_sound true g.tag env s
+      (fun _ => clear (Bool.and_eq_true_iff.mp combined).1)
+    exact ⟨Nat.max_le.mpr ⟨base.1,next.1⟩,Nat.le_min.mpr ⟨base.2,next.2⟩⟩
+  · exact base
+
+theorem Enclosed.range_sound (p : Enclosed) {tag : String} {r : SpendRange}
+    (listed : (tag,r) ∈ p.ranges) (env : Providers) (s : Nat) :
+    r.Contains (total spend tag ((p.program.link env).history sem observe () s)) :=
+  p.range_soundAt false listed env s (by simp)
+
+theorem Enclosed.fundedRange_sound (p : Enclosed) {tag : String} {r : SpendRange}
+    (listed : (tag,r) ∈ p.fundedRanges) (env : Providers) (s : Nat)
+    (above : p.program.portableQuote.cells.peak ≤ s) :
+    r.Contains (total spend tag ((p.program.link env).history sem observe () s)) :=
+  p.range_soundAt true listed env s (fun _ => p.program.portableClear env s above)
 
 /-- A portable claim covers the *whole* inferred interval for a declared
 name. Overlap with one feasible debit would be insufficient. -/

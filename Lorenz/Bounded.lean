@@ -171,6 +171,13 @@ theorem table_complete_of_clear {p : Program} {k : Nat} (ok : Clear (p.history s
       obtain ⟨rs,complete⟩ := ih (s+g) (by omega)
       exact ⟨row p s :: rs,by simp [table,gap,complete]⟩
 
+/-- Even without a static price, some finite reference table covers
+every pool starting at `s`. This is independent of executable limits. -/
+theorem table_complete (p : Program) (s : Nat) :
+    ∃ fuel rs, table p s fuel = some rs := by
+  obtain ⟨k,ok⟩ := exists_clear p ()
+  exact ⟨k - s,table_complete_of_clear ok s _ (by omega)⟩
+
 end Lorenz.Profile
 
 namespace Lorenz.Static.Block

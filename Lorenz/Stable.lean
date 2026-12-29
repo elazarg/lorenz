@@ -265,4 +265,53 @@ theorem stable_admit (p : Prog Op α β) (a : α) (b : Budget) {r : β × Usage}
   exact (Prog.admit_iff valid _ _ _ _).mpr
     ⟨(stable p a le ok).1.trans same, fits.1, Nat.le_trans fits.2.1 le, fits.2.2⟩
 
+/-- A sufficiently large pool exists for every finite body and input.
+Give the prefix enough space for its own run and enough extra for the
+suffix. Stability keeps the input to the suffix fixed. -/
+private theorem poolSeq {γ : Type} (p : Prog Op α β) (q : Prog Op β γ)
+    (hp : ∀ a, (∃ s, Clear (p.history sem observe a s)))
+    (hq : ∀ b, (∃ s, Clear (q.history sem observe b s)))
+    (a : α) : (∃ s, Clear ((p.seq q).history sem observe a s)) := by
+  obtain ⟨s,cs⟩ := hp a
+  let r := p.run sem a s
+  obtain ⟨k,ck⟩ := hq r.1
+  let n := s + (k + r.2.cells.peak)
+  have unchanged := stable p a (show s ≤ n from Nat.le_add_right ..) cs
+  have room : k ≤ r.2.cells.remaining n := by
+    have valid : r.2.cells.Valid := (Prog.run_valid Store.valid p a s).2.1
+    unfold Demand.Valid at valid
+    unfold Demand.remaining n
+    omega
+  refine ⟨n,?_⟩
+  rw [Prog.history,clear_append,unchanged.1,unchanged.2]
+  exact ⟨cs,(stable q r.1 room ck).2.symm ▸ ck⟩
+
+private theorem reserveClear (b : Buffer) (w : Nat) :
+    Clear ((Prog.prim (.reserve w)).history sem observe b (b.required w)) := by
+  obtain ⟨p,ok⟩ := (Buffer.ready_iff b w (b.required w)).mpr (Nat.le_refl _)
+  simp only [Prog.history,observe,sem,ok]
+  rfl
+
+/-- Every finite program at a fixed input eventually reaches a history with no
+allocator refusals. This statement needs no price or admission hypothesis. -/
+theorem exists_clear {A B : Type} (p : Prog Op A B) (a : A) :
+    (∃ s, Clear (p.history sem observe a s)) := by
+  induction p with
+  | seq x y hx hy => exact poolSeq x y hx hy a
+  | first _ h => exact h a.1
+  | call _ h => exact h a
+  | branch x y hx hy => cases a with
+    | inl a => exact hx a
+    | inr b => exact hy b
+  | loop n body h =>
+    induction n generalizing a with
+    | zero => exact ⟨0,rfl⟩
+    | succ n ih => exact poolSeq body (.loop n body) h ih a
+  | prim op =>
+    cases op
+    case reserve w => exact ⟨_,reserveClear a w⟩
+    case request w => exact ⟨_,reserveClear a.1 (min a.2.toNat w)⟩
+    all_goals exact ⟨0,rfl⟩
+  | _ => exact ⟨0,rfl⟩
+
 end Lorenz.Store
