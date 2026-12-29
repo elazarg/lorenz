@@ -546,10 +546,10 @@ room is available to the worker.
 
 | Positions prepared | Portable steps | Portable cells | Calls spent across replacements |
 | ---: | ---: | ---: | --- |
-| 0 | 100 | 19 | 0–2 |
-| 1 | 110 | 22 | 1–2 |
-| 2 | 120 | 25 | 2 |
-| 4 | 140 | 31 | 2 |
+| 0 | 100 | 17 | 0–2 |
+| 1 | 110 | 20 | 1–2 |
+| 2 | 120 | 23 | 2 |
+| 4 | 140 | 29 | 2 |
 
 All four variants need one frame. The example prepares two positions
 by pushing two placeholders, then trimming both. Starting a job preserves
