@@ -147,8 +147,27 @@ so spelling the first parameter `x` instead of `ticks` is fine.
 
 The checker works backward from returns, substituting assignments and
 combining returning branches with `select`. A call in the body can use
-an earlier helper's published exact formula. The checker normalizes a few
-common identities. It accepts swapped operands of addition,
+an earlier helper's published exact formula. The checker needs that formula
+only when the call affects the proposed answer. For example, suppose
+`sample` publishes a price alone. These words still admit an exact proof.
+
+```lor
+fn keep(word x) returns word steps infer ensures result == x {
+  let ignored = sample(x);
+  return x;
+}
+```
+
+[Dependency checking](../Lorenz/ScalarLive.lean) also handles overwritten
+variables, equal answers on both arms and arguments unused by the callee's
+published formula. For `set y = y + 1;` the right-hand side reads the old
+value before the assignment hides it. A query stops after 4,096 nodes and
+treats an unresolved input as live. Guard elimination compares identical
+plain terms. It does not expand a shared branch tree. The source interpreter
+still evaluates and charges for every call. This argument applies to pure,
+total word answers. It cannot discard an effectful procedure or a receipt.
+
+The checker normalizes a few common identities. It accepts swapped operands of addition,
 multiplication, equality, inequality, minima, maxima and bitwise AND,
 OR and XOR. It simplifies neutral operations such as `x + 0` and `x * 1`,
 zero tests and three successive equal increments. It can also check

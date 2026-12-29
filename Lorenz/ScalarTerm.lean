@@ -1,4 +1,4 @@
-import Lorenz.ScalarExpr
+import Lorenz.ScalarLive
 
 /-! A successful symbolic evaluation produces a term together with a proof.
 The evaluation budget only affects whether a proof can be found. -/
@@ -66,12 +66,6 @@ def Formula.choose (mode : Extraction) (c : Term String) (x y : Formula) :
 private def termAt (terms : List (Term String)) (i : Nat) : Term String :=
   terms[i]?.getD (.lit 0)
 
-private theorem terms_eval (ts : List (Term String)) (env : Env) :
-    values (ts.map (Term.eval env)) = fun i => (termAt ts i).eval env := by
-  funext i
-  simp only [values, termAt, List.getElem?_map]
-  cases ts[i]? <;> rfl
-
 def Helper.formula (h : Helper) (view : View) (project : Option Projection := none) :
     Check {t : Term Nat // ∀ xs, (h.run xs).1 = t.eval (values xs)} :=
   match eq : h.result with
@@ -102,9 +96,14 @@ def Expr.symbol (e : Expr) (view : View := .contract)
     return ⟨.bin op x y, fun env => congr (congrArg op.eval (hx env)) (hy env)⟩
   | .select c a b => do
     visit
-    let ⟨t,ht⟩ ← c.symbol view project
     let ⟨x,hx⟩ ← a.symbol view project
     let ⟨y,hy⟩ ← b.symbol view project
+    if eq : x = y then
+      return ⟨x, by
+        intro env
+        change (if c.eval env != 0 then a.eval env else b.eval env) = _
+        simp [hx,hy,eq]⟩
+    let ⟨t,ht⟩ ← c.symbol view project
     return ⟨.select t x y, by
       intro env
       change (if c.eval env != 0 then a.eval env else b.eval env) = _
@@ -113,12 +112,43 @@ def Expr.symbol (e : Expr) (view : View := .contract)
   | .call h args => do
     visit
     let ⟨body,correct⟩ ← h.formula view project
-    let ⟨ts,ok⟩ ← args.symbol view project
+    let needed := fun i => (body.avoid i 4096).isNone
+    let ⟨ts,ok⟩ ← args.relevant needed view project
     (body.subst (termAt ts)).check view
     return ⟨body.subst (termAt ts), by
       intro env
       change (h.run (args.run env).1).1 = _
-      rw [correct _, ok, terms_eval, Term.subst_eval]⟩
+      rw [correct _, Term.subst_eval]
+      apply body.eval_congr
+      intro i
+      cases h : body.avoid i 4096 with
+      | none => exact .inl (ok env i (by simp [needed,h]))
+      | some n => exact .inr ⟨4096,n,h⟩⟩
+
+/-- Keep argument positions fixed, supplying a placeholder only where
+the called term is independent of that position. -/
+def Args.relevant (args : Args) (needed : Nat → Bool) (view : View)
+    (project : Option Projection) :
+    Check { ts : List (Term String) // ∀ env i, needed i = true →
+      values (args.run env).1 i = (termAt ts i).eval env } :=
+  match args with
+  | .nil => pure ⟨[], by intro env i _; simp [values,Args.run,termAt,Term.eval]⟩
+  | .cons x xs => do
+    visit
+    let ⟨t,h⟩ ← (show Check {t : Term String // ∀ env, needed 0 = true →
+        x.eval env = t.eval env} from do
+      if hn : needed 0 then
+        let ⟨t,ok⟩ ← x.symbol view project
+        return ⟨t,fun env _ => ok env⟩
+      else
+        return ⟨.lit 0,fun _ eq => absurd eq hn⟩)
+    let ⟨ts,ok⟩ ← xs.relevant (fun i => needed (i+1)) view project
+    return ⟨t :: ts, by
+      intro env i hi
+      cases i with
+      | zero => exact h env hi
+      | succ i => exact ok env i hi⟩
+end
 
 def Args.symbol (args : Args) (view : View := .contract)
     (project : Option Projection := none) :
@@ -130,6 +160,33 @@ def Args.symbol (args : Args) (view : View := .contract)
     let ⟨t,h⟩ ← x.symbol view project
     let ⟨ts,ok⟩ ← xs.symbol view project
     return ⟨t :: ts, fun env => congr (congrArg List.cons (h env)) (ok env)⟩
-end
+
+/-- A dead result still has a source cost. These equalities concern
+answers of total word expressions only. -/
+def Formula.writeExpr (mode : Extraction) (k : String) (e : Expr) (tail : Formula) :
+    Check {p : Formula // ∀ env, p.eval env = tail.eval (put env k (e.eval env))} := do
+  match h : tail.avoid k 4096 with
+  | some _ =>
+    return ⟨tail, fun _ => eval_avoid h (by intro i ne; simp [put,ne])⟩
+  | none =>
+    let ⟨x,hx⟩ ← e.symbol mode.view mode.project
+    let ⟨out,ho⟩ ← Formula.assign mode k x tail
+    return ⟨out, by intro env; rw [ho,hx]⟩
+
+/-- Compare plain terms. Expanding a shared branch tree just to compare
+the two arms could take exponential work. -/
+private def Formula.equalValue : Formula → Formula → Bool
+  | .value x, .value y => decide (x = y)
+  | _, _ => false
+
+def Formula.chooseExpr (mode : Extraction) (e : Expr) (x y : Formula) :
+    Check {p : Formula // ∀ env, p.eval env =
+      if e.eval env != 0 then x.eval env else y.eval env} := do
+  if h : x.equalValue y then
+    have eq : x = y := by cases x <;> cases y <;> simp_all [equalValue]
+    return ⟨x, by intro env; simp [eq]⟩
+  let ⟨c,hc⟩ ← e.symbol mode.view mode.project
+  let ⟨out,ho⟩ ← Formula.choose mode c x y
+  return ⟨out, by intro env; rw [ho,hc]⟩
 
 end Lorenz.Scalar

@@ -12,6 +12,16 @@ example : (Parse.amount.run ["1_0"]).toOption = some (10, []) := by decide +kern
 example : word? "4294967295" = some 4294967295 := by decide +kernel
 example : word? "4294967296" = none := by decide +kernel
 
+-- A binding hides an earlier value only after its right-hand side.
+example : (Formula.save "x" (.var "y") (.value (.var "x"))).avoid "x" 2 = some 0 := rfl
+example : (Formula.save "x" (.var "x") (.value (.var "x"))).avoid "x" 2 = none := rfl
+example : (Formula.save "x" (.var "y") (.value (.var "x"))).avoid "x" 1 = none := rfl
+example : (Formula.branch (.var "b") (.value (.var "y")) (.value (.var "x"))).avoid "x" 8
+    = none := rfl
+example : (Term.select (.var 7) (.var 8) (.var 9)).avoid 6 4 = some 0 := rfl
+example : (Term.select (.var 7) (.var 8) (.var 9)).avoid 6 3 = none := rfl
+example : (Term.select (.var 7) (.var 8) (.var 9)).avoid 7 4 = none := rfl
+
 private def readExpr (src : String) (names : List String := []) : Except String Expr := do
   let (e, []) ← parseExpr [] names (← lex src) | throw "extra tokens"
   return e

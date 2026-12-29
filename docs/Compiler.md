@@ -266,6 +266,11 @@ This fallback runs before publishing the proposed bound. It uses the
 contract view, where calls have only their published formulas, so no
 hidden body becomes part of another library's argument. A different
 target can reuse the resulting mathematical fact about the Lorenz helper.
+When an unpublished word result is unused, [dependency checking](Scalar.md)
+can establish a public formula without inspecting that body. The
+[feedback tests](../tests/feedback.py) change the hidden implementation
+and check the same bytes again. The original Lorenz source price remains
+in force, including calls the machine can omit.
 
 For an external implementation, add `--suggest` to a word command.
 The [LLVM example](LLVM.md#recovering-a-source-promise) shows how to

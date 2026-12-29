@@ -41,8 +41,7 @@ def mark (signal : Signal) : Transform (.prim (.mark signal)) := fun _ k => do
 def write (dst : String) (e : Expr) : Transform (.prim (.write dst e)) := fun mode k => do
   visit
   let ⟨t,eq⟩ ← k.read .normal
-  let ⟨x,hx⟩ ← e.symbol mode.view mode.project
-  let ⟨out,ho⟩ ← Formula.assign mode dst x t
+  let ⟨out,ho⟩ ← Formula.writeExpr mode dst e t
   return ⟨out, by
     intro f s normal
     simp only [Exits.eval,Prog.run,sem,normal,eq,Option.map_some,Option.some.injEq]
@@ -51,7 +50,7 @@ def write (dst : String) (e : Expr) : Transform (.prim (.write dst e)) := fun mo
     funext key
     change ({f with locals := f.locals.insert dst (e.eval f.env)} : Frame).env key = _
     by_cases same : key = dst
-    · simp [put, same, Frame.env, hx]
+    · simp [put, same, Frame.env]
     · simp [put, same, Ne.symm same, Frame.env, Std.HashMap.getElem?_insert]⟩
 
 def seq {p q : Edit} (a : Transform p) (b : Transform q) :
@@ -77,14 +76,13 @@ def seq {p q : Edit} (a : Transform p) (b : Transform q) :
 def branch (e : Expr) {p q : Edit} (a : Transform p) (b : Transform q) :
     Transform (.seq (.prim (.test e)) (.branch p q)) := fun mode k => do
   visit
-  let ⟨c,hc⟩ ← e.symbol mode.view mode.project
   let ⟨x,hx⟩ ← a mode k
   let ⟨y,hy⟩ ← b mode k
-  let ⟨out,ho⟩ ← Formula.choose mode c x y
+  let ⟨out,ho⟩ ← Formula.chooseExpr mode e x y
   return ⟨out,by
     intro f s normal
-    simp only [Prog.run,sem,Prog.thenRun,choose,ho,← hc,Expr.eval]
-    split
+    simp only [Prog.run,sem,Prog.thenRun,choose,ho,Expr.eval]
+    by_cases test : ((e.run f.env).1 != 0) = true <;> simp only [test,ite_true]
     · exact hx f _ normal
     · exact hy f _ normal⟩
 
@@ -171,14 +169,13 @@ def Draft.branch (e : Expr) (x y : Draft) : Draft :=
       (.branch (.seq (.prim (.suffix l)) (.prim (.widen (Nat.le_max_left ..))))
                (.seq (.prim (.suffix r)) (.prim (.widen (Nat.le_max_right ..)))))) (fun mode => do
       visit
-      let ⟨c,hc⟩ ← e.symbol mode.view mode.project
       let ⟨a, ha⟩ ← l.formula mode
       let ⟨b, hb⟩ ← r.formula mode
-      let ⟨out,ho⟩ ← Formula.choose mode c a b
+      let ⟨out,ho⟩ ← Formula.chooseExpr mode e a b
       return ⟨out, by
         intro f normal
-        simp only [Prog.run, sem, Prog.thenRun, choose, ho, ← hc, Expr.eval]
-        split
+        simp only [Prog.run, sem, Prog.thenRun, choose, ho, Expr.eval]
+        by_cases test : ((e.run f.env).1 != 0) = true <;> simp only [test,ite_true]
         · exact ha f normal
         · exact hb f normal⟩)
 
