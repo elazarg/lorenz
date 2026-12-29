@@ -119,7 +119,7 @@ private theorem visit : Each.Visit "item" step carry remembers := by
   intro n s v x k active mem
   change s.locals.getD "carry" 0#32 = v at mem
   by_cases h : v < x <;>
-    simp [step, Block.compile, Prog.run, Prog.thenRun, sem, State.test, State.act,
+    simp [step, Block.compile, Block.compileFor, Prog.run, Prog.thenRun, sem, State.test, State.act,
       Expr.eval, Expr.run, Bin.eval, flag, State.env, State.put, Std.HashMap.getD_insert,
       active, mem, h, carry, remembers]
 

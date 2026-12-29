@@ -51,11 +51,11 @@ private theorem noCells (k : Nat) : Demand.zero.remaining k = k := by
   unfold Demand.remaining Demand.zero
   simp
 
-private theorem run_seq (x y : Block) (n : Nat) (s : State len) (k : Nat) :
-    ((x.seq y).compile len n).run sem s k =
-      resume ((x.compile len n).run sem s k) ((y.compile len n).run sem) k := by
-  have h := Prog.run_valid valid (x.compile len n) s k
-  simp only [compile, Prog.run, Prog.thenRun, sem, resume, beq_iff_eq,
+private theorem run_seq (x y : Block) (sizes : Input → Nat) (s : State len) (k : Nat) :
+    ((x.seq y).compileFor len sizes).run sem s k =
+      resume ((x.compileFor len sizes).run sem s k) ((y.compileFor len sizes).run sem) k := by
+  have h := Prog.run_valid valid (x.compileFor len sizes) s k
+  simp only [compileFor, Prog.run, Prog.thenRun, sem, resume, beq_iff_eq,
     Usage.zero_seq]
   split
   · simp [show Usage.zero.cells = Demand.zero from rfl, noCells]
@@ -71,17 +71,19 @@ private theorem charge_resume (cost : Nat) (r : State len × Usage)
   simp only [resume, charge, Prog.thenRun, cell]
   split <;> simp [Usage.seq_assoc]
 
-private theorem run_branch (t : Test) (x y : Block) (n : Nat) (s : State len) (k : Nat) :
-    ((Block.branch t x y).compile len n).run sem s k =
+private theorem run_branch (t : Test) (x y : Block) (sizes : Input → Nat) (s : State len) (k : Nat) :
+    ((Block.branch t x y).compileFor len sizes).run sem s k =
       charge t.cost ((s.test t).elim
-        (fun a => (x.compile len n).run sem a k) (fun a => (y.compile len n).run sem a k)) := by
-  simp only [compile, Prog.run, Prog.thenRun, sem, charge]
+        (fun a => (x.compileFor len sizes).run sem a k)
+        (fun a => (y.compileFor len sizes).run sem a k)) := by
+  simp only [compileFor, Prog.run, Prog.thenRun, sem, charge]
   rw [show (Usage.tick t.cost).cells.remaining k = k from noCells k]
 
-private theorem exits_sound (p : Block) (ex : p.exits = true) (n : Nat) (s : State len) (k : Nat) :
-    ((p.compile len n).run sem s k).1.flow ≠ .active := by
+private theorem exits_sound (p : Block) (ex : p.exits = true) (sizes : Input → Nat)
+    (s : State len) (k : Nat) :
+    ((p.compileFor len sizes).run sem s k).1.flow ≠ .active := by
   induction p generalizing s k with
-  | act a => cases a <;> simp_all [exits, compile, Prog.run, sem, State.act]
+  | act a => cases a <;> simp_all [exits, compileFor, Prog.run, sem, State.act]
   | seq x y _ ih =>
     rw [run_seq, resume]
     split
@@ -97,9 +99,9 @@ private theorem exits_sound (p : Block) (ex : p.exits = true) (n : Nat) (s : Sta
 
 /-- The quoted bound may tighten, but exact execution, including all
 resource demands, is identical to ordinary sequencing. -/
-theorem follow_run (p rest : Block) (n : Nat) (s : State len) (k : Nat) :
-    ((p.follow rest).compile len n).run sem s k =
-      ((p.seq rest).compile len n).run sem s k := by
+theorem follow_runFor (p rest : Block) (sizes : Input → Nat) (s : State len) (k : Nat) :
+    ((p.follow rest).compileFor len sizes).run sem s k =
+      ((p.seq rest).compileFor len sizes).run sem s k := by
   cases p with
   | branch t x y =>
     simp only [follow]
@@ -109,7 +111,7 @@ theorem follow_run (p rest : Block) (n : Nat) (s : State len) (k : Nat) :
       cases s.test t with
       | inl a =>
         simp only [Sum.elim_inl, resume]
-        exact congrArg (charge t.cost) (ite_eq_right (exits_sound x h n a k)).symm
+        exact congrArg (charge t.cost) (ite_eq_right (exits_sound x h sizes a k)).symm
       | inr a => simp only [Sum.elim_inr]
     · split
       · rename_i h
@@ -118,9 +120,14 @@ theorem follow_run (p rest : Block) (n : Nat) (s : State len) (k : Nat) :
         | inl a => simp only [Sum.elim_inl]
         | inr a =>
           simp only [Sum.elim_inr, resume]
-          exact congrArg (charge t.cost) (ite_eq_right (exits_sound y h n a k)).symm
+          exact congrArg (charge t.cost) (ite_eq_right (exits_sound y h sizes a k)).symm
       · rfl
   | _ => rfl
+
+theorem follow_run (p rest : Block) (n : Nat) (s : State len) (k : Nat) :
+    ((p.follow rest).compile len n).run sem s k =
+      ((p.seq rest).compile len n).run sem s k :=
+  follow_runFor p rest (fun _ => n) s k
 
 end Block
 end Lorenz.Loan

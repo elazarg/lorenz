@@ -328,43 +328,48 @@ private theorem release (t : Test) {p : Block.Program len}
   refine ⟨e, out.span, fun b hb => out.ranges b ?_, out.frame⟩
   cases t <;> simp [Test.bindings, hb]
 
-private theorem compiled (b : Block) (n : Nat) (h : b.indexOK g = true) :
-    Safe (b.compile len n) (Good g C) (Good g C) := by
-  induction b generalizing g C with
+private theorem compiled (b : Block) (sizes : Input → Nat) (h : b.indexOK g = true) :
+    Safe (b.compileFor len sizes) (Good g C) (Good g C) := by
+  induction b generalizing g C sizes with
   | skip => exact skip
   | act a => exact act a h
   | seq a b ha hb =>
     obtain ⟨first,last⟩ := Bool.and_eq_true_iff.mp h
-    exact seq (ha first) (seq active (branch (hb last) skip))
+    exact seq (ha sizes first) (seq active (branch (hb sizes last) skip))
   | branch t a b ha hb =>
     simp only [Block.indexOK, Bool.and_eq_true] at h
-    exact seq (test t h.1.1) (branch (release t (ha h.1.2)) (hb h.2))
+    exact seq (test t h.1.1) (branch (release t (ha sizes h.1.2)) (hb sizes h.2))
   | loop l b ih =>
     obtain ⟨fr,valid⟩ := Bool.and_eq_true_iff.mp h
     refine seq (startLoop l) (seq (first ?_) endLoop)
     intro cur
-    exact loop (seq (visit l fr) (branch (seq (ih valid) (advance l (C cur))) skip)) _
+    exact loop (seq (visit l fr) (branch (seq (ih sizes valid) (advance l (C cur))) skip)) _
   | partition q =>
     exact seq (beginSearch q) (seq (loop (probe q) _) (finishSearch q h))
   | inlineCall c b ih =>
     obtain ⟨valid,check⟩ := Bool.and_eq_true_iff.mp h
-    exact seq (enter c valid) (seq (call (ih check)) (leave c valid))
+    exact seq (enter c valid) (seq (call (ih _ check)) (leave c valid))
 
 end Safe
 
 /-- Every access in the execution of a checked block is in bounds, for
 every initial machine state with a valid visible prefix. -/
+theorem Block.index_safeFor (b : Block) (checked : b.indexOK [] = true)
+    (s : State len) (ok : s.span ≤ len) (sizes : Input → Nat) (space : Nat) :
+    (b.compileFor len sizes).history sem badAccess s space = [] :=
+  (Safe.compiled (C := fun _ _ => True) b sizes checked s space
+    ⟨ok,(fun _ h => by cases h),trivial⟩).1
+
 theorem Block.index_safe (b : Block) (checked : b.indexOK [] = true)
     (s : State len) (ok : s.span ≤ len) (n space : Nat) :
     (b.compile len n).history sem badAccess s space = [] :=
-  (Safe.compiled (C := fun _ _ => True) b n checked s space
-    ⟨ok,(fun _ h => by cases h),trivial⟩).1
+  b.index_safeFor checked s ok (fun _ => n) space
 
 /-- The exact core program and initial state used in `Func.execute`
 produce no out-of-bounds access event. No input precondition is needed. -/
 theorem Func.index_safe (f : Func) (buf readers args) :
-    (f.body.compile buf.length (limit buf readers)).history sem badAccess
-      (f.initial buf readers args) 0 = [] :=
-  f.body.index_safe f.checked _ (Nat.le_refl _) _ _
+    let s := f.initial buf readers args
+    (f.body.compileFor buf.length s.size).history sem badAccess s 0 = [] :=
+  f.body.index_safeFor f.checked _ (Nat.le_refl _) _ _
 
 end Lorenz.Loan

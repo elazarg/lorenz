@@ -97,28 +97,35 @@ private theorem Isolated.loop {x : Program len} (h : Isolated x) (n : Nat) :
 
 /-- Every block leaves readers and the hidden suffix of the target unchanged.
 A call can shrink the accessible prefix but cannot enlarge it. -/
-theorem isolated (p : Block) (len n : Nat) : Isolated (p.compile len n) := by
-  induction p with
+theorem isolatedFor (p : Block) (len : Nat) (sizes : Input → Nat) :
+    Isolated (p.compileFor len sizes) := by
+  induction p generalizing sizes with
   | skip => exact .skip
   | act a => exact fun s _ => Preserved.act s a
-  | seq _ _ a b => exact a.seq (.choose .active b .skip)
-  | branch t _ _ a b => exact .choose (.test t) a b
+  | seq _ _ a b => exact (a sizes).seq (.choose .active (b sizes) .skip)
+  | branch t _ _ a b => exact .choose (.test t) (a sizes) (b sizes)
   | partition q =>
     intro s k
+    change Preserved s (((partition q).compile len (sizes q.src)).run sem s k).1
     rw [partition_run]
     exact ⟨rfl, rfl, fun _ _ _ => rfl⟩
   | loop l body ih =>
     have step : Isolated (.prim (.advance l) : Program len) := fun s _ => Preserved.advance s l
-    have h := (Isolated.choose (.visit l) (ih.seq step) .skip).loop (l.limit.eval n)
+    have h := (Isolated.choose (.visit l) ((ih sizes).seq step) .skip).loop
+      (l.limit.eval (sizes l.src))
     intro s k
     have h' := h (s.startLoop l).1 ((Usage.tick l.setup).cells.remaining k)
     exact ⟨h'.span, h'.readers, h'.outside⟩
   | inlineCall c body ih =>
     intro s k
-    have h := ih (s.enter c).1 ((Usage.tick (c.args.cost + 1)).cells.remaining k)
-    simp only [compile, Prog.run, Prog.thenRun, sem, State.leave]
+    have h := ih (fun src => sizes (c.source src)) (s.enter c).1
+      ((Usage.tick (c.args.cost + 1)).cells.remaining k)
+    simp only [compileFor, Prog.run, Prog.thenRun, sem, State.leave]
     split <;> exact ⟨rfl, rfl, fun i hi le =>
       h.outside i hi (Nat.le_trans (Nat.min_le_right _ _) le)⟩
+
+theorem isolated (p : Block) (len n : Nat) : Isolated (p.compile len n) :=
+  p.isolatedFor len (fun _ => n)
 
 end Block
 end Lorenz.Loan

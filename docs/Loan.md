@@ -179,12 +179,20 @@ body prices, before argument evaluation and the pool's dispatch and frame.
 | `heap.lor` | `leaf_path_sum` | `13*bits(n) + 7` |
 | `forest.lor` | `forest_find` | `28*bits(n) + 17` |
 
-Concrete execution pays the selected path. The core loop uses the common
-maximum length for scans, its bit length for walks and a literal count
-for fixed repeats. Every probe pays a tick, including the unused
-iterations after an early exit or beyond a shorter input. Only live visits
-run the body. These are abstract machine steps. Host interpreter data
-structures, running time and memory are outside the resource model.
+The public formula uses one maximum length. Execution schedules scans
+using the initial length of each source and walks or partition searches
+using that length's bit count. A fixed repeat keeps its literal count.
+An inlined call maps readers back to the actual argument slots, including
+aliases. A dynamically shortened target still uses the caller's bound.
+Every scheduled probe costs a tick, including unused iterations after
+a break or a smaller limit. Only live visits run the body.
+
+For example, a nested product with reader lengths `a` and `b` in the
+[meter tests](../tests/Meter.lean) takes `5 + a*(2 + 7*b)` ticks.
+At `a = 512` and `b = 1` this is 4,613 ticks. A longer unrelated target
+does not increase this charge. The public ceiling `5 + n*(2 + 7*n)`
+still covers all inputs. Host interpreter data structures, wall time
+and host memory are outside the resource model.
 
 `steps at_most` checks a sum of products of natural constants, `n` and
 `bits(n)`, with parentheses. It leaves the inferred price available to
@@ -217,6 +225,11 @@ the running time of the compiler or change any program's step charge.
 * `Loan.Block.quote` identifies the symbolic price with the core
   `Prog.quote` for every length. `Loan.Func.sound` uses `Prog.quote_sound`
   to bound the selected run. `Loan.Func.mono` proves price monotonicity.
+* [`Block.compileFor_refines`](../Lorenz/Loan/Schedule.lean) proves
+  that removing excess probes preserves the full final state and never
+  increases peak or net demand. `Block.quoteFor_le` compares the two
+  static prices. `Func.execute_refines` specializes the result to the
+  source lengths used by evaluation and the meter.
 * `Loan.Func.length` follows from the fixed vector length of every target.
   `Loan.Block.isolated` proves reader preservation and that positions at
   or beyond the current endpoint cannot change, including in nested calls.

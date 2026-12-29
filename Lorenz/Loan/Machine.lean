@@ -241,8 +241,8 @@ def startLoop (s : State len) (loop : Loop) : State len × Cursor :=
     | .walk .up _ => ⟨n-1, bits n⟩
   ({ s with cursor }, s.cursor)
 
-/-- The core loop supplies uniform fuel. A shorter reader, a break or a
-return bypasses the body for the unused iterations. -/
+/-- A shortened prefix, a visit limit, a break or a return can leave
+unused probes in the schedule. Those probes bypass the body. -/
 def visit (s : State len) (loop : Loop) : Sum (State len) (State len) :=
   if s.cursor.left == 0 || s.flow != .active then .inr s
   else

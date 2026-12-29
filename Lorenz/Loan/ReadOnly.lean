@@ -1,4 +1,4 @@
-import Lorenz.Loan.Program
+import Lorenz.Loan.Schedule
 
 /-!
 # Loans that preserve the target
@@ -42,13 +42,13 @@ theorem readOnly_compile (p : Block) (h : p.readOnly = true) (n : Nat) (s : Stat
   | act a => cases a <;> first | rfl | contradiction
   | seq x y hx hy =>
     simp only [readOnly, Bool.and_eq_true] at h
-    simp only [compile, Prog.run, Prog.thenRun, sem]
+    simp only [compile, compileFor, Prog.run, Prog.thenRun, sem]
     split
     · exact (hy h.2 _ _).trans (hx h.1 s k)
     · exact hx h.1 s k
   | branch t x y hx hy =>
     simp only [readOnly, Bool.and_eq_true] at h
-    cases t <;> simp only [compile, Prog.run, Prog.thenRun, sem, State.test] <;> split
+    cases t <;> simp only [compile, compileFor, Prog.run, Prog.thenRun, sem, State.test] <;> split
     all_goals first | exact hx h.1 _ _ | exact hy h.2 _ _
   | partition q => rw [partition_run]; rfl
   | loop l body ih =>
@@ -65,14 +65,14 @@ theorem readOnly_compile (p : Block) (h : p.readOnly = true) (n : Nat) (s : Stat
       ((Usage.tick l.setup).cells.remaining k)
   | inlineCall c body ih =>
     have same := ih h (s.enter c).1 ((Usage.tick (c.args.cost + 1)).cells.remaining k)
-    simp only [compile, Prog.run, Prog.thenRun, sem, State.leave]
+    simp only [compile, compileFor, Prog.run, Prog.thenRun, sem, State.leave]
     split <;> exact same
 
 end Block
 
 theorem Func.readOnly_run (f : Func) (h : f.body.readOnly = true) (buf readers args) :
     (f.run buf readers args).1 = buf := by
-  simp only [Func.run, Func.execute, f.body.readOnly_compile h]
+  simp only [Func.run, (f.execute_refines buf readers args).1, f.body.readOnly_compile h]
   simp [Func.initial]
 
 end Lorenz.Loan

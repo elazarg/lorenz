@@ -39,7 +39,8 @@ def verify (f : Loan.Func) (xs : List Word) (rs : List (List Word)) (args : List
   let r := f.execute xs rs args
   let cost := Usage.tick (f.cost n)
   check ((f.body.compile xs.length n).quote Loan.price == cost) s!"bad quote for {f.name}"
-  check (decide (r.2.Le cost)) s!"over budget in {f.name}"
+  let scheduled := (f.body.compileFor xs.length (f.initial xs rs args).size).quote Loan.price
+  check (decide (scheduled.Le cost) && decide (r.2.Le scheduled)) s!"over budget in {f.name}"
   check ((r.1.data.toList, r.1.result) == (expected, value))
     s!"{f.name} on {xs} expected {expected} and {value}, got {r.1.data.toList} and {r.1.result}"
 
@@ -85,6 +86,10 @@ def distance : IO Unit := do
   let many : List Word := List.replicate 512 42
   check (decide ((f.execute [99,77] [many,[]] [0]).2.Le (.tick 20))) "empty pattern scanned text"
   check (decide ((f.execute [99] [text,many] [0]).2.Le (.tick 20))) "short row scanned pattern"
+  let narrow := (f.execute [99,99] [many,[42]] [0])
+  check (narrow.1.data.toList == [512,511] && narrow.1.result == 511)
+    "incorrect final row for the long text"
+  check (narrow.2 == .tick 20002) "inner loop padded to the text length"
   verify f [42,42] [text,[8]] [1] [0,0] 0
 
 def heap : IO Unit := do
@@ -276,6 +281,44 @@ def scope : IO Unit := do
   let noResult ← IO.ofExcept (lex "bad(mut array a) returns word { if len(a) { return 1; } }")
   if let .ok _ := Loan.parse [] [] noResult then throw (IO.userError "accepted missing return")
 
+def inlineSchedules : IO Unit := do
+  let fs ← functions "
+    fn add(mut array dst, array a, array b, word x) returns word {
+      for y in a { set x = x + y; }
+      for y in b { set x = x + y; }
+      for z in dst { set z = z + x; }
+      return x;
+    }
+    fn edit(mut array dst, array unused, array a, array b) returns word {
+      let x = 0;
+      if index end = 2 in dst {
+        call add(dst[0 .. end], b, a, 0) into x;
+        call add(dst[0 .. end], b, b, x) into x;
+      }
+      return x;
+    }
+    fn inspect(array dst, array view) returns word {
+      let s = 0;
+      for y in view { set s = s + y; }
+      return s;
+    }
+    fn shared(array dst, array unused) returns word {
+      let s = 0;
+      call inspect(dst, dst) into s;
+      return s;
+    }"
+  let f ← find fs "edit"
+  let row : List Word := [1,2,77,88]
+  let refs (unused : List Word) := [unused, [5], [3,4]]
+  let long := refs (List.replicate 512 1)
+  let alias ← find fs "shared"
+  verify alias row [[]] [] row 168
+  check ((alias.execute row [[]] []).2 == (alias.execute row [List.replicate 512 9] []).2)
+    "target alias was scheduled as a different reader"
+  verify f row long [] [39,40,77,88] 26
+  check ((f.execute row long []).2 == (f.execute row (refs []) []).2)
+    "unused reader affected inlined loop bounds"
+
 def contracts : IO Unit := do
   let codec ← IO.FS.readFile "lib/codec.lorlib"
   let ts ← IO.ofExcept (lex (codec.replace "9*n + 1" "9*n"))
@@ -317,5 +360,6 @@ def main : IO Unit := do
   LoanTest.inspection
   LoanTest.ranges
   LoanTest.scope
+  LoanTest.inlineSchedules
   LoanTest.contracts
   IO.println "fixed-length loans passed"

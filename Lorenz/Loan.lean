@@ -1,6 +1,6 @@
 import Lorenz.Loan.Price
 import Lorenz.Loan.Control
-import Lorenz.Loan.Isolation
+import Lorenz.Loan.Schedule
 import Lorenz.Loan.Safety
 import Lorenz.Loan.ReadOnly
 

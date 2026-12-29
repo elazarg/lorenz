@@ -103,7 +103,9 @@ private theorem Runs.seq {len : Nat} {s t u : State len} {x y : Block}
     (first : Runs x s t) (active : t.flow = .active) (second : Runs y t u) :
     Runs (.seq x y) s u := by
   intro k
-  simp only [Block.compile, Prog.run, Prog.thenRun, sem, first k, active, beq_self_eq_true,
+  have step := first k
+  unfold Block.compile at step
+  simp only [Block.compile, Block.compileFor, Prog.run, Prog.thenRun, sem, step, active, beq_self_eq_true,
     ite_true, Sum.elim_inl]
   exact second _
 
@@ -122,7 +124,7 @@ variable {f : Func} {xs args : List Word} {w key : Word} {i j : Nat}
 private theorem Returns.run (h : Returns f xs args w) :
     f.run xs [] args = (xs,w) := by
   obtain ⟨t,run,data,result⟩ := h
-  simp [Func.run, Func.execute, Loan.limit, run 0, result, data, input]
+  simp [Func.run, (f.execute_refines xs [] args).1, Loan.limit, run 0, result, data, input]
 
 private theorem Returns.call {actual : Args} (dst : String) (h : Returns f xs args w)
     (s : State xs.length) (span : s.span = xs.length) (data : s.data = input xs)
@@ -135,7 +137,8 @@ private theorem Returns.call {actual : Args} (dst : String) (h : Returns f xs ar
     simp [State.enter, c, span, data, input, passed, Func.initial]
   have same : t.data = s.data := out.trans data.symm
   have body := run ((Usage.tick (actual.cost + 1)).cells.remaining k)
-  simp only [invoke, Block.compile, Prog.run, Prog.thenRun, sem]
+  unfold Block.compile at body
+  simp only [invoke, Block.compile, Block.compileFor, Prog.run, Prog.thenRun, sem]
   dsimp only [c] at enter
   rw [enter,body]
   simp only [State.leave, result, same]

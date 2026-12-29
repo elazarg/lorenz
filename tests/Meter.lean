@@ -39,6 +39,27 @@ private def small : IO Unit := do
       let emitWork := (emit.pass [xs] [cap]).2.steps.peak
       exactCharge "keep" emitWork (emit.fitsSteps [xs] [cap])
 
+private def sourceLengths : IO Unit := do
+  let edit ← kernel "fn product(mut array a, array xs, array ys) returns word steps infer {
+    let total = 0;
+    for x in xs { for y in ys { set total = total + x * y; } }
+    return total;
+  }"
+  let big : List Word := List.replicate 512 1
+  -- The uniform quote exceeds the host checker's limit. Exact work uses
+  -- one outer probe and one inner setup per x, then seven ticks per pair.
+  unless edit.cost 512 == 5 + 512 * (2 + 7 * 512) do
+    throw (IO.userError "unexpected uniform product price")
+  for (xs,ys) in [(big, [1]), ([1], big), ([1], [1]), ([], big), (big, [])] do
+    let ticks := 5 + xs.length * (2 + 7 * ys.length)
+    for dst in [[], big] do
+      exactCharge "product" ticks (edit.fitsSteps dst [xs,ys] [])
+  let search ← kernel "fn cut(mut array a, array xs) returns word {
+    let pos = 0; partition item in xs while item < 3 into pos; return pos;
+  }"
+  for xs in [[], [2], [1,2,3,4], [4,1,3], big] do
+    exactCharge "partition" (6 + 4 * Loan.bits xs.length) (search.fitsSteps big [xs] [])
+
 private def skipped : IO Unit := do
   let xs := List.replicate 600 (1 : Word)
   let edit ← kernel "fn k(mut array a, word go) steps infer {
@@ -56,5 +77,6 @@ private def skipped : IO Unit := do
 
 def main : IO Unit := do
   small
+  sourceLengths
   skipped
   IO.println "Loan and stream step meters passed"

@@ -13,8 +13,8 @@ private theorem rate_exact : ProgramMeter.Exact (sem (len := len)) rate := by
 
 def Func.fitsSteps (f : Func) (buf : List Word) (readers : List (List Word))
     (args : List Word) (fuel : Nat) : Bool :=
-  (ProgramMeter.run sem rate (f.body.compile buf.length (limit buf readers))
-    (f.initial buf readers args) 0 fuel).isSome
+  let s := f.initial buf readers args
+  (ProgramMeter.run sem rate (f.body.compileFor buf.length s.size) s 0 fuel).isSome
 
 theorem Func.fitsSteps_iff (f : Func) (buf readers args fuel) :
     f.fitsSteps buf readers args fuel = true ↔
