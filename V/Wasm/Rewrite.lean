@@ -1,4 +1,4 @@
-import V.Wasm.Affine
+import V.Wasm.Algebra
 
 /-!
 # Checking equality of word computations
@@ -168,7 +168,7 @@ def same (x y : Term) : Bool :=
   if x = y then true else
   let a := simplify x
   let b := simplify y
-  if a = b then true else Affine.same a b || a.agrees b
+  if a = b then true else (Affine.same a b || a.agrees b) || Algebra.same a b
 
 theorem same_sound {x y : Term} (h : same x y) (env : Env) : x.eval env = y.eval env := by
   unfold same at h
@@ -181,6 +181,9 @@ theorem same_sound {x y : Term} (h : same x y) (env : Env) : x.eval env = y.eval
   · rename_i eq
     rw [eq]
   · simp only [Bool.or_eq_true] at h
-    exact h.elim (Affine.same_sound · env) (Scalar.Term.agrees_sound · env)
+    rcases h with (ha | hc) | hr
+    · exact Affine.same_sound ha env
+    · exact Scalar.Term.agrees_sound hc env
+    · exact Algebra.same_sound hr env
 
 end V.Wasm.Kernel

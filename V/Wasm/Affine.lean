@@ -67,10 +67,10 @@ private theorem collect_ok (env : Env) (t : Term) (k : Word) (s : Terms) :
     BitVec.mul_assoc,BitVec.add_assoc,BitVec.sub_eq_add_neg]
     <;> ac_rfl
 
--- Count expanded nodes before comparing any atoms. Use a work list so a
--- shared or deeply nested input can exhaust the limit without expanding
--- the entire tree. Insertion takes quadratic time in the worst case.
-private def fits : Nat → List Term → Bool
+/-- Count expanded nodes before comparing any atoms. Use a work list so a
+shared or deeply nested input can exhaust the limit without expanding
+the entire tree. Insertion takes quadratic time in the worst case. -/
+def fits : Nat → List Term → Bool
   | _, [] => true
   | 0, _ :: _ => false
   | n+1, t :: ts =>
