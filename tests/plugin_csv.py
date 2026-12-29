@@ -114,6 +114,12 @@ def file_input(tmp):
                 assert actual == invoke("trace", SOURCE, csv_input, *caps)
         elif len(data) > 8191:
             expect("ops=6", invoke("trace", SOURCE, "--bytes", path, *args))
+        else:
+            # Long scans repeatedly read the original column parameter.
+            # Replaying them must keep the same path and payload.
+            trace_text = invoke("trace", SOURCE, "--bytes", path, *args)
+            check_sent(trace_text, reply)
+            expect(f"ops={78 * len(data) + 104} ", trace_text)
     # Even the largest u32 size should reach only the first gate. A
     # sparse file tests the staging decision without allocating its data.
     with path.open("wb") as file:

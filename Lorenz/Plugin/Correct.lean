@@ -45,7 +45,8 @@ variable {e : Entry} (c : Prepared e) (xs args : List Word) (steps cells frames 
 theorem gates (len : xs.length < 2^32) :
     c.plan.gates (initial xs args steps cells frames calls).env =
       some (e.admitted xs.length (allowance steps cells frames)) := by
-  let w := (initial xs args steps cells frames calls).env
+  rw [initial_env]
+  let w := Scalar.values ([BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args)
   have input : w 0 = BitVec.ofNat 32 xs.length := rfl
   have size : (w 0).toNat = xs.length := by
     rw [input,BitVec.toNat_ofNat,Nat.mod_eq_of_lt len]

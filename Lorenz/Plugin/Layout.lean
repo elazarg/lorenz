@@ -65,7 +65,13 @@ theorem slot_skips_budgets (keys : List String) (name : String) (i : Nat)
   cases j <;> simp [physical]
 
 def initial (xs args : List Wasm.Word) (steps cells frames calls : Wasm.Word) : State :=
-  ⟨Scalar.values ([BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args),[]⟩
+  { params := Scalar.values ([BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args) }
+
+@[simp] theorem initial_env (xs args : List Wasm.Word) (steps cells frames calls : Wasm.Word) :
+    (initial xs args steps cells frames calls).env =
+      Scalar.values ([BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args) := by
+  funext i
+  simp [initial,State.env]
 
 private theorem keep {keys : List String} (ok : keys.Nodup) : keys.eraseDups = keys := by
   induction keys with
@@ -113,7 +119,7 @@ theorem initial_ok (f : Stream.Func) (reader : String) (xs args : List Wasm.Word
   rw [List.cons_append] at hit
   obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp hit
   rw [List.idxOf?_cons] at hj
-  simp only [initial,Scalar.values,Stream.Func.start,one,Stream.Frame.env,
+  simp only [initial_env,Scalar.values,Stream.Func.start,one,Stream.Frame.env,
     List.zip_cons_cons,List.zip_nil_left,List.map_cons,List.map_nil,List.lookup_append]
   by_cases same : lengthToken reader = name
   · subst name

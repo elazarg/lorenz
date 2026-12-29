@@ -154,7 +154,10 @@ source graph and the submitted bytes under a supplied target bill.
 [`Receive.swap`](../Proofs/Receive.lean) proves identical outcomes for
 two concrete binaries, including denied and malformed requests. Both
 plugin and pool proofs use `Named.Source.Program` to relate the parsed
-entry to every supplied text.
+entry to every supplied text. [`Prepared.meter_slots`](../Lorenz/Plugin/Locals.lean)
+bounds the number of distinct bindings retained by the trace interpreter.
+Repeated writes cannot grow the map beyond the writable slots, even in
+a nested scan. This bound excludes the host representation overhead.
 
 To fix a pool source and a module independently, combine `checkPool` and
 `checkWasm` in [`Named.Source.checkWasm_sound`](../Lorenz/Wasm/Source.lean).

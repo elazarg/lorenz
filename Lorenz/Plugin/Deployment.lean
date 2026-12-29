@@ -54,7 +54,7 @@ theorem deployed (len : xs.length < 2^32) (arity : args.length = e.provider.para
       (if e.admitted xs.length budget then
         (Memory.run c.plan start a).bind (fun m => some (Memory.finish c.plan m host))
        else some ⟨0,none⟩) := by
-    rw [Memory.invoke, c.decoded]
+    rw [Memory.invoke, c.decoded, ← initial_env]
     change (c.plan.gates (initial xs args steps cells frames calls).env).bind _ = _
     rw [c.gates xs args steps cells frames calls len]
     unfold budget
@@ -71,6 +71,7 @@ theorem deployed (len : xs.length < 2^32) (arity : args.length = e.provider.para
         (loaded permit) pass cost
     have checked := agree.checked
     have n : ((Memory.start xs args steps cells frames calls mem).env 0).toNat = xs.length := by
+      simp only [Memory.start,initial_env]
       change (BitVec.ofNat 32 xs.length).toNat = _
       rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt len]
     rw [n] at checked

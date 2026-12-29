@@ -56,11 +56,11 @@ private theorem Models.write {s : State} {f : Stream.Frame} (h : Models slot s f
   by_cases same : other = name
   · subst other
     have eq := Option.some.inj (hj.symm.trans atSlot)
-    simp [State.write,Wasm.store,eq,Stream.Frame.write,Stream.Frame.env]
+    simp [Wasm.store,eq,Stream.Frame.write,Stream.Frame.env]
   · have diff : j ≠ i := by
       rintro rfl
       exact same (inj _ _ _ hj atSlot)
-    simp [State.write,Wasm.store,diff,Stream.Frame.write,Stream.Frame.env,
+    simp [Wasm.store,diff,Stream.Frame.write,Stream.Frame.env,
       List.lookup_cons,beq_eq_false_iff_ne.mpr same,lookup_others same]
     exact h.2 _ _ hj
 

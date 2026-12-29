@@ -9,12 +9,31 @@ reversed to make every emission a single construction.
 -/
 namespace Lorenz.Plugin
 
+/-- A loop can write the same local arbitrarily often. Keep only its
+latest value and fall back to the immutable arguments on a miss. -/
 structure State where
-  env : Wasm.Env
+  params : Wasm.Env
   output : List Wasm.Word := []
+  locals : Std.HashMap Nat Wasm.Word := {}
+
+def State.env (s : State) (i : Nat) : Wasm.Word :=
+  match s.locals[i]? with
+  | some v => v
+  | none => s.params i
 
 def State.write (s : State) (i : Nat) (w : Wasm.Word) : State :=
-  {s with env := Wasm.store s.env i w}
+  {s with locals := s.locals.insert i w}
+
+@[simp] theorem State.write_env (s : State) (i : Nat) (w : Wasm.Word) :
+    (s.write i w).env = Wasm.store s.env i w := by
+  funext j
+  by_cases h : j = i
+  · subst j
+    simp [write,env,Wasm.store]
+  · simp [write,env,Wasm.store,Std.HashMap.getElem?_insert,h,Ne.symm h]
+
+@[simp] theorem State.output_env (s : State) (out : List Wasm.Word) :
+    {s with output := out}.env = s.env := rfl
 
 inductive Code where
   | skip

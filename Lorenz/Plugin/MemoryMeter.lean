@@ -183,7 +183,7 @@ variable {d : Reader} {a : Access} {cur : Nat} {s : State} {m t : Machine}
 
 private theorem Same.set (h : Same d s m) {i : Nat} (valid : 5 ≤ i ∧ i < d.p.slots) (v : Word) :
     Same d (s.write i v) (m.set i v) where
-  locals j hj := by simp [Machine.set,State.write,Wasm.store,h.locals j hj]
+  locals j hj := by simp [Machine.set,Wasm.store,h.locals j hj]
   length := by simp [Machine.set,Wasm.store,show 0 ≠ i by omega,h.length]
   input := h.input
 
@@ -370,6 +370,7 @@ theorem meter_spent {e : Entry} (c : Prepared e) (xs args : List Word)
   have initialOK : Same d (initial xs args steps cells frames calls)
       (start xs args steps cells frames calls mem) := by
     refine ⟨fun _ _ => rfl,?_,loaded⟩
+    simp only [start,initial_env]
     change (BitVec.ofNat 32 xs.length).toNat = xs.length
     rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt len]
   exact (coupled d a (c.plan.slots+1) c.plan.body c.safe (Nat.lt_succ_self _)
@@ -392,6 +393,7 @@ theorem prepared_meter {e : Entry} (c : Prepared e) (xs args : List Word)
   obtain ⟨t,plain,ok,flag,quota,_⟩ := prepared_sound c xs args steps cells frames calls mem
     arity size loaded src width
   have len : ((start xs args steps cells frames calls mem).env 0).toNat = xs.length := by
+    simp only [start,initial_env]
     change (BitVec.ofNat 32 xs.length).toNat = _
     rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (by have := c.address; omega)]
   have guarded := ok.checked
@@ -545,11 +547,12 @@ private theorem billed_tally (p : Plan) (xs args : List Word) (steps cells frame
       p.tally xs args steps cells frames calls := by
   let s := initial xs args steps cells frames calls
   have n : (s.env 0).toNat = xs.length := by
+    simp only [s,initial_env]
     change (BitVec.ofNat 32 xs.length).toNat = xs.length
     rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt len]
-  have w : s.env 1 = steps := rfl
-  have c : s.env 2 = cells := rfl
-  have f : s.env 3 = frames := rfl
+  have w : s.env 1 = steps := by simp only [s,initial_env]; rfl
+  have c : s.env 2 = cells := by simp only [s,initial_env]; rfl
+  have f : s.env 3 = frames := by simp only [s,initial_env]; rfl
   dsimp only [s] at n w c f
   simp only [Plan.tally,gateMeter,n,w,c,f] at ok ⊢
   by_cases size : p.limit < xs.length
@@ -616,7 +619,7 @@ theorem invokeMeter_tally {e : Entry} {bytes : ByteArray} (c : Certificate e byt
       out.env c.plan.result = (pass.1.getD s).env c.plan.result ∧ out.env 4 = calls) :
       (invokeMeter c.plan bytes mem (BitVec.ofNat 32 xs.length) steps cells frames calls args
         host a).2 = c.plan.tally xs args steps cells frames calls := by
-    rw [invokeMeter,c.decoded]
+    rw [invokeMeter,c.decoded,← initial_env]
     exact (dispatch_billed c.plan m host a _ _ _ gate ok).trans price
   have admitted (yes : permit = true) := prepared_meter c.toPrepared xs args steps cells frames
     calls mem arity ((e.admitted_iff _ _).mp yes).1 (loaded yes)

@@ -177,7 +177,7 @@ private theorem extend {mem : Words} {xs : List Word} {base : Nat}
 private theorem Agrees.set (ok : Agrees p before s m) {i : Nat}
     (valid : 5 ≤ i ∧ i < p.slots) (v : Word) :
     Agrees p before (s.write i v) (m.set i v) where
-  locals j hj := by simp [Machine.set,State.write,Wasm.store,ok.locals j hj]
+  locals j hj := by simp [Machine.set,Wasm.store,ok.locals j hj]
   header j hj := by
     simp [Machine.set,Wasm.store,show j ≠ i by omega,ok.header j hj]
   count := by
@@ -438,6 +438,7 @@ private theorem initial_agrees (p : Plan) (xs args : List Word) (steps cells fra
   refine ⟨fun _ _ => rfl,fun _ _ => rfl,?_,?_,fun _ _ => rfl⟩
   · let values := [BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args
     have length : values.length ≤ p.slots := by simp [values]; omega
+    simp only [start,initial_env]
     change (values[p.slots]?.getD (0 : Word)).toNat = 0
     rw [List.getElem?_eq_none length]
     rfl
@@ -464,6 +465,7 @@ theorem run_sound (p : Plan) (xs args : List Word) (steps cells frames calls : W
     ∃ out, run p before = some out ∧ Result p before r out := by
   let before := start xs args steps cells frames calls mem
   have length : (before.env 0).toNat = xs.length := by
+    simp only [before,start,initial_env]
     change (BitVec.ofNat 32 xs.length).toNat = xs.length
     rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (by omega)]
   let d : Setup := ⟨p,xs,before,r.output.length,by omega,size,address,pages,room,loaded,length⟩
@@ -510,6 +512,9 @@ theorem prepared_sound {e : Entry} (c : Prepared e) (xs args : List Word)
   have valid : c.plan.result < c.plan.slots := by
     rw [c.slots]
     exact slot_lt _ _ _ c.result
-  exact ⟨out,run,ok,ok.result valid,ok.header _ (by decide),ok.payload limit⟩
+  refine ⟨out,run,ok,ok.result valid,?_,ok.payload limit⟩
+  rw [ok.header 4 (by decide)]
+  simp only [start,initial_env]
+  rfl
 
 end Lorenz.Plugin.Memory
