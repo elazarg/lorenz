@@ -20,6 +20,9 @@ private def parseFile (file : String × String) : Option Modules.SourceFile := d
   let .ok (deps, body) := (Modules.imports (·.toString.startsWith "/")).run tokens | none
   return ⟨⟨file.1⟩, deps, body, {}⟩
 
+/-- Tokenize the supplied texts and their logical import names. -/
+def graph? (src : Source) := src.files.mapM parseFile
+
 /-- Root tokens after the `use` declarations. This lexical view does not
 check dependencies or establish that a declaration is exported. -/
 def body? (src : Source) : Option (List String) := do
@@ -34,7 +37,7 @@ def project (src : Source) : Option Modules.Project :=
   match src with
   | ⟨"entry", [("entry", source)]⟩ => embeddedLibrary source
   | _ => do
-    let some files := src.files.mapM parseFile | none
+    let some files := src.graph? | none
     let p ← (Modules.elaborate files).toOption
     if p.path.toString == src.root && p.tail.isEmpty then some p else none
 

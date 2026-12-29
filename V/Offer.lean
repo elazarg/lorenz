@@ -15,6 +15,9 @@ has potential equal to its initialized length, so the conditional extra
 grant at a loan gate is already covered. -/
 def price (n : Nat) : Price Op
   | _, _, .edit e => .tick (e.price n)
+  | _, _, .grant .. => allocate
+  | _, _, .spend _ | _, _, .settle _ | _, _, .mergeQuota _ => release 1
+  | _, _, .splitQuota _ => splitCost
   | _, _, .write => .zero
   | _, _, .newBuffer | _, _, .save _ => allocate
   | _, _, .drop | _, _, .release | _, _, .fillSaved => release 1
@@ -122,7 +125,7 @@ theorem offer_sound (p : Prog Op α β) (n : Nat) :
 
 theorem Kind.phi_le (k : Kind) (a : k.denote) : k.measure.phi a ≤ k.measure.size a := by
   induction k with
-  | unit | word | saved | writer => exact Nat.le_refl _
+  | unit | word | saved | writer | quota => exact Nat.le_refl _
   | sealed _ _ ih => exact ih a
   | buffer => exact Buffer.stock a |>.bounded
   | pending => exact Pending.stock a |>.bounded

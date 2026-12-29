@@ -13,7 +13,8 @@ abbrev Popped := Kind.sum (.pair .word .buffer) .buffer
 The ordinary trim rule can then charge exactly one fewer initialized
 word and expose another spare slot, even for an unknown entry length. -/
 private def lastFlow : Fact.Flow := fun m =>
-  let present := Fact.Mark.inl (.pair .unknown (.pair m.fst (.words (Transfer.atLeast m.snd.size 1) m.snd.origin)))
+  let present := Fact.Mark.inl (.pair (Fact.Sequence.last (Fact.Sequence.expose m.snd.origin))
+    (.pair m.fst (.words (Transfer.atLeast m.snd.size 1) m.snd.origin)))
   let absent := Fact.Mark.inr (.pair m.fst (.words (Transfer.atMost m.snd.size 0) m.snd.origin))
   if Transfer.nonempty m then [present]
   else if Transfer.covered m.snd.size (.lit 0) then [absent]
@@ -31,7 +32,7 @@ private def inspectLast : Edit .buffer Popped where
     unfold peekLast
     cases b.data.getLast? <;>
       simp [Popped, Kind.measure, Account.totals, sum, pair, wordSize] <;>
-        exact ⟨rfl,rfl,rfl,rfl⟩
+        repeat' constructor
   price _ := 2
   mono _ := Nat.le_refl _
   actual _ := 2
@@ -59,7 +60,8 @@ private def inspectLast : Edit .buffer Popped where
         obtain ⟨xs,he⟩ := List.getLast?_eq_some_iff.mp eq
         simp [he]
       change Fact.Holds root m (.pair (.atom b.spare) (.words b.data)) at ok
-      refine ⟨.inl (.pair .unknown (.pair m.fst (.words (Transfer.atLeast m.snd.size 1) m.snd.origin))), ?_, ?_⟩
+      refine ⟨.inl (.pair (Fact.Sequence.last (Fact.Sequence.expose m.snd.origin))
+        (.pair m.fst (.words (Transfer.atLeast m.snd.size 1) m.snd.origin))), ?_, ?_⟩
       · have possible : Transfer.covered m.snd.size (.lit 0) = false := by
           apply Bool.eq_false_iff.mpr
           intro yes
@@ -67,7 +69,7 @@ private def inspectLast : Edit .buffer Popped where
           omega
         simp only [lastFlow, possible, Bool.false_eq_true, ite_false]
         split <;> simp
-      · exact ⟨trivial, ok.fst, Transfer.atLeast_ok ok.snd.size pos, ok.snd.origin⟩
+      · exact ⟨(ok.snd.origin.expose pos).pop.2 x eq, ok.fst, Transfer.atLeast_ok ok.snd.size pos, ok.snd.origin⟩
 
 def popLast : Code .buffer Popped :=
   .seq (.prim (.edit inspectLast))

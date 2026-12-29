@@ -30,6 +30,16 @@ private theorem elim_elim {α β γ δ : Type} (yes : γ → Prop) (no : δ → 
 private theorem flag_zero (b : Bool) : (Scalar.flag b).toNat = 0 ↔ b = false := by
   cases b <;> decide
 
+private theorem debit_remaining (n s : Nat) :
+    Demand.remaining ⟨n, .ofNat n⟩ s = s - n := by
+  change ((s : Int) - (n : Int)).toNat = s - n
+  omega
+
+private theorem refund_remaining (n s : Nat) :
+    Demand.remaining ⟨0, .negSucc n⟩ s = s + (n+1) := by
+  simp only [Demand.remaining]
+  omega
+
 /-- Every in-place loan preserves the length used by subsequent checks. -/
 theorem edit_length (f : Loan.Func) (b : Buffer) (rs : List (List Store.Word))
     (args : List Store.Word) :
@@ -40,7 +50,7 @@ theorem edit_length (f : Loan.Func) (b : Buffer) (rs : List (List Store.Word))
 when simplifying its continuation. Word operations keep their width. -/
 def simplifyCases (e : Expr) : MetaM Simp.Result := do
   let mut rules : SimpTheorems := {}
-  for name in [``elim_if, ``elim_elim, ``Sum.elim_inl, ``Sum.elim_inr,
+  for name in [``debit_remaining, ``refund_remaining, ``elim_if, ``elim_elim, ``Sum.elim_inl, ``Sum.elim_inr,
       ``edit_length, ``flag_zero, ``decide_eq_false_iff_not, ``beq_eq_false_iff_ne,
       ``bne_eq_false_iff_eq, ``ite_not, ``ite_true, ``ite_false, ``Nat.min_eq_left,
       ``BitVec.ofNat_add, ``BitVec.ofNat_toNat, ``BitVec.setWidth_eq] do

@@ -1,0 +1,155 @@
+import V.Interval
+import V.Period
+
+/-!
+# Exact sequence prefixes and suffixes
+
+Keep an input path or a repeated pattern followed by a bounded suffix.
+Forgetting the contents leaves separate length and spare-room facts.
+-/
+namespace V.Fact
+
+variable {root : Tree} {xs : List (BitVec 32)} {s : Option Sequence}
+
+private def Sequence.append (s : Option Sequence) (ts : List Term) : Option Sequence := do
+  let base ← s
+  pack base.source (base.suffix ++ ts)
+
+private theorem Tracks.append (h : Tracks root s xs) {ts : List Term} (valid : fitsWords root ts) :
+    Tracks root (Sequence.append s ts) (xs ++ evalWords root ts) := by
+  cases s with
+  | none => exact untracked _ _
+  | some base =>
+    obtain ⟨ys, atPath, eq, fits⟩ := h base rfl
+    have data := Tree.words.inj eq
+    apply Sequence.pack_ok (src := base.source) (ts := base.suffix ++ ts)
+    refine ⟨ys,atPath, by simp [data,evalWords],fun t ht => ?_⟩
+    exact (List.mem_append.mp ht).elim (fits t) (valid t)
+
+/-- If the new words break a pattern at the literal limit, summarize
+the old contents alone. The new words can then start a separate tail. -/
+def Sequence.extend (s : Option Sequence) (ts : List Term) : Option Sequence :=
+  let combined := append s ts
+  if combined.isSome then combined else append (period s) ts
+
+theorem Tracks.extend (h : Tracks root s xs) {ts : List Term} (valid : fitsWords root ts) :
+    Tracks root (Sequence.extend s ts) (xs ++ evalWords root ts) := by
+  simp only [Sequence.extend]
+  split
+  · exact h.append valid
+  · exact h.period.append valid
+
+/-- A nonempty sequence of whole blocks contains a final copy. Make
+that copy literal so that pop and trim can use the ordinary rule. -/
+def Sequence.expose : Option Sequence → Option Sequence
+  | some ⟨.copies block,[]⟩ => some ⟨.copies block,block⟩
+  | s => s
+
+theorem Tracks.expose (h : Tracks root s xs) (pos : 1 ≤ xs.length) :
+    Tracks root (Sequence.expose s) xs := by
+  cases s with
+  | none => exact h
+  | some a =>
+    rcases a with ⟨p|block,ts⟩
+    · exact h
+    cases ts with
+    | cons => exact h
+    | nil =>
+      obtain ⟨pre,⟨fits,n,eq⟩,same,_⟩ := h _ rfl
+      have val : xs = copiesOf (evalWords root block) n := by
+        simpa [eq,evalWords] using Tree.words.inj same
+      cases n with
+      | zero => simp [val,copiesOf] at pos
+      | succ n =>
+        intro a ha
+        cases ha
+        exact ⟨_,⟨fits,n,rfl⟩,congrArg Tree.words (val.trans (copiesOf_succ ..)),fits⟩
+
+/-- Removing a word inside the known suffix reveals both the prefix
+and its last term. At the original input the two facts become unknown. -/
+def Sequence.shorten : Option Sequence → Option Sequence
+  | some s => if s.suffix.isEmpty then none else some { s with suffix := s.suffix.dropLast }
+  | none => none
+
+def Sequence.last (s : Option Sequence) : Mark :=
+  match s.bind (fun a => a.suffix.getLast?) with
+  | some t => .known t
+  | none => .unknown
+
+theorem Tracks.pop (h : Tracks root s xs) :
+    Tracks root (Sequence.shorten s) xs.dropLast ∧
+      ∀ x, xs.getLast? = some x → Holds root (Sequence.last s) (.atom x.toNat) := by
+  cases s with
+  | none => exact ⟨untracked _ _,fun _ _ => trivial⟩
+  | some base =>
+    cases last : base.suffix.getLast? with
+    | none =>
+      have empty := List.getLast?_eq_none_iff.mp last
+      simp [Sequence.shorten,Sequence.last,empty,Tracks,Holds]
+    | some t =>
+      obtain ⟨ts,eq⟩ := List.getLast?_eq_some_iff.mp last
+      obtain ⟨ys,src,data,fits⟩ := h base rfl
+      have bound := fits t (by simp [eq])
+      have words : xs = ys ++ evalWords root ts ++ [BitVec.ofNat 32 (t.eval root)] := by
+        simpa [evalWords,eq] using Tree.words.inj data
+      rw [words]
+      constructor
+      · simp only [Sequence.shorten, eq,List.dropLast_concat]
+        have ne : (ts ++ [t]).isEmpty = false := by simp
+        rw [ne]
+        intro result same
+        cases same
+        refine ⟨ys,src,rfl,fun a ha => fits a ?_⟩
+        rw [eq]
+        exact List.mem_append_left _ ha
+      · intro x found
+        simp at found
+        subst x
+        simp only [Sequence.last,Option.bind_some,last]
+        exact known_ok (by rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt bound])
+
+end V.Fact
+
+namespace V.Static.Transfer
+open Fact
+
+/-- Check the width before constructing a list. A zero-width fill
+preserves the prefix even when the written word is unknown. -/
+def copies (s : Option Sequence) (width value : Mark) : Option Sequence :=
+  match s, exactAmount width with
+  | some _, some (.lit n) =>
+    if n = 0 then s
+    else if n ≤ Sequence.limit then
+      match exactAmount value with
+      | some t => Sequence.extend s (List.replicate n t)
+      | none => none
+    else none
+  | _, _ => none
+
+theorem copies_ok {root : Tree} {xs : List (BitVec 32)} {s : Option Sequence}
+    {w v : Mark} {n : Nat} {x : BitVec 32}
+    (h : Tracks root s xs) (width : Holds root w (.atom n)) (value : Holds root v (.atom x.toNat)) :
+    Tracks root (copies s w v) (xs ++ List.replicate n x) := by
+  unfold copies
+  split
+  · rename_i k eq
+    have len : k = n := exactAmount_ok width eq
+    subst k
+    split
+    · rename_i zero
+      simpa [zero] using h
+    split
+    · split
+      · rename_i t known
+        have eq := exactAmount_ok value known
+        have fits : fitsWords root (List.replicate n t) := by
+          intro u hu
+          obtain ⟨_,rfl⟩ := List.mem_replicate.mp hu
+          rw [eq]
+          exact x.isLt
+        simpa [evalWords,eq] using h.extend fits
+      · exact untracked _ _
+    · exact untracked _ _
+  · exact untracked _ _
+
+end V.Static.Transfer

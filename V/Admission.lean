@@ -72,9 +72,10 @@ private def loopWithBudget (step : α → Budget → Except Denied (α × Usage)
   | 0, a, _ => .ok (a, .zero)
   | n+1, a, b => next (step a b) (loopWithBudget step n) b
 
-private def dispatch : Usage := ⟨.ofGate 1 0, .zero, .ofGate 1 0⟩
+/-- Calling a procedure reserves both a step and a frame. -/
+def dispatch : Usage := ⟨.ofGate 1 0, .zero, .ofGate 1 0⟩
 
-private def enter (b : Budget) : Budget := ⟨b.steps - 1, b.cells, b.frames - 1⟩
+def enter (b : Budget) : Budget := ⟨b.steps - 1, b.cells, b.frames - 1⟩
 
 private def invoke (k : Budget → Except Denied (β × Usage)) (b : Budget) :
     Except Denied (β × Usage) :=
@@ -134,7 +135,7 @@ private theorem next_eq {x : Except Denied (β × Usage)}
     split <;> rfl
   · simp [h]
 
-private theorem invoke_fits (u : Usage) (b : Budget) :
+theorem invoke_fits (u : Usage) (b : Budget) :
     u.invoke.Fits b ↔ dispatch.Fits b ∧ u.Fits (enter b) := by
   simp only [Usage.invoke, Usage.Fits, dispatch, enter, Demand.ofGate, Demand.seq, Demand.zero]
   omega

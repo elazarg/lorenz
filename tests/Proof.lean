@@ -1,4 +1,5 @@
 import V.Proof
+import V.Proof.Client
 
 open V V.Named V.Store
 
@@ -21,6 +22,21 @@ example : ∀ (dst : Saved) (value : Word) (free : Nat) (post : assign.api.Outpu
 #guard_msgs in
 #v_cases assign.provider
 
+-- A clause readback carries a kernel proof, including an empty contract.
+example : assign.api.clauses = [] := v_clauses assign
+
+def sameQuota := vproc "same" from
+  "proc same(quota(R) q) ensures q.balance == q.balance {}"
+
+example : sameQuota.api.clauses.map Fact.Clause.text =
+    ["q.balance >= q.balance", "q.balance <= q.balance"] := by
+  rw [v_clauses sameQuota]
+  rfl
+
+/-- error: expected a V procedure export -/
+#guard_msgs in
+#check v_clauses assign.provider
+
 -- Keep the comparison unsigned, use the outer branch's hypothesis,
 -- and leave the addition in the same 32-bit word type.
 def bump := vproc "bump" from
@@ -34,6 +50,22 @@ info: ∀ (dst : Saved) (x y : BitVec 32) (free : Nat) (post : bump.api.Output �
 -/
 #guard_msgs (whitespace := lax) in
 #v_cases bump
+
+-- Balance reads are words. Preserve the modular conversion in the proof
+-- equation, including when the amount is exactly the maximum word.
+def partition := vproc "partition" from
+  "proc partition(quota(R) q) {
+     if split q (q.balance + 1) as part { merge part into q; } else {}
+   }"
+
+/--
+info: ∀ (q : Quota "R") (free : Nat) (post : partition.api.Output → Prop),
+  partition.casesOf (q, ()) free post =
+    Sum.elim (fun left => post (left.fst.merge left.snd, ())) (fun right => post (right, ()))
+      (q.split (BitVec.toNat (BitVec.ofNat 32 q.balance + 1#32)))
+-/
+#guard_msgs (whitespace := lax) in
+#v_cases partition
 
 example : True := by
   fail_if_success v_cases
@@ -111,6 +143,8 @@ def source : Named.Source := ⟨"b", [("a", base),
   ("b", "use \"a\"; proc forward(array x) returns ((pending | array) x) { call tryIt(x); }")]⟩
 def forward := vproc "forward" from source
 
+example : forward.api.clauses = [] := v_clauses forward
+
 theorem cases : ∀ (env : Providers) (a : Buffer) (s : Nat) (post : forward.api.Output → Prop),
     forward.body.check Eq env (a,()) s post =
     grab.callAt env (a,()) s (fun r =>
@@ -129,5 +163,98 @@ theorem linked {env : Providers} (ok : grab.assumes env progress) :
   rintro ⟨(_ | _),⟨⟩⟩ _ h <;> exact h
 
 end Forward
+
+namespace ClientCheck
+
+def sample : Source := .single
+  "pool steps 2 cells 1 frames 0 delivers () spends (Credit = 0)
+     with (quota(Credit) q = 1) {}"
+
+def allowed : Spending := [("Credit",1)]
+def want : Claim := ⟨⟨2,1,0⟩,some [],[("Credit",.exact 0)]⟩
+
+example : sample.checkPool allowed want = true := by decide +kernel
+example : sample.checkPool [] want = false := by decide +kernel
+example : sample.checkPool [("Credit",0)] want = false := by decide +kernel
+example : sample.checkPool allowed { want with spends := [] } = false := by decide +kernel
+example : sample.checkMinimum want.goal (some 1) = true := by decide +kernel
+example : sample.checkMinimum want.goal (some 2) = false := by decide +kernel
+example : sample.checkMinimum { want.goal with steps := 1 } none = true := by decide +kernel
+
+-- A parse failure cannot establish impossibility. The declared root
+-- must be the final file, even when all the source texts are valid.
+example : (Source.single "pool {").checkMinimum want.goal none = false := by decide +kernel
+example : ({ sample with root := "other" } : Source).checkPool allowed want = false := by decide +kernel
+
+-- The selected body spends nothing, but a replacement can spend.
+def weak : Source := .single
+  "proc idle(quota(Credit) q) {}
+   pool steps 3 cells 1 frames 1 delivers () spends (Credit = 0)
+     with (quota(Credit) q = 1) { call idle(q); }"
+
+def weakGoal : Claim := { want with budget := ⟨3,1,1⟩ }
+example : weak.checkMinimum weakGoal.goal (some 1) = true := by decide +kernel
+example : weak.checkPool allowed weakGoal = false := by decide +kernel
+
+-- The budget and spending can be proved, but the promised array is missing.
+def missing : Source := .single
+  "pool steps 2 cells 1 frames 0 delivers ([7]) spends (Credit = 0)
+     with (quota(Credit) q = 1) {}"
+example : missing.checkPool allowed { want with drops := some [[7]] } = false := by decide +kernel
+
+def hidden : Source := .single
+  "proc keep(array a) ensures a.contents == a.contents { array b; drop b; }
+   pool steps 40 cells 20 frames 1 delivers ([],[7,9]) {
+     array a; push a 7; call keep(a); push a 9; drop a;
+   }"
+
+def answer : Claim := ⟨⟨40,20,1⟩,some [[],[7,9]],[]⟩
+
+example : ∃ x : hidden.Client, Source.Guarantees x [] answer (.suffix [[7,9]]) := by
+  apply Source.checkPool_sound
+  decide +kernel
+example : hidden.checkPool [] answer (.suffix [[9]]) = false := by decide +kernel
+example : hidden.checkPool [] answer (.exact [[],[7,9]]) = false := by decide +kernel
+example : hidden.checkPool [] answer (.first []) = false := by decide +kernel
+
+def closed : Source := .single
+  "pool steps 20 cells 12 frames 0 delivers ([7,9]) { array a; push a 7; push a 9; drop a; }"
+
+def localOnly : Claim := ⟨⟨20,12,0⟩,some [[7,9]],[]⟩
+example : closed.checkPool [] localOnly (.exact [[7,9]]) = true := by decide +kernel
+example : closed.checkPool [] localOnly (.first [7]) = true := by decide +kernel
+example : closed.checkPool [] localOnly (.first [9]) = false := by decide +kernel
+
+-- A 65-word result exceeds a literal suffix. The length and repeated
+-- value must be inferred, with the concrete goal supplied separately.
+def repeated : Source := .single
+  "pool steps 500 cells 300 frames 0 { array a; repeat 65 { push a 7; } drop a; }"
+
+def series : Claim := ⟨⟨500,300,0⟩,none,[]⟩
+example : repeated.checkPool [] series (.suffix [List.replicate 65 7]) = true := by
+  decide +kernel
+example : repeated.checkPool [] series (.suffix [List.replicate 64 7]) = false := by
+  decide +kernel
+
+end ClientCheck
+
+namespace ProjectionCheck
+open V.Static V.Fact
+
+private def periodicLog (n : Nat) : Output :=
+  Output.read (.pair (.words (.known (.lit n)) (some ⟨.copies [.lit 7,.lit 9],[.lit 7]⟩))
+    (.known (.lit 0)))
+
+example : (periodicLog 5).arrays = [[7,9,7,9,7]] := by decide +kernel
+
+-- A length alone must never force unbounded materialization.
+example : (periodicLog 4294967295).arrays = [] := by decide +kernel
+example : (periodicLog 4294967295).complete = false := by decide +kernel
+
+-- An interval containing several possible lengths does not fix a copy count.
+example : (Output.read (.pair (.words (.atom (.lit 0) [.lit 8])
+    (some ⟨.copies [.lit 7],[]⟩)) (.known (.lit 0)))).arrays = [] := by decide +kernel
+
+end ProjectionCheck
 
 def main : IO Unit := IO.println "V proof commands passed"

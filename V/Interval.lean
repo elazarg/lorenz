@@ -16,6 +16,7 @@ def lower : Mark → Amount
 
 def uppers : Mark → List Term
   | .atom _ us => us
+  | .difference base _ => [base]
   | _ => []
 
 variable {root : Tree} {m w : Mark} {n k : Nat}
@@ -28,7 +29,23 @@ theorem lower_ok (h : Holds root m (.atom n)) : (lower m).eval root ≤ n := by
 theorem uppers_ok (h : Holds root m (.atom n)) : ∀ u ∈ uppers m, n ≤ u.eval root := by
   cases m with
   | atom => exact h.2
+  | difference base debit =>
+    simp only [Holds] at h
+    simp only [uppers, List.mem_singleton, forall_eq]
+    omega
   | _ => simp [uppers]
+
+/-- A lower and an upper bound meeting at the same symbolic value. -/
+def exactAmount (m : Mark) : Option Term :=
+  (uppers m).find? fun u => u.amount.le (lower m)
+
+theorem exactAmount_ok {t : Term} (h : Holds root m (.atom n)) (eq : exactAmount m = some t) :
+    t.eval root = n := by
+  unfold exactAmount at eq
+  have found := List.find?_some eq
+  have lo := Amount.le_sound found root
+  rw [Term.eval_amount] at lo
+  exact Nat.le_antisymm (Nat.le_trans lo (lower_ok h)) (uppers_ok h _ (List.mem_of_find?_eq_some eq))
 
 def atLeast (m : Mark) (k : Nat) : Mark :=
   .atom ((lower m).join (.lit k)) (uppers m)
@@ -115,6 +132,27 @@ theorem add_ok (hx : Holds root m (.atom n)) (hy : Holds root w (.atom k)) :
   · exact addUpper_ok hx hy u left
   · rw [Nat.add_comm]
     exact addUpper_ok hy hx u right
+
+/-- Subtract an independently bounded amount. A literal translates
+both sides exactly. An unknown debit still cannot raise the old ceiling. -/
+def subtract (balance debit : Mark) : Mark :=
+  let lo := match ceiling debit with
+    | some k => (lower balance).shift k 0
+    | none => .lit 0
+  .atom lo (shiftUpper balance (lower debit).floor 0)
+
+theorem subtract_ok (hx : Holds root m (.atom n)) (hy : Holds root w (.atom k)) :
+    Holds root (subtract m w) (.atom (n - k)) := by
+  refine ⟨?_, fun u hu => Nat.le_trans ?_ (shiftUpper_ok hx _ _ u hu)⟩
+  · split
+    · rename_i t yes
+      simp only [Amount.eval_shift, Nat.add_zero]
+      have := lower_ok hx
+      have := ceiling_ok hy yes
+      omega
+    · exact Nat.zero_le _
+  · rw [Nat.add_zero]
+    exact Nat.sub_le_sub_left (Nat.le_trans (Amount.floor_le _ _) (lower_ok hy)) _
 
 /-- Capacity may grow during a write, so spare only has a lower bound. -/
 def available (m : Mark) (take : Nat) : Mark :=

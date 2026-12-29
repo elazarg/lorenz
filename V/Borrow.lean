@@ -156,7 +156,7 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       rintro ⟨⟨b,v⟩,table⟩
       by_cases h : (f.run (inputs rs v) (unpack args table)).1.length ≤ limit ∧
           (f.run (inputs rs v) (unpack args table)).1.length < 2^32
-      all_goals simp [h, Packet, Sized, Kind.measure, Account.totals, pair, free, wordSize, sum] <;> exact ⟨rfl,rfl,rfl,rfl⟩
+      all_goals simp [h, Packet, Sized, Kind.measure, Account.totals, pair, free, wordSize, sum] <;> repeat' constructor
     flow := fun m => [.inl (.pair (.pair m.fst.fst .unknown) m.fst.snd), .inr m.fst]
     describes := by
       rintro ⟨⟨b,v⟩,table⟩ root m h

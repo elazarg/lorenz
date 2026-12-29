@@ -20,16 +20,8 @@ theorem Signature.Implementation.billed {b : Signature} (f : b.Implementation)
     let r := f.code.run sem x s
     r.2.Fits (b.bill.budget n) ∧
     (layout b.results).measure.size r.1 ≤ (layout b.params).measure.size x + b.bill.growth := by
-  have growth : (infer f.code).growth ≤ b.bill.growth := f.priced.1
-  have grow := (f.shaped.sound x s n size).1
-  let cap := n + b.bill.growth
-  have paid := f.shaped.covered x s cap (Nat.add_le_add size growth)
-  have estimate := paid.weaken ((offer_sound _ _).trans (f.priced.2 cap))
-  have stock := (layout b.params).phi_le x
-  refine ⟨?_, Nat.le_trans grow (Nat.add_le_add_left growth _)⟩
-  simp only [Covered, Funded, Offer.atSize, Demand.ofGate, Demand.Le, Bill.allowance] at estimate
-  simp only [Usage.Fits, Bill.budget, cap] at *
-  omega
+  obtain ⟨⟨steps,cells,frames⟩,grow⟩ := f.isolated n x s size
+  exact ⟨⟨steps.1,cells.1,frames.1⟩, grow⟩
 
 theorem Procedure.weaken {p : Procedure} {a b : Bill}
     (has : p.models a) (fits : a.covers b = true) : p.models b := by

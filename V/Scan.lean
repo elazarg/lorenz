@@ -34,7 +34,7 @@ theorem fits_sound (r : Receipt p () s) (steps frames : Nat)
 
 private theorem paid (r : Receipt p () s) (g : Goal)
     (h : fits r (g.budget s) = .ok ())
-    (ok : g.accepts (r.log.filterMap Event.buffer?) = true) :
+    (ok : g.accepts (r.log.filterMap Event.buffer?) (Ledger.report r.log) = true) :
     probe p g s = .ok (jump r.log) := by
   have yes := fits_sound r g.steps g.frames h
   change p.admit sem () (g.budget s) = some r.out at yes
@@ -45,7 +45,7 @@ private theorem paid (r : Receipt p () s) (g : Goal)
   | ok out => simp only [events_eq,r.exactLog,ok,ite_true]
 
 private def asRow (r : Receipt p () s) : Profile.Row :=
-  ⟨s,jump r.log,r.out.2,(r.log.filterMap Event.buffer?).map Buffer.data⟩
+  ⟨s,jump r.log,r.out.2,(r.log.filterMap Event.buffer?).map Buffer.data, Ledger.report r.log⟩
 
 private theorem asRow_eq (r : Receipt p () s) : Profile.row p s = asRow r := by
   simp only [Profile.row,Prog.trace_eq,asRow,r.exactRun,r.exactLog]
@@ -88,7 +88,8 @@ private def visit {s : Nat} (r : Receipt p () s) (again : Retry p s) (g : Goal) 
   | .error why => throw (.inr (.denied s why))
   | .ok _ =>
     let bs := r.log.filterMap Event.buffer?
-    if ok : g.accepts bs = true then
+    let spent := Ledger.report r.log
+    if ok : g.accepts bs spent = true then
       have proof := paid r g h ok
       match eq : jump r.log with
       | none =>
@@ -101,7 +102,7 @@ private def visit {s : Nat} (r : Receipt p () s) (again : Retry p s) (g : Goal) 
           let next ← (again (s+gap) le r.left).mapError (laterError (s+gap))
           let rest ← visit next (later again le) g n
           return ⟨rest.val,by rw [gasEq,sweep,proof,eq]; exact rest.property⟩
-    else throw (.inr (.mismatch s bs))
+    else throw (.inr (.mismatch s bs spent))
 
 def verify (p : Program) (g : Goal) (start : Nat) :
     Except Stop {last : Nat // sweep p g start changes = .ok last} := do

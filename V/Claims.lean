@@ -6,6 +6,7 @@ import V.Verify
 
 A header gives a minimum cell count and fixes the available steps and
 frames. An optional list of arrays describes the complete drop history.
+A spending promise describes inclusive debit bounds for selected names.
 The same verification rule applies after any relink.
 -/
 namespace V.Named
@@ -15,9 +16,10 @@ open Scalar.Parse (Parser pop accept expect amount)
 structure Claim where
   budget : Budget
   drops : Option (List (List Word))
+  spends : SpendingGoals := []
 
 def Claim.goal (c : Claim) : Verify.Goal :=
-  ⟨c.budget.steps, c.budget.frames, c.drops.elim .any .exact⟩
+  ⟨c.budget.steps, c.budget.frames, c.drops.elim .any .exact, c.spends⟩
 
 def Claim.check (c : Claim) (p : Program) (fuel : Nat) :=
   Verify.sweep p.code c.goal c.budget.cells fuel
@@ -27,7 +29,7 @@ theorem Claim.sound {c : Claim} {p : Program} {fuel stable : Nat}
     let b := {c.budget with cells := cells}
     let r := p.code.run sem () cells
     let final := r.2.remaining b
-    p.code.admit sem () b = some r ∧ c.goal.accepts (Store.drops p.code cells) = true ∧
+    p.code.admit sem () b = some r ∧ c.goal.accepts (Store.drops p.code cells) (spending p.code cells) = true ∧
       final.cells = cells ∧ final.frames = c.budget.frames ∧ final.steps ≤ c.budget.steps ∧
       (final.steps : Int) + r.2.steps.net = c.budget.steps := by
   have h := Verify.sweep_sound ok cells room
@@ -55,6 +57,26 @@ private def outputs : Parser (List (List Word)) := do
     expect ","
   throw "too many output arrays"
 
+private def spendAmount (tag : String) : Parser Nat := do
+  let literal ← pop
+  let some w := Scalar.word? literal | throw s!"expected 32-bit spend for '{tag}', found '{literal}'"
+  return w.toNat
+
+private def expenses : Parser SpendingGoals := do
+  unless ← accept "spends" do return []
+  expect "("
+  let mut costs : SpendingGoals := []
+  for _ in [:64] do
+    let tag ← Scalar.Parse.name
+    if (costs.lookup tag).isSome then throw s!"duplicate spending claim for '{tag}'"
+    expect "="
+    let lo ← spendAmount tag
+    let hi ← if ← accept ".." then spendAmount tag else pure lo
+    costs := (tag,← liftM (SpendRange.between lo hi)) :: costs
+    if ← accept ")" then return costs.reverse
+    expect ","
+  throw "more than 64 spending claims"
+
 private def header : Parser (Option Claim) := do
   unless ← accept "steps" do return none
   let steps ← amount
@@ -64,16 +86,19 @@ private def header : Parser (Option Claim) := do
   expect "frames"
   let frames ← amount
   let expected ← if ← accept "delivers" then pure (some (← outputs)) else pure none
-  return some ⟨⟨steps,cells,frames⟩,expected⟩
+  return some ⟨⟨steps,cells,frames⟩,expected,← expenses⟩
 
 def headerAndBody (tokens : Tokens) : Except String (Option Claim × Tokens) := do
   let (claim,body) ← header.run tokens
-  if let "{" :: "draw" :: grant :: ";" :: rest := body then
+  -- Grant declarations precede the opening brace and contain no braces.
+  -- Leave them in place for enclose, including when draw overrides steps.
+  let (grants,block) := body.span (· != "{")
+  if let "{" :: "draw" :: grant :: ";" :: rest := block then
     let some c := claim | throw "draw requires a pool budget"
     if grant.length > 20 then throw "draw exceeds pool steps"
     let some n := decimal? grant (separators := true) | throw "expected a numeric draw"
     if n > c.budget.steps then throw "draw exceeds pool steps"
-    return (some { c with budget.steps := n }, "{"::rest)
+    return (some { c with budget.steps := n }, grants ++ ("{"::rest))
   return (claim,body)
 
 end V.Named

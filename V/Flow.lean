@@ -1,4 +1,4 @@
-import V.Fact
+import V.Strength
 
 /-!
 # Symbolic transfer through products, sums and sequencing
@@ -16,8 +16,14 @@ namespace Analysis
 
 def allowance : Nat := 131072
 
-/-- Give each subtree a share proportional to its expanded weight. -/
-private def share (left right fuel : Nat) := fuel * left / (left + right)
+/-- Divide the allowance in proportion to the symbolic weights. When
+the expanded tree is larger than the budget, finish a small sibling
+instead of losing its input or output to a long loop. If neither fits
+in its half, give each an equal share. -/
+private def share (left right fuel : Nat) :=
+  if left + right ≤ fuel then fuel * left / (left + right)
+  else if left ≤ fuel / 2 then left
+  else fuel - min right (fuel - fuel/2)
 
 /-- An atomic transfer, including an already proved public summary,
 takes a single unit of the analysis allowance. -/
@@ -29,13 +35,58 @@ def call (x : Analysis) : Analysis
   | 0 => forget
   | n+1 => x n
 
+/-- Keep separate alternatives when joining them would lose a
+tag, a sequence identity, or a reference to an input amount. -/
+private def preserves : Mark → Mark → Bool
+  | .inl a, .inl b | .inr a, .inr b => preserves a b
+  | .inl _, _ | .inr _, _ => false
+  | .words a p, m => (p.isNone || decide (m.origin = p)) && preserves a m.size
+  | .pair a b, m => preserves a m.fst && preserves b m.snd
+  | .atom a us, m =>
+    (a.refs.isEmpty && us.all fun | .lit _ => true | _ => false) || m.entails (.atom a us)
+  | .difference a b, m => m.entails (.difference a b)
+  | _, _ => true
+
+/-- Avoid starving the continuation when it fits once but would
+receive less than its weight in each separate alternative. -/
+private def prepare (right fuel : Nat) (ms : List Mark) :=
+  if right ≤ fuel ∧ fuel < right * ms.length then
+    let whole := Mark.shared ms true
+    if ms.all (preserves · whole) then [whole] else ms
+  else ms
+
+private theorem prepare_ok {root y : Tree} {m : Mark} {ms : List Mark}
+    (right fuel : Nat) (mem : m ∈ ms) (h : Holds root m y) :
+    ∃ v ∈ prepare right fuel ms, Holds root v y := by
+  simp only [prepare]
+  split <;> try exact ⟨_,mem,h⟩
+  split
+  · exact ⟨_,List.mem_singleton_self _,Mark.shared_ok mem h⟩
+  · exact ⟨_,mem,h⟩
+
+/-- Divide a single allowance between the possible inputs to the
+next operation. Sequencing and repeated visits use the same rule. -/
+def across (body : Analysis) (weight fuel : Nat) (ms : List Mark) : List Mark :=
+  let inputs := prepare weight fuel ms
+  let pay := fuel / inputs.length
+  if pay = 0 then [.unknown] else cap (inputs.flatMap fun j => cap (body pay j))
+
+theorem across_sound {root x y : Tree} {m : Mark} {ms : List Mark} {body : Analysis}
+    (ok : ∀ n, Describes (body n) x y) (weight fuel : Nat) (mem : m ∈ ms) (h : Holds root m x) :
+    ∃ o ∈ across body weight fuel ms, Holds root o y := by
+  simp only [across]
+  split
+  · exact ⟨.unknown, List.mem_singleton_self _, trivial⟩
+  obtain ⟨t,mt,ht⟩ := prepare_ok weight fuel mem h
+  obtain ⟨w,mw,hw⟩ := ok (fuel/(prepare weight fuel ms).length) root t ht
+  obtain ⟨q,mq,hq⟩ := mem_cap mw hw
+  exact mem_cap (List.mem_flatMap.mpr ⟨t,mt,mq⟩) hq
+
 def seq (left right : Nat) (x y : Analysis) : Analysis
   | 0 => forget
   | n+1 => fun m =>
     let a := share left right n
-    let mid := cap (x a m)
-    let b := (n - a) / mid.length
-    cap (mid.flatMap fun j => cap (y b j))
+    across y right (n-a) (cap (x a m))
 
 def first (x : Analysis) : Analysis
   | 0 => forget
@@ -95,9 +146,7 @@ theorem seq (hx : ∀ n, Describes (f n) x y) (hy : ∀ n, Describes (g n) y z)
     let a := Analysis.share left right n
     obtain ⟨u,mem,ok⟩ := hx a root m hm
     obtain ⟨v,mv,hv⟩ := mem_cap mem ok
-    obtain ⟨w,mw,hw⟩ := hy ((n-a)/(cap (f a m)).length) root v hv
-    obtain ⟨q,mq,hq⟩ := mem_cap mw hw
-    exact mem_cap (List.mem_flatMap.mpr ⟨v,mv,mq⟩) hq
+    exact Analysis.across_sound hy right (n-a) mv hv
 
 theorem first (h : ∀ n, Describes (f n) x y) (c : Tree) (fuel : Nat) :
     Describes (Analysis.first f fuel) (.pair x c) (.pair y c) := by

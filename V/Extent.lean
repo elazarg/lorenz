@@ -1,5 +1,5 @@
 import V.Store
-import V.Interval
+import V.Sequence
 
 /-!
 # Bounds for storage operations
@@ -47,15 +47,16 @@ theorem pending_ok {s : Nat} (hb : Holds root m (bufferSize.view b))
 
 /-- Subtract an upper bound on width from spare, then add the width
 interval to the initialized prefix. -/
-def append (buf width : Mark) : Mark :=
+def append (buf width : Mark) (data : Option Sequence := none) : Mark :=
   let room := match ceiling width with
     | some k => available buf.fst k
     | none => .unknown
-  .pair room (.words (add buf.snd.size width) none)
+  .pair room (.words (add buf.snd.size width) data)
 
-theorem append_ok (hb : Holds root m (bufferSize.view b)) (hw : Holds root w (.atom n))
+theorem append_ok {data : Option Sequence} (hb : Holds root m (bufferSize.view b)) (hw : Holds root w (.atom n))
     (len : out.data.length = b.data.length + n) (cap : b.cap ≤ out.cap) :
-    Holds root (append m w) (bufferSize.view out) := by
+    Tracks root data out.data → Holds root (append m w data) (bufferSize.view out) := by
+  intro tracks
   change Holds root m (.pair (.atom b.spare) (.words b.data)) at hb
   unfold append
   refine ⟨?_, ?_⟩
@@ -66,7 +67,7 @@ theorem append_ok (hb : Holds root m (bufferSize.view b)) (hw : Holds root w (.a
       unfold Buffer.spare
       omega
     · trivial
-  · refine ⟨?_, untracked _ _⟩
+  · refine ⟨?_, tracks⟩
     rw [len]
     exact add_ok hb.snd.size hw
 
@@ -88,7 +89,18 @@ theorem commit_ok (h : Holds root m (pendingSize.view p))
     (len : out.data.length = p.buf.data.length + p.width) (cap : out.cap = p.buf.cap) :
     Holds root (commit m) (bufferSize.view out) := by
   change Holds root m (.pair (.atom p.width) (bufferSize.view p.buf)) at h
-  exact append_ok h.snd h.fst len (Nat.le_of_eq cap.symm)
+  exact append_ok h.snd h.fst len (Nat.le_of_eq cap.symm) (untracked _ _)
+
+/-- The same value is written at every reserved position. -/
+def fill (ticket value : Mark) : Mark :=
+  append ticket.snd ticket.fst (copies ticket.snd.snd.origin ticket.fst value)
+
+theorem fill_ok {v : Mark} {x : Word} (h : Holds root m (pendingSize.view p))
+    (hv : Holds root v (.atom x.toNat)) :
+    Holds root (fill m v) (bufferSize.view (p.finish x)) := by
+  change Holds root m (.pair (.atom p.width) (.pair (.atom p.buf.spare) (.words p.buf.data))) at h
+  exact append_ok (b := p.buf) (out := p.finish x) h.snd h.fst (by simp [Pending.finish])
+    (Nat.le_refl _) (copies_ok h.snd.snd.origin h.fst hv)
 
 /-- Cancellation exposes at least the booked width and never shrinks
 the original allocation. Preserve both lower bounds. -/
@@ -110,13 +122,20 @@ theorem nonempty_ok (h : Holds root m (bufferSize.view b)) (yes : nonempty m = t
   exact Nat.le_trans (Amount.le_sound yes root) (lower_ok h.snd.size)
 
 def shorten (buf : Mark) : Mark :=
-  .pair (changeBy buf.fst 0 (if nonempty buf then 1 else 0) 1) (.words (changeBy buf.snd.size 1 0 0) none)
+  .pair (changeBy buf.fst 0 (if nonempty buf then 1 else 0) 1)
+    (.words (changeBy buf.snd.size 1 0 0) (Sequence.shorten
+      (if nonempty buf then Sequence.expose buf.snd.origin else buf.snd.origin)))
 
 theorem shorten_ok (h : Holds root m (bufferSize.view b)) :
     Holds root (shorten m) (bufferSize.view (trim b)) := by
   have yes := nonempty_ok h
   change Holds root m (.pair (.atom b.spare) (.words b.data)) at h
-  refine ⟨changeBy_ok h.fst _ _ _ ?_ ?_, changeBy_ok h.snd.size _ _ _ ?_ ?_, untracked _ _⟩
+  have src : Tracks root (if nonempty m then Sequence.expose m.snd.origin else m.snd.origin)
+      b.data := by
+    split
+    · exact h.snd.origin.expose (yes ‹_›)
+    · exact h.snd.origin
+  refine ⟨changeBy_ok h.fst _ _ _ ?_ ?_, changeBy_ok h.snd.size _ _ _ ?_ ?_, src.pop.1⟩
   · have := b.fits
     simp only [Buffer.spare, trim, List.length_dropLast]
     split

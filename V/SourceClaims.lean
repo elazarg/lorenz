@@ -14,10 +14,19 @@ open Store
 
 structure Parsed (root : Modules.Project) where
   claim : Option Claim
-  block : Program
-  source : ∃ tokens body, root.tail = "pool" :: tokens ∧
+  pool : Enclosed
+  origin : ∃ tokens body, root.tail = "pool" :: tokens ∧
     headerAndBody tokens = .ok (claim, body) ∧
-    compile root.lib root.procs body root.types root.site = .ok block
+    enclose root.lib root.procs body root.types root.site = .ok pool
+
+def Parsed.block {root} (p : Parsed root) : Program := p.pool.program
+
+theorem Parsed.source {root} (p : Parsed root) :
+    ∃ tokens body, root.tail = "pool" :: tokens ∧
+      headerAndBody tokens = .ok (p.claim, body) ∧
+      compile root.lib root.procs body root.types root.site = .ok p.block := by
+  obtain ⟨ts,body,ht,hb,hp⟩ := p.origin
+  exact ⟨ts,body,ht,hb,by rw [compile,hp]; rfl⟩
 
 def parsePool (root : Modules.Project) : Except String (Parsed root) :=
   match ht : root.tail with
@@ -25,9 +34,9 @@ def parsePool (root : Modules.Project) : Except String (Parsed root) :=
     match hc : headerAndBody tokens with
     | .error e => .error e
     | .ok (claim,body) =>
-      match hp : compile root.lib root.procs body root.types root.site with
+      match hp : enclose root.lib root.procs body root.types root.site with
       | .error e => .error e
-      | .ok block => .ok ⟨claim,block,tokens,body,ht,hc,hp⟩
+      | .ok pool => .ok ⟨claim,pool,tokens,body,ht,hc,hp⟩
   | _ => .error "expected pool"
 
 def compileGraph (files : List Modules.SourceFile) : Except String Program := do
@@ -88,6 +97,11 @@ theorem require_iff (rows : p.Table 0) (g : Verify.Goal) (n : Nat) :
     (∃ k, Profile.required g rows.val = some k ∧ k ≤ n) ↔
     ∀ t ≥ n, Verify.Holds p.block.code g t :=
   Profile.least_storage rows.property g n
+
+theorem compare_delivery {other : Modules.Project} (q : Parsed other) (s : Nat)
+    (a : p.Table s) (b : q.Table s) (ok : Profile.conflicts a.val b.val = []) :
+    ∀ n ≥ s, Profile.delivery p.block.code n = Profile.delivery q.block.code n :=
+  Profile.same_delivery a.property b.property ok
 
 theorem compare_sound {other : Modules.Project} (q : Parsed other) (s : Nat)
     (a : p.Table s) (b : q.Table s) (ok : Profile.conflicts a.val b.val = []) :

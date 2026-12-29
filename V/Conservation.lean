@@ -1,4 +1,4 @@
-import V.Static
+import V.Block
 
 /-!
 # Conservation of cells, call frames and spendable credit
@@ -41,8 +41,12 @@ theorem primitive_balanced (op : Op α β) (a : α) (s : Nat) :
   cases op
   case edit e =>
     have same := e.same a
-    simp only [Account.totals, Prod.mk.injEq] at same
+    simp only [Account.totals, Account.Totals.mk.injEq] at same
     simp [Balanced, inputSize, outputSize, sem, Usage.tick, Demand.zero, Demand.ofGate] <;> omega
+  case splitQuota =>
+    simp only [sem, Quota.split]
+    split <;> simp [Balanced, inputSize, outputSize, quotaSize, pair, wordSize, sum,
+      Usage.tick, splitCost, Demand.ofGate, Demand.zero]
   case pushWord =>
     obtain ⟨b,x⟩ := a
     simp only [sem, push]
@@ -70,7 +74,7 @@ theorem primitive_balanced (op : Op α β) (a : α) (s : Nat) :
     split <;> simp [Balanced, inputSize, outputSize, sum, bufferSize, Usage.tick,
       Demand.zero, Demand.ofGate]
   all_goals
-    simp [Balanced, inputSize, outputSize, sem, unitSize, bufferSize, pendingSize, savedSize,
+    simp [Balanced, inputSize, outputSize, sem, unitSize, bufferSize, pendingSize, savedSize, quotaSize,
       pair, Buffer.empty, Buffer.ofList, Buffer.cells, Pending.finish, Pending.cancel,
       Pending.cancelUsage, Pending.finishUsage, trim, Usage.zero, Usage.tick, Demand.zero,
       release, allocate, Demand.ofGate, Pending.held] <;> omega

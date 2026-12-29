@@ -115,7 +115,19 @@ end Prog
 
 namespace Store
 
+/-- Local decisions about owned units have no storage threshold. Only
+buffer refusals constrain how far the storage sweep may advance. -/
+inductive Movement where
+  | grant (amount : Nat)
+  | split (amount : Nat)
+  | short (requested missing : Nat)
+  | merge (amount : Nat)
+  | spend (amount : Nat)
+  | settle (amount : Nat)
+  deriving Repr, DecidableEq
+
 inductive Event where
+  | quota (tag : String) (movement : Movement)
   | drop (b : Buffer)
   | ready (width : Nat)
   /-- Extra cells needed to turn this refusal into a successful reservation
@@ -125,6 +137,13 @@ inductive Event where
 
 def observe : Observer Op Event
   | _, _, .drop, b, _, _ => some (.drop b)
+  | _, _, .grant tag n, _, _, _ => some (.quota tag (.grant n))
+  | _, _, .settle tag, q, _, _ => some (.quota tag (.settle q.balance))
+  | _, _, .spend tag, q, _, _ => some (.quota tag (.spend q.balance))
+  | _, _, .mergeQuota tag, (_,part), _, _ => some (.quota tag (.merge part.balance))
+  | _, _, .splitQuota tag, (q,w), _, _ =>
+    some (.quota tag (if w.toNat ≤ q.balance then .split w.toNat
+      else .short w.toNat (w.toNat - q.balance)))
   | _, _, .request limit, (b,x), s, r =>
     let width := min x.toNat limit
     some (r.1.elim (fun _ => .ready width) (fun _ => .refused width (b.required width - s)))

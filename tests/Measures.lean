@@ -1,4 +1,5 @@
 import V.Variant
+import V.Post
 
 open V V.Named V.Static V.Scalar.Parse
 
@@ -14,7 +15,7 @@ private def probes : Nat → List Probe
   | 0 => [
     ⟨"array", "spare", [.fst], false⟩, ⟨"array", "length", [.snd], false⟩,
     ⟨"pending", "width", [.fst], false⟩, ⟨"pending", "spare", [.snd, .fst], false⟩,
-    ⟨"pending", "length", [.snd, .snd], false⟩,
+    ⟨"pending", "length", [.snd, .snd], false⟩, ⟨"quota(Calls)", "balance", [], false⟩,
     ⟨"Parcel", "slots", [.snd, .fst, .fst], false⟩,
     ⟨"Parcel", "room", [.snd, .snd, .fst], false⟩,
     ⟨"Parcel", "filled", [.snd, .fst, .snd, .snd], false⟩,
@@ -37,6 +38,8 @@ private def reads (k : Kind) (key : String) (amount : k.denote → Nat) : Prop :
   let decl := parse (measureFields {} k) ("measure m = " ++ key)
   ∃ p, decl.toOption = some [("m", p, .measure)] ∧ ∀ x, (k.measure.view x).get p = amount x
 
+example : reads (.quota "Calls") "balance" (fun q => q.balance) :=
+  ⟨[], by decide +kernel, fun _ => rfl⟩
 example : reads .buffer "spare" Buffer.spare := ⟨[.fst], by decide +kernel, fun _ => rfl⟩
 example : reads .buffer "length" (fun b => b.data.length) :=
   ⟨[.snd], by decide +kernel, fun _ => rfl⟩
@@ -60,6 +63,39 @@ example (a b : Buffer)
     b.data = a.data := by
   exact sat.contents_eq (p := [.fst, .inr, .snd]) (q := [.fst, .snd])
     (result := "a.right.contents") (arg := "a.contents") (by decide +kernel) rfl rfl
+
+private def appended : List Fact.Clause :=
+  let ps : Fields := [("a", .buffer), ("message", .word)]
+  let rs : Fields := [("a", .sum .buffer .buffer)]
+  (parse (postconditions {} ps rs)
+    "ensures a.left.contents == a.contents ++ [message,0xFFFFFFFF]").toOption.getD []
+
+example (a b : Buffer) (message : BitVec 32)
+    (sat : Fact.Satisfies appended
+      ((layout [("a", .buffer), ("message", .word)]).measure.view (a,message,()))
+      ((layout [("a", .sum .buffer .buffer)]).measure.view (Sum.inl b, ()))) :
+    b.data = a.data ++ [message,4294967295] := by
+  have eq := sat.append_eq (p := [.fst, .inl, .snd]) (q := [.fst, .snd])
+    (ts := [.ref [.snd,.fst], .lit 4294967295])
+    (result := "a.left.contents") (arg := "a.contents ++ [message,4294967295]")
+    (xs := a.data) (ys := b.data) (by decide +kernel) rfl rfl
+  change b.data = a.data ++ [BitVec.ofNat 32 message.toNat,4294967295] at eq
+  simpa using eq
+
+-- The static cutoff must precede replication even for a hand-built
+-- symbolic width beyond the named source limit.
+example : Transfer.copies (some ⟨.input [.fst],[]⟩)
+    (.known (.lit 4294967295)) (.known (.lit 1)) = none := by decide +kernel
+
+private def neither : Fact.Clause :=
+  ⟨[.fst,.inr,.inr],.exclude,"job.right.right","",[]⟩
+
+-- An opaque path can neither establish nor contradict an exclusion.
+example : Fact.Post.proves .unknown neither = false := by decide +kernel
+example : Fact.Post.compatible .unknown neither = true := by decide +kernel
+example : Fact.Post.proves (.pair (.inl .unknown) .unknown) neither = true := by decide +kernel
+example : Fact.Post.compatible (.pair (.inr (.inr .unknown)) .unknown) neither = false := by
+  decide +kernel
 
 example (ticket : Pending) :
     Fact.locate (Kind.pending.measure.view ticket) [.snd, .snd] =
@@ -96,45 +132,49 @@ def main : IO Unit := do
     let test := fun src want => check ts k src want none
     -- Input references and guards can never project through a sum.
     let allowed := !p.path.contains .inl && !p.path.contains .inr
-    test key (if p.tag then some ⟨result, .tag, key, "", none⟩ else none)
+    test key (if p.tag then some ⟨result, .tag, key, "", []⟩ else none)
+    test ("!" ++ key) (if p.tag then some ⟨result, .exclude, key, "", []⟩ else none)
     if p.tag then test (key ++ " == 1") none
     else
       let cs ← IO.ofExcept (parse (postconditions ts [("n",.word)] [("b",.buffer),("x",k)])
         ("ensures " ++ key ++ " == n - 3"))
       let term := Fact.Term.ref [.fst] 3 0
-      unless cs == [⟨result, .lower term, key, "n", none⟩, ⟨result, .upper term, key, "n", none⟩] do
+      unless cs == [⟨result, .lower term, key, "n", []⟩, ⟨result, .upper term, key, "n", []⟩] do
         throw (IO.userError s!"equality lost a bound at {key}")
     for (op,bound,dir) in comparisons do
       test ("y.left when " ++ key ++ op ++ "3") (if allowed then
-        some ⟨[.snd, .snd, .fst, .inl], .tag, "y.left", "", some ⟨input, 3, key, dir⟩⟩ else none)
+        some ⟨[.snd, .snd, .fst, .inl], .tag, "y.left", "", [⟨input, 3, key, dir⟩]⟩ else none)
       if p.tag then
         test (key ++ " when a.spare" ++ op ++ "7")
-          (some ⟨result, .tag, key, "", some ⟨[.snd, .fst, .fst], 7, "a.spare", dir⟩⟩)
+          (some ⟨result, .tag, key, "", [⟨[.snd, .fst, .fst], 7, "a.spare", dir⟩]⟩)
         test (key ++ op ++ "1") none
       else
-        test (key ++ op ++ "0") (some ⟨result, bound (.lit 0), key, "", none⟩)
+        test (key ++ op ++ "0") (some ⟨result, bound (.lit 0), key, "", []⟩)
         for (suffix,term) in [("", Fact.Term.ref [.fst]), (" + 2", .ref [.fst] 0 2),
-            (" - 3", .ref [.fst] 3 0)] do
+            (" - 3", .ref [.fst] 3 0), (" - 2 + 1", .ref [.fst] 2 1)] do
           let text := key ++ op ++ "n" ++ suffix
-          test text (some ⟨result, bound term, key, "n", none⟩)
+          test text (some ⟨result, bound term, key, "n", []⟩)
       test ("b.spare" ++ op ++ key) (if allowed then
-        some ⟨[.fst, .fst], bound (.ref input), "b.spare", key, none⟩ else none)
+        some ⟨[.fst, .fst], bound (.ref input), "b.spare", key, []⟩ else none)
       let len := "b.length" ++ op ++ key
       for (raw,printed,term) in [("+0x2", " + 2", Fact.Term.ref input 0 2),
-          ("-3", " - 3", .ref input 3 0), ("+0", "", .ref input), ("-0", "", .ref input)] do
+          ("-3", " - 3", .ref input 3 0), ("-3+0x2", " - 3 + 2", .ref input 3 2),
+          ("-0+4", " + 4", .ref input 0 4), ("-3+0", " - 3", .ref input 3 0),
+          ("+0", "", .ref input), ("-0", "", .ref input)] do
         check ts k (len ++ raw) (if allowed then
-          some ⟨[.fst, .snd], bound term, "b.length", key, none⟩ else none) (some (len ++ printed))
+          some ⟨[.fst, .snd], bound term, "b.length", key, []⟩ else none) (some (len ++ printed))
 
   let parcel ← IO.ofExcept (parse (kind ts) "Parcel")
   for (op,bound,_) in comparisons do
     let top := "x.slots" ++ op ++ "n + 4294967295"
     check ts parcel top (some ⟨[.snd, .fst, .snd, .fst, .fst],
-      bound (.ref [.fst] 0 4294967295), "x.slots", "n", none⟩)
+      bound (.ref [.fst] 0 4294967295), "x.slots", "n", []⟩)
     for key in ["x.second.booked", "x.slots.width", "x.booked", "y.left.spare.width",
         "y.right.width", "y.left.second.spare"] do
       check ts parcel (key ++ op ++ "1") none
     for rhs in ["1 when x.room >= 2", "4294967296", "n + 4294967296", "n - -1", "2 + 3",
-        "x.room + n", "n - 2 + 1", "x.room * 2"] do
+        "x.room + n", "n - 2 + n", "n - 2 + 4294967296", "n + 1 - 2", "n - 2 - 3",
+        "n - 2 + 1 + 3", "n - 2 + 1 - 3", "n - 1 +", "x.room * 2"] do
       check ts parcel ("x.slots" ++ op ++ rhs) none
     check ts (.sealed "Hidden" .buffer) ("x.length" ++ op ++ "0") none
     check ts (.sealed "Hidden" .pending) ("b.length" ++ op ++ "x.length") none

@@ -673,6 +673,134 @@ def word_cases():
     return cases
 
 
+@law("quotas")
+def repeated_fee_matches_one_aggregate_debit(t):
+    """A fixed fee is payable for exactly the fully funded visits.
+    The aggregate payment leaves the same balance at every storage size
+    with room for the temporary share and the output array."""
+    visits = 4096
+    for fee in (0, 1, 2, 7, 1 << 20, MASK):
+        last = visits * fee
+        for grant in sorted({0, 1, MASK, fee - 1, fee, fee + 1, last - 1, last, last + 1}):
+            if not 0 <= grant <= MASK:
+                continue
+            paid = fee * min(visits, grant // fee) if fee else 0
+
+            def source(count, cost):
+                return f"""pool with (quota(Fuel) q = {grant}) {{
+                  array result;
+                  repeat {count} {{ if split q {cost} as fee {{ spend fee; }} else {{}} }}
+                  push result q.balance; drop result;
+                }}"""
+
+            loop = t.file("loop.v", source(visits, fee))
+            once = t.file("once.v", source(1, paid))
+            t.ok("compare", loop, once, 3)
+            t.ok("portable", loop, "--spends", f"Fuel={paid}")
+            t.ok("verify", loop, *AMPLE, "--drops", grant - paid, "--spends", f"Fuel={paid}")
+
+
+@law("quotas")
+def quota_debits_use_word_arithmetic(t):
+    """Split amounts follow the same 32-bit operators as word programs.
+    A known debit and the returned balance add up to the grant before
+    and after linking."""
+    for index, (x, y, expression, amount) in enumerate(word_cases()):
+        path = t.file(f"debit{index}.v", f"""pool with (quota(Fuel) q = {MASK}) {{
+          word x = {x};
+          word y = {y};
+          if split q ({expression}) as debit {{ spend debit; }} else {{}}
+          array result;
+          push result q.balance;
+          drop result;
+          drop x;
+          drop y;
+        }}""")
+        t.ok("portable", path, "--spends", f"Fuel={amount}")
+        t.ok("verify", path, *AMPLE, "--drops", MASK - amount, "--spends", f"Fuel={amount}")
+        t.no("portable", path, "--spends", f"Fuel={amount ^ 1}")
+
+
+@law("procedure facts")
+def debit_then_credit_composes_across_calls(t):
+    """The second debit first uses the credit returned by the first
+    call. Whatever is left of either side adjusts the original balance."""
+    def adjust(name, debit, credit):
+        return f"""proc {name}(array a)
+          ensures a.length == a.length - {debit} + {credit} {{
+          repeat {debit} {{ if pop x = a {{}} }}
+          repeat {credit} {{ push a 7; }}
+        }}"""
+
+    for d, g, k, h in [(0, 0, 0, 0), (2, 3, 2, 0), (4, 1, 5, 1), (3, 2, 2, 4),
+                       (200, 100, 200, 100), (500, 600, 100, 2), (2000, 5, 7, 1)]:
+        take = d + max(0, k - g)
+        give = h + max(0, g - k)
+        t.file("adjust.vlib", "export firstEdit, secondEdit;\n" +
+               adjust("firstEdit", d, g) + "\n" + adjust("secondEdit", k, h))
+        source = f"""use "adjust.vlib"; export both;
+          proc both(array a) ensures a.length == a.length - {take} + {give} {{
+            call firstEdit(a); call secondEdit(a);
+          }}"""
+        t.ok("check", t.file("compose.vlib", source))
+        for a, b in [(take + 1, give), (take, give + 1)]:
+            bad = source.replace(f"- {take} + {give}", f"- {a} + {b}")
+            error = t.no("check", t.file("false.vlib", bad))
+            require("cannot prove ensures" in error, f"wrong rejection for {bad}")
+        for start in sorted({0, max(0, take - 1), take, take + 1}):
+            path = t.file("sizes.v", f"""use "compose.vlib";
+              pool {{ array out; repeat {start} {{ push out 7; }}
+                call both(out); drop out; }}""")
+            after = max(0, start - d) + g
+            want = max(0, after - k) + h
+            require(t.words(path) == [[7] * want], f"incorrect result starting from {start}")
+
+
+@law("quotas")
+def word_guards_preserve_the_payment_schedule(t):
+    """Equivalent word tests charge the same grants. A late change
+    of branch or a subtraction that always wraps must remain visible."""
+    for start, tests, calls, slots in [
+        (1100, ["c.balance", "c.balance > 0", "0 < c.balance", "c.balance >= 1",
+                "1 <= c.balance", "c.balance != 0", "!(c.balance == 0)",
+                "!!c.balance", "select(c.balance, 1, 0)"], 1100, 5),
+        (1100, ["c.balance - 4", "c.balance != 4", "4 < c.balance"], 1096, 5),
+        (1100, ["c.balance - 1101", "c.balance + 2", "c.balance != 1101"], 1100, 0),
+        (3200, ["c.balance - 1153", "c.balance > 1153"], 2047, 1),
+        (MASK, ["c.balance + 2", f"c.balance != {MASK - 1}"], 1, 5),
+    ]:
+        for guard in tests:
+            path = t.file("guard.v", f"""pool with (quota(Calls) c = {start}, quota(Slots) s = 5) {{
+              repeat 2048 {{
+                if {guard} {{ if split c 1 as x {{ spend x; }} else {{}} }}
+                else {{ if split s 1 as y {{ spend y; }} else {{}} }}
+              }}
+            }}""")
+            expected = f"Calls={calls},Slots={slots}"
+            t.ok("portable", path, "--spends", expected)
+            t.ok("verify", path, 30000, 3, 0, "--spends", expected)
+            t.no("portable", path, "--spends", f"Slots={slots ^ 1}")
+
+
+@law("quotas")
+def resource_summary_is_independent_of_field_order(t):
+    """A sealed type shows the possible quota names once, fixed cell
+    bounds and array presence. Replacement still checks the layout."""
+    source = """export Outer;
+    linear Hidden = (quota(Z),array);
+    linear Outer = ((quota(A),Hidden) | quota(Z));"""
+    old = t.file("old.vlib", source)
+    other = t.file("other.vlib", source.replace("quota(A),Hidden", "Hidden,quota(A)"))
+    expected = "linear Outer\n  resources fixed=1..3 arrays=yes quotas=[A,Z]"
+    for library in (old, other):
+        require(t.ok("interface", library) == "linear Outer", "default interface leaked details")
+        require(t.ok("interface", library, "--resources") == expected, "wrong resource summary")
+    t.no("check", other, "--against", old)
+    t.no("interface", old, "--resources", "--resources")
+    t.no("check", old, "--resources")
+    t.no("interface", t.file("pool.v", "pool {}"), "--resources")
+
+
 @law("words")
 def word_arithmetic_is_one_language(t):
     """Expressions at the 32-bit edges, one per documented rule of arithmetic and
@@ -1385,6 +1513,263 @@ def sequence_equality_follows_the_owner(t):
         bad = t.file("edit.vlib", "proc edit(array a) ensures a.contents == a.contents { "
                      + body + " }")
         require("cannot prove ensures" in t.no("check", bad), f"forgot write in {body}")
+
+
+@law("procedure facts")
+def sequence_suffix_substitutes_in_order(t):
+    """By-value arguments can be renamed, permuted and repeated. Dropping
+    the public suffix still permits a length promise when supplied separately."""
+    clause = "ensures a.contents == a.contents ++ [n]"
+    original = f"proc add(array a, word n) {clause} {{ push a n; }}"
+    add = t.file("add.vlib", original)
+    code = """
+        use "add.vlib";
+        proc example(array a, word x, word y)
+            ensures a.length == a.length + 4
+            ensures a.contents == a.contents ++ [y,x,x,4294967295] {
+          call add(a,y); call add(a,x); call add(a,x); call add(a,0xFFFFFFFF);
+        }
+    """
+    wrapper = t.file("example.vlib", code)
+    t.ok("check", wrapper)
+    for change in ["x,y,x", "y,y,x", "y,x,0"]:
+        bad = t.file("bad.vlib", code.replace("y,x,x", change))
+        require("appended words differ" in t.no("check", bad), "accepted reordered suffix")
+    for invalid in ["a", "a.length", "4294967296", "n+1", "n,", ",n", "n][1", "x"]:
+        bad = t.file("bad.vlib", original.replace("[n]", f"[{invalid}]"))
+        require("cannot prove ensures" not in t.no("check", bad), f"parsed suffix [{invalid}]")
+    add.write_text(original.replace(clause, "ensures a.length == a.length + 1"))
+    require("cannot prove ensures a.contents" in t.no("check", wrapper), "used private body")
+    wrapper.write_text(code.replace("ensures a.contents == a.contents ++ [y,x,x,4294967295]", ""))
+    t.ok("check", wrapper)
+
+
+@law("procedure facts")
+def sequence_suffix_survives_rollback(t):
+    """A trim undoes a known append. A pop returns its final word.
+    Neither operation can read a word beyond the tracked suffix."""
+    code = """
+        proc transfer(array a, array b, word x, word y)
+            ensures a.contents == a.contents
+            ensures b.contents == b.contents ++ [y,x] {
+          push a x; push a y; push a 9; trim a;
+          if pop last = a { push b last; }
+          if pop last = a { push b last; }
+        }
+    """
+    lib = t.file("transfer.vlib", code)
+    t.ok("check", lib)
+    for wrong in [code.replace("[y,x]", "[x,y]"), code.replace("push a y;", ""),
+                  code.replace("trim a;", ""), code.replace("push a x;", "trim a; push a x;")]:
+        require("cannot prove ensures" in t.no("check", t.file("wrong.vlib", wrong)),
+                "inferred an unknown input word")
+    path = t.file("client.v", """
+        use "transfer.vlib";
+        pool {
+          array a; array b; push a 1; push b 2;
+          call transfer(a, b, 0, 4294967295); drop a; drop b;
+        }
+    """)
+    require(t.words(path) == [[1], [2, 4294967295, 0]], "bad round trip")
+
+
+@law("release histories")
+def an_exact_list_implies_every_whole_suffix(t):
+    """A suffix ignores earlier arrays, never earlier words of a result."""
+    path = t.file("terminal.v", """
+        pool {
+          array a; push a 1; push a 2;
+          array b; push b 4; push b 5; trim b;
+          array c; drop c; drop b; drop a;
+        }
+    """)
+    whole = ["-", "4", "1,2"]
+    for action in [["portable", path], ["verify", path, *AMPLE],
+                   ["require", path, AMPLE[0], AMPLE[2]]]:
+        t.ok(*action, "--drops", *whole)
+        for i in range(len(whole)):
+            t.ok(*action, "--suffix", *whole[i:])
+        t.no(*action, "--drops", *whole[1:])
+        for wrong in [[], ["2"], ["1"], ["4"], ["4", "2"], ["4", "-"], list(reversed(whole))]:
+            t.no(*action, "--suffix", *wrong)
+    for flags in [["--suffix", "1,2", "--drops"], ["--drops", "--suffix", "1,2"],
+                  ["--suffix", "1,2", "--suffix", "1,2"], ["--suffix", str(MASK + 1)]]:
+        t.no("portable", path, *flags)
+
+
+@law("release histories")
+def public_data_survives_private_releases(t):
+    """Only releases after the last opaque call can establish a suffix."""
+    proc = """proc visit(array x) budget steps s + 4 cells 2*s + 2 frames 1 growth 0
+        ensures x.contents == x.contents { BODY }"""
+    providers = [t.file(f"v{n}.vlib", proc.replace("BODY", body))
+                 for n, body in enumerate(["", "array y; drop y;"])]
+    for old, new in [providers, providers[::-1]]:
+        t.ok("check", new, "--against", old)
+    for n, impl in enumerate(providers):
+        source = f"""
+            use "{impl.name}";
+            pool {{
+              array x; push x 9; array marks; push marks 3; drop marks;
+              call visit(x); drop x;
+            }}
+        """
+        path = t.file("client.v", source)
+        t.ok("portable", path, "--suffix", "9")
+        expected = ["3", *(["-"] if n else []), "9"]
+        t.ok("verify", path, *AMPLE, "--drops", *expected)
+        for what in [["--drops", *expected], ["--suffix", *expected], ["--suffix", "3", "9"]]:
+            require("known suffix=[[9]]" in t.no("portable", path, *what),
+                    "used an unpublished private trace")
+        late = source.replace("drop marks;", "").replace("drop x;", "drop marks; drop x;")
+        path.write_text(late)
+        t.ok("portable", path, "--suffix", "3", "9")
+        path.write_text(late.replace("drop x;", "call visit(x); drop x;"))
+        t.no("portable", path, "--suffix", "3", "9")
+        t.ok("portable", path, "--suffix", "9")
+
+
+@law("release histories")
+def a_refusal_can_change_the_guaranteed_suffix(t):
+    """Vary the first release through a resize and leave a common final one."""
+    source = """
+        pool {
+          array a;
+          reserve a 1 { fill a 7; } else {}
+          drop a;
+          array b; push b 11; drop b;
+        }
+    """
+    path = t.file("resize.v", source)
+    t.ok("portable", path, "--suffix", "11")
+    for optional in ["7", "-"]:
+        t.no("portable", path, "--suffix", optional, "11")
+    t.ok("verify", path, *AMPLE, "--suffix", "7", "11")
+    t.no("verify", path, *AMPLE, "--suffix", "-", "11")
+    t.no("require", path, AMPLE[0], 0, "--suffix", "-", "11")
+    earlier = source.replace("array a;", "array b; push b 11; array a;")
+    earlier = earlier.replace("array b; push b 11; drop b;", "drop b;")
+    path.write_text(earlier)
+    t.ok("portable", path, "--suffix", "11")
+
+
+@law("release histories")
+def bounded_history_never_invents_a_start(t):
+    """A truncated history retains a suffix and loses completeness."""
+    for n in [0, 1, 7, 63, 64, 65, 128, 1024]:
+        path = t.file("batch.v", f"pool {{ repeat {n} {{ array a; push a 3; drop a; }} }}")
+        xs = ["3"] * n
+        if n <= 64:
+            t.ok("portable", path, "--drops", *xs)
+        else:
+            t.no("portable", path, "--drops", *xs[-64:])
+            t.no("portable", path, "--suffix", *xs[-65:])
+        if n:
+            t.ok("portable", path, "--suffix", *xs[-64:])
+        t.ok("verify", path, *AMPLE, "--drops", *xs)
+        t.no("portable", path, "--suffix", "8")
+
+
+@law("release histories")
+def repeated_blocks_have_an_independent_copy_count(t):
+    """A periodic prefix can stop at a whole block or partway through one."""
+    path = t.file("samples.v", "")
+    for n in [0, 1, 32, 33, 200, 2048]:
+        body = f"array a; repeat {n} {{ push a 7; push a 9; }}"
+        extra = "push a 7; push a 3;" if n < 2048 else ""
+        path.write_text("pool { " + body + extra + " drop a; }")
+        words = ["7", "9"] * n + (["7", "3"] if extra else [])
+        csv = ",".join(words)
+        t.ok("portable", path, "--drops", csv)
+        t.ok("verify", path, 100000, 20000, 0, "--drops", csv)
+        for i in [0, len(words)//2, len(words)-1]:
+            wrong = words.copy()
+            wrong[i] = "4"
+            t.no("portable", path, "--suffix", ",".join(wrong))
+        t.no("portable", path, "--suffix", ",".join(words[:-1]))
+    path.write_text("pool { array a; repeat 4096 { push a 7; } drop a; }")
+    t.ok("portable", path, "--suffix", ",".join(["7"] * 4096))
+    path.write_text(path.read_text().replace("drop a;", "push a 7; drop a;"))
+    t.no("portable", path, "--suffix", ",".join(["7"] * 4096))
+    require("4096 words" in t.no("portable", path, "--suffix", ",".join(["7"] * 4097)),
+            "ignored the limit on observation size")
+
+
+@law("release histories")
+def pop_can_recover_the_last_word_of_a_nonempty_period(t):
+    """At length zero no copy exists. A prior positive length permits one pop."""
+    for n in [0, 1, 33, 100, 360]:
+        path = t.file("shrink.v", f"""
+            pool {{
+              array a; array b;
+              repeat {n} {{ push a 0; }}
+              repeat {n} {{ trim a; }}
+              if pop x = a {{ push b x; }}
+              repeat {n} {{ push a 5; push a 13; }}
+              if pop x = a {{ push b x; }}
+              push a 3; drop a; drop b;
+            }}
+        """)
+        values = ([5, 13] * n)[:-1] + [3]
+        outputs = [",".join(map(str, values)), "13" if n else "-"]
+        t.ok("portable", path, "--drops", *outputs)
+        t.ok("verify", path, *AMPLE, "--drops", *outputs)
+        t.no("portable", path, "--suffix", "0")
+
+
+@law("release histories")
+def a_successful_first_write_does_not_prove_a_period(t):
+    """Values can change after several visits and reservations can fail."""
+    path = t.file("change.v", "")
+    for step, result in [
+        ("push a len(a);", list(range(100))),
+        ("if len(a) < 81 { push a 7; } else { push a 9; }", [7]*81 + [9]*19),
+        ("reserve a 1 { fill a 7; } else {}", [7]*100),
+    ]:
+        path.write_text("pool { array a; repeat 100 { " + step + " } drop a; }")
+        t.ok("verify", path, *AMPLE, "--drops", ",".join(map(str, result)))
+        wrong = ",".join([str(result[0])] * len(result))
+        require("cannot prove suffix=" in t.no("portable", path, "--suffix", wrong),
+                "missing refusal or change of value")
+
+
+@law("procedure facts")
+def excluded_exit_keeps_other_alternatives(t):
+    """With room for one message, exclude neither being sent. Either one
+    or both can succeed. Weaker guards transfer only under their conditions."""
+    base = ROOT / "examples/quotas"
+    t.file("worker.vlib", (base / "worker.vlib").read_text())
+    src = (base / "pair.vlib").read_text()
+    clause = "ensures !job.right.right when job.credit >= 1 && job.room >= 1"
+    strong = t.file("pair.vlib", src)
+    require(clause in t.ok("interface", strong), "missing negative tag")
+    for guard in ["job.credit >= 1", "job.room >= 1"]:
+        bad = src.replace(clause, f"ensures !job.right.right when {guard}")
+        require("cannot prove ensures !job.right.right" in t.no("check", t.file("bad.vlib", bad)),
+                "excluded a possible path")
+    weak = t.file("weak.vlib", src.replace(clause, clause.replace("room >= 1", "room >= 2")))
+    t.ok("check", strong, "--against", weak)
+    require(f"does not preserve {clause}" in t.no("check", weak, "--against", strong),
+            "weakened an exclusion")
+    one = (base / "pair.v").read_text().replace("repeat 2", "repeat 1")
+    path = t.file("pair.v", one)
+    require("Calls=1..2" in t.ok("portable", path, "--spends", "Calls=1..2"), "lost one slot")
+    t.no("portable", path, "--spends", "Calls=2")
+    path.write_text(one.replace("pair.vlib", "weak.vlib"))
+    require("Calls=0..2" in t.ok("portable", path), "lost the guard on an exclusion")
+    t.no("portable", path, "--spends", "Calls=1..2")
+    # A binary negative promise lets an importing wrapper prove the other tag.
+    offer = t.file("offer.vlib", """
+        proc offer(array a) returns ((pending | array) a)
+            ensures !a.right when a.spare >= 1 { issue a 1; }
+    """)
+    t.ok("check", t.file("accept.vlib", """
+        use "offer.vlib";
+        proc request(array a) returns ((pending | array) a)
+            ensures a.left when a.spare >= 1 { call offer(a); }
+    """))
+    offer.write_text("proc f(array a) ensures !a.length == 0 {}")
+    require("only an exit tag" in t.no("check", offer), "negated a measure")
 
 
 @law("procedure facts")

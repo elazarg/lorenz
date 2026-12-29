@@ -10,6 +10,25 @@ nested call. A replacement never has to match a private discount. -/
 def Bill.cached {i : Account α} {j : Account β} (p : Block i j) : Bill :=
   ⟨p.portable.growth, p.portable.plan.invoke⟩
 
+/-- An isolated call may retain its whole input allowance for steps
+and storage. Its frame is always returned. -/
+def Bill.demand (b : Bill) (n : Nat) : Usage :=
+  let limit := b.budget n
+  ⟨.ofGate limit.steps 0, .ofGate limit.cells 0, ⟨limit.frames, 0⟩⟩
+
+theorem Signature.Implementation.isolated {b : Signature} (f : b.Implementation)
+    (n : Nat) (x : b.Input) (s : Nat) (size : (layout b.params).measure.size x ≤ n) :
+    let r := f.code.run sem x s
+    r.2.Le (b.bill.demand n) ∧
+    (layout b.results).measure.size r.1 ≤ (layout b.params).measure.size x + b.bill.growth := by
+  let cap := n + b.bill.growth
+  obtain ⟨grow, estimate⟩ := f.priced.paid x s cap (Nat.add_le_add size (Nat.le_refl _))
+  have stock := (layout b.params).phi_le x
+  refine ⟨?_, grow.1⟩
+  simp only [Covered, Funded, Offer.atSize, Demand.ofGate, Demand.Le, Bill.allowance] at estimate
+  simp only [Usage.Le, Bill.demand, Bill.budget, Demand.Le, Demand.ofGate, cap] at *
+  omega
+
 def Bill.describe (b : Bill) : String :=
   s!"steps<=s+({b.offer.steps}) cells<=2*s+{b.offer.cells.peak} " ++
   s!"frames<={b.offer.frames.peak} n=s+{b.growth}"
@@ -31,13 +50,12 @@ theorem Bill.refines {a b : Bill} (ok : a.covers b = true) :
 
 theorem Bill.dispatch {i : Account α} {j : Account β} (p : Block i j) {b : Bill}
     (env : Providers) (ok : (Bill.cached p).covers b = true) :
-    (costOf (.call (p.link env))).Le b.allowance := by
+    PriceBound i j (.call (p.link env)) b.allowance := by
+  have h := (p.priced env).invoke
+  apply h.declare
   refine Allowance.Le.trans ?_ (Bill.refines ok)
-  have net := offer_net (.call (p.link env))
-  have fits : (costOf (.call (p.link env))).Le p.portable.invoke := (p.priced env).invoke
-  refine ⟨fits.1, fun n => ?_⟩
-  obtain ⟨step, cell, frame⟩ := fits.2 n
-  exact ⟨step, ⟨cell.1, Int.le_trans net.1 (Int.ofNat_le.mpr cell.1)⟩, ⟨frame.1, net.2⟩⟩
+  refine ⟨Nat.le_refl _, fun n => ?_⟩
+  exact ⟨.refl _, ⟨Nat.le_refl _, h.cells⟩, ⟨Nat.le_refl _, h.frames⟩⟩
 
 theorem Bill.covers_sound {a b : Bill} (ok : a.covers b = true) (n : Nat) :
     a.growth ≤ b.growth ∧ (a.budget n).steps ≤ (b.budget n).steps ∧

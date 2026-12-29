@@ -1,5 +1,6 @@
 import V.Flow
 import V.Extent
+import V.Partition
 
 /-!
 # Store observations
@@ -14,6 +15,10 @@ open Store Fact
 section
 abbrev inputSize : {α β : Type} → Op α β → Account α
   | _, _, .edit (a := a) _ => a.measure
+  | _, _, .grant .. => unitSize
+  | _, _, .settle t | _, _, .spend t => quotaSize t
+  | _, _, .splitQuota t => pair (quotaSize t) wordSize
+  | _, _, .mergeQuota t => pair (quotaSize t) (quotaSize t)
   | _, _, .pushWord | _, _, .request _ => pair bufferSize wordSize
   | _, _, .write => pair pendingSize (free _)
   | _, _, .newBuffer | _, _, .save _ => unitSize
@@ -25,6 +30,9 @@ abbrev inputSize : {α β : Type} → Op α β → Account α
 
 abbrev outputSize : {α β : Type} → Op α β → Account β
   | _, _, .edit (b := b) _ => b.measure
+  | _, _, .grant t _ | _, _, .mergeQuota t => quotaSize t
+  | _, _, .settle _ | _, _, .spend _ => unitSize
+  | _, _, .splitQuota t => sum (pair (quotaSize t) (quotaSize t)) (quotaSize t)
   | _, _, .pushWord | _, _, .write => bufferSize
   | _, _, .request _ => sum pendingSize bufferSize
   | _, _, .newBuffer | _, _, .push _ | _, _, .trim | _, _, .fill _ | _, _, .cancel
@@ -45,16 +53,22 @@ def possible : Flow := fun m => [.inl m, .inr m]
 private theorem literal_ok (x : Tree) (n : Nat) : Describes (literal n) x (.atom n) :=
   fun _ _ _ => ⟨.known (.lit n), by simp [literal], known_ok rfl⟩
 
-private def pushOne (m : Mark) := append m (.known (.lit 1))
+private def pushOne (m v : Mark) :=
+  let one := Mark.known (.lit 1)
+  append m one (copies m.snd.origin one v)
 
-private theorem push_ok {root : Tree} {m : Mark} {b : Buffer} (x : Word)
-    (h : Holds root m (bufferSize.view b)) :
-    Holds root (pushOne m) (bufferSize.view (push b x).1) := by
+private theorem push_ok {root : Tree} {m v : Mark} {b : Buffer} (x : Word)
+    (h : Holds root m (bufferSize.view b)) (hv : Holds root v (.atom x.toNat)) :
+    Holds root (pushOne m v) (bufferSize.view (push b x).1) := by
   apply append_ok (w := .known (.lit 1)) (n := 1) h (known_ok rfl)
   · unfold push
     split <;> simp
   · unfold push
     split <;> simp <;> omega
+  · change Holds root m (.pair (.atom b.spare) (.words b.data)) at h
+    have ts := copies_ok (n := 1) (w := .known (.lit 1)) h.snd.origin (known_ok rfl) hv
+    unfold push
+    split <;> exact ts
 
 /-- The right arm of a refusal returns the same buffer. A known spare
 lower bound can eliminate that arm, without looking at the free pool. -/
@@ -142,35 +156,81 @@ private theorem request_ok (limit : Nat) (b : Buffer) (x : Word) (s : Nat) :
   · exact Nat.le_trans (Nat.min_le_right ..) (Amount.le_sound byLimit root)
   · exact Nat.le_trans (Nat.min_le_left ..) (covered_ok h.snd byWord)
 
+/-- Success returns (remainder, share). A refusal returns the original
+owner. A guarded contract may eliminate either arm. -/
+def splitQuota : Flow := fun m =>
+  let q := m.fst
+  let w := m.snd
+  let yes := Mark.inl (.pair (remainder q w) w)
+  let no := Mark.inr (refused q w)
+  if covered w (lower q) then [yes]
+  else if covered q ((lower w).shift 1 0) && 0 < (lower w).floor then [no]
+  else [yes, no]
+
+theorem splitQuota_ok {tag : String} (q : Quota tag) (w : Word) :
+    Describes splitQuota (.pair (.atom q.balance) (.atom w.toNat))
+      ((sum (pair (quotaSize tag) (quotaSize tag)) (quotaSize tag)).view (q.split w.toNat)) := by
+  intro root m h
+  unfold Quota.split
+  split
+  · rename_i enough
+    have possible : ¬ (covered m.fst ((lower m.snd).shift 1 0) = true ∧
+        0 < (lower m.snd).floor) := by
+      rintro ⟨yes,pos⟩
+      have lt := covered_ok h.fst yes
+      rw [Amount.eval_shift] at lt
+      have := lower_ok h.snd
+      have := Amount.floor_le root (lower m.snd)
+      omega
+    exact ⟨.inl (.pair (remainder m.fst m.snd) m.snd),
+      by simp [splitQuota, possible]; split <;> simp, remainder_ok h.fst h.snd enough, h.snd⟩
+  · rename_i short
+    have no : covered m.snd (lower m.fst) = false :=
+      Bool.eq_false_iff.mpr fun yes => short (Nat.le_trans (covered_ok h.snd yes) (lower_ok h.fst))
+    exact ⟨.inr (refused m.fst m.snd), by simp [splitQuota, no]; split <;> simp,
+      refused_ok h.fst h.snd short⟩
+
 def primitive : {α β : Type} → Op α β → Flow
   | _, _, .edit e => e.flow
+  | _, _, .grant _ n => literal n
+  | _, _, .settle _ | _, _, .spend _ => literal 0
+  | _, _, .splitQuota _ => splitQuota
+  | _, _, .mergeQuota _ => fun m => [recombine m.fst m.snd]
   | _, _, .newBuffer => fun _ => [.pair (.known (.lit 0)) (.words (.known (.lit 0)) none)]
   | _, _, .drop | _, _, .release => literal 0
   | _, _, .save w => literal w.toNat
-  | _, _, .push _ => fun m => [pushOne m]
-  | _, _, .pushWord => fun m => [pushOne m.fst]
+  | _, _, .push x => fun m => [pushOne m (.known (.lit x.toNat))]
+  | _, _, .pushWord => fun m => [pushOne m.fst m.snd]
   | _, _, .testLen _ => possible
   | _, _, .trim => fun m => [shorten m]
   | _, _, .cancel => fun m => [cancel m]
   | _, _, .reserve w => reserve w
   | _, _, .request w => request w
   | _, _, .gate .. | _, _, .loanGate _ => Flow.same
-  | _, _, .write | _, _, .fillSaved => fun m => [commit m.fst]
-  | _, _, .fill _ => fun m => [commit m]
+  | _, _, .write => fun m => [commit m.fst]
+  | _, _, .fillSaved => fun m => [fill m.fst m.snd]
+  | _, _, .fill x => fun m => [fill m (.known (.lit x.toNat))]
 
 theorem primitive_ok (op : Op α β) (a : α) (s : Nat) :
     Describes (primitive op) ((inputSize op).view a) ((outputSize op).view (sem op a s).1) := by
   cases op with
   | edit e => exact e.describes a
+  | grant _ n => exact literal_ok _ n
+  | spend | settle => exact literal_ok _ 0
+  | splitQuota => exact splitQuota_ok a.1 a.2
+  | mergeQuota =>
+    intro root m h
+    change Holds root m (.pair (.atom a.1.balance) (.atom a.2.balance)) at h
+    exact ⟨_,List.mem_singleton_self _, recombine_ok h.fst h.snd⟩
   | newBuffer =>
     exact fun _ _ _ => ⟨_, List.mem_singleton_self _, (known_ok rfl),
       known_ok rfl, untracked _ _⟩
   | drop | release => exact literal_ok _ 0
   | save x => exact literal_ok _ x.toNat
-  | push x => exact fun _ _ h => ⟨_, List.mem_singleton_self _, push_ok x h⟩
+  | push x => exact fun _ _ h => ⟨_, List.mem_singleton_self _, push_ok x h (known_ok rfl)⟩
   | pushWord =>
     obtain ⟨b,x⟩ := a
-    exact fun _ _ h => ⟨_, List.mem_singleton_self _, push_ok (b := b) x h.fst⟩
+    exact fun _ _ h => ⟨_, List.mem_singleton_self _, push_ok (b := b) x h.fst h.snd⟩
   | testLen n =>
     intro root m h
     simp only [sem]
@@ -187,10 +247,10 @@ theorem primitive_ok (op : Op α β) (a : α) (s : Nat) :
       commit_ok (p := a.1) (out := write a.1 a.2) h.fst (by simp [write]) rfl⟩
   | fill x =>
     exact fun _ _ h => ⟨_, List.mem_singleton_self _,
-      commit_ok (p := a) (out := a.finish x) h (by simp [Pending.finish]) rfl⟩
+      fill_ok (p := a) (x := x) h (known_ok rfl)⟩
   | fillSaved =>
     exact fun _ _ h => ⟨_, List.mem_singleton_self _,
-      commit_ok (p := a.1) (out := a.1.finish a.2.value) h.fst (by simp [Pending.finish]) rfl⟩
+      fill_ok (p := a.1) (x := a.2.value) h.fst h.snd⟩
 
 end Transfer
 end V.Static

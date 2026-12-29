@@ -1,0 +1,50 @@
+export Stock, inventory, assemble, count;
+
+linear Stock = (quota(Boards), quota(Chips))
+  measure boards = first.balance
+  measure chips = second.balance;
+
+proc inventory(quota(Boards) boards, quota(Chips) chips) returns (Stock stock)
+    ensures stock.boards == boards.balance
+    ensures stock.chips == chips.balance {
+  pack boards chips as stock;
+  seal stock as Stock;
+}
+
+// Check chips first to avoid moving a board when chips are scarce.
+proc assemble(Stock stock) returns ((Stock | Stock) stock)
+    ensures stock.left when stock.chips >= 2 && stock.boards >= 1
+    ensures stock.right when stock.boards <= 0
+    ensures stock.right when stock.chips <= 1
+    ensures stock.left.boards == stock.boards - 1
+    ensures stock.left.chips == stock.chips - 2
+    ensures stock.right.boards == stock.boards
+    ensures stock.right.chips == stock.chips {
+  open stock;
+  unpack stock as boards chips;
+  if split chips 2 as pair {
+    if split boards 1 as board {
+      spend board;
+      spend pair;
+      pack boards chips as stock;
+      seal stock as Stock;
+      left stock Stock;
+    } else {
+      merge pair into chips;
+      pack boards chips as stock;
+      seal stock as Stock;
+      right stock Stock;
+    }
+  } else {
+    pack boards chips as stock;
+    seal stock as Stock;
+    right stock Stock;
+  }
+}
+
+proc count(Stock stock) returns (quota(Boards) boards, quota(Chips) chips)
+    ensures boards.balance == stock.boards
+    ensures chips.balance == stock.chips {
+  open stock;
+  unpack stock as boards chips;
+}

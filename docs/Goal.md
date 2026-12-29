@@ -8,10 +8,14 @@ authors. The [observatory pilot](../trials/01-observatory/REPORT.md) and
 first attempt. The second includes cancellation, refusal and a
 [hand calculation](Portable.md) from the generated public interface.
 
+The [mathematical model](Model.md) connects ownership, peak requirements,
+per-name conservation and the quantifiers in a delivery claim.
 Start with the [sample log](Log.md). Check the cost of admission, then
 ask whether **every** sufficiently large pool delivers the requested
 records. A provider that always refuses can meet an upper bound. Exact
-delivery needs its own check after linking.
+delivery needs an explicit goal. A [portable suffix](Quotas.md#which-drops-count)
+can fix the final arrays across replacement. The linked check can
+inspect the entire release history.
 
 ## Five commitments for 0.1
 
@@ -35,6 +39,19 @@ The current target is checked library code. A V step carries no claim
 about elapsed time on a machine. The `pre-greenfield` snapshot preserves
 the original trials, pipes, terminals, task slots and hardware studies.
 See the [migration notes](../README.md#earlier-programs) for the comparison.
+
+## Can a caller delegate a bound?
+
+The [quota study](../experiments/quotas/REPORT.md) tests a third question.
+Can a client limit a replaceable provider to two calls and recover
+anything left? The [language survey](../experiments/quotas/SURVEY.md)
+compares agent programming, languages for agent authors and resource
+typing. The [guide](Quotas.md) shows the resulting ownership rules.
+These experiments and proofs test the design. The effect on first-time
+authors remains an open empirical question. The
+[two-channel sampler](../trials/03-sampler/README.md) supplies a
+separate public packet, reference solution and scoring procedure
+for that test. It has no participant result yet.
 
 ## From a public bill to an executable
 

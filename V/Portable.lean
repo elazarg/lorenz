@@ -33,20 +33,7 @@ theorem Providers.selected {impl spec : List Procedure} (ok : conforms impl spec
 namespace Block
 variable (p : Block unitSize unitSize)
 
-def portableQuote : Usage := p.portable.plan.atSize p.portable.growth
-
 def portableCheck (b : Budget) : Bool := decide (p.portableQuote.Fits b)
-
-theorem portable_bound (env : Providers) (s : Nat) :
-    ((p.link env).run sem () s).2.Le p.portableQuote := by
-  let cap := p.portable.growth
-  have h := p.priced env
-  have room : unitSize.size () + (infer (p.link env)).growth ≤ cap := by
-    simpa only [unitSize, Nat.zero_add, costOf, cap] using h.1
-  have work := (p.shaped env).covered () s cap room
-  have paid := work.weaken ((offer_sound _ _).trans (h.2 cap))
-  simpa only [Covered, Funded, unitSize, Nat.zero_add, Int.natCast_zero, Int.add_zero,
-    Int.zero_add, Usage.Le, Demand.Le, portableQuote, cap] using paid
 
 theorem portable_sound (b : Budget) (ok : p.portableCheck b = true) (env : Providers) :
     (p.link env).admit sem () b = some ((p.link env).run sem () b.cells) ∧

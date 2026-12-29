@@ -53,7 +53,28 @@ path = "examples/lib/duet.vlib"
 name = "primedSource"
 path = "examples/lib/primed.vlib"
 
+[[input_file]]
+name = "workerSource"
+path = "examples/quotas/worker.vlib"
+
+[[input_file]]
+name = "pairSource"
+path = "examples/quotas/pair.vlib"
+
+[[input_file]]
+name = "pairClient"
+path = "examples/quotas/pair.v"
+
+[[input_file]]
+name = "stockSource"
+path = "examples/stock/stock.vlib"
+
+[[input_file]]
+name = "receiptSource"
+path = "examples/stock/receipts.v"
+
 [[lean_lib]]
 name = "Proofs"
 needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoderSource",
-  "stalledControl", "drainSource", "duetSource", "primedSource"]
+  "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "pairSource",
+  "pairClient", "stockSource", "receiptSource"]

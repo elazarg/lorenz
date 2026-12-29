@@ -103,6 +103,9 @@ private def project (ts : Types) (k : Kind) (result : Bool) : Parser Projection 
           | "length" => pure ([.snd], .measure)
           | "contents" => pure ([.snd], .sequence)
           | _ => throw s!"expected 'spare', 'length' or 'contents' on an array, found '{key}'"
+        | .quota _ =>
+          unless key == "balance" do throw s!"expected 'balance' on a quota, found '{key}'"
+          pure ([], .measure)
         | .pending => match key with
           | "width" => pure ([.fst], .measure)
           -- Before commit, spare capacity includes the reserved suffix.
@@ -156,6 +159,12 @@ private def inputObservation (ts : Types) (params : Fields) (key : String) (allo
     throw s!"'{key}.{p.text}' is a {p.observation.keyword}, expected a {want.keyword}"
   return (base ++ p.path, key ++ "." ++ p.text)
 
+private def offset (op : String) : Parser Nat := do
+  let raw ← pop
+  let some n := Scalar.word? raw | throw s!"expected a word literal after '{op}', found '{raw}'"
+  return n.toNat
+
+/-- Mirror Term.text. Subtraction saturates before the optional credit. -/
 private def boundTerm (ts : Types) (params : Fields) : Parser (Fact.Term × String) := do
   let key ← pop
   unless Scalar.isName key do
@@ -165,28 +174,56 @@ private def boundTerm (ts : Types) (params : Fields) : Parser (Fact.Term × Stri
   let op :: rest ← get | return (.ref path, label)
   unless op == "+" || op == "-" do return (.ref path, label)
   set rest
-  let raw ← pop
-  let some offset := Scalar.word? raw | throw s!"expected a word literal after '{op}', found '{raw}'"
-  let n := offset.toNat
-  let term : Fact.Term := if op == "+" then .ref path 0 n else .ref path n 0
-  return (term, label)
+  let n ← offset op
+  if op == "+" then return (.ref path 0 n, label)
+  let credit ← if ← accept "+" then offset "+" else pure 0
+  return (.ref path n credit, label)
 
 private def comparison : Parser (Option Fact.Direction) := do
   if ← accept ">=" then return some .lower
   if ← accept "<=" then return some .upper
   return none
 
-private def exitGuard (ts : Types) (params : Fields) : Parser (Option Fact.Guard) := do
-  unless ← accept "when" do return none
-  let (path,label) ← inputObservation ts params (← name) false
-  let some dir ← comparison | throw s!"expected '>=' or '<=' after '{label}'"
-  let value ← pop
-  let some n := Scalar.word? value | throw s!"expected a guard threshold literal, found '{value}'"
-  return some ⟨path, n.toNat, label, dir⟩
+private def exitGuards (ts : Types) (params : Fields) : Parser (List Fact.Guard) := do
+  unless ← accept "when" do return []
+  let mut guards := []
+  for _ in [:64] do
+    let (path,label) ← inputObservation ts params (← name) false
+    let some dir ← comparison | throw s!"expected '>=' or '<=' after '{label}'"
+    let value ← pop
+    let some n := Scalar.word? value | throw s!"expected a guard threshold literal, found '{value}'"
+    guards := ⟨path,n.toNat,label,dir⟩ :: guards
+    unless ← accept "&&" do return guards.reverse
+  throw "more than 64 conditions in an exit guard"
+
+/-- A suffix refers only to word arguments and constants. Normalize
+literal spellings so that 0xff and 255 have the same public form. -/
+private def suffix (params : Fields) : Parser (List Fact.Term × String) := do
+  unless ← accept "++" do return ([],"")
+  expect "["
+  if ← accept "]" then return ([],"")
+  let mut terms := []
+  let mut labels := []
+  for _ in [:Fact.Sequence.limit] do
+    let key ← pop
+    if let some n := Scalar.word? key then
+      terms := Fact.Term.lit n.toNat :: terms
+      labels := toString n.toNat :: labels
+    else
+      unless Scalar.isName key do throw s!"expected a word literal or word input, found '{key}'"
+      let (k,path) ← field params key "input"
+      unless k == .word do throw s!"expected a word input in a sequence suffix, found '{key}'"
+      terms := Fact.Term.ref path :: terms
+      labels := key :: labels
+    if ← accept "]" then
+      return (terms.reverse, " ++ [" ++ String.intercalate "," labels.reverse ++ "]")
+    expect ","
+  throw s!"more than {Fact.Sequence.limit} words in a sequence suffix"
 
 /-- Exact amounts expand into two ordinary inequalities. They share the
 same resolved result path and input expression. -/
 private def clause (ts : Types) (params results : Fields) : Parser (List Fact.Clause) := do
+  let negated ← accept "!"
   let key ← name
   let (k,base) ← field results key "result"
   expect "."
@@ -196,19 +233,22 @@ private def clause (ts : Types) (params results : Fields) : Parser (List Fact.Cl
   let eq ← accept "=="
   if p.isTag then
     if op.isSome || eq then throw s!"'{label}' is a tag, expected a resource measure"
-    return [⟨base ++ p.path, .tag, label, "", ← exitGuard ts params⟩]
+    let bound : Fact.Bound := if negated then .exclude else .tag
+    return [⟨base ++ p.path, bound, label, "", ← exitGuards ts params⟩]
+  if negated then throw "only an exit tag can be excluded with '!'"
   if p.observation == .sequence then
     unless eq && op.isNone do throw s!"expected '==' and an input sequence after '{label}'"
     let (src,input) ← inputObservation ts params (← name) false .sequence
+    let (ts,extra) ← suffix params
     let next := (← get).head?
     if next == some "+" || next == some "-" then throw "arithmetic is unavailable on sequences"
     if next == some "when" then throw "only an exit tag can have a 'when' guard"
-    return [⟨base ++ p.path, .contents src, label, input, none⟩]
+    return [⟨base ++ p.path, .contents src ts, label, input ++ extra, []⟩]
   unless op.isSome || eq do throw s!"expected '>=', '<=' or '==' after '{label}'"
   if op.isSome && eq then throw s!"multiple comparisons after '{label}'"
   let (term,input) ← boundTerm ts params
   if ← accept "when" then throw "only an exit tag can have a 'when' guard"
-  let atPath := fun bound => Fact.Clause.mk (base ++ p.path) bound label input none
+  let atPath := fun bound => Fact.Clause.mk (base ++ p.path) bound label input []
   match op with
   | some .lower => return [atPath (.lower term)]
   | some .upper => return [atPath (.upper term)]

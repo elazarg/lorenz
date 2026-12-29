@@ -1,9 +1,10 @@
 # Predict a portable pool budget by hand
 
-Use `v interface LIBRARY` to get the public prices. This worksheet covers
-a pool built from named procedure calls and basic owner operations. It
-predicts the estimate from `v portable`. For a particular execution use
-the [gate prices](Prices.md) and the chosen provider's behavior.
+Use `v interface LIBRARY --resources` for prices and storage ranges.
+This worksheet covers a pool built from named procedure calls and basic
+owner operations. It predicts the estimate from `v portable`. For a
+particular execution use the [gate prices](Prices.md) and the chosen
+provider's behavior.
 
 ## Read one procedure price
 
@@ -44,9 +45,13 @@ step per literal, read or ordinary operator.
 | Operation | Growth | Steps | Change in charged cells |
 | --- | ---: | ---: | ---: |
 | Create array | 0 | 1 | +1 |
+| Initial quota grant | 0 | 1 | +1 |
+| Split a quota, including `if split` | 0 | 2 plus amount expression | +1 |
+| Merge, spend or final return | 0 | 1 | −1 |
 | Create saved word | 0 | 1 plus initializer | +1 |
 | Set saved word | 0 | 1 plus expression | 0 |
 | Push | 1 | 4 plus value expression | +3 |
+| Trim | 0 | 3 | 0 |
 | Drop array or saved word | 0 | 1 | −1 |
 | Pack, unpack, inject, match a tag | 0 | 0 | 0 |
 | Issue a literal width w | w | 2 + 3w | +3w |
@@ -61,6 +66,22 @@ final count, even if they come from different arms. Take the
 larger step cost and frame depth independently. Both arms count even if
 one is impossible on the example input. A counted repeat costs one extra
 step per scheduled visit. Sequential calls reuse their frames.
+
+For a `repeat` with `N` positive visits, first apply the usual rule for
+`N` copies of the body. Then calculate a second price using the
+[fixed storage range](Prices.md#storage-across-visits) at the loop
+boundary. Add the widths of the owners' ranges once. Call this sum `r`.
+Set `d` to three times the body's growth if any owner can hold an array,
+or zero otherwise. For a single visit with peak `p` above its starting
+count, the second bill adds
+
+* `r + (N − 1) × d + max(p, d)` to the starting count for the peak,
+* `r + N × d` to the starting count for the final charge.
+
+Keep the lower peak and the lower final charge independently. Zero
+visits need no cells. For instance, a sealed choice between one and two
+saved words gives `r = 1` and `d = 0`. A visit needing one temporary cell
+can run a thousand times with two cells above the starting count.
 
 ## Check a calculation
 
@@ -81,3 +102,125 @@ The linked implementation also verifies the pool's delivery promise at
 35 steps, 4 cells and 2 frames. That smaller allowance relies on the
 actual selected code and execution paths. The portable result permits
 any conforming procedure implementations and guarantees admission.
+
+## Price a batch
+
+The [batch](../examples/quotas/lease.v) holds one slot across 4,096
+calls. The [provider](../examples/quotas/exact.vlib) promises at most
+five steps, one cell and one frame at size zero. The two quota grants
+and their returns cost four steps together. Splitting a slot and
+merging it back cost four more. Each visit needs a step for the loop
+and five for the call. This gives `8 + 4096 × 6 = 24584`.
+
+At the loop boundary the two grants and the share occupy three cells.
+Only the call needs another. It returns the same types to the loop, so
+all visits share one temporary cell and the single frame. None of the
+4,096 calls can use the slot, which stays with the caller. Each takes
+one unit of `Calls` until the ninth call consumes the last unit.
+
+```sh
+.lake/build/bin/v portable examples/quotas/lease.v 24584 4 1 --spends Calls=9,Slots=0
+```
+
+## Price a production line
+
+The [pool](../examples/stock/line.v) starts with three boards and five
+chips. Each kit needs one board and two chips. It attempts four kits
+and records a one for each success and a zero for each refusal, followed
+by the returned stock. Read the interface before choosing an implementation.
+
+```sh
+v=.lake/build/bin/v
+p=examples/stock
+"$v" interface "$p/stock.vlib" --resources
+"$v" portable "$p/line.v" --spends Boards=2,Chips=4
+"$v" require "$p/line.v" 67 1 --drops 1,1,0,0,1,1 --spends Boards=2,Chips=4
+"$v" relink "$p/line.v" "$p/stock.vlib" "$p/chips-first.vlib"
+```
+
+The line `resources fixed=2 arrays=no quotas=[Boards,Chips]` tells us
+that the two owners in `Stock` need two fixed cells in every state.
+The public price of `assemble` contributes nine steps and two cells.
+A quota's amount contributes zero growth. Creating the sealed stock
+and unpacking it each take one dispatch step. Each push costs five
+portable steps including the expression, and adds three charged cells.
+
+Each visit needs a peak of five cells above its starting count.
+The record grows by one. Both quotas and the array header return on
+each arm, so only three additional cells carry into the next visit.
+The fourth visit starts at 12 and reaches 17.
+
+| Part | Steps | Peak during part | Charged cells after part |
+| --- | ---: | ---: | ---: |
+| Grant two owners, create the record array | 3 | 3 | 3 |
+| Call `inventory` | 1 | 3 | 3 |
+| Four loop ticks, assemblies and pushes | 4 × (1 + 9 + 5) = 60 | 17 | 3 + 4 × 3 = 15 |
+| Call `count` and push both balances | 1 + 2 × 5 = 11 | 21 | 21 |
+| Drop the array, return the grants | 3 | 21 | 18 |
+
+The portable estimate is **78 steps, 21 cells and one frame**. The 18
+remaining charged cells are an overestimate. Actual storage returns to
+the caller on every completed execution.
+
+The [exit clauses](Postconditions.md) require both components for
+success. The first two calls leave balances of (2, 3) and (1, 1).
+The other two attempts must refuse and retain (1, 1). The payment
+is therefore two boards and four chips under **every conforming
+procedure replacement**. The concrete check additionally verifies
+the record `[1,1,0,0,1,1]`.
+
+At 15 cells the [boards-first provider](../examples/stock/stock.vlib)
+takes 67 steps. The [chips-first provider](../examples/stock/chips-first.vlib)
+takes 59. A refusal after setting aside a board costs seven steps
+including dispatch, compared with three for an immediate shortage.
+The two refusals save eight steps together. Both versions need the same
+peak while the array grows from four to eight words.
+
+## Send one receipt per kit
+
+The [second client](../examples/stock/receipts.v) uses the same stock
+and a [resumable worker](../examples/quotas/worker.vlib). On each
+successful assembly it asks the worker to append 17 to the receipt log.
+A refusal keeps the kit. With four credits the only obstacle to a send
+is space. How much space should we prepare?
+
+A successful call needs credit and at least one spare position to
+**guarantee** progress. The worker may also grow the log if space is
+available. The stock contract guarantees exactly two kits. Pushing and
+trimming two placeholders leaves an empty log with at least two spare
+positions. `start` transfers this lower bound to `job.room`. On each
+success `send` reduces the guarantee by at most one. Both receipts must
+therefore be paid for, even with a different conforming worker.
+
+| Part | Steps | Peak charged cells |
+| --- | ---: | ---: |
+| Three grants and an empty array | 4 | 4 |
+| Two pushes, two trims, four loop ticks | 20 | 10 |
+| `inventory` and `start` | 2 | 10 |
+| Four attempts with a send on the success arm | 4 × (1 + 9 + 1 + 11) = 88 | 25 |
+| `stop` via `cancel`, then `count`, drop and return | 6 | 25 |
+
+Each attempt adds a peak of six, two for assembly and four for the
+send. The two sealed owners have fixed sizes. Only the log can grow,
+at one word per attempt, so the fourth attempt starts at most nine
+cells above the first. The portable price is **120 steps, 25 cells
+and one frame**. With three boards and five chips the actual program
+needs 85 steps and eight cells, and returns one of each part and two
+unused call credits.
+
+```sh
+v=.lake/build/bin/v
+"$v" interface examples/quotas/worker.vlib --resources
+"$v" portable examples/stock/receipts.v --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
+"$v" require examples/stock/receipts.v 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
+"$v" funding examples/stock/receipts.v 8
+```
+
+With no preparation the price drops to 100 steps and 19 cells, but
+the portable call interval widens to `0..2`. One prepared position
+gives `1..2`. Preparing four positions costs another 20 steps and six
+cells beyond two with the same guarantee. The worker's
+[append promise](Postconditions.md#appending-words) specifies both 17s
+in the returned log. The `--suffix` proof fixes the last array across
+replacement. The header's `delivers ([17,17])` also rules out
+any extra array drops when linking.

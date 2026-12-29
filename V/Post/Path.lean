@@ -1,4 +1,4 @@
-import V.Fact
+import V.Interval
 
 /-!
 # Reading observations through an exit
@@ -26,27 +26,38 @@ assertions are conditional on their exit being present. -/
 def Clause.Guarantee (c : Clause) (input output : Tree) : Prop :=
   match c.bound with
   | .tag => (locate output c.path).isSome = true
-  | .contents p => ∀ v, locate output c.path = some v → locate input p = some v
+  | .exclude => locate output c.path = none
+  | .contents p ts => ∀ v, locate output c.path = some v → (Sequence.mk (.input p) ts).matchesAt input v
   | .lower t => (locate output c.path).isSome = true → t.eval input ≤ output.get c.path
   | .upper t => (locate output c.path).isSome = true → output.get c.path ≤ t.eval input
 
 /-- Guarded progress is owed whenever the entry owner has enough room. -/
 def Clause.Holds (c : Clause) (input output : Tree) : Prop :=
-  Guard.Met c.guard input → c.Guarantee input output
+  Guard.Met c.guards input → c.Guarantee input output
 
 def Satisfies (cs : List Clause) (input output : Tree) : Prop :=
   ∀ c ∈ cs, c.Holds input output
+
+/-- Append a specific ordered suffix whenever the output path is reached. -/
+theorem Satisfies.append_eq {cs : List Clause} {input output : Tree}
+    {p q : Path} {ts : List Term} {result arg : String} {xs ys : List (BitVec 32)}
+    (sat : Satisfies cs input output)
+    (declared : ⟨p, .contents q ts, result, arg, []⟩ ∈ cs)
+    (before : locate input q = some (.words xs))
+    (after : locate output p = some (.words ys)) : ys = xs ++ evalWords input ts := by
+  obtain ⟨_,src,eq,_⟩ := sat _ declared (by simp [Guard.Met]) _ after
+  have := Tree.words.inj (Option.some.inj (src.symm.trans before))
+  exact this ▸ Tree.words.inj eq
 
 /-- Eliminate a public sequence clause on a reached result path. The
 conclusion is equality of lists, independent of the two capacities. -/
 theorem Satisfies.contents_eq {cs : List Clause} {input output : Tree}
     {p q : Path} {result arg : String} {xs ys : List (BitVec 32)}
     (sat : Satisfies cs input output)
-    (declared : ⟨p, .contents q, result, arg, none⟩ ∈ cs)
+    (declared : ⟨p, .contents q, result, arg, []⟩ ∈ cs)
     (before : locate input q = some (.words xs))
     (after : locate output p = some (.words ys)) : ys = xs := by
-  have same := sat _ declared (by trivial) _ after
-  exact Tree.words.inj (Option.some.inj (same.symm.trans before))
+  simpa [evalWords] using sat.append_eq declared before after
 
 namespace Post
 
@@ -77,7 +88,7 @@ theorem inspect_sound (ok : Holds root m x) (p : Path) :
   | cons d p ih =>
     cases m with
     | unknown => trivial
-    | atom | words =>
+    | atom | difference | words =>
       cases x <;> simp only [Holds] at ok <;> try contradiction
       cases d <;> rfl
     | pair =>
@@ -103,13 +114,13 @@ def numeric : Selection → Selection
   | .here (.words len _) => .here len
   | r => r
 
-def origin : Selection → Option Path
+def origin : Selection → Option Sequence
   | .here m => m.origin
   | _ => none
 
-theorem origin_sound (ok : Holds root m x) {p q : Path}
+theorem origin_sound (ok : Holds root m x) {p : Path} {q : Sequence}
     (yes : origin (inspect m p) = some q) :
-    ∃ xs, locate x p = some (.words xs) ∧ locate root q = some (.words xs) := by
+    ∃ xs, locate x p = some (.words xs) ∧ q.matchesAt root (.words xs) := by
   have valid := inspect_sound ok p
   cases h : inspect m p <;> rw [h] at yes valid <;> try contradiction
   obtain ⟨v,hv,good⟩ := valid
@@ -120,11 +131,11 @@ theorem origin_sound (ok : Holds root m x) {p q : Path}
   exact ⟨_, hv, good.origin q yes⟩
 
 private def floorOf : Selection → Amount
-  | .here (.atom t _) => t
+  | .here m => Static.Transfer.lower m
   | _ => .lit 0
 
 private def ceilingsOf : Selection → List Term
-  | .here (.atom _ ts) => ts
+  | .here m => Static.Transfer.uppers m
   | _ => []
 
 def lower (s : Selection) := floorOf (numeric s)
@@ -132,9 +143,7 @@ def uppers (s : Selection) := ceilingsOf (numeric s)
 
 private theorem atom_bounds {n} (ok : Holds root m (.atom n)) :
     (floorOf (.here m)).eval root ≤ n ∧ ∀ t ∈ ceilingsOf (.here m), n ≤ t.eval root := by
-  cases m with
-  | atom => exact ok
-  | _ => exact ⟨Nat.zero_le _, by simp [ceilingsOf]⟩
+  exact ⟨Static.Transfer.lower_ok ok, Static.Transfer.uppers_ok ok⟩
 
 theorem bounds_sound (ok : Holds root m x) (p : Path) :
     (lower (inspect m p)).eval root ≤ x.get p ∧
@@ -147,13 +156,13 @@ theorem bounds_sound (ok : Holds root m x) (p : Path) :
     obtain ⟨w,hw,good⟩ := valid
     rw [locate_get hw]
     cases y with
-    | atom =>
+    | atom | difference =>
       cases w <;> simp only [Holds] at good <;> try contradiction
-      exact good
+      exact atom_bounds good
     | words =>
       cases w <;> simp only [Holds] at good <;> try contradiction
       exact atom_bounds good.1
-    | _ => exact ⟨Nat.zero_le _, by simp [uppers,numeric,ceilingsOf]⟩
+    | _ => exact ⟨Nat.zero_le _, by simp [uppers,numeric,ceilingsOf,Static.Transfer.uppers]⟩
 
 theorem lower_sound (ok : Holds root m x) (p : Path) :
     (lower (inspect m p)).eval root ≤ x.get p :=
@@ -178,11 +187,27 @@ theorem not_absent (ok : Holds root m x) {p : Path} (has : (locate x p).isSome =
   | missing => rw [h, Valid] at valid; simp [valid] at has
   | _ => rfl
 
+theorem present_sound (ok : Holds root m x) {p : Path} (yes : present (inspect m p) = true) :
+    (locate x p).isSome = true := by
+  have valid := inspect_sound ok p
+  cases lookup : inspect m p <;> simp [lookup, present] at yes
+  rw [lookup, Valid] at valid
+  obtain ⟨_, hw, _⟩ := valid
+  simp [hw]
+
+theorem absent_sound (ok : Holds root m x) {p : Path} (yes : absent (inspect m p) = true) :
+    locate x p = none := by
+  have valid := inspect_sound ok p
+  cases lookup : inspect m p <;> simp [lookup, absent] at yes
+  rw [lookup, Valid] at valid
+  exact valid
+
 def proves (m : Mark) (c : Clause) : Bool :=
   let r := inspect m c.path
   match c.bound with
   | .tag => present r
-  | .contents p => absent r || decide (origin r = some p)
+  | .exclude => absent r
+  | .contents p ts => absent r || decide (origin r = some ⟨.input p,ts⟩)
   | .lower t => absent r || t.amount.le (lower r)
   | .upper t => absent r || (uppers r).any (·.le t)
 
@@ -190,19 +215,14 @@ theorem proves_sound {c : Clause} (ok : Holds root m x) (yes : proves m c = true
     c.Guarantee root x := by
   simp only [proves, Clause.Guarantee] at *
   cases h : c.bound with
-  | tag =>
-    have valid := inspect_sound ok c.path
-    rw [h] at yes
-    cases lookup : inspect m c.path <;> simp [lookup, present] at yes
-    rw [lookup, Valid] at valid
-    obtain ⟨_, hw, _⟩ := valid
-    simp [hw]
-  | contents p =>
+  | tag => rw [h] at yes; exact present_sound ok yes
+  | exclude => rw [h] at yes; exact absent_sound ok yes
+  | contents p ts =>
     intro v here
     have has : (locate x c.path).isSome = true := by simp [here]
     simp only [h, not_absent ok has, Bool.false_or, decide_eq_true_eq] at yes
     obtain ⟨xs, out, orig⟩ := origin_sound ok yes
-    exact orig.trans (out.symm.trans here)
+    exact Option.some.inj (out.symm.trans here) ▸ orig
   | lower t =>
     intro has
     simp only [h, not_absent ok has, Bool.false_or] at yes

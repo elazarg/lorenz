@@ -36,6 +36,23 @@ lake env lean tests/Audit.lean
    declarations against `propext`, `Classical.choice` and `Quot.sound`.
    It does not check that a file expresses its author's intent.
 
+## Source certificates in Lean
+
+[Source.Client](../V/Proof/Client.lean) starts with an ordered list of
+source strings and logical import names. `Client.program` connects the
+lexer, imports, resolved root and pool parser to `compileGraph`.
+`Source.checkPool_sound` checks an independently supplied header and
+grant ceilings. Its conclusion includes portable admission, spending and
+an optional data observation under all conforming procedures, plus the
+full goal for the original
+implementations. `Source.checkMinimum_sound` checks a prediction for
+the least storage threshold or impossibility. Success requires a complete
+profile. See the [receipts proof](../Proofs/Receipts.lean) and the
+[embedding guide](Lean.md#check-a-complete-client).
+
+The chosen texts are part of the proposition. Which files the OS loads,
+the CLI's formatting and a source author's intentions are outside it.
+
 ## Pool commands
 
 For named pools, [`Named.Parsed`](../V/SourceClaims.lean) records successful
@@ -51,14 +68,231 @@ Both frontends use the same typed block and receipt checks.
 | `check` estimate | [`Block.quote_sound`](../V/Check.lean) bounds usage at every cell count. `Parsed.check_sound` needs `block.check b = true` and gives admission at that budget. A larger estimate can leave a cheaper run possible. |
 | `check` with a header | `Parsed.header_sound` needs the parsed claim and a successful sweep for its goal. It proves admission and the requested observation at every size from the declared minimum. [`Claim.sound`](../V/Claims.lean) adds cell, frame and step settlement. The estimate and header are separate checks. |
 | `run`, `trace` | [`Evaluate.run`](../V/Evaluate.lean) returns a receipt with the exact run and event history on success. Given a successful `Evaluate.fits` at that size, `Parsed.run_sound` proves admission, history and settlement. |
-| `funding` | With the same receipt, `Parsed.funding_iff` characterizes admission by all three peaks. At fixed adequate storage and depth, the step peak is the minimum draw. |
-| `verify` | A successful sweep gives `Parsed.verify_sound` at every size from the start. [`Verify.Holds`](../V/Verify.lean) requires admission plus any requested observation, either a prefix of the first drop or the exact ordered list of dropped arrays. |
+| `funding` | With the same receipt, `Parsed.funding_iff` characterizes admission by all three peaks. At fixed adequate storage and depth, the step peak is the minimum draw. `Parsed.funding_quotas` identifies each quota peak and net. |
+| `verify` | A successful sweep gives `Parsed.verify_sound` at every size from the start. [`Verify.Holds`](../V/Verify.lean) requires admission plus any requested observation, which can be a prefix of the first drop, the exact list or a suffix of whole dropped arrays, plus selected spending bounds. |
 | `explore` | A completed [`Evaluate.table`](../V/Scan.lean) gives the reference table. [`Profile.complete` and `exact_row`](../V/Profile.lean) cover every larger size. `Parsed.explore_iff` characterizes uniform funding, including inadequate storage. |
 | `require` | A table starting at zero gives `Parsed.require_iff` via [`Profile.least_storage`](../V/Require.lean). It identifies the least sufficient threshold or proves none exists for the goal. |
-| `compare` | Both tables must complete from the same start. The CLI also checks storage on both sides. No conflicts gives identical ordered drop data by `Parsed.compare_sound`. [`Profile.changed_outputs`](../V/Profile.lean) gives a witness for a conflicting pair. Each program needs its own funding. |
-| `portable` | [`Block.portable_bound` and `Parsed.portable_sound`](../V/Portable.lean) bound the same compiled client under every typed procedure environment. A passing portable budget buys admission at that size and above. Delivery is outside this check. |
+| `compare` | Both tables must complete from the same start. The CLI also checks storage on both sides. No conflicts gives identical ordered drop data and per-name spending by `Parsed.compare_delivery`. [`Profile.changed_delivery`](../V/Profile.lean) gives a witness for a conflicting pair. Each program needs its own funding. |
+| `portable` | [`Block.portable_bound`](../V/Check.lean) and [`Parsed.portable_sound`](../V/Portable.lean) bound the same compiled client under every typed procedure environment. A passing portable budget buys admission at that size and above. Optional `--spends` checks spending bounds from public clauses. Add `--drops` or `--suffix` to [require data](#portable-releases) too. |
+
+## Portable releases
+
+[`Releases.sound`](../V/Releases.lean) pairs a value description with
+a second component for the history. A drop records the released array
+at the front of this stack. A replaceable call forgets the stack. Its
+returned values still satisfy the public clauses. The analysis reuses
+the same sequence, choice and iteration rules as other facts. A local
+release after the call can establish a suffix. Forgetting arrays on an
+analysis limit discards any claim of completeness.
+
+An array created in the client can have a [repeated prefix](../V/Period.lean).
+The content invariant says its words equal `B` repeated some number of
+times followed by `T`. A separate proof gives the length `L`. For
+nonempty `B` the unique count is `(L − length(T)) / length(B)`.
+An empty block leaves only `T`. `Tracks.period` validates the initial
+pattern and `Sequence.pack_ok` verifies a new decomposition by expansion.
+[`Progression.predict_sound`](../V/Progression.lean) checks the inductive
+step for an arbitrary later visit. The candidate period alone proves
+nothing about future writes. A positive length lets
+[`Tracks.expose`](../V/Sequence.lean) expose one last complete block
+before popping a word. [`Output.expand_ok`](../V/Output.lean) justifies
+reconstruction when the length is exact and the result fits the limit.
+
+[`Block.outputs_cover`](../V/Output.lean) relates those descriptions to
+the actual `Store.drops` in execution order for every environment and
+cell count. `Output.proves_sound` checks one description. `Parsed.portable_output`
+combines all exits with admission and spending. Its conclusion is the
+same `Verify.Holds` as a successful linked check, universally quantified
+over providers. For `--suffix`, [`Verify.Holds.suffix`](../V/Verify.lean)
+says that some earlier list followed by the requested arrays is the
+whole observed list. No word may be added inside a requested array.
+
+## Equivalence after admission
+
+[`Prog.admittedTrace`](../V/TraceLaws.lean) observes the returned value,
+exact usage and entire ordered history of an admitted run. Rejection
+returns no observation. `admittedTrace_iff` connects that choice to
+gate-by-gate admission. Sequencing is associative for this observation.
+The individual rules for sequencing, products, branching, looping and
+calling preserve equality under a surrounding program.
+
+[`splitChoice.expansion`](../V/Quota.lean) identifies the conditional
+split with a split, a match and an unpack. [`reserveChoice.expansion`](../V/Request.lean)
+identifies a scoped reservation with a dynamic issue and a match. The
+[choice laws](../V/Variant.lean) `Choice.prepare_trace` and `Choice.after_trace`
+cover the resulting typed continuations under every provider binding.
+The cheaper literal specialization of `issue` is outside the second law.
+These proofs concern execution of the compiled commands. Source limits, static
+estimates and diagnostics for two differently written programs may vary.
+
+Comparing hypothetical traces at an unfunded size would invalidate
+reassociation. An allocation without enough cells can leave zero cells,
+then a release can make a subsequent reservation succeed. Grouping the
+allocation and release together instead leaves their initial balance.
+[The counterexample](../tests/Imports.lean) verifies both raw histories
+and equal admission behavior at every budget.
+
+## Named quotas
+
+A successful [pool parse](../V/SourceClaims.lean) retains the typed body
+and its grants. [`Parsed.quotas`](../V/Ledger.lean) identifies the grant
+parser's result and proves that for each name, total spending plus returns
+equals the declared amount. It holds for every choice of free cells and
+every conforming procedure environment. `Parsed.receipt_quotas` connects
+that result to the evaluator's exact log, including an upper bound on
+every prefix. [`Signature.Implementation.conserves`](../V/Accounts.lean) proves the local form
+for a procedure's input and output. An external typed implementation
+must prove that it contains no grant or settlement operations.
+
+Each quota event has two [gate projections](../V/QuotaDemand.lean).
+[`Demand.replay_iff`](../V/Resource.lean) characterizes a successful
+replay by its peak requirement and signed net cost. In the program,
+[`Shape.accounts`](../V/Accounts.lean) replays the transfers from the
+units in its inputs. At the pool boundary, `Enclosed.program_replay`
+starts and finishes at zero. On the caller's side,
+`Enclosed.caller_demand` gives a peak equal to the declared grant and a
+net equal to the actual spending. [`Parsed.funding_quotas` and
+`Parsed.funding_return`](../V/GrantLimit.lean) establish the values in
+the quota lines of `funding` from the actual metered receipt.
+
+[`Ledger.report_total`](../V/Spending.lean) links the observation used
+by the checker to the sum of the spend events. [`Verify.Holds.spending_range`](../V/Verify.lean)
+recovers the inclusive bounds for each requested name. `Holds.spends`
+specializes this to equality. A grant supplies a
+zero entry, including for a name with no spending. The conservation
+theorem sums grants by name and needs no uniqueness assumption.
+
+[`Grant.parse_valid`](../V/Quota.lean) gives unique names and local
+keys, at most 64 grants and 32-bit amounts. [`Parsed.grant_paid`](../V/Balance.lean)
+therefore equates the debit and return together to **one declaration**.
+`Shape.input_bound` uses a proof-only observer of primitive inputs,
+including the edits that evaluate expressions. `Parsed.input_units` and
+`Parsed.balance_words` imply every quota there fits in a word, through
+pairs, sums, seals and calls. For a visible binding at such an input,
+`HasQuota.read` connects the word to the natural balance in the environment
+and `Parsed.split_balance` proves a request for that word takes the
+entire balance. The result assumes a parsed pool. Standalone procedures
+still quantify over arbitrary natural inputs, and arithmetic on words
+can wrap.
+
+[`Enclosed.report_lookup`](../V/QuotaNames.lean) identifies the reported
+names with the declared names. `Shape.locality` proves the key step.
+A procedure receiving no owner of some name cannot produce an owner or
+event for that name. This needs an owner count in addition to the balance
+because an empty owner can still produce a zero-spend event.
+
+[`Ledger.report_eq`](../V/Spending.lean) proves that comparison is
+independent of declaration order and payment subdivision. Given both
+completed tables, [`Parsed.compare_iff`](../V/QuotaNames.lean) proves
+that there is no conflict exactly when the dropped words in order, the
+set of granted names and the total spent under each name agree at every
+covered storage size. The CLI additionally checks storage sufficiency.
+
+With `--allow`, [`Grant.checkLimits`](../V/GrantLimit.lean) checks the
+total grant for each name against a separate table supplied by the
+runner. `Parsed.within_limits` bounds the grant and the sum of spending
+and returns on every prefix. [`Parsed.authorized`](../V/QuotaNames.lean)
+also requires the name of every movement to be in that table. Both
+hold across procedure changes. `Parsed.allowance_iff` proves the policy
+succeeds exactly when each declared name is authorized and its caller
+gates replay from the supplied balance. Without this option the runner accepts
+the source's choice of grants. Argument parsing and the selection of
+limits by the caller remain outside these theorems.
+
+[`Effects.quiet`](../V/Effects.lean) proves a zero debit when the name
+cannot reach a payment. Primitive payments mention a single name.
+Branches combine both sets of possible payments. Procedures can spend
+only the units they receive. The checker traverses the argument types,
+including both alternatives of a sum and the fixed representation under
+each seal. A provider's current body is irrelevant to that test.
+
+[`Enclosed.range_sound` and `Parsed.portable_range`](../V/QuotaBounds.lean)
+bound the actual history and establish every requested spending
+claim when `coversSpending` succeeds. `Parsed.portable_spends` gives
+the single-amount case. Their premise is independent of
+the admission budget. The `header spending` line tests the source
+claim's own bounds, independently of the command's requested
+`--spends` bounds. Use the portable admission theorem as well to
+conclude that the run is funded. A wide interval is insufficient evidence
+for a precise spend. It need not have witnesses at both endpoints.
+[`Parsed.portable_goal`](../V/QuotaNames.lean) combines a portable budget
+and portable spending bounds into `Verify.Holds` with no array observation
+for all providers and all larger storage sizes.
+
+[`Progression.predict_sound`](../V/Progression.lean) proves every inferred
+constant-rate segment against `Prog.iter` for the exact number of visits
+it covers. [`Holds.of_entails`](../V/Strength.lean) justifies using a
+stronger result to establish the requested facts at the next visit.
+[`Mark.inFirst_iff`](../V/Fact.lean) preserves the meaning
+of the existing facts, including sequence origins, when adding fresh
+variables for the changing amounts.
+
+[`Analysis.across_sound`](../V/Flow.lean) preserves every alternative
+through the next transfer, including a join of numeric intervals before
+a short continuation. [`Mark.shared_ok`](../V/Strength.lean) proves that
+a joined description holds for each original alternative.
+
+[`Progression.optional_sound`](../V/OptionalStep.lean) bounds payments
+when a visit can leave the amount unchanged. It also verifies a mix of
+mandatory and optional charges against one common visit count. [`Change.Rate.step`](../V/Change.lean)
+justifies both sides of a proposed change on an arbitrary projection.
+`Change.Offset.times_succ` and `Change.Rate.iter` compose the resulting
+lower and upper bounds through every visit. `Change.infer_sound` checks
+the observations used to start that induction. These offsets describe
+saturating bounds. Admission still requires every peak to fit.
+[`Holds.tighten`](../V/Strength.lean) combines independently proved facts
+about the same value.
+
+[`Analysis.loop_sound`](../V/Iteration.lean) joins the segments, payment
+bounds, ordinary iteration and invariants. The suffix proof
+uses the free space left by individual visits, including on hypothetical
+runs below the storage threshold. `Analysis.segmentLimit_bound` accounts
+for at most two passes per proposed segment, including proposals
+that are discarded or retried at a shorter length.
+
+[Stock.atomic](../Proofs/Stock.lean) uses only the resolved public
+clauses and conservation to prove all-or-nothing assembly for an arbitrary
+provider. [Worker.publicOutcome](../Proofs/Worker.lean) proves the
+per-send debit, exact append, progress with credit and spare capacity,
+and restoration on refusal. Both use [`v_clauses`](Lean.md#read-the-public-clauses)
+to recover the public promises. `Worker.payment` requires an extra law
+about progress on a resize. `Worker.certified` proves it for the
+supplied implementation.
+
+[Worker.exchange_agrees](../Proofs/Session.lean) composes three
+public interfaces across launch, any finite series of attempts and
+cancellation. Attempt `i` takes the job returned at `i−1`. A success
+appends exactly its argument, even if the provider changes. The total
+charge in the concatenated execution histories equals the number of
+successes. `Worker.exchange_all` requires at least as many credits
+and spare positions as attempts. It also guarantees all words in
+order. The theorem concerns the returned owner and the individual
+interpreter runs with supplied free-cell counts. Funding a particular
+composition and observing **all** of its array drops are separate
+obligations.
+
+[SendPair.certified](../Proofs/SendPair.lean) uses only the public
+signature of [a wrapper](../examples/quotas/pair.vlib). The payment
+equals the length of the accepted prefix. It lies between
+`min(2, credit, room)` and `min(2, credit)` inclusive. This theorem
+makes no assumption that a replacement delegates to the original
+single-message provider.
 
 ## Libraries and replacement
+
+[`PriceBound`](../V/Interface.lean) states the growth and amortized
+charge inequalities on executions. `Growth` bounds both logical size
+and capacity plus potential. A pure edit must preserve total backing
+capacity. [`Shape.estimate`](../V/Block.lean) proves both growth
+inequalities and the direct bound. [`PriceBound.ofShape`](../V/Pricing.lean)
+recovers the structural price. In [the loop proof](../V/Storage.lean),
+`Kind.storage_bounds` places the fixed portion of the storage inside
+its type’s range. `PriceBound.reuse` applies
+[`Shape.balanced`](../V/Conservation.lean) with the unused portion of
+that range held in reserve. It bounds the peak and net change across
+the entire loop, including changes of alternative. [`Procedure.quote_fits`
+and `Procedure.sound`](../V/Pool.lean) show that a linked estimate
+fits the bill and still covers the execution.
 
 | Command | Evidence required and conclusion |
 | --- | --- |
@@ -66,19 +300,26 @@ Both frontends use the same typed block and receipt checks.
 | Procedure `check`, `price` | Given a bound on logical input size, [`Procedure.billed`](../V/Provider.lean) covers dispatch, work and growth. [`Procedure.sound` and `obeys_declared`](../V/Pool.lean) cover the linked estimate and resolved exit clauses respectively. |
 | `next`, `if fits` | Given a resolved method and sufficient size bound, its bill covers the method. [`Next.test_run`](../V/NextTest.lean) checks the actual handle size. [`Next.dispatch_sound`](../V/Next.lean) proves admission for a typed implementation with matching arguments and a sufficient budget. See L3 below. |
 | `check NEW --against OLD` | [`Compatible`](../V/SourceClaims.lean) includes nominal types, public measure paths and methods, procedure conformance and a successful library check. [`Modules.against_sound`](../V/Replace.lean) and [`Named.conforms_sound`](../V/Provider.lean) give matching exports with the checked bounds, word formulas and procedure clauses. |
-| `relink` | [`relinkGraphs`](../Main.lean) returns evidence of [`Relinked`](../V/SourceClaims.lean) for the loaded graphs and chosen path. [`Rewire.edges` and `unique_paths`](../V/Modules.lean) describe the substituted sources and their unique canonical paths. The provider selected in the rebuilt registry is compatible and both registries have the same client path and pool tokens. `Parsed.relink_sound` proves both satisfy the original header, including any exact drops, at every covered size. A headerless client has no delivery guarantee. |
+| `relink` | [`relinkGraphs`](../Main.lean) returns evidence of [`Relinked`](../V/SourceClaims.lean) for the loaded graphs and chosen path. [`Rewire.edges` and `unique_paths`](../V/Modules.lean) describe the substituted sources and their unique canonical paths. The provider selected in the rebuilt registry is compatible and both registries have the same client path and pool tokens. `Parsed.relink_sound` proves both satisfy the original header, including any exact drops and spending bounds, at every covered size. A headerless client has no delivery guarantee. |
 
 [`Bound.fits_sound` and `Quote.publish`](../V/Loan/Compare.lean) justify
 the polynomial ceilings for loans and streams. [Formula.bound_eval](../V/Stream/Formula.lean)
 connects the stream's work and emission formulas to those same bounds.
 The [public view](../V/Public.lean) renders the selected bindings and
-their signatures. Text formatting remains outside the proof boundary.
+their signatures. For `--resources`, `Kind.resources_iff` identifies
+the listed names with the ones used by the authority check.
+`Named.Types.covers_resources` preserves the aggregate storage and
+quota summary of each compatible owner type. Text formatting remains
+outside the proof boundary.
 
 [Amount.le_iff](../V/Amount.lean) characterizes comparison for independent
 natural observations. `eval_join` proves pointwise maximum and `shift_ref`
 connects successive changes to the resource algebra. The
 [interval rules](../V/Interval.lean) and [storage proofs](../V/Extent.lean)
 cover changes to length, width and spare.
+[Partition](../V/Partition.lean) tracks remaining balances through
+splits and merges. [WordFlow](../V/WordFlow.lean) proves that its bounded
+simplifications preserve the value of a word expression.
 [Analysis.loop_sound](../V/Iteration.lean) relates repeated analysis to
 the interpreter, including loss of precision when its allowance runs out.
 [Fact.check_sound](../V/Post/Split.lean) checks the provider's clauses.
@@ -87,9 +328,18 @@ the interpreter, including loss of precision when its allowance runs out.
 numeric bounds retains every reachable result.
 These theorems concern resolved observations. Numeric equality expands
 into a lower and an upper bound. A sequence clause compares initialized
-words directly. [Satisfies.contents_eq](../V/Post/Path.lean) gives list
-equality on a reached result path. [Post.rebase_sound](../V/Post.lean)
-transports the input origin through a call. [Clause.covers_sound](../V/Post/Compare.lean)
+words directly. [Satisfies.append_eq](../V/Post/Path.lean) gives
+the exact input prefix and ordered suffix on a reached result path.
+`Satisfies.contents_eq` specializes this to preservation.
+[Post.rebase_sound](../V/Post.lean) transports that input path through
+a call and substitutes the word arguments. Each term must be exact.
+[Tracks.pop](../V/Sequence.lean) recovers both the predecessor and
+the final word in a known nonempty suffix. `fitsWords` prevents a
+larger natural from being mistaken for that 32-bit word.
+[write_copies](../V/Pool.lean) relates a constant indexed write to
+the ordinary ticket fill. [Post.present_sound and Post.absent_sound](../V/Post/Path.lean)
+distinguish known, missing and opaque paths. An exclusion requires
+the whole path to be absent. [Clause.covers_sound](../V/Post/Compare.lean)
 preserves these clauses under replacement.
 
 ## Data laws for library code
@@ -137,14 +387,14 @@ execute separate Lean programs.
   reviewed as code. There is no independent text semantics or theorem
   about printed output. A valid proof about a resolved path would
   survive a bug selecting the wrong path. [Generated parser tests](../tests/Measures.lean)
-  cover products and sums up to three selectors deep around eleven terminal
-  forms. The 935 paths include forwarded measures and exit tags.
-  Five fixed declarations also have checked field equalities for every
-  array or pending value. A parsed refusal clause implies equality of
-  the initialized word lists for arbitrary input and output buffers.
+  cover products and sums up to three selectors deep around twelve terminal
+  forms. The 1,020 paths include forwarded measures, quotas and exit tags.
+  Six fixed declarations also have checked field equalities for every
+  value of the associated type. Parsed clauses imply preservation or an
+  exact two-word append for arbitrary input and output buffers.
 - **Provider selection (L1).** [`Parsed.substitute`](../V/Portable.lean)
   requires `CoversCalls` for the compiled client. Each direct call
-  selects the supplied implementation. [Completeness](../V/Static.lean)
+  selects the supplied implementation. [Completeness](../V/Block.lean)
   proves those bindings determine the entire linked client. The command
   `portable` proves admission even under partial rebinding. It does
   not require the user to supply a complete replacement.

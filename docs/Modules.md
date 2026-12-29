@@ -78,6 +78,18 @@ A stream reports work for one pass and the maximum number of emitted
 words. A pool accounts for call overhead, reservation and any additional
 passes. See [word helpers](Scalar.md) and [streams](Stream.md).
 
+Use `v interface LIBRARY --resources` to include one extra line per
+public owner type. For example, a sealed type might show
+`resources fixed=1..3 arrays=yes quotas=[A,Z]`. Every value needs
+between one and three cells apart from array backing blocks. Some
+alternative can hold an array or pending reservation. Its representation
+can contain quotas named `A` and `Z`. This view deliberately reveals
+these aggregate properties, including those of private types under a
+seal. It combines all alternatives and gives each name once, in sorted
+order. Field positions, hidden type names, counts of each quota, actual
+balances and selected alternatives remain private. The replacement
+check still requires compatible representations.
+
 ## Publishing a price
 
 A caller uses the published bound. The provider chooses how to set it.
@@ -150,15 +162,25 @@ For example, `ensures a.length >= a.length + 2` implies
 `ensures a.length >= a.length + 1`. Upper bounds have the reverse order.
 
 A [sequence equality](Postconditions.md#preserving-initialized-words)
-requires the same input and result names and paths. An implementation
+requires the same input and result names and paths. A suffix also
+requires the same ordered words and argument names. Literal words are
+compared by value. An implementation
 that preserves only the lengths cannot replace a provider promising
 `ensures a.right.contents == a.contents`. Keep any explicitly declared
 length clauses when adding the stronger data promise. Replacement
 checks the named clauses individually.
 
-A replacement must keep required tags. It may broaden a guard on the
+A replacement must keep each required or excluded tag. For example,
+`ensures !job.right.right` rules out the entire path. Replacement
+checks for the same kind of promise on the same path. The checker
+can use `!a.right` to prove `a.left` in a wrapper over a binary choice,
+but it does not equate those two declarations during replacement.
+A provider may broaden a guard on the
 same named input measure by lowering a `>=` threshold or raising a `<=`
-threshold. It may also promise the exit unconditionally.
+threshold. In a conjunction, each condition of the new guard must follow
+from a condition of the old guard, matching both public name and resolved
+path. The order can change, and a provider can remove requirements. It
+may also promise the exit unconditionally.
 For instance, `ensures a.left.width >= 3` allows refusal while
 `ensures a.left` requires the left arm.
 
@@ -215,9 +237,13 @@ retains the linked price separately for concrete queries. A wrapper
 must cover the public cost even if the original callee is cheaper.
 A callee may retain its whole advertised cell peak. A frame is always
 returned. The [allowance order](../V/Allowance.lean) preserves bounds
-through sequences, branches, loops and calls.
+through sequences, branches, loops and calls. At a `repeat`, the
+[storage rule](Prices.md#storage-across-visits) can charge the range
+of possible fixed costs once and bound the rest using array growth.
+For an isolated procedure, `price` keeps the smaller of the linked and published bounds
+for each resource.
 
-The [typed program](../V/Static.lean) records how to replace a call
+The [typed program](../V/Block.lean) records how to replace a call
 by signature. A supplied procedure brings its own compiled dependencies.
 An unchanged procedure applies the environment to its nested calls.
 [Parsed.portable_sound](../V/Portable.lean) proves admission of the
@@ -236,9 +262,27 @@ provider inside a wrapper.
 
 This guarantee fixes the client and its other operations, including
 direct calls to word helpers, loans and streams. It says nothing about
-new source exports conflicting during a rebuild. It also leaves the
-contents of dropped arrays open. Use `check` for the linked header and
-`relink` for the effect of replacing a file, including its data promises.
+new source exports conflicting during a rebuild. Use `check` for the
+linked header and `relink` for the effect of replacing a file, including
+its data promises.
+
+To prove a result without choosing a provider, ask for
+[`portable FILE --suffix 17,23`](Quotas.md#which-drops-count).
+This requires the last released array to be exactly `[17,23]`.
+An imported procedure can release private buffers. A call therefore
+forgets the preceding release history. It preserves the procedure's
+public guarantees on the **returned values**. The client can drop those
+values and make a claim about the resulting suffix. Use `--drops` when
+the whole history matters. `portable` can prove that stronger goal
+only if it retains the beginning as well.
+
+For [named quotas](Quotas.md), `portable` also reports a spending
+interval for each grant. It follows the declared exit and balance
+guarantees at each call. Use `--spends Boards=2,Chips=4` to require
+exact spending under all conforming procedure substitutions. A range
+such as `--spends Calls=0..2` must contain the entire inferred interval.
+[The assembly example](Portable.md#price-a-production-line) has two
+compatible providers with different concrete prices.
 
 ## Relinking a client
 
@@ -248,7 +292,9 @@ and the original program. It uses the replacement's actual exports,
 rebuilds dependent modules and checks the new program against the same
 pool header. An added export can conflict with an importer even when
 the provider alone passes `--against`. No file is modified. For a concrete data guarantee, give the
-pool a `delivers` clause as in [the sample log](Log.md). Without a header,
+pool a `delivers` clause as in [the sample log](Log.md). A `spends` clause
+can require exact consumption or an inclusive range, even with no array drops.
+Without a header,
 relinking checks elaboration and reports the new inferred budget.
 
 Relinking redirects every import of the old canonical path before

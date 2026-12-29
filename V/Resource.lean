@@ -29,6 +29,9 @@ def seq (x y : Demand) : Demand :=
 def join (x y : Demand) : Demand :=
   ⟨max x.peak y.peak, max x.net y.net⟩
 
+def meet (x y : Demand) : Demand :=
+  ⟨min x.peak y.peak, min x.net y.net⟩
+
 def Le (x y : Demand) : Prop := x.peak ≤ y.peak ∧ x.net ≤ y.net
 
 /-- The minimum entry balance can pay the final debit. -/
@@ -96,6 +99,10 @@ theorem Valid.join (h : x.Valid) (k : y.Valid) : (x.join y).Valid := by
   simp only [Valid, Demand.join] at *
   omega
 
+theorem Valid.meet (h : x.Valid) (k : y.Valid) : (x.meet y).Valid := by
+  simp only [Valid, Demand.meet] at *
+  omega
+
 /-- Exact translation back to two successive requests and immediate refunds.
     The first refund can exceed the request when a call releases held credits. -/
 theorem ofGate_seq (need give next refund : Nat) :
@@ -159,6 +166,50 @@ theorem replay_eq (gates : List (Nat × Nat)) (fuel : Nat) :
         rw [ite_eq_left ok, remaining_seq valid ok]
       · rw [ite_eq_right (fun ok => next (iff.mp ok).2)]
     · rw [ite_eq_right paid, ite_eq_right (fun ok => paid (iff.mp ok).1)]
+
+@[simp] theorem summarize_cons (n m : Nat) (gs : List (Nat × Nat)) :
+    summarize ((n,m)::gs) = (ofGate n m).seq (summarize gs) := rfl
+
+@[simp] theorem summarize_nil : summarize [] = zero := rfl
+
+theorem summarize_valid (gs : List (Nat × Nat)) : (summarize gs).Valid := by
+  induction gs with
+  | nil => exact valid_zero
+  | cons p _ ih => exact (valid_ofGate p.1 p.2).seq ih
+
+theorem summarize_append (xs ys : List (Nat × Nat)) :
+    summarize (xs ++ ys) = (summarize xs).seq (summarize ys) := by
+  induction xs with
+  | nil => simp
+  | cons p _ ih =>
+    obtain ⟨n,m⟩ := p
+    simp [ih,seq_assoc]
+
+/-- A funded replay characterizes both the required peak and the exact
+change in the supplied balance. -/
+theorem replay_iff {gs : List (Nat × Nat)} {a b : Nat} :
+    replay gs a = some b ↔ (summarize gs).peak ≤ a ∧ (b : Int) + (summarize gs).net = a := by
+  rw [replay_eq]
+  split
+  · rename_i paid
+    have funds := balance (summarize_valid _) paid
+    simp only [paid, true_and, Option.some.injEq]
+    omega
+  · rename_i missing; simp [missing]
+
+theorem replay_seq {xs ys : List (Nat × Nat)} {a b c : Nat}
+    (first : replay xs a = some b) (second : replay ys b = some c) :
+    replay (xs ++ ys) a = some c := by
+  rw [replay_iff] at first second ⊢
+  rw [summarize_append]
+  simp only [seq]
+  omega
+
+/-- Extra resources carried past a sequence are preserved verbatim. -/
+theorem replay_frame {xs : List (Nat × Nat)} {a b : Nat}
+    (h : replay xs a = some b) (n : Nat) : replay xs (a+n) = some (b+n) := by
+  rw [replay_iff] at h ⊢
+  omega
 
 theorem Valid.times (h : x.Valid) (n : Nat) : (x.times n).Valid := by
   induction n with

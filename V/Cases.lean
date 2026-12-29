@@ -26,6 +26,8 @@ private theorem byKind_sound (k : Static.Kind) (r : k.denote × Usage) (Q : Prog
   cases k <;> first | exact id | exact splitResult_sound r Q
 
 def casesOf : Prog.Transformer Op
+  | _, _, .splitQuota _, (q,w), _, Q =>
+    (q.split w.toNat).elim (fun parts => Q (.inl parts,splitCost)) (fun old => Q (.inr old,.tick 1))
   | _, _, .reserve w, x, s, Q => splitResult (sem (.reserve w) x s) Q
   | _, _, .request n, x, s, Q => splitResult (sem (.request n) x s) Q
   | _, _, .testLen n, x, s, Q => splitResult (sem (.testLen n) x s) Q
@@ -36,6 +38,10 @@ theorem casesOf_sound {α β : Type} (op : Op α β) (x : α) (s : Nat) (Q : Pro
     casesOf op x s Q → Q (sem op x s) := by
   cases op
   case edit => exact byKind_sound _ _ _
+  case splitQuota =>
+    obtain ⟨q,w⟩ := x
+    simp only [casesOf, sem, Quota.split]
+    split <;> exact id
   all_goals first | exact id | exact splitResult_sound _ _
 
 end V.Store

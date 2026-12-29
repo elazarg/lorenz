@@ -19,30 +19,36 @@ inductive Observation where
   | any
   | first (words : List Word)
   | exact (words : List (List Word))
+  | suffix (words : List (List Word))
 
 structure Goal where
   steps : Nat
   frames : Nat
   observation : Observation := .any
+  spends : SpendingGoals := []
 
 def Goal.budget (g : Goal) (cells : Nat) : Budget := ⟨g.steps, cells, g.frames⟩
 
-def Goal.accepts (g : Goal) (bs : List Buffer) : Bool :=
-  match g.observation, bs with
+def Observation.accepts (o : Observation) (bs : List Buffer) : Bool :=
+  match o, bs with
   | .any, _ => true
   | .first _, [] => false
   | .first words, b :: _ => words.isPrefixOf b.data
   | .exact words, drops => decide (drops.map Buffer.data = words)
+  | .suffix words, drops => words.isSuffixOf (drops.map Buffer.data)
+
+def Goal.accepts (g : Goal) (bs : List Buffer) (actual : Spending) : Bool :=
+  (g.spends.all fun (tag,r) => r.accepts (actual.lookup tag)) && g.observation.accepts bs
 
 /-- The data observation is made at drop. A successful execution includes
 the rest of the program and its cleanup, even after the requested drop. -/
 def Holds (p : Program) (g : Goal) (s : Nat) : Prop :=
   p.admit sem () (g.budget s) = some (p.run sem () s) ∧
-    g.accepts (drops p s) = true
+    g.accepts (drops p s) (spending p s) = true
 
 inductive Failure where
   | denied (cells : Nat) (reason : Prog.Denied)
-  | mismatch (cells : Nat) (observed : List Buffer)
+  | mismatch (cells : Nat) (observed : List Buffer) (spent : Spending)
   | unknown (last : Nat)
 
 def probe (p : Program) (g : Goal) (s : Nat) : Except Failure (Option Nat) :=
@@ -51,8 +57,9 @@ def probe (p : Program) (g : Goal) (s : Nat) : Except Failure (Option Nat) :=
   | .ok _ =>
     let es := events p s
     let bs := es.filterMap Event.buffer?
-    if g.accepts bs then .ok (jump es)
-    else .error (.mismatch s bs)
+    let spent := Ledger.report es
+    if g.accepts bs spent then .ok (jump es)
+    else .error (.mismatch s bs spent)
 
 def sweep (p : Program) (g : Goal) (s : Nat) (fuel : Nat) : Except Failure Nat :=
   match probe p g s with
@@ -89,7 +96,7 @@ def FirstBad (p : Program) (g : Goal) (s bad : Nat) : Prop :=
 An inconclusive result certifies only the initial finite interval. -/
 def Correct (p : Program) (g : Goal) (s : Nat) : Except Failure Nat → Prop
   | .ok last => (∀ t ≥ s, Holds p g t) ∧ s ≤ last ∧ Clear (events p last)
-  | .error (.denied bad _) | .error (.mismatch bad _) => FirstBad p g s bad
+  | .error (.denied bad _) | .error (.mismatch bad _ _) => FirstBad p g s bad
   | .error (.unknown last) => ∀ t ≥ s, t ≤ last → Holds p g t
 
 theorem probe_error {e : Failure} (h : probe p g s = .error e) :
@@ -125,21 +132,22 @@ private theorem extend {r : Except Failure Nat}
       by_cases lt : n < t
       · exact before n lo lt
       · exact after n (by omega) hi
-    | denied bad _ | mismatch bad _ =>
+    | denied bad _ | mismatch bad _ _ =>
       refine ⟨Nat.le_trans le after.1, after.2.1, fun n lo hi => ?_⟩
       by_cases lt : n < t
       · exact before n lo lt
       · exact after.2.2 n (by omega) hi
 
 private theorem unchanged (h : Holds p g s) (le : s ≤ t)
-    (same : p.run sem () t = p.run sem () s) (words : drops p t = drops p s) :
+    (same : p.run sem () t = p.run sem () s) (words : drops p t = drops p s)
+    (paid : spending p t = spending p s) :
     Holds p g t := by
   obtain ⟨_, steps, cells, frames⟩ := (Prog.admit_iff Store.valid _ _ _ _).mp h.1
   constructor
   · refine (Prog.admit_iff Store.valid _ _ _ _).mpr ⟨rfl, ?_⟩
     rw [same]
     exact ⟨steps, Nat.le_trans cells le, frames⟩
-  · rw [words]
+  · rw [words, paid]
     exact h.2
 
 private theorem tail (h : probe p g s = .ok none) : Correct p g s (.ok s) := by
@@ -149,6 +157,7 @@ private theorem tail (h : probe p g s = .ok none) : Correct p g s (.ok s) := by
   rw [events_eq] at clear
   obtain ⟨same, history⟩ := stable p () le clear
   exact unchanged holds le same (by rw [drops_eq, history, ← drops_eq])
+    (by simp only [spending, events_eq, history])
 
 theorem sweep_correct (p : Program) (g : Goal) (s fuel : Nat) :
     Correct p g s (sweep p g s fuel) := by
@@ -177,8 +186,9 @@ theorem sweep_correct (p : Program) (g : Goal) (s fuel : Nat) :
         obtain ⟨holds, eq⟩ := probe_sound h
         have safe := jump_some eq (show t-s < gap by omega)
         rw [events_eq] at safe
-        obtain ⟨same, words⟩ := interval p () lo safe
+        obtain ⟨same, words, spent⟩ := interval p () lo safe
         exact unchanged holds lo same (by rw [drops_eq, words, ← drops_eq])
+          (by simp only [spending, events_eq, spent])
 
 theorem sweep_sound {fuel : Nat} (ok : sweep p g s fuel = .ok last) :
     ∀ t ≥ s, Holds p g t := by
@@ -197,10 +207,29 @@ theorem source_sound {src : String} {block : Static.Block Static.unitSize Static
   exact ⟨by rw [Source.compile, checked]; rfl, holds, block.settled _ _ holds.1⟩
 
 theorem all_drops {fuel steps frames : Nat} {expected : List (List Word)}
-    (ok : sweep p ⟨steps,frames,.exact expected⟩ s fuel = .ok last) (le : s ≤ t) :
+    (ok : sweep p ⟨steps,frames,.exact expected,[]⟩ s fuel = .ok last) (le : s ≤ t) :
     p.admit sem () ⟨steps,t,frames⟩ = some (p.run sem () t) ∧
       (drops p t).map Buffer.data = expected := by
   have h := sweep_sound ok t le
   exact ⟨h.1, of_decide_eq_true h.2⟩
+
+theorem Holds.suffix {steps frames : Nat} {expected : List (List Word)} {costs : SpendingGoals}
+    (h : Holds p ⟨steps,frames,.suffix expected,costs⟩ s) :
+    ∃ earlier, earlier ++ expected = (drops p s).map Buffer.data :=
+  List.isSuffixOf_iff_suffix.mp (Bool.and_eq_true_iff.mp h.2).2
+
+theorem Holds.spending_range {tag : String} {r : SpendRange} (h : Holds p g s)
+    (asked : (tag,r) ∈ g.spends) :
+    r.Contains (Ledger.total Ledger.spend tag (events p s)) := by
+  have all := (Bool.and_eq_true_iff.mp h.2).1
+  obtain ⟨n,cost,inside⟩ := SpendRange.accepts_iff.mp (List.all_eq_true.mp all _ asked)
+  change (spending p s).lookup tag = some n at cost
+  rw [← Ledger.report_total, ← spending, cost]
+  exact inside
+
+theorem Holds.spends {tag : String} {n : Nat} (h : Holds p g s)
+    (asked : (tag,SpendRange.exact n) ∈ g.spends) :
+    Ledger.total Ledger.spend tag (events p s) = n :=
+  (SpendRange.exact_iff _ _).mp (h.spending_range asked)
 
 end V.Verify

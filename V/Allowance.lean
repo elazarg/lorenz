@@ -77,7 +77,7 @@ theorem offer_net (p : Prog Store.Op α β) :
   | skip | tick | unit | ununit | inl | inr | swap | dist | assoc =>
     exact ⟨Demand.valid_zero, Int.le_refl _⟩
   | prim op =>
-    cases op <;> simp [offer, Offer.ofUsage, price, Store.allocate, Store.release,
+    cases op <;> simp [offer, Offer.ofUsage, price, Store.allocate, Store.release, Store.splitCost,
       Usage.tick, Usage.zero, Demand.zero, Demand.ofGate]
   | seq p q a b =>
     simp only [offer, Offer.seq]

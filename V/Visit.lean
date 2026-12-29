@@ -26,7 +26,7 @@ private def probe (k : Kind) : Code (Walk k) (.sum (.pair .word (Walk k)) (Walk 
       intro v
       cases (v.2.1 : Buffer).data[BitVec.toNat v.1]? <;>
         simp [Walk, Kind.measure, Account.totals, pair, wordSize, sum] <;>
-        exact ⟨rfl, rfl, rfl, rfl⟩)
+        repeat' constructor)
     (fun m => [.inl (.pair .unknown (.pair .unknown m.snd)), .inr m])
     (by
       intro v root m h
@@ -62,7 +62,7 @@ def fetch (xs : Fields) (r : Reader xs) :
       intro v
       cases (r.read v.2)[BitVec.toNat v.1]? <;>
         simp [Kind.measure, Account.totals, pair, wordSize, sum] <;>
-        exact ⟨rfl, rfl, rfl, rfl⟩)
+        repeat' constructor)
     (fun m => [.inl (.pair .unknown m.snd), .inr m.snd])
     (by
       intro v root m h

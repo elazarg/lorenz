@@ -12,8 +12,6 @@ the size reaching it, independently of allocations in its continuation.
 -/
 namespace V
 
-def Demand.meet (x y : Demand) : Demand := ⟨min x.peak y.peak, min x.net y.net⟩
-
 def Usage.meet (x y : Usage) : Usage :=
   ⟨x.steps.meet y.steps, x.cells.meet y.cells, x.frames.meet y.frames⟩
 
@@ -50,7 +48,7 @@ private def fixed (u : Usage) : Estimate := ⟨0, fun n => ⟨u,u,n⟩⟩
 can retain all of the input size so the first rule below retains its bound. -/
 private def afterPrimitive (n : Nat) (op : Op α β) : Nat :=
   match op with
-  | .drop | .release => 0
+  | .drop | .release | .spend _ | .settle _ => 0
   | _ => n + (primitive op).growth
 
 /-- One traversal computes both estimates at every cut. A loop evaluates
@@ -92,39 +90,6 @@ def infer : {α β : Type} → Prog Op α β → Estimate
       ⟨p.direct.invoke, p.amortized.invoke, p.next⟩⟩
 
 variable {α β γ : Type} {i : Account α} {j : Account β} {k : Account γ}
-
-private theorem primitive_phi (op : Op α β) (a : α) (s : Nat) :
-    (outputSize op).phi (sem op a s).1 ≤ (inputSize op).phi a + 2*(primitive op).growth := by
-  cases op
-  case edit e =>
-    have same := congrArg (fun t => t.2.2.2) (e.same a)
-    exact Nat.le_of_eq same
-  case push =>
-    simp only [sem, push]
-    split <;> simp [inputSize, outputSize, primitive, bufferSize, Buffer.stock, Stock.ofSize] <;> omega
-  case pushWord =>
-    obtain ⟨b,x⟩ := a
-    simp only [sem, push]
-    split <;> simp [inputSize, outputSize, primitive, pair, wordSize, bufferSize, Buffer.stock,
-      Stock.ofSize] <;> omega
-  case request w =>
-    obtain ⟨b,x⟩ := a
-    simp only [sem, Buffer.reserve]
-    split <;> (try split) <;>
-      simp [inputSize, outputSize, primitive, pair, wordSize, sum, pendingSize, bufferSize, Pending.stock,
-        Buffer.stock, Stock.ofSize] <;> omega
-  case reserve w =>
-    simp only [sem, Buffer.reserve]
-    split <;> (try split) <;> cases w <;>
-      simp [inputSize, outputSize, primitive, Static.fixed, sum, pendingSize, bufferSize, Pending.stock,
-        Buffer.stock, Stock.ofSize] <;> omega
-  case testLen =>
-    simp only [sem]
-    split <;> simp [inputSize, outputSize, sum]
-  all_goals
-    simp [inputSize, outputSize, primitive, Static.fixed, sem, pair, free, unitSize, pendingSize,
-      bufferSize, savedSize, Buffer.stock, Buffer.empty, Buffer.ofList, Pending.stock, Stock.ofSize,
-      Pending.finish, Pending.cancel, trim, write] <;> omega
 
 structure Certified (i : Account α) (j : Account β) (a : α) (r : β × Usage)
     (growth : Nat) (p : Prices) : Prop where
@@ -208,10 +173,10 @@ theorem sound {p : Prog Op α β} (h : Shape i j p) (a : α) (s n : Nat)
     cases x <;> exact ⟨Nat.le_refl _, Nat.le_refl _, .refl _, .refl .., .refl .., .refl _⟩
   | prim op =>
     have plain := primitive_sound op a s n size
-    have c := combine (next := afterPrimitive n op) size pot plain.1 (primitive_phi op a s)
+    have c := combine (next := afterPrimitive n op) size pot plain.1 (primitive_storage op a s).1
       plain.2 (price_sound op a s n size)
     cases op
-    case drop | release => exact ⟨c, Nat.le_refl _, Nat.le_refl _⟩
+    case drop | release | spend | settle => exact ⟨c, Nat.le_refl _, Nat.le_refl _⟩
     all_goals exact propagate size pot c rfl
   | @seq _ _ _ x y _ _ _ _ _ ih ik =>
     have l := ih a s n size pot

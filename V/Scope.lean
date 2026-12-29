@@ -1,5 +1,5 @@
 import V.Check
-import V.ScalarExpr
+import V.WordFlow
 
 /-!
 # Named linear contexts
@@ -46,6 +46,7 @@ def typeName : Kind → String
   | .pending => "pending"
   | .word => "word"
   | .saved => "saved"
+  | .quota tag => s!"quota({tag})"
   | .writer => "writer"
   | .sealed tag _ => tag
   | .sum a b => s!"({typeName a} | {typeName b})"
@@ -75,6 +76,7 @@ def names : Fields → List String
   | [] => []
   | (key,.word)::xs | (key,.saved)::xs => key :: names xs
   | (key,.buffer)::xs => s!"len({key})" :: s!"{key}.spare" :: names xs
+  | (key,.quota _)::xs => s!"{key}.balance" :: names xs
   | (key,.pending)::xs => s!"{key}.width" :: names xs
   | _::xs => names xs
 
@@ -87,6 +89,7 @@ def env : (xs : Fields) → Value xs → Scalar.Env
   | (key,.word)::xs => fun v => Scalar.put (env xs v.2) key v.1
   | (key,.saved)::xs => fun v => Scalar.put (env xs v.2) key v.1.value
   | (key,.buffer)::xs => fun v => bindBuffer (env xs v.2) key v.1
+  | (key,.quota _)::xs => fun v => Scalar.put (env xs v.2) s!"{key}.balance" (BitVec.ofNat 32 v.1.balance)
   | (key,.pending)::xs => fun v => Scalar.put (env xs v.2) s!"{key}.width" (BitVec.ofNat 32 v.1.width)
   | _::xs => fun v => env xs v.2
 
@@ -122,9 +125,13 @@ private def readMark (key : String) : Fields → Fact.Mark → Fact.Mark
   | (x,.word)::xs, m | (x,.saved)::xs, m =>
     if key = x then m.fst else readMark key xs m.snd
   | (x,.buffer)::xs, m =>
-    if key = s!"{x}.spare" ∨ key = s!"len({x})" then .unknown else readMark key xs m.snd
+    if key = s!"{x}.spare" then Transfer.asWord m.fst.fst
+    else if key = s!"len({x})" then Transfer.asWord m.fst.snd.size
+    else readMark key xs m.snd
+  | (x,.quota _)::xs, m =>
+    if key = s!"{x}.balance" then Transfer.asWord m.fst else readMark key xs m.snd
   | (x,.pending)::xs, m =>
-    if key = s!"{x}.width" then .unknown else readMark key xs m.snd
+    if key = s!"{x}.width" then Transfer.asWord m.fst.fst else readMark key xs m.snd
   | _::xs, m => readMark key xs m.snd
 
 private theorem readMark_sound (key : String) (xs : Fields) (v : Value xs)
@@ -143,29 +150,40 @@ private theorem readMark_sound (key : String) (xs : Fields) (v : Value xs)
       · simp only [readMark, env, Scalar.put, eq, eq_self, ite_true]; exact h.fst
       · simp only [readMark, env, Scalar.put, eq, ite_false]; exact rest
     case buffer =>
-      by_cases eq : key = s!"{x}.spare" ∨ key = s!"len({x})"
-      · simp only [readMark, ite_eq_left eq, Fact.Holds]
-      · have ne := not_or.mp eq
-        simp only [readMark, ite_eq_right eq, env, bindBuffer, Scalar.put, ite_eq_right ne.1, ite_eq_right ne.2]
-        exact rest
+      change Fact.Holds root m (.pair (.pair (.atom a.spare) (.words a.data)) _) at h
+      by_cases spare : key = s!"{x}.spare"
+      · simp only [readMark, env, bindBuffer, Scalar.put, ite_eq_left spare]
+        exact Transfer.asWord_ok h.fst.fst
+      · by_cases len : key = s!"len({x})"
+        · simp only [readMark, env, bindBuffer, Scalar.put, ite_eq_right spare, ite_eq_left len]
+          exact Transfer.asWord_ok h.fst.snd.size
+        · simp only [readMark, env, bindBuffer, Scalar.put, ite_eq_right spare, ite_eq_right len]
+          exact rest
+    case quota =>
+      by_cases eq : key = s!"{x}.balance"
+      · simp only [readMark, env, Scalar.put, ite_eq_left eq]
+        exact Transfer.asWord_ok h.fst
+      · simp only [readMark, env, Scalar.put, ite_eq_right eq]; exact rest
     case pending =>
       by_cases eq : key = s!"{x}.width"
-      · simp only [readMark, ite_eq_left eq, Fact.Holds]
+      · simp only [readMark, env, Scalar.put, ite_eq_left eq]
+        exact Transfer.asWord_ok h.fst.fst
       · simp only [readMark, env, Scalar.put, ite_eq_right eq]; exact rest
     all_goals exact rest
 
-private def exprMark (xs : Fields) (m : Fact.Mark) : Scalar.Expr → Fact.Mark
-  | .lit x => .known (.lit x.toNat)
-  | .var key => readMark key xs m
-  | _ => .unknown
+private def exprMark (xs : Fields) (m : Fact.Mark) (e : Scalar.Expr) : Fact.Mark :=
+  match Transfer.foldWord (fun k => readMark k xs m) 63 e with
+  | some (a,_) => a
+  | none => .unknown
 
 private theorem exprMark_sound (xs : Fields) (v : Value xs) (e : Scalar.Expr)
     {root : Fact.Tree} {m : Fact.Mark} (h : Fact.Holds root m ((layout xs).measure.view v)) :
     Fact.Holds root (exprMark xs m e) (.atom (e.eval (env xs v)).toNat) := by
-  cases e
-  case var key => exact readMark_sound key xs v h
-  case lit x => exact Fact.known_ok rfl
-  all_goals simp [exprMark,Fact.Holds]
+  unfold exprMark
+  split
+  · rename_i a rest eq
+    exact (Transfer.foldWord_ok (fun k => readMark_sound k xs v h) eq).1
+  · trivial
 
 def word (xs : Fields) (e : Scalar.Expr) : Code (layout xs) (.pair .word (layout xs)) :=
   let eval : Edit (layout xs) (.pair .word (layout xs)) := {
@@ -191,13 +209,16 @@ def guardWord (k : Kind) : Code (.pair .word k) (.sum k k) :=
   .seq (.tick 1) (observedEdit (a := .pair .word k) (b := .sum k k)
     (fun v => if BitVec.toNat v.1 = 0 then .inr v.2 else .inl v.2)
     (by intro v; by_cases h : BitVec.toNat v.1 = 0 <;> simp [h, Kind.measure, Account.totals, pair, wordSize, sum])
-    (fun m => [.inl m.snd, .inr m.snd])
-    (by
-      rintro ⟨w,v⟩ root m h
-      change Fact.Holds root m (.pair _ _) at h
-      by_cases eq : BitVec.toNat w = 0
-      · simp only [eq]; exact ⟨.inr m.snd,by simp,h.snd⟩
-      · simp only [eq]; exact ⟨.inl m.snd,by simp,h.snd⟩))
+    Transfer.wordChoice (by
+      rintro ⟨w,v⟩
+      have ok := Transfer.wordChoice_ok w (k.measure.view v)
+      change Fact.Describes Transfer.wordChoice (.pair (.atom (BitVec.toNat w)) (k.measure.view v))
+        ((sum k.measure k.measure).view (if BitVec.toNat w = 0 then .inr v else .inl v))
+      split
+      · rename_i h
+        simpa only [sum, Sum.elim_inr, ite_eq_left h] using ok
+      · rename_i h
+        simpa only [sum, Sum.elim_inl, ite_eq_right h] using ok))
 
 def eraseWord (k : Kind) : Code (.pair .word k) k :=
   observedEdit (a := .pair .word k) (b := k) (fun v => v.2)

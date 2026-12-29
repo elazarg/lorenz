@@ -1,0 +1,66 @@
+export Worker, start, send, stop;
+
+// Only the delegated quota travels with the worker.
+linear Worker = (quota(Calls), array)
+  measure credit = first.balance
+  measure count = second.length
+  measure room = second.spare
+  sequence sent = second.contents
+  resume send cancel stop;
+
+proc start(quota(Calls) allowance, array out) returns (Worker job)
+    ensures job.credit == allowance.balance
+    ensures job.count == out.length
+    ensures job.room == out.spare
+    ensures job.sent == out.contents {
+  pack allowance out as job;
+  seal job as Worker;
+}
+
+// Pay exactly once, after securing room for the message.
+// Either kind of refusal leaves both resources available for retry.
+proc send(Worker job, word message) returns ((Worker | Worker) job)
+    ensures job.left when job.credit >= 1 && job.room >= 1
+    ensures job.right when job.credit <= 0
+    ensures job.left.credit == job.credit - 1
+    ensures job.left.count == job.count + 1
+    ensures job.left.sent == job.sent ++ [message]
+    ensures job.left.room >= job.room - 1
+    ensures job.right.room == job.room
+    ensures job.right.credit == job.credit
+    ensures job.right.count == job.count
+    ensures job.right.sent == job.sent {
+  open job;
+  unpack job as q out;
+  if split q 1 as fee {
+    issue out 1;
+    match out {
+      left {
+        fill out message;
+        spend fee;
+        pack q out as job;
+        seal job as Worker;
+        left job Worker;
+      }
+      right {
+        merge fee into q;
+        pack q out as job;
+        seal job as Worker;
+        right job Worker;
+      }
+    }
+  } else {
+    pack q out as job;
+    seal job as Worker;
+    right job Worker;
+  }
+}
+
+proc stop(Worker job) returns (quota(Calls) unused, array out)
+    ensures unused.balance == job.credit
+    ensures out.length == job.count
+    ensures out.spare == job.room
+    ensures out.contents == job.sent {
+  open job;
+  unpack job as unused out;
+}

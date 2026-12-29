@@ -14,6 +14,18 @@ runtime cost. A branch retains the larger of its two growth bounds. A loop
 calculates a uniform size bound once for all of its visits.
 -/
 
+namespace V
+
+/-- Grants and returns are confined to the outer pool. Check both arms
+and even the bodies of zero-visit loops. -/
+def Prog.internal : {α β : Type} → Prog Store.Op α β → Bool
+  | _, _, .prim (.grant ..) | _, _, .prim (.settle _) => false
+  | _, _, .seq p q | _, _, .branch p q => p.internal && q.internal
+  | _, _, .first p | _, _, .loop _ p | _, _, .call p => p.internal
+  | _, _, _ => true
+
+end V
+
 namespace V.Static
 open Store
 
@@ -49,6 +61,9 @@ the requested length. This gives a bound independent of spare capacity.
 The peak includes the whole new block. The net subtracts the old block. -/
 def primitive : {α β : Type} → Op α β → Estimate
   | _, _, .edit e => ⟨0, fun n => .tick (e.price n)⟩
+  | _, _, .grant .. => fixed allocate
+  | _, _, .settle _ | _, _, .spend _ | _, _, .mergeQuota _ => fixed (release 1)
+  | _, _, .splitQuota _ => fixed splitCost
   | _, _, .write => fixed .zero
   | _, _, .request w => ⟨w, fun n =>
       ⟨.ofGate (2+w+n) 0, .ofGate (2*(n+w)) 0, .zero⟩⟩
@@ -88,6 +103,32 @@ def infer : {α β : Type} → Prog Op α β → Estimate
 
 
 def costOf (p : Prog Op α β) : Allowance := ⟨(infer p).growth, offer p⟩
+
+def Funded (before after : Nat) (actual bound : Demand) : Prop :=
+  actual.peak ≤ before + bound.peak ∧ actual.net + after ≤ (before : Int) + bound.net
+
+def Covered (i : Account α) (j : Account β) (a : α) (r : β × Usage) (u : Usage) : Prop :=
+  Funded (i.phi a) (j.phi r.1) r.2.steps u.steps ∧
+  Funded (i.phi a + i.size a) (j.phi r.1 + j.size r.1) r.2.cells u.cells ∧
+  r.2.frames.Le u.frames
+
+/-- A width pays for its logical slots and at most twice that many
+extra backing cells plus potential, even when the old block is copied.
+The second bound is on the sum across all live arrays. -/
+def Growth (i : Account α) (j : Account β) (a : α) (b : β) (g : Nat) : Prop :=
+  j.size b ≤ i.size a + g ∧
+  j.capacity b + j.phi b ≤ i.capacity a + i.phi a + 2*g
+
+/-- An allowance bounds every concrete execution at a sufficiently large
+logical size. A provider may prove a sharper bound than the raw syntax
+gives, for example by accounting for the owners returned by a loop.
+The two net conditions let a caller safely forget private net changes. -/
+structure PriceBound (i : Account α) (j : Account β) (p : Prog Op α β) (u : Allowance) : Prop where
+  cells : u.plan.cells.Valid
+  frames : u.plan.frames.net ≤ 0
+  paid : ∀ a s n, i.size a + u.growth ≤ n →
+    let r := p.run sem a s
+    Growth i j a r.1 u.growth ∧ Covered i j a r (u.plan.atSize n)
 
 end V.Static
 
@@ -135,7 +176,8 @@ The implementation must establish the advertised facts on every exit. -/
 structure Signature.Implementation (b : Signature) where
   code : Prog Op b.Input b.Output
   shaped : Shape (layout b.params).measure (layout b.results).measure code
-  priced : (costOf code).Le b.bill.allowance
+  priced : PriceBound (layout b.params).measure (layout b.results).measure code b.bill.allowance
+  internal : code.internal = true
   facts : ∀ x s, Fact.Satisfies b.clauses ((layout b.params).measure.view x)
     ((layout b.results).measure.view (code.run sem x s).1)
 

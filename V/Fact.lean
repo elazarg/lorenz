@@ -6,7 +6,7 @@ import V.Sort
 
 A concrete observation has the shape of the owner's products and sums.
 Leaves carry an amount or a sequence of initialized words. A sequence
-has a length and may retain its origin in the input. A mark describes
+has a length and may retain an input and an exact suffix. A mark describes
 one possible shape using symbolic facts rooted in that input.
 Unknown parts are always safe to forget. A list represents alternatives.
 -/
@@ -41,7 +41,8 @@ structure Guard where
 
 inductive Bound where
   | tag
-  | contents (source : Path)
+  | exclude
+  | contents (source : Path) (suffix : List Term := [])
   | lower (t : Term)
   | upper (t : Term)
   deriving Repr, DecidableEq
@@ -51,7 +52,7 @@ structure Clause where
   bound : Bound
   result : String
   input : String
-  guard : Option Guard := none
+  guards : List Guard := []
   deriving Repr, DecidableEq
 
 private def Term.text (input : String) : Term → String
@@ -66,19 +67,21 @@ published API independently of the formatting used in diagnostics. -/
 def Clause.text (c : Clause) : String :=
   match c.bound with
   | .tag => c.result
-  | .contents _ => s!"{c.result} == {c.input}"
+  | .exclude => "!" ++ c.result
+  | .contents .. => s!"{c.result} == {c.input}"
   | .lower t => s!"{c.result} >= {t.text c.input}"
   | .upper t => s!"{c.result} <= {t.text c.input}"
 
-def Clause.describe (c : Clause) : String :=
-  match c.guard with
-  | none => c.text
-  | some g => s!"{c.text} when {g.label} {g.direction.op} {g.threshold}"
+def Guard.text (g : Guard) : String := s!"{g.label} {g.direction.op} {g.threshold}"
 
-def Guard.Met (g : Option Guard) (x : Tree) : Prop :=
-  match g with
-  | none => True
-  | some g => g.direction.holds g.threshold (x.get g.path)
+def Clause.describe (c : Clause) : String :=
+  if c.guards.isEmpty then c.text
+  else c.text ++ " when " ++ String.intercalate " && " (c.guards.map Guard.text)
+
+/-- A guard list is a conjunction. Separate clauses remain independently
+applicable, so two clauses promising the same tag express alternatives. -/
+def Guard.Met (gs : List Guard) (x : Tree) : Prop :=
+  ∀ g ∈ gs, g.direction.holds g.threshold (x.get g.path)
 
 def Term.eval (root : Tree) : Term → Nat
   | .lit n => n
@@ -185,10 +188,51 @@ theorem covers_cap {xs : List Term} {t : Term}
 
 end Upper
 
+/-- A base is an input field or some number of copies of a block.
+Copies of the empty block describe precisely the empty buffer. -/
+inductive Origin where
+  | input (source : Path)
+  | copies (block : List Term)
+  deriving Repr, DecidableEq
+
+/-- A bounded exact suffix, following the indicated base. Length is
+tracked independently, so the number of copies can remain symbolic. -/
+structure Sequence where
+  source : Origin
+  suffix : List Term := []
+  deriving Repr, DecidableEq
+
+def Sequence.limit := 64
+
+def evalWords (root : Tree) (ts : List Term) : List (BitVec 32) :=
+  ts.map fun t => BitVec.ofNat 32 (t.eval root)
+
+/-- A tracked term stands for a word without any unrecorded wrapping.
+This lets a subsequent pop recover the same numerical value. -/
+def fitsWords (root : Tree) (ts : List Term) : Prop :=
+  ∀ t ∈ ts, t.eval root < 2^32
+
+def copiesOf {α : Type} (xs : List α) (n : Nat) : List α :=
+  (List.replicate n xs).flatten
+
+@[simp] theorem copiesOf_nil {α : Type} (n : Nat) : copiesOf ([] : List α) n = [] := by
+  induction n <;> simp_all [copiesOf,List.replicate_succ]
+
+def Sequence.start (root : Tree) (xs : List (BitVec 32)) : Origin → Prop
+  | .input p => locate root p = some (.words xs)
+  | .copies ts => fitsWords root ts ∧ ∃ n, xs = copiesOf (evalWords root ts) n
+
+def Sequence.matchesAt (s : Sequence) (root v : Tree) : Prop :=
+  ∃ xs, start root xs s.source ∧
+    v = .words (xs ++ evalWords root s.suffix) ∧ fitsWords root s.suffix
+
 inductive Mark where
   | unknown
   | atom (t : Amount) (uppers : List Term)
-  | words (size : Mark) (origin : Option Path)
+  /-- A successful variable debit witnesses an exact sum. No recursive
+  chain of symbolic expressions is retained across iterations. -/
+  | difference (base debit : Term)
+  | words (size : Mark) (origin : Option Sequence)
   | pair (a b : Mark)
   | inl (x : Mark)
   | inr (x : Mark)
@@ -198,16 +242,53 @@ def Mark.known (t : Term) : Mark := .atom t.amount [t]
 
 /-- A known origin denotes the entire initialized sequence, including order.
 There is no claim about allocation identity, capacity or uninitialized cells. -/
-def Tracks (root : Tree) (origin : Option Path) (xs : List (BitVec 32)) : Prop :=
-  ∀ p, origin = some p → locate root p = some (.words xs)
+def Tracks (root : Tree) (origin : Option Sequence) (xs : List (BitVec 32)) : Prop :=
+  ∀ s, origin = some s → s.matchesAt root (.words xs)
 
 def Holds (root : Tree) : Mark → Tree → Prop
   | .unknown, _ => True
   | .atom t us, .atom n => t.eval root ≤ n ∧ (∀ u ∈ us, n ≤ u.eval root)
+  | .difference base debit, .atom n => n + debit.eval root = base.eval root
   | .words len src, .words xs => Holds root len (.atom xs.length) ∧ Tracks root src xs
   | .pair x y, .pair a b => Holds root x a ∧ Holds root y b
   | .inl x, .inl a | .inr x, .inr a => Holds root x a
   | _, _ => False
+
+def Term.inFirst : Term → Term
+  | .lit n => .lit n
+  | .ref p a b => .ref (.fst :: p) a b
+
+@[simp] theorem Term.eval_inFirst (t : Term) (root extra : Tree) :
+    t.inFirst.eval (.pair root extra) = t.eval root := by
+  cases t <;> rfl
+
+def Origin.inFirst : Origin → Origin
+  | .input p => .input (.fst :: p)
+  | .copies ts => .copies (ts.map Term.inFirst)
+
+def Sequence.inFirst (s : Sequence) : Sequence :=
+  ⟨s.source.inFirst,s.suffix.map Term.inFirst⟩
+
+@[simp] theorem Sequence.matchesAt_inFirst (s : Sequence) (root extra v : Tree) :
+    s.inFirst.matchesAt (.pair root extra) v ↔ s.matchesAt root v := by
+  rcases s with ⟨p|ps, ts⟩ <;>
+    simp [inFirst,Origin.inFirst,matchesAt,start,locate,evalWords,fitsWords,Function.comp_def]
+
+/-- Keep the old references, including sequence origins and differences,
+separate from the fresh variables used to check a loop. -/
+def Mark.inFirst : Mark → Mark
+  | .unknown => .unknown
+  | .atom lo hi => .atom lo.inFirst (hi.map Term.inFirst)
+  | .difference b d => .difference b.inFirst d.inFirst
+  | .words m p => .words m.inFirst (p.map Sequence.inFirst)
+  | .pair l r => .pair l.inFirst r.inFirst
+  | .inl m => .inl m.inFirst
+  | .inr m => .inr m.inFirst
+
+theorem Mark.inFirst_iff (m : Mark) (root extra y : Tree) :
+    Holds (.pair root extra) m.inFirst y ↔ Holds root m y := by
+  induction m generalizing y <;> cases y <;>
+    simp [inFirst,Holds,Tracks,Option.map_eq_some_iff, *]
 
 theorem known_ok {root : Tree} {n : Nat} {t : Term} (h : t.eval root = n) :
     Holds root (Mark.known t) (.atom n) := by
@@ -233,7 +314,7 @@ def Mark.size : Mark → Mark
   | .words len _ => len
   | _ => .unknown
 
-def Mark.origin : Mark → Option Path
+def Mark.origin : Mark → Option Sequence
   | .words _ src => src
   | _ => none
 

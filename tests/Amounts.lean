@@ -24,8 +24,8 @@ example : ((Amount.ref [.fst] 2 1).join (.ref [.fst] 0 0)).refs.length = 1 := by
 private def input : Mark :=
   .pair (.atom (.ref [.snd,.fst] 0 2) []) (.words (.atom (.ref [.snd,.snd] 1 0) []) none)
 
-private def spare : Clause := ⟨[.fst], .lower (.ref [.fst] 1 0), "b.spare", "a.spare", none⟩
-private def length : Clause := ⟨[.snd], .lower (.ref [.snd] 0 1), "b.length", "a.length", none⟩
+private def spare : Clause := ⟨[.fst], .lower (.ref [.fst] 1 0), "b.spare", "a.spare", []⟩
+private def length : Clause := ⟨[.snd], .lower (.ref [.snd] 0 1), "b.length", "a.length", []⟩
 
 example : publish .buffer [spare, length] input =
     [.pair (.atom (.ref [.snd,.fst] 0 1) []) (.words (.atom (.ref [.snd,.snd] 1 1) []) none)] := by
@@ -37,9 +37,9 @@ example : Post.resolve (.known (.lit 4294967295)) (.ref [] 0 1) =
 
 -- Replacement can increase a floor. It must keep the public names and
 -- the resolved input and output addresses even if two labels are aliases.
-private def original : Clause := ⟨[.snd], .lower (.ref [.snd]), "b.length", "a.length", none⟩
+private def original : Clause := ⟨[.snd], .lower (.ref [.snd]), "b.length", "a.length", []⟩
 
-private def atLeastTwo : Clause := ⟨[.snd], .lower (.lit 2), "b.length", "", none⟩
+private def atLeastTwo : Clause := ⟨[.snd], .lower (.lit 2), "b.length", "", []⟩
 
 example : Post.amount input [.snd] [original, atLeastTwo] = .ref [.snd,.snd] 3 2 := by decide
 example : Post.amount input [.snd] [atLeastTwo, original] = .ref [.snd,.snd] 3 2 := by decide
@@ -50,7 +50,7 @@ private def ceiling (n : Nat) : Clause :=
   {original with bound := .upper (.ref [.snd] 0 n)}
 
 private def guarded (dir : Direction) (threshold : Nat) : Clause :=
-  ⟨[.inr], .tag, "b.right", "", some ⟨[.snd],threshold,"a.length",dir⟩⟩
+  ⟨[.inr], .tag, "b.right", "", [⟨[.snd],threshold,"a.length",dir⟩]⟩
 
 example : (ceiling 1).covers (ceiling 2) = true := by decide
 example : (ceiling 2).covers (ceiling 1) = false := by decide
@@ -59,6 +59,16 @@ example : (ceiling 0).covers {ceiling 1 with input := "a.alias"} = false := by d
 example : (guarded .upper 2).covers (guarded .upper 1) = true := by decide
 example : (guarded .upper 1).covers (guarded .upper 2) = false := by decide
 example : (guarded .upper 2).covers (guarded .lower 2) = false := by decide
+
+-- Adding a second requirement weakens an exit promise. Reordering
+-- requirements or making either threshold easier is compatible.
+private def both (n : Nat) : List Guard :=
+  [⟨[.fst],n,"a.spare",.lower⟩,⟨[.snd],2,"a.length",.upper⟩]
+
+example : Guard.covers (both 1) (both 2).reverse = true := by decide
+example : Guard.covers (both 2) (both 1) = false := by decide
+example : Guard.covers (both 1) (guarded .upper 2).guards = false := by decide
+example : Guard.covers (guarded .upper 2).guards (both 1) = true := by decide
 
 -- A missing exit discharges both bounds. Unknown data proves neither.
 example : Post.proves (.inr .unknown) {ceiling 0 with path := [.inl]} = true := by decide
@@ -71,8 +81,8 @@ example : Post.resolveUpper (.atom (.lit 0) [.lit 3, .ref [.fst] 1 0]) (.ref [] 
 -- Only the right exit promises a length between them.
 private def exits (lo hi : Term) : List Mark :=
   publish (.sum .saved .buffer)
-    [⟨[.inr,.snd], .lower (.ref [.fst]), "r.right.length", "x", none⟩,
-     ⟨[.inr,.snd], .upper (.ref [.snd]), "r.right.length", "y", none⟩]
+    [⟨[.inr,.snd], .lower (.ref [.fst]), "r.right.length", "x", []⟩,
+     ⟨[.inr,.snd], .upper (.ref [.snd]), "r.right.length", "y", []⟩]
     (.pair (.known lo) (.known hi))
 
 example : exits (.ref [] 0 1) (.ref []) = [.inl (.atom (.lit 0) [])] := by decide +kernel
@@ -134,7 +144,7 @@ def main : IO Unit := do
   checkUppers
   unless length.covers original && !(original.covers length) do
     throw (IO.userError "wrong ordering for stronger length guarantee")
-  unless length.covers ⟨[.snd], .lower (.lit 1), "b.length", "", none⟩ do
+  unless length.covers ⟨[.snd], .lower (.lit 1), "b.length", "", []⟩ do
     throw (IO.userError "missed guaranteed floor")
   for required in [
       atLeastTwo,

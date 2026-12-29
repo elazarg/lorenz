@@ -21,7 +21,7 @@ def word? (s : String) : Option Word := do
   return BitVec.ofNat 32 n
 
 private def two (s : String) : Bool :=
-  ["==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "->", "=>", ".."].contains s
+  ["==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "->", "=>", "..", "++"].contains s
 
 private def tokens : Nat → List Char → List String → Except String (List String)
   | _, [], out => .ok out.reverse

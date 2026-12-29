@@ -62,6 +62,10 @@ a frame increase call depth.
 | [`if fits resume` or `if fits cancel`](Resumption.md) | 4 for reading the handle size, constant, comparison and branch | 0 |
 | Named `repeat` or bounded read-only traversal | 1 per scheduled visit plus any executed body | 0 |
 | Named `array` or saved `word` | 1 plus any initializer | +1 |
+| [Grant a quota](Quotas.md), including an empty one | 1 | +1 |
+| Split successfully | 2 plus amount expression | +1 |
+| Split refused for lack of units | 1 plus amount expression | 0 |
+| Merge, spend or return a quota at pool exit | 1 | −1 |
 | Named `set` or saving a returned word | 1 plus any expression | 0 |
 | Drop an array or saved word | 1 | −(1+c) or −1 |
 | Push with spare capacity | 1 | 0 |
@@ -104,6 +108,38 @@ The [amortized calculation](../V/Offer.lean) can cover a push with four
 steps and three cells by accounting for the potential on the input and
 output. These figures are for the primitive alone.
 
+## Storage across visits
+
+A successful split acquires a cell and merging its share releases one.
+A refusal needs neither. Taking separate maxima for the split and the
+two arms can charge an extra cell on every visit to a loop.
+
+For a named `repeat`, find the range of fixed storage needed by the
+types at the loop boundary. A saved word, quota, array header or pending
+array header costs one cell. Words in a frame cost zero. Add the two
+ranges for a product. For a choice use the smaller minimum and larger
+maximum of the arms. The [resource view](Modules.md#prices) of a sealed
+owner gives its range and whether it can hold arrays.
+
+Suppose the fixed part can occupy between `a` and `b` cells. Across
+**any number of visits**, a switch between alternatives can leave at
+most `b − a` extra fixed cells in use. Put that amount aside once.
+The rest of the change comes from arrays. A visit with growth `g`
+adds at most `g` to logical length and `2*g` to total backing capacity
+plus potential. Set `d = 3*g` if the boundary can contain arrays,
+otherwise `d = 0`. A loop that only removes items can reuse storage
+even if its arrays retain their backing blocks.
+
+The [checker](../V/Storage.lean) computes two bills. One uses the ordinary
+sequence rule for all visits. The other starts with the fixed reserve,
+then charges a peak of `max(ordinary visit peak, d)` and a net increase
+of `d` per visit. Use the smaller peak of the two bills and the smaller
+net increase, independently. Every visit still costs work. The
+[proof](Verification.md#libraries-and-replacement) covers arbitrary
+conforming providers. See the hand calculations for a
+[batch](Portable.md#price-a-batch) and a
+[production line](Portable.md#price-a-production-line).
+
 ## Checker limits
 
 - [Evaluation](../V/Evaluate.lean) starts with 6,000,000 work units per
@@ -125,15 +161,29 @@ output. These figures are for the primitive alone.
   [Polynomial comparison](Loan.md#prices-and-guarantees) has its own
   131,072-unit expansion limit. A source ceiling beyond this limit can
   fail before the comparison.
+- Pools allow 64 [quota grants](Quotas.md) and 64 spending claims.
+  The portable analysis shares one symbolic pass across all names.
+  Its [word analysis](../V/WordFlow.lean) visits up to 63 nodes
+  of an expression and skips user helpers. It can inspect just the
+  selected arm of a `select` when the test is known. The interpreter
+  always evaluates and charges both operands.
+- The optional [portable output analysis](Verification.md#portable-releases)
+  follows the most recent 64 drops. For an array it can keep a repeated
+  block of up to 64 terms and a literal tail of up to 64 terms. An exact
+  length permits reconstruction of up to 4,096 words per array, the limit
+  for a single command-line argument. The pass has its own symbolic
+  allowance so tracking words cannot reduce the budget for analyzing payments.
 - The [procedure fact checker](Postconditions.md) allows up to 64
-  normalized clauses, 128 alternative shapes and 128 independent upper
-  bounds per observation after normalization. An equality counts as two clauses. For each
+  normalized clauses, 64 comparisons per exit guard, 64 words per
+  exact suffix, 128 alternative shapes and 128 independent upper
+  bounds per observation. Numeric equality counts twice. Sequence
+  equality counts once. For each
   distinct entry guard and input alternative the checker divides 131,072
   analysis units among subterms, branches and loop visits. A call uses
   its published facts in one unit. An upper-bound proof may also split
   once at a threshold, adding up to two analyses per clause and input
   alternative. Losing precision can leave an exit or amount unproved.
-- A compiled procedure carries a [checked summary](../V/Static.lean).
+- A compiled procedure carries a [checked summary](../V/Block.lean).
   When a linked core tree exceeds 65,536 nodes counting repeated calls,
   the static checker uses its amortized summary and `price` for a procedure
   reports only the published bound. This avoids expanding shared callees.

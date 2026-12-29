@@ -27,8 +27,13 @@ in those libraries have no implied data guarantee.
 | [mergeSorted](../Proofs/Merge.lean) | The output equals Lean's `List.merge` and preserves all multiplicities. | One pass, for arbitrary readers. Two ascending readers give ascending output. The theorem does not cover reserving or extending a destination. |
 | [Encoder](Resumption.md#counting-funded-resumes) | An exact count of funded resumes to internal completion. The current buffer keeps its length and capacity. | A fresh quote per turn, with arbitrary reset words. The encoded contents need a separate proof. |
 | [Duet and primed](#compose-procedure-laws) | A paired yield preserves both prefixes. Completion restores any unmatched word. A caller that pushes two words gets those exact words back. | The selected reader operations must satisfy their extra laws under the same observation. |
+| [assemble](../Proofs/Stock.lean) | Consume one board and two chips exactly when both are available. Otherwise return the original stock and spend zero. | The public V clauses and per-name conservation suffice for every conforming provider. |
+| [send](../Proofs/Worker.lean) | A success costs one. A refusal spends zero and restores the job. Credit and a spare position force success. | The public clauses also fix the appended word. Progress on a funded resize requires the extra law for this worker. |
+| [Start, send and cancel](../Proofs/Session.lean) | The recovered buffer contains the accepted messages in order after the old contents. Each costs one. Enough credit and room ensure delivery of every message. | Each call may use a different provider and free-cell count. The result concerns the returned data and the concatenated logs of those invocations. |
+| [sendPair](../Proofs/SendPair.lean) | A single call appends exactly the paid prefix of `[x,y]`. | The wrapper's exported clauses suffice even when a replacement implements the operation directly. |
+| [receipts](../Proofs/Receipts.lean) | The complete client spends two boards, four chips and two calls. It receives two 17s. | The budget, payments and final array are portable. The full release history and eight-cell threshold use the selected providers. |
 
-**Replacement needs separate evidence.** A V `--against` check preserves
+**Replacement needs separate evidence for additional laws.** A V `--against` check preserves
 the published V guarantees. A client that assumes a Lean law also needs
 a proof for the first V-compatible provider the resolver selects.
 [Append-only insertion](../Proofs/InsertControl.lean) passes the first
@@ -90,6 +95,71 @@ the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
    [`Stream.Merge.run`](../V/Stream/Merge.lean) handles a two-reader scan
    emitting the selected head once the preference expression is proved.
    `f.satisfies_of_eq` applies a certified law to a particular result.
+
+### Read the public clauses
+
+Given an export `f`, the Lean term `v_clauses f` proves an equation
+between `f.api.clauses` and a literal list of resolved clauses. It
+uses the same source object as `vproc`. Lean checks the equation by
+definitional equality in the kernel. For a conforming implementation
+`impl`, start with `have facts := impl.facts input free`. Then
+`rw [v_clauses f] at facts` exposes the promises, including guard lists
+and paths through choices. [Stock.atomic](../Proofs/Stock.lean) and
+[Worker.publicOutcome](../Proofs/Worker.lean) use only these promises
+and conservation. The result applies to every implementation of that
+signature. Use `v_cases` to prove a stronger law about a specific body.
+
+The [two-message proof](../Proofs/SendPair.lean) reads the exported
+clauses of a wrapper. It identifies three outcomes, with two, one or
+zero payments. The [session proof](../Proofs/Session.lean) instead
+composes an arbitrary list of calls at the level of the interpreter.
+Each `Attempt` supplies a provider, word and free-cell count. It passes
+the returned job to the next attempt. `Worker.exchange_all` includes
+start and cancellation and quantifies over every such list. The caller
+supplies the budget for each invocation separately.
+
+## Check a complete client
+
+An embedding can specify the allowed grants and the exact header
+independently of the source. This small example declares no array drops
+and spends none of its credit.
+
+```lean
+import V.Proof.Client
+open V V.Named V.Store
+
+def sample : Source := .single
+  "pool steps 2 cells 1 frames 0 delivers () spends (Credit = 0)
+     with (quota(Credit) q = 1) {}"
+
+def limits : Spending := [("Credit",1)]
+def goal : Claim := ⟨⟨2,1,0⟩,some [],[("Credit",.exact 0)]⟩
+
+theorem checked : ∃ x : sample.Client, Source.Guarantees x limits goal := by
+  apply Source.checkPool_sound
+  decide +kernel
+```
+
+The witness `x` contains a parsed program and the evidence tying it to
+these texts and import names. Its guarantee records the exact header,
+the caller's grant check, portable admission and spending, and full
+linked delivery. To check another budget, use `Source.checkMinimum`
+with a `Verify.Goal` and either `some n` for a least threshold or
+`none` for impossibility. A failed parse or incomplete profile cannot
+prove impossibility. A false result alone gives no counterexample.
+
+For a [client with two imports](../Proofs/Receipts.lean), list each
+library before the file that uses it. The checked names include the
+literal `../quotas/worker.vlib` in the client's `use` declaration.
+`Receipts.certified` checks the portable budget, payments and final
+array alongside the linked header. The optional fourth argument of
+`Source.Guarantees` is the public observation and defaults to `.any`.
+Here `.suffix [[17,17]]` permits earlier private releases.
+[`SendPair.delivered`](../Proofs/SendPair.lean) does the same for
+distinct words on the two-message client.
+`Receipts.minimum` proves the least cell threshold at a smaller draw.
+The [worksheet](Portable.md#send-one-receipt-per-kit) derives both
+prices. Keep all included files in the proof target's inputs.
 
 ## Try a proof
 

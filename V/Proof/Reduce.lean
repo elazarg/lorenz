@@ -42,6 +42,9 @@ private partial def valueType (e : Expr) : MetaM Expr := withIncRecDepth do
   let v ← head e
   if v.isAppOf ``Prod || v.isAppOf ``Sum then
     return mkApp2 v.getAppFn (← valueType v.appFn!.appArg!) (← valueType v.appArg!)
+  if v.isAppOf ``Store.Quota then
+    let tag := String.ofList (← chars (mkApp (mkConst ``String.toList) v.appArg!))
+    return mkApp v.getAppFn (mkStrLit tag)
   if v.isAppOf ``BitVec then return mkApp v.getAppFn (mkRawNatLit (← natural v.appArg!))
   if v.isConst then return v
   throwError "unsupported V field type in case equation"
@@ -107,6 +110,17 @@ private partial def value (source : Expr) (e : Expr) : MetaM Expr := withIncRecD
     return ← mkAppM ``ite #[← read a[1]!, ← read a[3]!, ← read a[4]!]
   if p.isAppOf ``LE.le || p.isAppOf ``Eq || p.isAppOf ``Min.min || p.isAppOf ``HAdd.hAdd then
     return ← mkAppM p.getAppFn.constName! #[← read p.appFn!.appArg!, ← read p.appArg!]
+  if p.isAppOfArity ``Demand.remaining 2 then
+    -- A successful partition has consumed a cell before a later
+    -- reservation. Keep the signed debit and discard only the peak.
+    let net ← head (mkApp (mkConst ``Demand.net) p.appFn!.appArg!)
+    if net.isAppOf ``Int.ofNat || net.isAppOf ``Int.negSucc then
+      let n ← natural net.appArg!
+      if net.isAppOf ``Int.ofNat && n == 0 then return ← read p.appArg!
+      let debit := mkApp net.getAppFn (mkRawNatLit n)
+      let peak := if net.isAppOf ``Int.ofNat then n else 0
+      let d := mkApp2 (mkConst ``Demand.mk) (mkRawNatLit peak) debit
+      return mkApp2 (mkConst ``Demand.remaining) d (← read p.appArg!)
   if p.isAppOfArity ``List.length 2 then return ← mkAppM ``List.length #[← read p.appArg!]
   if p.isAppOfArity ``BitVec.toNat 2 then
     let n ← head p
@@ -115,6 +129,11 @@ private partial def value (source : Expr) (e : Expr) : MetaM Expr := withIncRecD
   if p.isAppOfArity ``Named.editBuffer 4 then
     let a := p.getAppArgs
     return mkApp4 p.getAppFn (← loanRef source a[0]!) (← read a[1]!) (← read a[2]!) (← read a[3]!)
+  if p.isAppOf ``Store.Quota.split || p.isAppOf ``Store.Quota.merge ||
+      p.isAppOf ``Store.Quota.balance || p.isAppOf ``Store.Quota.mk then
+    let args := p.getAppArgs
+    let tag := String.ofList (← chars (mkApp (mkConst ``String.toList) args[0]!))
+    return mkAppN (mkApp p.getAppFn (mkStrLit tag)) (← (args.extract 1 args.size).mapM read)
   if p.isAppOfArity ``Store.write 2 then
     let body ← head p.appArg!
     let writer ← withLocalDeclD `index (mkConst ``Nat) fun i => do
@@ -193,7 +212,8 @@ private partial def withInputs (fields : Expr) (args : Array Expr)
     withInputs v.appArg! (args.push x) fun xs tail => do
       k xs (← mkAppM ``Prod.mk #[x,tail])
 
-private def exportArgs (f : Expr) : MetaM (Array Expr) := do
+/-- Recover the source graph, name and layout of a closed procedure. -/
+def exportArgs (f : Expr) : MetaM (Array Expr) := do
   if f.hasFVar || f.hasMVar then throwError "expected a closed V export"
   let ty ← whnf (← inferType f)
   unless ty.isAppOfArity ``Named.Export 4 do throwError "expected a V procedure export"

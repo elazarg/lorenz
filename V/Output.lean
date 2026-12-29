@@ -1,0 +1,184 @@
+import V.QuotaNames
+
+/-!
+# Portable delivery under arbitrary procedure replacement
+
+A complete release list starts at the empty stack. A known suffix
+may start later, for instance after a call with private releases.
+Both describe the very same observations as the linked verifier.
+-/
+namespace V.Static
+open Store Fact
+
+structure Output where
+  complete : Bool
+  arrays : List (List Word)
+  deriving Repr, DecidableEq
+
+namespace Output
+
+def Describes (r : Output) (ys : List (List Word)) : Prop :=
+  ∃ earlier, earlier ++ r.arrays = ys ∧ (r.complete = true → earlier = [])
+
+private def unknown : Output := ⟨false,[]⟩
+
+private theorem unknown_ok (ys : List (List Word)) : unknown.Describes ys :=
+  ⟨ys,List.append_nil _,by intro h; contradiction⟩
+
+/-- Combine a periodic invariant with an independently exact length.
+Never materialize more than one public observation can request. -/
+private def expand (m : Mark) (block tail : List Word) : Option (List Word) :=
+  if block.length = 0 then some tail
+  else match Transfer.exactAmount m with
+    | none => none
+    | some t =>
+      let n := t.eval (.atom 0)
+      if n ≤ 4096 then some (copiesOf block ((n - tail.length) / block.length) ++ tail)
+      else none
+
+private theorem expand_ok {m : Mark} {block tail ys : List Word} {k : Nat}
+    (size : Holds (.atom 0) m (.atom (copiesOf block k ++ tail).length))
+    (ok : expand m block tail = some ys) : copiesOf block k ++ tail = ys := by
+  unfold expand at ok
+  split at ok
+  · rename_i empty
+    have z := List.length_eq_zero_iff.mp empty
+    subst block
+    cases ok
+    simp
+  · rename_i nonempty
+    split at ok <;> try contradiction
+    rename_i t found
+    dsimp only at ok
+    split at ok <;> try contradiction
+    cases ok
+    have l := Transfer.exactAmount_ok size found
+    rw [l,List.length_append,copiesOf_length,Nat.add_sub_cancel,
+      Nat.mul_div_cancel _ (Nat.pos_of_ne_zero nonempty)]
+
+private def readWords (m : Mark) : Option (List Word) :=
+  match m.origin with
+  | some ⟨.copies ps,ts⟩ => expand m.size (evalWords (.atom 0) ps) (evalWords (.atom 0) ts)
+  | _ => if Transfer.ceiling m.size = some 0 then some [] else none
+
+private theorem words_ok {m : Mark} {xs ys : List Word}
+    (h : Holds (.atom 0) m (.words xs)) (ok : readWords m = some ys) : xs = ys := by
+  unfold readWords at ok
+  split at ok
+  · rename_i ps ts eq
+    obtain ⟨pre,⟨_,k,seen⟩,same,_⟩ := h.origin _ eq
+    have size := h.size
+    rw [Tree.words.inj same,seen] at size ⊢
+    exact expand_ok size ok
+  · split at ok
+    · rename_i empty
+      cases ok
+      have := Transfer.ceiling_ok h.size empty
+      simpa using this
+    · contradiction
+
+/-- Stop at the first unknown array in the reverse history. -/
+def read : Mark → Output
+  | .atom .. | .difference .. => ⟨true,[]⟩
+  | .pair a t =>
+    match readWords a with
+    | none => unknown
+    | some xs =>
+      let r := read t
+      ⟨r.complete,r.arrays ++ [xs]⟩
+  | _ => unknown
+
+private def stack (xs : List (List Word)) : Tree :=
+  xs.foldr (fun ws t => .pair (.words ws) t) (.atom 0)
+
+private theorem read_ok {m : Mark} (ys : List (List Word))
+    (h : Holds (.atom 0) m (stack ys)) : (read m).Describes ys.reverse := by
+  induction ys generalizing m with
+  | nil =>
+    cases m <;> try contradiction
+    · exact unknown_ok _
+    all_goals exact ⟨[],rfl,fun _ => rfl⟩
+  | cons y ys ih =>
+    change Holds _ m (.pair (.words y) (stack ys)) at h
+    cases m <;> try contradiction
+    case unknown => exact unknown_ok _
+    case pair a t =>
+      rw [read]
+      split
+      · exact unknown_ok _
+      · rename_i ws found
+        have same := words_ok h.1 found
+        obtain ⟨earlier,eq,full⟩ := ih h.2
+        exact ⟨earlier,by simp [← List.append_assoc,eq,same],full⟩
+
+theorem read_record {m : Mark} {es : List Event}
+    (h : Holds (.atom 0) m (Releases.record (.atom 0) es)) :
+    (read m).Describes ((es.filterMap Event.buffer?).map Buffer.data) := by
+  let ys := (es.filterMap Event.buffer?).map Buffer.data
+  have eq : stack ys.reverse = Releases.record (.atom 0) es := by
+    simp [stack,ys,List.foldr_reverse,List.foldl_map,Releases.record]
+  rw [← eq] at h
+  simpa using read_ok ys.reverse h
+
+def proves (r : Output) : Verify.Observation → Bool
+  | .any => true
+  | .suffix ys => ys.isSuffixOf r.arrays
+  | o => r.complete && o.accepts (r.arrays.map Buffer.ofList)
+
+theorem proves_sound {r : Output} {o : Verify.Observation} {bs : List Buffer}
+    (ok : r.proves o = true) (facts : r.Describes (bs.map Buffer.data)) :
+    o.accepts bs = true := by
+  obtain ⟨earlier,same,full⟩ := facts
+  cases o with
+  | any => rfl
+  | suffix ys =>
+    obtain ⟨tail,ht⟩ := List.isSuffixOf_iff_suffix.mp
+      (show ys.isSuffixOf r.arrays = true from ok)
+    exact List.isSuffixOf_iff_suffix.mpr ⟨earlier ++ tail, by rw [List.append_assoc,ht,same]⟩
+  | first | exact =>
+    simp only [proves] at ok
+    obtain ⟨yes,proved⟩ := Bool.and_eq_true_iff.mp ok
+    rw [full yes,List.nil_append] at same
+    rw [same] at proved
+    cases bs <;> simp [Verify.Observation.accepts,Buffer.ofList,Function.comp_def] at proved ⊢ <;> exact proved
+
+end Output
+
+namespace Block
+
+def outputs (p : Block unitSize unitSize) : List Output :=
+  let initial := Mark.known (.lit 0)
+  let exits := p.releases.analysis Analysis.allowance (.pair initial initial)
+  exits.map fun m => Output.read m.snd
+
+theorem outputs_cover (p : Block unitSize unitSize) (e : Providers) (s : Nat) :
+    ∃ r ∈ p.outputs, r.Describes ((drops (p.link e) s).map Buffer.data) := by
+  let initial := Mark.known (.lit 0)
+  obtain ⟨m,mem,ok⟩ := p.releases.sound e Analysis.allowance () s (.atom 0) (.atom 0)
+    (.pair initial initial) ⟨known_ok rfl,known_ok rfl⟩
+  rw [drops_eq]
+  exact ⟨_,List.mem_map.mpr ⟨m,mem,rfl⟩,Output.read_record ok.snd⟩
+
+theorem proves_output {p : Block unitSize unitSize} {o : Verify.Observation}
+    (ok : p.outputs.all (·.proves o) = true) (e : Providers) (s : Nat) :
+    o.accepts (drops (p.link e) s) = true := by
+  obtain ⟨_,mem,facts⟩ := p.outputs_cover e s
+  exact Output.proves_sound (List.all_eq_true.mp ok _ mem) facts
+
+end Block
+end V.Static
+
+namespace V.Named
+open Store Static
+
+theorem Parsed.portable_output {root : Modules.Project} (p : Parsed root) (b : Budget)
+    (budget : p.block.portableCheck b = true) {costs : SpendingGoals}
+    (paid : coversSpending p.pool.ranges costs = true) {o : Verify.Observation}
+    (result : p.block.outputs.all (·.proves o) = true) (env : Providers)
+    (s : Nat) (more : b.cells ≤ s) :
+    Verify.Holds (p.block.link env) ⟨b.steps,b.frames,o,costs⟩ s := by
+  have ok := p.portable_goal b budget paid env s more
+  exact ⟨ok.1,Bool.and_eq_true_iff.mpr ⟨(Bool.and_eq_true_iff.mp ok.2).1,
+    Block.proves_output result env s⟩⟩
+
+end V.Named

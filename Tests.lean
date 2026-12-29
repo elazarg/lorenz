@@ -20,7 +20,7 @@ example : (Buffer.ofList [1, 2]).reserveUsage 1 4 =
 
 -- A search that stops before the next change certifies just the prefix.
 private def cutoff : Bool :=
-  match Verify.sweep (SampleLog.pool SampleLog.buffered) ⟨33, 2, .first [41,52]⟩ 7 0 with
+  match Verify.sweep (SampleLog.pool SampleLog.buffered) ⟨33, 2, .first [41,52], []⟩ 7 0 with
   | .error (.unknown 7) => true
   | _ => false
 
@@ -28,7 +28,7 @@ example : cutoff = true := by decide +kernel
 
 -- The whole interval 7..9 needs one probe, then the tail starts at 10.
 private def threshold : Bool :=
-  match Verify.sweep (SampleLog.pool SampleLog.buffered) ⟨33, 2, .first [41,52]⟩ 7 1 with
+  match Verify.sweep (SampleLog.pool SampleLog.buffered) ⟨33, 2, .first [41,52], []⟩ 7 1 with
   | .ok 10 => true
   | _ => false
 
@@ -57,7 +57,7 @@ def main : IO Unit := do
     unless result.exitCode == 0 do throw (IO.userError s!"{file} tests failed")
   for file in ["source.py", "contracts.py", "owners.py", "library.py", "insert.py", "stack.py",
       "extents.py", "drain.py", "duet.py", "named.py", "log.py", "pop.py", "graph.py",
-      "profile.py", "scalar_review.py", "loan_review.py", "quote_review.py", "review.py", "project_review.py", "laws.py"] do
+      "profile.py", "quotas.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "review.py", "project_review.py", "laws.py"] do
     let result ← IO.Process.output {cmd := "python3", args := #["-B", s!"tests/{file}"]}
     IO.print result.stdout
     IO.eprint result.stderr

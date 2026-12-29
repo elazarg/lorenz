@@ -60,6 +60,22 @@ def eval (root : Tree) (a : Amount) := a.floor + height root a.refs
     (ref p a b).eval root = root.get p - a + b := by
   simp [ref, eval, height, Nat.add_comm]
 
+/-- Extend the input tree with an independent set of observations.
+Existing references read the left component of the extended input. -/
+def inFirst (a : Amount) : Amount :=
+  ⟨a.floor, a.refs.map fun (p,k) => (.fst :: p,k)⟩
+
+@[simp] theorem eval_inFirst (a : Amount) (root extra : Tree) :
+    a.inFirst.eval (.pair root extra) = a.eval root := by
+  rcases a with ⟨b,refs⟩
+  simp only [eval,inFirst]
+  congr 1
+  induction refs with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨p,k⟩ := x
+    simp only [List.map_cons,height,Tree.get,ih]
+
 theorem floor_le (root : Tree) (a : Amount) : a.floor ≤ a.eval root :=
   Nat.le_add_right ..
 

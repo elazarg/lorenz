@@ -91,3 +91,37 @@ open V V.Library
 #check Primed.fromDrain
 #check Primed.certified
 #print axioms Primed.certified
+
+#eval IO.println "\n=== All-or-nothing assembly from public clauses ==="
+#eval IO.println (Modules.PublicDecl.proc Stock.assemble.api |>.render false)
+#print Stock.Outcome
+#check Stock.atomic
+#print axioms Stock.atomic
+#eval IO.println "=== The worker's public append and debit, then its resize law ==="
+#eval IO.println (Modules.PublicDecl.proc Worker.send.api |>.render false)
+#print Worker.PublicOutcome
+#check Worker.publicOutcome
+#print axioms Worker.publicOutcome
+#print Worker.Outcome
+#check Worker.certified
+#check Worker.payment
+#check Worker.send_payment
+#print axioms Worker.send_payment
+
+#eval IO.println "=== A session under independent replacements and a public wrapper ==="
+#print Worker.Agrees
+#check Worker.exchange_agrees
+#check Worker.exchange_all
+#print axioms Worker.exchange_all
+#eval IO.println (Modules.PublicDecl.proc SendPair.sendPair.api |>.render false)
+#print SendPair.Outcome
+#check SendPair.certified
+#print axioms SendPair.certified
+
+#eval IO.println "=== A complete client, including imports and the least delivery threshold ==="
+#print Receipts.permitted
+#print Receipts.expected
+#check Receipts.certified
+#check Receipts.minimum
+#print axioms Receipts.certified
+#print axioms Receipts.minimum

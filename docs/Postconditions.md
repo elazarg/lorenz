@@ -49,6 +49,11 @@ the following natural numbers in contracts.
 | `array` | Initialized words | Capacity minus length | Unavailable |
 | `pending` | Initialized prefix | Capacity minus prefix length, including the reservation | Slots to fill or cancel |
 
+A [`quota(Name)`](Quotas.md) exposes one natural measure, `balance`.
+For instance, `ensures q.balance >= q.balance - 1` limits a procedure
+with only this input and output of that name to spending at most one.
+A caller can also use the returned amount in another split.
+
 At a sealed type, use only its published names. A client can write `job.offsets`. The private path
 `job.second.room` is inaccessible. Named measures are available in
 contracts only. They add no word expressions or storage. A sealed type
@@ -96,9 +101,41 @@ proc release(Ticket t) returns (array t)
 A wrapper can forward this observation with `sequence entries = first.prefix`.
 Only the defining module can select that private field. A caller can
 refer to `entries` in contracts. Sequence names share a namespace with
-numeric measures. They support equality only, with no arithmetic,
-literal values, guards or runtime reads. A call uses the equality only
-if the provider publishes it.
+numeric measures. They support equality only. A call uses the equality
+only if the provider publishes it.
+
+### Appending words
+
+Put `++ [x,y]` after the input sequence to promise that two words
+follow it, in that order. Each word must be an unsigned 32-bit literal
+or a by-value word parameter. Use the parameter's input value. Empty
+brackets promise ordinary preservation. The contract language permits
+one list of up to 64 terms. There is no runtime sequence expression.
+
+```v
+proc record(array a, word x)
+    ensures a.contents == a.contents ++ [x] {
+  push a x;
+}
+
+proc twice(array a, word x, word y)
+    ensures a.contents == a.contents ++ [x,y]
+    ensures a.length == a.length + 2 {
+  call record(a, x);
+  call record(a, y);
+}
+```
+
+The `record` clause implies that the length grows by one. The caller
+can prove both clauses on `twice` using that single promise. Swapping
+the calls changes the order and breaks the first one. The
+[worker](../examples/quotas/worker.vlib) makes a similar promise
+through a seal and only on a successful exit.
+
+```v
+ensures job.left.sent == job.sent ++ [message]
+ensures job.right.sent == job.sent
+```
 
 ## Promising an exit
 
@@ -122,6 +159,46 @@ it can establish the guard. For example, `ensures s.right when s.depth <= 0`
 promises that an empty stack takes the right exit. Every call must meet
 the resource ceiling, even if a guard is false.
 
+Join tests with `&&` to require several resources at once. In the
+[assembly contract](../examples/stock/stock.vlib), one board and two
+chips together force success. Two independent clauses force refusal
+if either part runs out.
+
+```v
+ensures stock.left when stock.boards >= 1 && stock.chips >= 2
+ensures stock.right when stock.boards <= 0
+ensures stock.right when stock.chips <= 1
+```
+
+The checker assumes each comparison when proving the clause. A wrapper
+can use it only after establishing every condition. Guard order is
+irrelevant for [replacement](Modules.md#checking-replacement).
+`&&` here joins comparisons of natural measures. This syntax applies to
+exit guards only.
+
+### Excluding an exit
+
+Write `!` before the result path to rule that path out. For example,
+the [two-message wrapper](../examples/quotas/pair.vlib) returns one
+of three tags. The left arm delivered both words. The two nested right
+outcomes delivered just the first or neither. With one slot and one
+credit available it must deliver at least the first.
+
+```v
+ensures job.left when job.credit >= 2 && job.room >= 2
+ensures !job.right.right when job.credit >= 1 && job.room >= 1
+ensures job.right when job.credit <= 1
+ensures job.right.right when job.credit <= 0
+```
+
+The exclusion applies to the whole path. It allows `job.left` and
+`job.right.left`. Requiring `job.right.left` alone in the second
+clause would forbid successful delivery of both words. An unknown
+path proves neither its presence nor its absence. Negation is allowed
+only for exit tags.
+
+### Bounds on a selected result
+
 A path ending in a measure constrains the amount **only when all
 selected tags occur**. With no tags, the bound holds unconditionally.
 Sum selectors are allowed only on results. Use `>=` for a lower bound,
@@ -129,11 +206,20 @@ Sum selectors are allowed only on results. Use `>=` for a lower bound,
 into its two inequalities and prints them separately.
 
 The right side can be an unsigned 32-bit literal, a by-value `word`
-parameter or an input measure. A word or measure can have one offset
-`+ k` or `- k` with an unsigned 32-bit literal `k`. Calculations use
-natural numbers. Subtraction stops at zero and addition can exceed
-4294967295 without wrapping. The language of bounds excludes `saved`
-values, word computations and array contents.
+parameter or an input measure. A word or measure can have an offset
+`- d`, `+ g` or `- d + g` with unsigned 32-bit literals. Calculations
+use natural numbers. Subtraction stops at zero **before** addition,
+which can exceed 4294967295 without wrapping. At two, `x - 5 + 3`
+gives three. At seven it gives five. The language of bounds excludes
+`saved` values, word computations and array contents.
+
+The combined form describes consuming up to `d` items, then adding
+exactly `g`. Consider a procedure that pops up to 200 words and appends
+100. Its contract says `ensures a.length == a.length - 200 + 100`.
+Calling it twice yields `a.length - 300 + 100`. The second call uses
+the 100 items added by the first before it can remove any more of the
+original items. The [composition test](../tests/laws.py) checks both
+the published facts and the words returned.
 
 ## Reusing a slot
 
@@ -241,24 +327,41 @@ passes the possible outcomes of one iteration to the next. For example,
 `push a 1; trim a;` preserves length and leaves at least the original
 spare. A lone `trim` on a possibly empty array cannot promise a new slot.
 
-A bound can mention only one input per clause. The checker can retain
+A numeric bound can mention only one input per clause. The checker can retain
 separate bounds from several inputs, but cannot express the sum of
 two unknown lengths. It can also lose information after converting an
 owner size to a word, or when a proof needs a relationship between an
 exit tag and an earlier input that has already gone out of scope.
+A known upper bound below 2³² permits a natural measure to survive a
+word read. The [word analysis](../V/WordFlow.lean) evaluates short
+expressions on known operands with the ordinary wrapping operators.
+It can also carry ranges through addition and subtraction when either
+every result wraps or none does. Comparisons can decide a branch when
+every pair of values in the operand ranges gives the same answer.
+A strictly positive lower bound suffices to prove a true word test.
+With zero and a positive value both possible, it keeps both branches.
 
-The checker tracks the input path from which the words came. It follows
-that path through moves, reads, reservation, cancellation and published
-equalities. A write, trim, fill or mutable loan forgets the origin.
-Consequently a program can restore every word and still fail to prove
-preservation. General transformations need a separate proof, as in
-[sorted insertion](Refinement.md), or a concrete delivery check.
-These observations cost no V steps
-or cells, and the checker never compares runtime arrays to infer a clause.
+The checker tracks the input sequence and an exact suffix. Moves,
+reads, reservation and cancellation preserve this information. A
+known push or constant fill extends it. A zero-width fill needs no
+information about the value. Trimming within the suffix undoes a push.
+A successful `if pop` also makes that final word available to its arm.
+For instance, pushing `x` and `y` on one array and popping both into
+a second array restores the first and appends `[y,x]` to the second.
+
+Trimming beyond the known suffix, a mutable loan, a write with unknown
+data or crossing 64 appended words can lose the exact sequence.
+The [output analysis](Verification.md#portable-releases) can also
+describe repeated words from an initially empty buffer. The public
+clause for an append to an arbitrary input still allows up to 64 terms.
+Length and spare capacity have separate bounds. A general transformation
+may need a separate proof, as in [sorted insertion](Refinement.md), or
+a concrete delivery check. These observations cost no V steps or cells.
+The checker never compares runtime arrays to infer a clause.
 
 Each type can declare up to 64 measures and sequences in total. Each
 procedure can declare up to 64 clauses after expanding numeric equalities.
-A sequence equality counts once. A projection
+A sequence equality counts once. Each exit guard permits 64 comparisons. A projection
 can contain up to 64 selectors. The analysis keeps at most 128 alternatives
 and 128 upper bounds per observation. When a product has too many
 alternatives it keeps facts shared by the alternatives on each side.
@@ -266,11 +369,96 @@ It removes redundant upper bounds before and after call substitution,
 then keeps a deterministic selection of independent bounds at the limit.
 It starts with 131,072 units per input
 alternative and distinct guard. Clauses with the same guard share an
-analysis. Loops divide the allowance among visits and live alternatives.
-If a natural subtraction prevents an upper proof, the checker can try
-one threshold where a retained bound starts to suffice. It checks both
-sides of the threshold independently, with no recursive splitting.
-This can add two analyses per clause and input alternative.
+analysis. If a natural subtraction prevents an upper proof, the checker
+can try one threshold where a retained bound starts to suffice. It
+checks both sides independently, with no recursive splitting. This can
+add two analyses per clause and input alternative.
+
+### Long loops
+
+Loops divide the allowance among visits and live alternatives. When
+the remaining allowance cannot cover four times the body's weight per
+visit, the checker can try an [arithmetic progression](../V/Progression.lean).
+This leaves room for a later change of guard to expose two independent
+binary choices. If only one proposal is left and ordinary iteration fits,
+the checker prefers iteration.
+One visit suggests the rate. For example, a balance changing from
+5,000 to 4,998 suggests a debit of two. To use that rate, a second pass
+starting at `x + 2` must give exactly `x` for every residual in the
+proposed segment. The checker bounds each variable by the endpoints.
+For example, after the first debit the balance cannot exceed 4,998.
+Each changing amount has its own variable. An array can have a changing
+length even when its contents are unknown. A changing lower bound, such
+as the minimum number of spare cells, remains just a lower bound.
+
+The pass must preserve all retained facts about other fields, including
+the origins of unchanged sequences. The proof must work at every storage
+size. The checker uses the rate up to the next possible depletion, then
+tries again from the resulting amounts. See the
+[two-stage example](Quotas.md#switch-resources-on-exhaustion).
+
+When a unique successor fails to fit a numeric pattern, the checker
+can take that one visit and look for a new pattern. A segment of one
+visit costs one pass at twice the body's weight. A longer segment
+uses two such passes. If the pattern fits the observation but fails
+the second check, the checker can try half as many visits from the
+same starting point. It spends the same allowance for a failed check.
+A shorter prefix can end before a later change of guard. If no length
+works, the checker returns to ordinary iteration.
+
+The segment search leaves at least half the allowance for other checks.
+The [loop checker](../V/Iteration.lean) divides the
+remaining allowance evenly when that covers the body for each live
+alternative. Otherwise it tries to fund at least two alternatives on
+the next visit. With one incoming alternative, a pass that loses a
+known field can be retried once at four times the body's weight.
+Both attempts come out of the remaining allowance.
+
+Sequencing and iteration use the same rule for multiple possible inputs.
+If the next operation fits once but its weight exceeds the share for each
+input, the checker tries to join them. It keeps common observations and
+can combine numeric bounds into one interval. It checks that both inputs
+imply each proposed interval. Losing an exit tag, sequence identity or
+symbolic reference to an input prevents the join.
+
+The checker combines duplicate outcomes. If a pass returns
+exactly the same list of alternatives it started with, that list
+is an invariant for the remaining visits. The actual storage can
+still change, and different branches may execute.
+
+Three other checks can preserve information when the visits differ.
+
+* With a known balance, count [payments](../V/OptionalStep.lean).
+  Each visit must either move one step along the proposed progression
+  or leave the selected amounts alone. If there are more visits than
+  affordable payments, verify that the remainder survives every later
+  visit. With 11 credits and an optional fee of four, this proves a
+  charge of zero to eight, even for 200 attempts. A single merged
+  interval that still permits a debit or no change can trigger the
+  same check.
+* If one field must decrease on every visit, use the visit count
+  as the index. Decrease the floor of an optional balance but keep
+  its ceiling fixed. Verify the proposed transitions on all outcomes
+  and check that any visits after exhaustion preserve the endpoint.
+  In [assembly with receipts](Portable.md#send-one-receipt-per-kit)
+  both parts can be spent even when the attempted receipt fails.
+* For an unknown caller, check the [change to one field](../V/Change.lean)
+  with all other fields unknown. For a proposed debit `d`, test both
+  `x + d` for any natural `x` and an arbitrary amount below `d`. A
+  mandatory four-credit fee leaves at most three credits when short.
+  The upper bound after 200 attempts is `c.balance - 803 + 3`, the
+  larger of three and the initial balance less 800. The lower bound
+  is `c.balance - 800`. If a fee can also be skipped, the upper bound
+  may be the full original amount. See the [log](Quotas.md#budget-a-whole-log).
+
+These checks use the ordinary transfer, including public contracts at
+calls. Each combines its proved bounds with those of ordinary iteration.
+If too few units remain for all visits, the checker can try a weaker
+invariant. It keeps observations shared by the two most recent sets of states, then checks
+the body again starting with only those observations. Every successor
+must preserve the proposed invariant. The checker loses precision if
+that fails or the allowance runs out.
+
 Exceeding a limit during analysis discards information. An unknown arm
 remains possible. A `cannot prove ensures` error reports the first
 unresolved observation, such as another possible exit or a missing

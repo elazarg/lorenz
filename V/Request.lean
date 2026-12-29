@@ -1,4 +1,4 @@
-import V.Scope
+import V.Variant
 
 /-!
 # Checked request
@@ -20,7 +20,8 @@ private def requestCode (k : Kind) (limit : Nat) :
     (fun x => if BitVec.toNat x.1 ≤ limit then .inl x else .inr x.2)
     (by
       intro x
-      by_cases h : BitVec.toNat x.1 ≤ limit <;> simp [h, Kind.measure, Account.totals, pair, wordSize, sum] <;> exact ⟨rfl, rfl, rfl, rfl⟩)
+      by_cases h : BitVec.toNat x.1 ≤ limit <;>
+        simp [h, Kind.measure, Account.totals, pair, wordSize, sum] <;> repeat' constructor)
   .seq check (.branch (.seq (group k .buffer) (.seq (.first (.prim (.request limit))) .dist)) .inr)
 
 private theorem request_run (k : Kind) (limit : Nat) (x : Word) (b : Buffer) (rest : k.denote)
@@ -118,5 +119,30 @@ private theorem request_sound (k : Kind) (limit : Nat)
 def request (k : Kind) (limit : Nat) :
     Code (.pair .word (.pair .buffer k)) (.sum (.pair .pending k) (.pair .buffer k)) :=
   (requestCode k limit).withFlow (requestFlow limit) (request_sound k limit)
+
+/-- A bounded expression always pays for computing and testing the width.
+Both scoped and first-class dynamic requests use this same operation. -/
+def issueDynamic (xs : Fields) (key : String) (e : Scalar.Expr) (n : Nat) :
+    Except String (Shift xs) := do
+  let p ← pick key .buffer xs
+  let out := (key,Kind.sum .pending .buffer) :: p.rest
+  return ⟨out, .seq (word xs e) (.seq (.second p.take) (.seq (request (layout p.rest) n)
+    (.branch (.first .inl) (.first .inr))))⟩
+
+def reserveChoice (xs : Fields) (key : String) (e : Scalar.Expr) (n : Nat) :
+    Except String (Choice xs) := do
+  let p ← issueDynamic xs key e n
+  return Choice.after p (← casesOf p.ys key)
+
+theorem reserveChoice.expansion {xs : Fields} {key : String} {e : Scalar.Expr} {n : Nat}
+    {result : Choice xs} (ok : reserveChoice xs key e n = .ok result) :
+    ∃ p : Shift xs, issueDynamic xs key e n = .ok p ∧
+    ∃ c : Choice p.ys, casesOf p.ys key = .ok c ∧ result = Choice.after p c := by
+  simp only [reserveChoice,bind,Except.bind,pure,Except.pure] at ok
+  cases hp : issueDynamic xs key e n <;> rw [hp] at ok <;> try contradiction
+  rename_i p
+  refine ⟨p,rfl,?_⟩
+  cases hc : casesOf p.ys key <;> simp only [hc] at ok <;> try contradiction
+  exact ⟨_,rfl,(Except.ok.inj ok).symm⟩
 
 end V.Named

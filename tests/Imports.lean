@@ -1,7 +1,92 @@
 import V.Portable
 import V.Next
+import V.QuotaNames
 
 open V V.Named V.Store V.Static
+
+-- Reassociation of a hypothetical unfunded computation is unsafe.
+-- If the first allocation fails, saturating its remainder at zero
+-- can make a subsequent release look like an extra available cell.
+private def acquire : Prog Op Buffer (Buffer × Buffer) :=
+  .seq .unit (.second (.prim .newBuffer))
+
+private def returnCell : Prog Op (Buffer × Buffer) Buffer :=
+  .seq (.second (.prim .drop)) .ununit
+
+private def ask : Prog Op Buffer (Sum Pending Buffer) := .prim (.reserve 1)
+
+example : ((acquire.seq returnCell).seq ask).history sem observe .empty 0 =
+    [.drop .empty, .refused 1 1] := by decide
+example : (acquire.seq (returnCell.seq ask)).history sem observe .empty 0 =
+    [.drop .empty, .ready 1] := by decide
+example : ((acquire.seq returnCell).seq ask).admittedTrace sem observe .empty ⟨30,0,0⟩ =
+    none := by rfl
+example : ((acquire.seq returnCell).seq ask).admittedTrace sem observe =
+    (acquire.seq (returnCell.seq ask)).admittedTrace sem observe :=
+  Prog.admittedTrace_assoc Store.valid ..
+
+-- An edit that passed the first balance-only rule. Zero units still need
+-- a real owner. In particular a saved word cannot impersonate one.
+example (tag : String) (edit : Edit .saved (.quota tag)) : False := by
+  have bad := congrArg (fun t => t.owners tag) (edit.same ⟨0⟩)
+  simp [Kind.measure,Account.totals,savedSize,quotaSize] at bad
+
+-- Both values occupy two cells, but spare capacity can fund a later
+-- append. An edit cannot obtain it by relabelling two saved words.
+example (edit : Edit (.pair .saved .saved) .buffer) : False := by
+  let v : Saved × Saved := (⟨0⟩,⟨0⟩)
+  have storage := congrArg Account.Totals.cells (edit.same v)
+  have cap := congrArg Account.Totals.capacity (edit.same v)
+  simp [Account.totals,Kind.measure,bufferSize,pair,savedSize,Buffer.cells] at storage cap
+  omega
+
+-- Unreachable grants and returns do not belong in procedure implementations.
+private def fake : Prog Op Unit Unit :=
+  .seq (.prim (.grant "Unexpected" 0)) (.prim (.settle "Unexpected"))
+
+example : (Prog.loop 0 fake).internal = false := rfl
+example : (Prog.branch .skip (.call fake)).internal = false := rfl
+
+example : Grant.checkLimits [⟨"R","first",3⟩,⟨"R","second",3⟩] [("R",5)] =
+    .error "quota 'R' requests 6, caller allows 5" := by rfl
+
+-- A standalone procedure can be applied to an arbitrary natural
+-- balance in Lean. At 2^32 a word read requests zero.
+private def oversized : Quota "A" := ⟨2^32⟩
+example : oversized.split (BitVec.ofNat 32 oversized.balance).toNat =
+    .inl (oversized,⟨0⟩) := by decide +kernel
+
+example {root : Modules.Project} (p : Parsed root) (bindings : Providers) (s : Nat) :
+    ⟨.quota "A",oversized⟩ ∉ (p.block.link bindings).history sem ownerInputs () s := by
+  intro seen
+  have : (BitVec.ofNat 32 oversized.balance).toNat = oversized.balance :=
+    p.balance_words bindings s seen
+  exact (by decide +kernel : (BitVec.ofNat 32 oversized.balance).toNat ≠ oversized.balance) this
+
+-- The quota is behind another quota and an array in this environment.
+private def fields : Fields := [("v",.quota "B"), ("out",.buffer), ("q",.quota "A")]
+example {root : Modules.Project} (p : Parsed root) (bindings : Providers) (s : Nat)
+    (v : Value fields)
+    (seen : ⟨layout fields,v⟩ ∈ (p.block.link bindings).history sem ownerInputs () s) :
+    v.2.2.1.split (env fields v "q.balance").toNat = .inl (⟨0⟩,v.2.2.1) := by
+  have h : HasQuota "q" v.2.2.1 fields v := by
+    exact .later (by decide) (.later (by decide) .here)
+  exact p.split_balance bindings s h seen
+
+-- A final sum is too weak. Reject an unfunded movement even if later
+-- transfers would balance it. Tags outside this account are irrelevant.
+private def transfers (ms : List Movement) : List Event :=
+  ms.map (Event.quota "R")
+
+private def replay (ms : List Movement) :=
+  Demand.replay (Ledger.gates Ledger.programGate "R" (transfers ms)) 0
+
+example : replay [.grant 5, .split 2, .spend 1, .merge 1, .settle 4] = some 0 := by decide
+example : replay [.grant 5, .spend 1, .short 6 2, .settle 4] = some 0 := by decide
+example : replay [.grant 5, .spend 1, .short 6 1, .settle 4] = none := by decide
+example : replay [.grant 5, .spend 1, .split 5, .settle 4] = none := by decide
+example : replay [.grant 5, .spend 1, .merge 5, .settle 4] = none := by decide
+example : replay [.spend 1, .grant 5, .settle 4] = none := by decide
 
 -- Even under a branch and a sequence, a real direct call cannot be
 -- discharged with the empty specification from the project review.
@@ -105,6 +190,46 @@ private def exerciseLink : IO Unit := do
       (drops linked 5).map (·.data) == [[],[]] do
     throw (IO.userError "expected a delivery difference at five cells")
 
+-- Only the environment changes. The original parsed program and public
+-- flow facts stay fixed, including when the implementation spends zero.
+private def exerciseQuotas : IO Unit := do
+  let .ok root := Modules.elaborate (← sources "examples/quotas/delegate.v")
+    | throw (IO.userError "failed to load root")
+  let .ok idle := Modules.elaborate (← sources "examples/quotas/idle.vlib")
+    | throw (IO.userError "failed to load idle")
+  let .ok p := parsePool root
+    | throw (IO.userError "failed to load p")
+  unless conforms idle.procs root.procs do throw (IO.userError "incompatible quota supplier")
+  unless p.pool.ranges == [("Calls",⟨0,2⟩)] do throw (IO.userError "leaked private debit")
+  IO.ofExcept (Grant.checkLimits p.pool.grants [("Calls",5)])
+  for (env,paid) in [(Providers.original,1),(Providers.select idle.procs,0)] do
+    let code := p.block.link env
+    for cells in [3,4,100] do
+      let es := events code cells
+      let caller := Ledger.gates Ledger.callerGate "Calls" es
+      unless Demand.replay caller 4 == none && Demand.replay caller 9 == some (9 - paid) &&
+          Demand.replay (Ledger.gates Ledger.programGate "Calls" es) 0 == some 0 do
+        throw (IO.userError "incorrect funding under substitution")
+      unless (code.admit sem () ⟨11,cells,1⟩).isSome && spending code cells == [("Calls",paid)] &&
+          Ledger.total Ledger.returned "Calls" es == 5 - paid do
+        throw (IO.userError "wrong linked spending or return")
+  let .ok line := Modules.elaborate (← sources "examples/stock/line.v")
+    | throw (IO.userError "failed to load line")
+  let .ok alt := Modules.elaborate (← sources "examples/stock/chips-first.vlib")
+    | throw (IO.userError "failed to load alt")
+  let .ok client := parsePool line
+    | throw (IO.userError "failed to load client")
+  let expected := [("Boards",2),("Chips",4)]
+  let goals := expected.map fun (t,n) => (t,SpendRange.exact n)
+  unless conforms alt.procs line.procs && coversSpending client.pool.ranges goals do
+    throw (IO.userError "expected a precise portable kit contract")
+  for (env,work) in [(Providers.original,67),(Providers.select alt.procs,59)] do
+    let code := client.block.link env
+    let some (_,u) := code.admit sem () ⟨78,21,1⟩ | throw (IO.userError "denied portable budget")
+    unless u.steps.peak == work && spending code 21 == expected &&
+        (drops code 21).map (·.data) == [[1,1,0,0,1,1]] do
+      throw (IO.userError "stock provider did not preserve the receipt")
+
 -- An actual handoff through an exported interface. Supply an arbitrary
 -- provider with an accepted signature, and ask only for the public quote.
 private def exerciseNext : IO Unit := do
@@ -130,6 +255,7 @@ private def exerciseNext : IO Unit := do
 def main : IO Unit := do
   exerciseNext
   exerciseLink
+  exerciseQuotas
   for (body,length) in [("array a;",0), ("array a; push a 8; push a 3;",2)] do
     let n ← IO.ofExcept (probe ("proc make() returns (array a) { " ++ body ++ " }"))
     unless n == length do throw (IO.userError "wrong implementation")

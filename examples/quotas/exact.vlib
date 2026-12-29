@@ -1,0 +1,8 @@
+export process;
+
+// The balance law fixes the debit on every input.
+proc process(quota(Calls) q)
+    budget steps s + 5 cells 2 * s + 1 frames 1 growth 0
+    ensures q.balance == q.balance - 1 {
+  if split q 1 as fee { spend fee; } else {}
+}

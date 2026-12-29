@@ -15,17 +15,22 @@ structure Row where
   gap : Option Nat
   charge : Usage
   outputs : List (List Word)
+  spent : Spending
+
+def Row.delivery (r : Row) := (r.outputs,r.spent)
+
+def delivery (p : Program) (s : Nat) := ((drops p s).map Buffer.data,spending p s)
 
 def row (p : Program) (s : Nat) : Row :=
   let (r,es) := p.trace sem observe () s
-  ⟨s, jump es, r.2, (es.filterMap Event.buffer?).map Buffer.data⟩
+  ⟨s, jump es, r.2, (es.filterMap Event.buffer?).map Buffer.data, Ledger.report es⟩
 
 def Row.contains (r : Row) (n : Nat) : Prop :=
   r.start ≤ n ∧ ∀ g, r.gap = some g → n < r.start + g
 
 theorem exact_row (p : Program) (s t : Nat) (mem : (row p s).contains t) :
     (p.run sem () t).2 = (row p s).charge ∧
-    (drops p t).map Buffer.data = (row p s).outputs := by
+    delivery p t = (row p s).delivery := by
   simp only [Row.contains, row, Prog.trace_eq] at mem ⊢
   have safe : SafeUntil (p.history sem observe () s) (t-s) := by
     cases eq : jump (p.history sem observe () s) with
@@ -33,9 +38,8 @@ theorem exact_row (p : Program) (s t : Nat) (mem : (row p s).contains t) :
     | some g =>
       have small := mem.2 g eq
       exact jump_some eq (by have := mem.1; omega)
-  obtain ⟨run,words⟩ := interval p () mem.1 safe
-  rw [run, drops_eq, words]
-  exact ⟨rfl,rfl⟩
+  obtain ⟨run,words,cost⟩ := interval p () mem.1 safe
+  simp only [run, delivery, Row.delivery, drops_eq, words, spending, events_eq, cost, and_self]
 
 def table (p : Program) (s : Nat) (fuel : Nat) : Option (List Row) :=
   let r := row p s
@@ -134,14 +138,14 @@ def Row.before (r : Row) (n : Nat) : Bool :=
 
 def conflict (a b : Row) : Bool :=
   let n := max a.start b.start
-  !(a.before n) && !(b.before n) && a.outputs != b.outputs
+  !(a.before n) && !(b.before n) && a.delivery != b.delivery
 
 def conflicts (rs ts : List Row) : List (Row × Row) :=
   rs.flatMap fun a => (ts.filter (conflict a)).map (a, ·)
 
-theorem same_outputs (a : table p s fuel = some rs) (b : table q s fuel = some ts)
+theorem same_delivery (a : table p s fuel = some rs) (b : table q s fuel = some ts)
     (ok : conflicts rs ts = []) (n : Nat) (le : s ≤ n) :
-    (drops p n).map Buffer.data = (drops q n).map Buffer.data := by
+    delivery p n = delivery q n := by
   obtain ⟨x,xm,hx⟩ := (complete a).cover n le
   obtain ⟨y,ym,hy⟩ := (complete b).cover n le
   have xe := ((complete a).valid x xm).2
@@ -164,11 +168,16 @@ theorem same_outputs (a : table p s fuel = some rs) (b : table q s fuel = some t
   rw [ok] at present
   contradiction
 
-theorem changed_outputs (a : table p s fuel = some rs) (b : table q s fuel = some ts)
+theorem same_outputs (a : table p s fuel = some rs) (b : table q s fuel = some ts)
+    (ok : conflicts rs ts = []) (n : Nat) (le : s ≤ n) :
+    (drops p n).map Buffer.data = (drops q n).map Buffer.data :=
+  congrArg Prod.fst (same_delivery a b ok n le)
+
+theorem changed_delivery (a : table p s fuel = some rs) (b : table q s fuel = some ts)
     {x y : Row} (bad : (x,y) ∈ conflicts rs ts) :
     let n := max x.start y.start
-    s ≤ n ∧ (drops p n).map Buffer.data = x.outputs ∧
-      (drops q n).map Buffer.data = y.outputs ∧ x.outputs ≠ y.outputs := by
+    s ≤ n ∧ delivery p n = x.delivery ∧
+      delivery q n = y.delivery ∧ x.delivery ≠ y.delivery := by
   obtain ⟨x',xm,mem⟩ := List.mem_flatMap.mp bad
   obtain ⟨y',member,eq⟩ := List.mem_map.mp mem
   cases eq

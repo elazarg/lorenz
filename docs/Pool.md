@@ -49,6 +49,17 @@ empty and temporary arrays. Use `delivers ()` for no array drops. Saved
 words, private state at earlier points and array capacities are outside
 this observation. To publish a saved word, append it to a report array.
 
+A [quota grant](Quotas.md) gives a pool an initial owner. Use
+`pool with (quota(Calls) q = 5) { ... }`, or add the grant list after a
+budget and its optional delivery clauses. A budget can include
+`spends (Calls = 1)` or `spends (Calls = 1..2)` after any `delivers` clause.
+The pool must return the grant owner under its original name. V settles
+its final balance.
+On a pool command, `--allow Calls=5` permits up to five calls and
+excludes every unlisted name. Use `--allow -` to forbid all grants.
+Omitting the option accepts the amounts specified by the pool.
+See [caller allowances](Quotas.md#who-chooses-the-grant).
+
 | Command after `v` | Question |
 |---|---|
 | `check FILE` | What unconditional budget covers every branch? Does the declared header also hold? |
@@ -57,12 +68,12 @@ this observation. To publish a saved word, append it to a report array.
 | [`next FILE TYPE N`](Resumption.md) | What do resume and cancel require for a handle of size N? |
 | `price FILE NAME N` | What does this library definition cost at size N? |
 | `run FILE S C F` | Does this one run pass every gate? |
-| `trace FILE S C F` | Which reservations succeed, how far short are the refusals, and what is dropped? |
-| `funding FILE C` | What is the exact minimum draw for this pool? |
+| `trace FILE S C F` | What was reserved, refused, spent, returned or dropped? |
+| `funding FILE C` | What are the exact minimum draw and the [peak and net per quota](Quotas.md#peak-and-net) at this size? |
 | `explore FILE C` | Where do the price and results change, and what minimum draw and depth cover every size from C up? |
 | `verify FILE S C F` | Do these steps and frames work for every pool with at least C cells? |
 | `require FILE S F` | What is the least cell threshold guaranteeing admission at all larger sizes? |
-| `compare LEFT RIGHT C` | Given enough steps and frames, do both programs drop identical arrays for every size from C up? |
+| `compare LEFT RIGHT C` | Given enough steps and frames, do both programs agree on drops and spending for every size from C up? |
 | `check NEW --against OLD` | Does the replacement preserve signatures, public observations, ceilings, word formulas and procedure promises? |
 | `relink CLIENT OLD NEW` | After that check, does the original client with this replacement still satisfy its header? |
 
@@ -76,9 +87,16 @@ step allowance. A zero-slot field and imports immediately inside the
 opening brace are accepted for compatibility with earlier V pools.
 
 For `verify` or `require`, append one comma-separated list to require
-a prefix of the first array dropped. Use `--drops` followed by one list
-per array to require the entire sequence. The argument `-` means an
-empty array. With no observation, either command checks admission only.
+a prefix of the first array dropped. On `verify`, `require` or `portable`,
+use `--drops` followed by one list per array to require the entire
+sequence. Use `--suffix` with one or more lists for the
+[final arrays](Quotas.md#which-drops-count), allowing earlier releases.
+The argument `-` means an empty array.
+Use `--spends Calls=1,Slots=0` with any form or on its
+own. A closed range like `--spends Calls=1..2,Slots=0` allows either
+one or two calls and requires zero slots spent. With no observation,
+either command checks admission only. The same spending option on
+`portable` requires these bounds for every conforming procedure provider.
 
 ```sh
 "$v" explore examples/ingest.v 7
@@ -114,7 +132,7 @@ of all cells and frames, and the final step balance.
 After imports and an optional export list, declare linear types, then
 functions and streams, then procedures and finally the pool. Each call
 resolves to an earlier definition. A procedure owns its incoming arrays,
-saved words and pending writes. Passing the same owner twice fails. A
+saved words, quotas and pending writes. Passing the same owner twice fails. A
 raw `word` argument is a copy and disappears when the procedure returns.
 Arguments can include expressions such as `len(a) + 3`.
 
@@ -141,6 +159,9 @@ take their declared names. A result cannot overwrite another live owner.
 | Form | Effect |
 |---|---|
 | `array a;`, `word w = e;` | Allocate an empty array or a one-cell saved word. |
+| [`if split q e as part { ... } else { ... }`](Quotas.md) | On success, bind the exact share as `part` and the remainder as `q`. On refusal keep `q`. |
+| `split q e;` | Keep the choice of a pair or the original owner under `q`. |
+| `merge part into q;`, `spend part;` | Return the share to a matching quota or spend its entire balance. |
 | `set w = e;` | Update a live word. Arithmetic wraps at 32 bits. |
 | `push a e;`, `trim a;` | Append, or discard the last element if present. A push must be funded. |
 | `if read x = a[i] { ... } else { ... }` | Bind a local word on a valid read. An invalid index takes the other arm. |
@@ -151,15 +172,15 @@ take their declared names. A result cannot overwrite another live owner.
 | `repeat N { ... }` | Execute N times and restore the owner types after each iteration. |
 | `for x in a upto N { ... }` | Probe N positions. The body runs for each existing word in that prefix. It gets a copy of the word and cannot access the borrowed array. |
 | `issue a e upto N;` | Turn a into `(pending \| array)`. A successful ticket or the original array must be handled. |
-| `reserve a e upto N { ... } else { ... }` | Scope a ticket to the success arm. Both arms must restore the incoming context. |
+| `reserve a e upto N { ... } else { ... }` | Both arms must return `a` as an array. Other live outputs must agree, as in `match`. See [payment on success](Quotas.md#pay-for-a-write). |
 | `fill a e;`, `cancel a;` | Write the reserved number of copies, or return the array with its spare capacity intact. |
 | `pack a b as p;`, `unpack p as a b;` | Move two owners into or out of a pair. |
 | `left a T;`, `right a T;` | Inject a into a choice with T as the type of the other arm. |
 | `match a { left { ... } right { ... } }` | Select the active arm and bind its payload under the original name. |
-| `drop a;` | Release an array or saved word. Every owner must be consumed by the end of the pool. |
+| `drop a;` | Release an array or saved word. The pool must close every owner except its returned grants. |
 
 `len(a)` counts initialized words. `a.spare` reads the unused capacity of
-an array and `a.width` reads a pending ticket's obligation. A call saves
+an array, `a.width` reads a pending ticket's obligation and `q.balance` reads a quota. A call saves
 its destination's entry spare count across planning and writing. A
 reservation with a literal width may omit `upto`. A computed width above
 its limit takes the refusal branch before allocation, after expression

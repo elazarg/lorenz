@@ -47,11 +47,11 @@ private def crossing (out : Mark) (c : Clause) : Option (Path × Nat) :=
   | _ => none
 
 private def under (i : Kind) (f : Flow) (c : Clause) (g : Guard) : Bool :=
-  (seeds i (some g)).all fun m => (f m).all fun out => provesUnder m out c
+  (seeds i [g]).all fun m => (f m).all fun out => provesUnder m out c
 
 private theorem under_sound {i : Kind} {f : Flow} {c : Clause} {g : Guard}
     {x : i.denote} {y : Tree} (step : Describes f (i.measure.view x) y)
-    (yes : under i f c g = true) (met : Guard.Met (some g) (i.measure.view x)) :
+    (yes : under i f c g = true) (met : Guard.Met [g] (i.measure.view x)) :
     c.Guarantee (i.measure.view x) y := by
   obtain ⟨m, hm, seed⟩ := guarded_seeds_sound i x met
   obtain ⟨out, hout, holds⟩ := step _ m seed
@@ -73,8 +73,8 @@ private theorem splitAt_sound {i : Kind} {f : Flow} {c : Clause} {out : Mark}
     simp only [Bool.and_eq_true] at yes
     obtain ⟨lo,hi⟩ := yes
     by_cases h : n ≤ (i.measure.view x).get p
-    · exact under_sound step hi h
-    · exact under_sound step lo (by simp only [Guard.Met, Direction.holds]; omega)
+    · exact under_sound step hi (by simpa [Guard.Met, Direction.holds] using h)
+    · exact under_sound step lo (by simp [Guard.Met, Direction.holds]; omega)
 
 /-- Entry leaves always have an exact reference. An unknown entry subtree
 therefore records a merge at the shape limit. Never expose private paths. -/
@@ -82,7 +82,7 @@ private def merged : Mark → Bool
   | .unknown => true
   | .pair a b => merged a || merged b
   | .inl a | .inr a => merged a
-  | .atom .. | .words .. => false
+  | .atom .. | .difference .. | .words .. => false
 
 /-- A failed proof carries an unresolved abstract observation. It is
 insufficient evidence for the clause, not a concrete counterexample. -/
@@ -94,10 +94,13 @@ structure Gap where
 def Gap.explain (gap : Gap) : String :=
   let why := match numeric gap.observation, gap.clause.bound with
     | .opaquePath, _ | .here .unknown, _ => "the result path is unknown"
-    | _, .contents _ =>
-      if (origin gap.observation).isSome then "the sequence comes from a different input"
-      else "no equality of initialized words is known on this exit"
+    | _, .contents p _ =>
+      match origin gap.observation with
+      | some s => if s.source = Origin.input p then "the appended words differ on this exit"
+        else "the sequence comes from a different input"
+      | none => "no equality of initialized words is known on this exit"
     | _, .tag => "the analysis still allows another exit"
+    | _, .exclude => "the analysis still allows this exit"
     | _, .lower _ => "the known lower bound is insufficient"
     | .here (.atom _ []), .upper _ => "no upper bound is available on this exit"
     | .here (.atom _ ts), .upper _ =>
@@ -147,8 +150,8 @@ end Post
 
 /-- Share the initial analysis across all clauses with the same guard. -/
 def failure (i : Kind) (flow : Flow) (cs : List Clause) : Option Post.Gap :=
-  (cs.map Clause.guard).eraseDups.findSome? fun g =>
-    Post.scan i flow (seeds i g) (cs.filter fun c => decide (c.guard = g))
+  (cs.map Clause.guards).eraseDups.findSome? fun g =>
+    Post.scan i flow (seeds i g) (cs.filter fun c => decide (c.guards = g))
 
 def check (i : Kind) (flow : Flow) (cs : List Clause) : Bool :=
   (failure i flow cs).isNone
@@ -158,9 +161,9 @@ theorem check_sound {i : Kind} {f : Flow} {cs : List Clause} (ok : check i f cs 
     Satisfies cs (i.measure.view x) y := by
   intro c hc met
   obtain ⟨m, hm, seed⟩ := guarded_seeds_sound i x met
-  have guardMem : c.guard ∈ (cs.map Clause.guard).eraseDups :=
+  have guardMem : c.guards ∈ (cs.map Clause.guards).eraseDups :=
     List.mem_eraseDups.mpr (List.mem_map_of_mem hc)
   simp only [check, Option.isNone_iff_eq_none, failure, List.findSome?_eq_none_iff] at ok
-  exact Post.scan_sound step seed hm (List.mem_filter.mpr ⟨hc, by simp⟩) (ok c.guard guardMem)
+  exact Post.scan_sound step seed hm (List.mem_filter.mpr ⟨hc, by simp⟩) (ok c.guards guardMem)
 
 end V.Fact

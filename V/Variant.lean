@@ -1,4 +1,5 @@
 import V.Measure
+import V.TraceLaws
 
 /-! Type-directed products and choices over the named linear context.
 Every operation composes the existing structural rules with a permutation
@@ -15,9 +16,41 @@ structure Choice (xs : Fields) where
   right : Fields
   split : Code (layout xs) (.sum (layout left) (layout right))
 
+def Choice.handle (c : Choice xs) (left : Code (layout c.left) k)
+    (right : Code (layout c.right) k) : Code (layout xs) k :=
+  .seq c.split (.branch left right)
+
+/-- Attach the request and unpack its successful payload before the
+continuations are checked. Budget the analysis for both alternatives
+that split can return before the left arm is unpacked. -/
+def Choice.prepare (p : Shift xs) (c : Choice p.ys) (left : Shift c.left) : Choice xs :=
+  let test := p.code.seq (c.handle (left.code.seq .inl) .inr)
+  ⟨left.ys, c.right, { test with flowWeight := 2 * test.flowWeight }⟩
+
+/-- Handle a first-class choice at its creation site. -/
+def Choice.after (p : Shift xs) (c : Choice p.ys) : Choice xs :=
+  ⟨c.left, c.right, .seq p.code c.split⟩
+
+theorem Choice.after_trace (p : Shift xs) (c : Choice p.ys)
+    (left : Code (layout c.left) k) (right : Code (layout c.right) k) (env : Providers) :
+    (((Choice.after p c).handle left right).link env).admittedTrace sem observe =
+    ((p.code.seq (c.handle left right)).link env).admittedTrace sem observe :=
+  Prog.admittedTrace_assoc Store.valid (p.code.link env) (c.split.link env)
+    (.branch (left.link env) (right.link env))
+
+/-- Every continuation sees the same payload, charge and event history
+as in the separate commands. The equality includes all future bindings
+and all budgets. Both sides return none on denied admission. -/
+theorem Choice.prepare_trace (p : Shift xs) (c : Choice p.ys) (u : Shift c.left)
+    (left : Code (layout u.ys) k) (right : Code (layout c.right) k) (env : Providers) :
+    (((Choice.prepare p c u).handle left right).link env).admittedTrace sem observe =
+    ((p.code.seq (c.handle (u.code.seq left) right)).link env).admittedTrace sem observe :=
+  Prog.admittedTrace_conditional Store.valid (p.code.link env) (c.split.link env)
+    (u.code.link env) (left.link env) (right.link env)
+
 /-- Only stable owner types can be carried through a product or variant. -/
 private def ownerType : Kind → Bool
-  | .buffer | .saved | .pending | .unit => true
+  | .buffer | .saved | .pending | .unit | .quota _ => true
   | .pair a b | .sum a b => ownerType a && ownerType b
   | .sealed _ _ => true
   | .word | .writer => false
@@ -75,6 +108,12 @@ def rewrap (ts : Types) (xs : Fields) (key : String) (target : Option String) :
   let p ← pick key (.sealed tag k) xs
   return ⟨(key,k) :: p.rest, p.take⟩
 
+def quotaLabel : Parser String := do
+  expect "("
+  let tag ← name
+  expect ")"
+  return tag
+
 private def parseKind (types : Fields) : Nat → Parser Kind
   | 0 => throw "owner type nested too deeply"
   | depth+1 => do
@@ -91,6 +130,8 @@ private def parseKind (types : Fields) : Nat → Parser Kind
       expect ")"
       return if delim == "," then .pair a b else .sum a b
     | t =>
+      if t == "quota" && (← get).head? == some "(" then
+        return .quota (← quotaLabel)
       let some repr := types.lookup t | throw s!"unknown owner type '{t}'"
       return .sealed t repr
 

@@ -1,4 +1,5 @@
 import V.Post.Shape
+import V.Sequence
 
 /-!
 # Publishing owner postconditions
@@ -16,24 +17,20 @@ namespace Post
 /-- A conditional promise is available only where the caller can prove
 its entry threshold from the argument it is actually supplying. -/
 def active (input : Mark) (c : Clause) : Bool :=
-  match c.guard with
-  | none => true
-  | some g =>
+  c.guards.all fun g =>
     let r := inspect input g.path
     match g.direction with
     | .lower => (Amount.lit g.threshold).le (lower r)
     | .upper => (uppers r).any (·.le (.lit g.threshold))
 
 theorem active_sound {root x : Tree} {m : Mark} {c : Clause}
-    (ok : Holds root m x) (yes : active m c = true) : Guard.Met c.guard x := by
-  unfold active at yes
-  cases h : c.guard with
-  | none => trivial
-  | some g =>
-    cases e : g.direction <;> simp only [Guard.Met, h, e, Direction.holds] at yes ⊢
-    · exact Nat.le_trans (Amount.le_sound yes root) (lower_sound ok g.path)
-    · obtain ⟨u,mem,le⟩ := List.any_eq_true.mp yes
-      exact Nat.le_trans (upper_sound ok g.path mem) (Term.le_sound le root)
+    (ok : Holds root m x) (yes : active m c = true) : Guard.Met c.guards x := by
+  intro g hg
+  have found := List.all_eq_true.mp yes g hg
+  cases e : g.direction <;> simp only [e, Direction.holds] at found ⊢
+  · exact Nat.le_trans (Amount.le_sound found root) (lower_sound ok g.path)
+  · obtain ⟨u,mem,le⟩ := List.any_eq_true.mp found
+    exact Nat.le_trans (upper_sound ok g.path mem) (Term.le_sound le root)
 
 /-- Substitution composes the declared shift with the caller's lower bound.
 The result keeps at most one residual per input observation. -/
@@ -54,7 +51,7 @@ converse would be unsound even when capacity is preserved as well. -/
 private def termAt (dir : Direction) (p : Path) (c : Clause) : Option Term :=
   if c.path = p then
     match c.bound, dir with
-    | .contents src, _ => some (.ref src)
+    | .contents src ts, _ => some (.ref src 0 ts.length)
     | .lower t, .lower | .upper t, .upper => some t
     | _, _ => none
   else none
@@ -69,7 +66,10 @@ private theorem termAt_sound {dir : Direction} {p : Path} {c : Clause} {x y v : 
     cases h : c.bound <;> rw [h] at ok yes <;> cases dir <;>
       simp [here, locate_get here, Direction.holds] at ok yes ⊢ <;> try contradiction
     all_goals subst t
-    all_goals first | exact ok | simp [Term.eval, locate_get ok]
+    all_goals try exact ok
+    all_goals
+      obtain ⟨xs,loc,rfl,_⟩ := ok
+      simp [Term.eval, locate_get loc, Tree.get, evalWords]
   · contradiction
 
 /-- Combine the guarantees on each output leaf after rebasing them onto
@@ -146,13 +146,70 @@ theorem upperBounds_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : 
   obtain ⟨c, hc, eq⟩ := List.mem_filterMap.mp (Upper.mem_cap ht)
   exact Nat.le_trans (termAt_sound (sat c hc) here eq) (resolveUpper_sound ok _ (Upper.mem_cap mem))
 
+/-- A word in a suffix must be known exactly. The usual numerical
+substitution supplies both inequalities for the same value. -/
+private def resolveExact (input : Mark) (t : Term) : Option Term :=
+  (resolveUpper input t).find? fun u => u.amount.le (resolve input t)
+
+private theorem resolveExact_sound {root x : Tree} {m : Mark} {t u : Term}
+    (ok : Holds root m x) (eq : resolveExact m t = some u) : u.eval root = t.eval x := by
+  unfold resolveExact at eq
+  have upper := resolveUpper_sound ok t (List.mem_of_find?_eq_some eq)
+  have found := List.find?_some eq
+  have lower := Amount.le_sound found root
+  rw [Term.eval_amount] at lower
+  exact Nat.le_antisymm (Nat.le_trans lower (resolve_sound ok t)) upper
+
+private theorem resolveWords_sound {root x : Tree} {m : Mark} {ts us : List Term}
+    (ok : Holds root m x) (eq : ts.mapM (resolveExact m) = some us)
+    (valid : fitsWords x ts) : evalWords root us = evalWords x ts ∧ fitsWords root us := by
+  induction ts generalizing us with
+  | nil => simp [List.mapM_nil] at eq; cases eq; simp [evalWords,fitsWords]
+  | cons t ts ih =>
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.pure_def, Option.some.injEq] at eq
+    obtain ⟨u,head,rest,found,rfl⟩ := eq
+    obtain ⟨data,fits⟩ := ih found (fun a ha => valid a (List.mem_cons_of_mem _ ha))
+    have bound := valid t List.mem_cons_self
+    simp [evalWords] at data
+    simp [fitsWords] at fits
+    simp [evalWords,resolveExact_sound ok head,data,fitsWords,bound]
+    exact fits
+
+private def substitute (input : Mark) (q : Path) (ts : List Term) : Option Sequence := do
+  let base ← origin (inspect input q)
+  let us ← ts.mapM (resolveExact input)
+  Sequence.extend (some base) us
+
+private theorem substitute_sound {root x : Tree} {m : Mark} {q : Path} {ts : List Term}
+    {xs : List (BitVec 32)} (ok : Holds root m x)
+    (sat : (Sequence.mk (.input q) ts).matchesAt x (.words xs)) :
+    Tracks root (substitute m q ts) xs := by
+  obtain ⟨ys,src,data,valid⟩ := sat
+  have old : Tracks root (origin (inspect m q)) ys := by
+    intro s known
+    obtain ⟨ws,here,orig⟩ := origin_sound ok known
+    exact Option.some.inj (here.symm.trans src) ▸ orig
+  cases base : origin (inspect m q) with
+  | none => simp [substitute,base,Tracks]
+  | some s =>
+    rw [base] at old
+    cases words : ts.mapM (resolveExact m) with
+    | none => simp [substitute,base,words,Tracks]
+    | some us =>
+      obtain ⟨valEq,fits⟩ := resolveWords_sound ok words valid
+      have extended := old.extend fits
+      rw [valEq] at extended
+      simpa only [substitute,base,words,Option.bind_eq_bind,Option.bind_some,
+        Tree.words.inj data] using extended
+
 /-- Rebase the public sequence equality onto the caller's original input.
 A result that only promises the right length has no known origin. -/
-def rebase (input : Mark) (p : Path) : List Clause → Option Path
+def rebase (input : Mark) (p : Path) : List Clause → Option Sequence
   | [] => none
   | c :: cs =>
     match c.bound with
-    | .contents q => if c.path = p then origin (inspect input q) else rebase input p cs
+    | .contents q ts => if c.path = p then substitute input q ts else rebase input p cs
     | _ => rebase input p cs
 
 theorem rebase_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds root m x)
@@ -164,14 +221,12 @@ theorem rebase_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds
     have rest := ih (fun d hd => sat d (List.mem_cons_of_mem _ hd))
     simp only [rebase]
     split
-    · rename_i q h
+    · rename_i q ts h
       split
       · rename_i yes
         have assertion := sat c List.mem_cons_self
         simp only [Clause.Guarantee, h, yes] at assertion
-        intro r known
-        obtain ⟨data, hx, orig⟩ := origin_sound ok known
-        exact orig.trans (hx.symm.trans (assertion _ here))
+        exact substitute_sound ok (assertion _ here)
       · exact rest
     · exact rest
 
@@ -182,7 +237,7 @@ def leaf (input : Mark) (cs : List Clause) : Leaves :=
 bound for every root. Compare the successor so equal bounds, crossing
 symbolic bounds and unknown subtrees all remain possible. -/
 def possible : Mark → Bool
-  | .unknown => true
+  | .unknown | .difference .. => true
   | .atom lo us => us.all fun u => !(u.amount.shift 0 1).le lo
   | .words m _ | .inl m | .inr m => possible m
   | .pair a b => possible a && possible b
@@ -190,7 +245,7 @@ def possible : Mark → Bool
 theorem possible_sound {root x : Tree} {m : Mark} (ok : Holds root m x) :
     possible m = true := by
   induction m generalizing x with
-  | unknown => rfl
+  | unknown | difference => rfl
   | atom lo us =>
     cases x <;> simp only [Holds] at ok <;> try contradiction
     apply List.all_eq_true.mpr
@@ -213,6 +268,7 @@ theorem possible_sound {root x : Tree} {m : Mark} (ok : Holds root m x) :
 def compatible (out : Mark) (c : Clause) : Bool :=
   match c.bound with
   | .tag => !absent (inspect out c.path)
+  | .exclude => !present (inspect out c.path)
   | _ => true
 
 theorem compatible_sound {x y root : Tree} {out : Mark} {c : Clause}
@@ -223,6 +279,12 @@ theorem compatible_sound {x y root : Tree} {out : Mark} {c : Clause}
   | tag =>
     rw [hc] at sat
     simp [not_absent ok sat]
+  | exclude =>
+    rw [hc] at sat
+    cases yes : present (inspect out c.path)
+    · rfl
+    have := present_sound ok yes
+    simp [sat] at this
 
 end Post
 

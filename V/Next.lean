@@ -19,7 +19,7 @@ abbrev Words (c : Next owner) := Vector Word c.signature.params.tail.length
 private def packWords {n : Nat} (ws : Vector Word n) : (xs : Fields) →
     xs.all (fun field => decide (field.2 = Kind.word)) = true →
     (pos : Nat) → pos + xs.length = n →
-    {v : Value xs // (layout xs).measure.totals v = (0, 0, 0, 0)}
+    {v : Value xs // (layout xs).measure.totals v = unitSize.totals ()}
   | [], _, _, _ => ⟨(), rfl⟩
   | (_, k) :: xs, ok, pos, count => by
     simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at ok
@@ -44,9 +44,10 @@ private def pack (b : Signature) (ok : b.takes owner = true) (h : owner.denote)
     let more := packWords ws xs tail 0 (Nat.zero_add xs.length)
     refine ⟨(h, more.val), ?_⟩
     have free := more.property
-    simp only [Account.totals, Prod.mk.injEq] at free
-    simp only [layout, Kind.measure, pair, Account.totals, free.1, free.2.1, free.2.2.1,
-      free.2.2.2, Nat.add_zero]
+    simp only [Account.totals, unitSize, Account.Totals.mk.injEq] at free
+    obtain ⟨size,cells,held,phi,units,owners,capacity⟩ := free
+    simp only [layout, Kind.measure, pair, Account.totals, size, cells, held, phi,
+      units, owners, capacity, Nat.add_zero]
 
 def input (c : Next owner) (h : owner.denote) (ws : c.Words) : c.signature.Input :=
   (pack c.signature c.takes h ws).val
@@ -82,12 +83,13 @@ structure Receipt (c : Next owner) (h : owner.denote) (ws : c.Words) (s : Nat)
 theorem run_receipt (c : Next owner) (f : c.signature.Implementation) (h : owner.denote)
     (ws : c.Words) (s : Nat) : c.Receipt h ws s (c.run f h ws s) := by
   have totals := c.input_totals h ws
-  simp only [Account.totals, Prod.mk.injEq] at totals
+  simp only [Account.totals, Account.Totals.mk.injEq] at totals
+  obtain ⟨size,cells,held,_⟩ := totals
   have terms := f.implements (c.input h ws) s trivial
-  have price := f.billed (owner.measure.size h) (c.input h ws) s (Nat.le_of_eq totals.1)
+  have price := f.billed (owner.measure.size h) (c.input h ws) s (Nat.le_of_eq size)
   refine ⟨terms, price.1, ?_, ?_⟩
-  · simpa only [totals.1, run] using price.2
-  · simpa only [Balanced, totals.2.1, totals.2.2.1, run] using terms.2.2.1
+  · simpa only [size, run] using price.2
+  · simpa only [Balanced, cells, held, run] using terms.2.2.1
 
 /-- At this quote or above it, admission reaches the exact result selected
 by the implementation at the supplied free-cell count. -/

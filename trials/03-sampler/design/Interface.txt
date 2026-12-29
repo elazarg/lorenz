@@ -1,0 +1,42 @@
+linear Recorder measure ticks measure energy measure count sequence data resume sample cancel finish
+  resources fixed=3 arrays=yes quotas=[Energy,Ticks]
+
+proc connect(quota(Ticks) t, quota(Energy) e, array out) returns (Recorder job)
+  steps<=s+(1) cells<=2*s+0 frames<=1 n=s+0
+  ensures job.ticks >= t.balance
+  ensures job.ticks <= t.balance
+  ensures job.energy >= e.balance
+  ensures job.energy <= e.balance
+  ensures job.count >= out.length
+  ensures job.count <= out.length
+  ensures job.data == out.contents
+
+proc sample(Recorder job, word x, word y) returns ((Recorder | Recorder) job)
+  steps<=s+(24) cells<=2*s+10 frames<=1 n=s+2
+  ensures job.left when job.ticks >= 1 && job.energy >= 2
+  ensures job.right when job.ticks <= 0
+  ensures job.right when job.energy <= 1
+  ensures job.left.ticks >= job.ticks - 1
+  ensures job.left.ticks <= job.ticks - 1
+  ensures job.left.energy >= job.energy - 2
+  ensures job.left.energy <= job.energy - 2
+  ensures job.left.count >= job.count + 2
+  ensures job.left.count <= job.count + 2
+  ensures job.left.data == job.data ++ [x,y]
+  ensures job.right.ticks >= job.ticks
+  ensures job.right.ticks <= job.ticks
+  ensures job.right.energy >= job.energy
+  ensures job.right.energy <= job.energy
+  ensures job.right.count >= job.count
+  ensures job.right.count <= job.count
+  ensures job.right.data == job.data
+
+proc finish(Recorder job) returns (quota(Ticks) t, quota(Energy) e, array out)
+  steps<=s+(1) cells<=2*s+0 frames<=1 n=s+0
+  ensures t.balance >= job.ticks
+  ensures t.balance <= job.ticks
+  ensures e.balance >= job.energy
+  ensures e.balance <= job.energy
+  ensures out.length >= job.count
+  ensures out.length <= job.count
+  ensures out.contents == job.data

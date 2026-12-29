@@ -1,0 +1,20 @@
+export record;
+
+// Any starting balance. At most 200 writes, costing at most 800 credits.
+proc record(quota(Credits) c, array out)
+    ensures c.balance >= c.balance - 800
+    ensures c.balance <= c.balance
+    ensures out.length >= out.length
+    ensures out.length <= out.length + 200
+    ensures out.spare >= out.spare - 200 {
+  repeat 200 {
+    if split c 4 as fee {
+      reserve out 1 {
+        fill out c.balance;
+        spend fee;
+      } else {
+        merge fee into c;
+      }
+    } else {}
+  }
+}

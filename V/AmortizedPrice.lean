@@ -1,4 +1,4 @@
-import V.Static
+import V.Block
 
 /-!
 # Amortized primitive prices
@@ -12,14 +12,6 @@ namespace V.Static
 open Store
 
 variable {α β : Type}
-
-def Funded (before after : Nat) (actual bound : Demand) : Prop :=
-  actual.peak ≤ before + bound.peak ∧ actual.net + after ≤ (before : Int) + bound.net
-
-def Covered (i : Account α) (j : Account β) (a : α) (r : β × Usage) (u : Usage) : Prop :=
-  Funded (i.phi a) (j.phi r.1) r.2.steps u.steps ∧
-  Funded (i.phi a + i.size a) (j.phi r.1 + j.size r.1) r.2.cells u.cells ∧
-  r.2.frames.Le u.frames
 
 private theorem from_stock {a b : Stock} {u : Usage} {paid width : Nat}
     (h : Amortized a b u paid width) :
@@ -36,7 +28,7 @@ theorem price_sound (op : Op α β) (a : α) (s n : Nat) (size : (inputSize op).
   case edit e =>
     have same := e.same a
     have charge := Nat.le_trans (e.paid a) (e.mono size)
-    simp only [Account.totals, Prod.mk.injEq] at same
+    simp only [Account.totals, Account.Totals.mk.injEq] at same
     simp [sem, price, inputSize, outputSize, Covered, Funded, Usage.tick, Demand.ofGate,
       Demand.Le] <;> omega
   case request limit =>
@@ -50,6 +42,10 @@ theorem price_sound (op : Op α β) (a : α) (s n : Nat) (size : (inputSize op).
     simp only [Covered, inputSize, outputSize, pair, wordSize, Nat.add_zero, sem, price]
     cases e : b.reserve (min x.toNat limit) s <;> rw [e] at h <;>
       exact ⟨h.1, h.2, by rw [frame]; exact .refl _⟩
+  case splitQuota =>
+    simp only [sem, Quota.split]
+    split <;> simp [Covered, Funded, inputSize, outputSize, price, quotaSize, pair, wordSize, sum,
+      Demand.Le, Usage.tick, splitCost, Demand.ofGate, Demand.zero]
   case pushWord =>
     obtain ⟨b,x⟩ := a
     have := b.fits
@@ -80,7 +76,7 @@ theorem price_sound (op : Op α β) (a : α) (s n : Nat) (size : (inputSize op).
     split <;> simp [Covered, Funded, inputSize, outputSize, price, sum, Usage.tick,
       Demand.Le, Demand.ofGate, Demand.zero] <;> omega
   all_goals
-    simp [Covered, Funded, inputSize, outputSize, price, sem, pair, unitSize, pendingSize, savedSize,
+    simp [Covered, Funded, inputSize, outputSize, price, sem, pair, unitSize, pendingSize, savedSize, quotaSize,
       bufferSize, Buffer.stock, Buffer.empty, Buffer.ofList, Buffer.cells, Pending.stock, Stock.ofSize,
       Pending.cancel, Pending.cancelUsage, Pending.finish, Pending.finishUsage, trim, Usage.tick,
       Usage.zero, allocate, release, Demand.Le, Demand.ofGate, Demand.zero] <;> omega

@@ -1,0 +1,171 @@
+# A model of resource handling
+
+A client gives a worker two call credits and a log. The worker can
+accept both messages, only the first, or neither. What should the
+client be able to prove before seeing the worker's code?
+
+The [two-message example](../examples/quotas/pair.v) separates four
+questions. Who owns the credits? How much room does the computation
+need? What does one payment buy? Which claims survive replacement?
+Here are the rules behind the answers. The notation below abbreviates
+the Lean definitions. The [verification map](Verification.md) gives
+the detailed proof boundaries.
+
+## Who owns a value?
+
+Write `p ∶ A → B` for a [typed command](../V/Core.lean) with input
+layout `A` and output layout `B`. The compiler also supplies a
+[shape proof](../V/Interface.lean) connecting the accounts of those
+layouts to each primitive. A source context becomes a product of its
+live values. A sum carries exactly one alternative.
+
+| Given | Permitted composition |
+| --- | --- |
+| `p ∶ A → B` and `q ∶ B → C` | Run `p` then `q` to obtain `A → C`. |
+| `p ∶ A → B` | Run it on the first part of `A × R` and return `B × R`. |
+| `p ∶ A → C` and `q ∶ B → C` | Match `A + B` and run the selected arm to obtain `C`. |
+| `p ∶ A → A` | Repeat it a bounded number of times. The values can change at every visit. |
+
+Reordering a product preserves its values. No structural rule copies
+an owner or erases one. There are explicit ways to read a word,
+consume a share, return a buffer and cancel a job. Both arms of a
+choice must account for their owners. This holds even when a later
+analysis proves that one arm is unreachable.
+
+For each name `t`, let `Uₜ(x)` be the sum of its balances in `x`.
+On a product add the two quantities. On a sum use the selected arm.
+A seal changes which observations a client can name. It leaves the
+underlying accounting intact.
+
+A split of a balance `b` by `n` returns either `left(b−n,n)` when
+`n ≤ b` or `right(b)` otherwise. Both preserve the sum. A spend consumes
+its owner and records the debit. A merge consumes two owners of one
+type and returns one with their combined balance. A zero balance
+still has an owner. Pure edits preserve both the sum and the number
+of owners per name.
+
+The [local conservation theorem](../V/Accounts.lean) for the event
+history `T` of a call from `x` to `y` is
+
+```text
+Uₜ(x) = Uₜ(y) + spentₜ(T)
+```
+
+If `x` contains only two units of `t`, the provider and all its
+callees together can spend at most two. This bound would be false
+with a second source of units in `x`. Only the pool boundary can issue
+grants or settle a return. At this boundary the equality becomes
+`grantₜ = spentₜ + returnedₜ`. [Replay](../V/QuotaDemand.lean)
+checks the order as well. A history that spends an unissued unit and
+receives a grant later can balance at the end but fail at a prefix.
+
+## What must the caller have available?
+
+An operation needs `a` units and immediately gives back `b`. Describe
+that gate by the pair `(a, a−b)`. The first field is the smallest entry
+balance that can fund it. The second is the signed net debit. If
+`x = (p,d)` and `y = (q,e)`, composition and a common upper bound are
+
+```text
+x then y  = (max(p, d+q), d+e)
+x join y  = (max(p, q),   max(d, e))
+```
+
+These [operations](../V/Resource.lean) are monotone in both fields.
+Sequential composition is associative. The identity on valid pairs
+`d ≤ p` is `(0,0)`. To see why the maximum is necessary, an initial
+balance `r` must satisfy both `r ≥ p` and `r−d ≥ q`. A grant of five
+followed by the return of four has peak five and net one. An initial
+balance of one cannot fund that history.
+
+The same algebra applies componentwise to steps, cells and frames.
+A call adds one dispatch step and one active frame during its body.
+A resize needs the new block while the old one is still live. A refusal
+can return prepaid work. A single final debit cannot describe those
+temporary requirements. Named quota movements use separate projections
+of the same algebra for the caller and the program.
+
+There is one catch. Free storage affects control flow. Run `p` on
+input `x` with `s` free cells to obtain a value and a usage record.
+When composing, run the next command with the remaining free cells.
+The reference interpreter can compute a hypothetical demand even
+when the caller lacks the peak. [Admission](../V/Admission.lean)
+requires every peak to fit. This explains how a larger storage grant
+can select a more expensive path. Price composition on a fixed path
+does not imply monotone behavior across paths.
+
+## What did the caller get?
+
+The [paired provider](../examples/quotas/pair.vlib) advertises a
+result of type `Worker | (Worker | Worker)`. Let `k` be its actual
+payment, `c` the initial credit, `r` the initial spare positions,
+`L` the original log and `x,y` the two arguments. Its
+[public theorem](../Proofs/SendPair.lean) includes
+
+```text
+min(2,c,r) ≤ k ≤ min(2,c)
+remaining credit + k = c
+returned log = L ++ take(k, [x,y])
+```
+
+Conservation gives the second line but cannot imply the third. A
+provider could spend one and write the wrong word. Sequence equality
+rules that out. It still allows an idle provider unless the contract
+also requires progress. With one credit and one spare slot, excluding
+the zero-delivery exit and the two-delivery exit forces exactly one
+payment and the first word. With two credits and just one spare slot,
+a successful resize can deliver the second word too.
+
+## Which promises survive replacement?
+
+Let `P[E]` be a client linked with conforming providers `E`. A
+portable result quantifies over all such environments. A linked
+goal selects one. Write `H(P,g,s)` for [admission plus the required
+observations](../V/Verify.lean) at storage size `s`, with step and
+frame limits included in `g`.
+
+```text
+portable result     for every E and every s ≥ C, H(P[E], public goal, s)
+linked delivery     for the chosen E and every s ≥ C, H(P[E], full goal, s)
+least threshold     the smallest C satisfying the linked statement, if any
+```
+
+A returned sequence and the entire trace are different observations.
+A provider could return the right log and drop another array internally.
+The linked goal can check every drop. Use `--suffix` to
+require a final sequence of whole arrays. For the two-message example
+the [source certificate](../Proofs/SendPair.lean) proves the following
+result for every replacement and every `s ≥ 16`. Admission needs at
+most 53 steps and two frames. The debit is two calls. There exists
+a list `X` of earlier releases such that
+
+```text
+drops(P[E],s) = X ++ [[17,23]]
+```
+
+The selected implementations must also satisfy the header, which
+requires `X = []`. The length of an array and the content of a repeated
+block are independent facts. For example, if `data = [17]ᵏ` for some
+`k` and `length(data) = 2` then `data = [17,17]`. The
+[output check](Verification.md#portable-releases) can use both facts
+even when the loop count is much greater than `k`.
+
+A [complete storage profile](../V/Profile.lean)
+can prove a least threshold or establish that none works. Exhausting
+a checker limit yields an inconclusive result.
+
+Try the three views of the same client after `lake build`.
+
+```sh
+v=.lake/build/bin/v
+"$v" portable examples/quotas/pair.v --allow Calls=2 --suffix 17,23 --spends Calls=2
+"$v" explore examples/quotas/pair.v 0
+"$v" require examples/quotas/pair.v 46 2 --drops 17,23 --spends Calls=2
+```
+
+The public price is 53 steps, 16 cells and two frames. The linked
+minimum at 46 steps and two frames is five cells. The
+[study](../experiments/quotas/REPORT.md#what-did-a-payment-buy)
+tests which clauses matter by weakening them one at a time. All
+quantities here are abstract V resources. The model has no host clock,
+external payment service or concurrent scheduler.

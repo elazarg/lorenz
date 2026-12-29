@@ -13,7 +13,7 @@ open Store Verify
 
 private def works (g : Goal) (r : Row) :=
   decide (r.charge.steps.peak ≤ g.steps ∧ r.charge.frames.peak ≤ g.frames) &&
-    g.accepts (r.outputs.map Buffer.ofList)
+    g.accepts (r.outputs.map Buffer.ofList) r.spent
 
 def Row.need (g : Goal) (r : Row) : Option Nat :=
   if r.gap == some 0 then some 0 else
@@ -58,18 +58,19 @@ private theorem required_iff (g : Goal) (rs : List Row) (n : Nat) :
     rw [both, ih, row_iff]
     simp
 
-private theorem accepts (g : Goal) (bs : List Buffer) :
-    g.accepts ((bs.map Buffer.data).map Buffer.ofList) = g.accepts bs := by
+private theorem accepts (g : Goal) (bs : List Buffer) (amounts : Spending) :
+    g.accepts ((bs.map Buffer.data).map Buffer.ofList) amounts = g.accepts bs amounts := by
   cases g with
-  | mk _ _ obs => cases obs <;> cases bs <;> simp [Goal.accepts, Function.comp_def, Buffer.ofList]
+  | mk _ _ obs _ => cases obs <;> cases bs <;> simp [Goal.accepts, Observation.accepts, Function.comp_def, Buffer.ofList]
 
 private theorem holds_iff (p : Program) (g : Goal) (r : Row) (t : Nat)
     (eq : r = row p r.start) (inside : r.contains t) :
     Holds p g t ↔ works g r = true ∧ r.charge.cells.peak ≤ t := by
   obtain ⟨cost,words⟩ := exact_row p r.start t (eq ▸ inside)
   rw [← eq] at cost words
+  obtain ⟨arrays,spent⟩ := Prod.mk.inj words
   simp only [Holds, Prog.admit_iff Store.valid, Goal.budget, Usage.Fits, cost,
-    works, Bool.and_eq_true, decide_eq_true_eq, ← words, accepts]
+    works, Bool.and_eq_true, decide_eq_true_eq, ← arrays, ← spent, accepts]
   exact ⟨fun h => ⟨⟨⟨h.1.2.1,h.1.2.2.2⟩,h.2⟩,h.1.2.2.1⟩,
     fun h => ⟨⟨trivial,h.1.1.1,h.2,h.1.1.2⟩,h.1.2⟩⟩
 

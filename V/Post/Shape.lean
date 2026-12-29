@@ -53,7 +53,7 @@ private theorem Family.product_sound {a b : Family} {root x y : Tree}
 leaf and an optional input origin at each sequence leaf. -/
 structure Leaves where
   number : Path → Mark
-  origin : Path → Option Path
+  origin : Path → Option Sequence
 
 structure Leaves.Sound (leaf : Leaves) (root source : Tree) : Prop where
   number : ∀ p v, locate source p = some v → Holds root (leaf.number p) (.atom (v.get []))
@@ -77,6 +77,7 @@ private def family (leaf : Leaves) : Kind → Path → Family
   | .sum a b, p =>
     .choice (family leaf a (p ++ [.inl])) (family leaf b (p ++ [.inr]))
   | .sealed _ k, p => family leaf k p
+  | .unit, _ => .one (.known (.lit 0))
   | .buffer, p => .one (bufferLeaves leaf p)
   | .pending, p => .one (.pair (leaf.number (p ++ [.fst])) (bufferLeaves leaf (p ++ [.snd])))
   | _, p => .one (leaf.number p)
@@ -100,6 +101,7 @@ private theorem family_sound (leaf : Leaves) (root source : Tree)
       obtain ⟨m, h, ok⟩ := (right x (p ++ [.inr]) (by simp [locate_append, here, Kind.measure, Static.sum, locate])).2
       exact mem_cap (m := .inr m) (List.mem_append_right _ (List.mem_map.mpr ⟨m,h,rfl⟩)) ok
   | sealed _ _ ih => exact ih x p here
+  | unit => exact Family.one_sound (known_ok (t := .lit 0) rfl)
   | buffer => exact Family.one_sound (bufferLeaves_sound leaf root source leaf_ok x p here)
   | pending =>
     have room := leaf_ok.number (p ++ [.fst]) (.atom x.width) (by rw [locate_append, here]; rfl)
@@ -119,50 +121,46 @@ theorem shapes_sound (leaf : Leaves) (root source : Tree)
 
 /-- Apply the same interval refinements as an observed branch. Keep
 the exact entry reference on both sides of the interval. -/
-def seedLeaf (g : Option Guard) (p : Path) : Mark :=
-  let m := Mark.known (.ref p)
-  match g with
-  | none => m
-  | some a =>
-    if a.path = p then
-      match a.direction with
-      | .lower => Static.Transfer.atLeast m a.threshold
-      | .upper => Static.Transfer.atMost m a.threshold
-    else m
+def seedLeaf (gs : List Guard) (p : Path) : Mark :=
+  gs.foldr (fun g m =>
+    if g.path = p then
+      match g.direction with
+      | .lower => Static.Transfer.atLeast m g.threshold
+      | .upper => Static.Transfer.atMost m g.threshold
+    else m) (.known (.ref p))
 
-theorem seedLeaf_sound {g : Option Guard} {x : Tree} (met : Guard.Met g x)
+theorem seedLeaf_sound {gs : List Guard} {x : Tree} (met : Guard.Met gs x)
     (p : Path) (v : Tree) (here : locate x p = some v) :
-    Holds x (seedLeaf g p) (.atom (v.get [])) := by
-  have obs : Holds x (.known (.ref p)) (.atom (v.get [])) :=
-    known_ok (by simp [Term.eval, locate_get here])
-  cases g with
-  | none => exact obs
-  | some a =>
-    simp only [seedLeaf]
+    Holds x (seedLeaf gs p) (.atom (v.get [])) := by
+  induction gs with
+  | nil => exact known_ok (by simp [Term.eval, locate_get here])
+  | cons a gs ih =>
+    have rest := ih fun g hg => met g (List.mem_cons_of_mem a hg)
+    have ha := met a List.mem_cons_self
+    simp only [seedLeaf, List.foldr_cons]
     split
     · rename_i eq
-      cases e : a.direction <;>
-        simp [Guard.Met, eq, e, Direction.holds, locate_get here] at met
-      · exact Static.Transfer.atLeast_ok obs met
-      · exact Static.Transfer.atMost_ok obs met
-    · exact obs
+      cases e : a.direction <;> simp [eq,e,Direction.holds,locate_get here] at ha
+      · exact Static.Transfer.atLeast_ok rest ha
+      · exact Static.Transfer.atMost_ok rest ha
+    · exact rest
 
 end Post
 
-def seeds (i : Kind) (g : Option Guard := none) : List Mark :=
-  Post.shapes ⟨Post.seedLeaf g, some⟩ i []
+def seeds (i : Kind) (g : List Guard := []) : List Mark :=
+  Post.shapes ⟨Post.seedLeaf g, fun p => some ⟨.input p,[]⟩⟩ i []
 
-theorem guarded_seeds_sound (i : Kind) (x : i.denote) {g : Option Guard}
+theorem guarded_seeds_sound (i : Kind) (x : i.denote) {g : List Guard}
     (met : Guard.Met g (i.measure.view x)) :
     ∃ m ∈ seeds i g, Holds (i.measure.view x) m (i.measure.view x) :=
-  Post.shapes_sound ⟨Post.seedLeaf g, some⟩ _ _
+  Post.shapes_sound ⟨Post.seedLeaf g, fun p => some ⟨.input p,[]⟩⟩ _ _
     ⟨Post.seedLeaf_sound met, by
       intro p xs here q eq
       cases eq
-      exact here⟩ i x [] (by simp [locate])
+      exact ⟨xs,here,by simp [evalWords,fitsWords]⟩⟩ i x [] (by simp [locate])
 
 theorem seeds_sound (i : Kind) (x : i.denote) :
     ∃ m ∈ seeds i, Holds (i.measure.view x) m (i.measure.view x) :=
-  guarded_seeds_sound i x (g := none) trivial
+  guarded_seeds_sound i x (g := []) (by simp [Guard.Met])
 
 end V.Fact

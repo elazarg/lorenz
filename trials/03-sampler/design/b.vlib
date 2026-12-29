@@ -1,0 +1,71 @@
+export Recorder, connect, sample, finish;
+
+linear Recorder = ((quota(Ticks), quota(Energy)), array)
+  measure ticks = first.first.balance
+  measure energy = first.second.balance
+  measure count = second.length
+  sequence data = second.contents
+  resume sample cancel finish;
+
+proc connect(quota(Ticks) t, quota(Energy) e, array out) returns (Recorder job)
+    ensures job.ticks == t.balance
+    ensures job.energy == e.balance
+    ensures job.count == out.length
+    ensures job.data == out.contents {
+  pack t e as meter;
+  pack meter out as job;
+  seal job as Recorder;
+}
+
+proc sample(Recorder job, word x, word y) returns ((Recorder | Recorder) job)
+    budget steps s + 24 cells 2 * s + 10 frames 1 growth 2
+    ensures job.left when job.ticks >= 1 && job.energy >= 2
+    ensures job.right when job.ticks <= 0
+    ensures job.right when job.energy <= 1
+    ensures job.left.ticks == job.ticks - 1
+    ensures job.left.energy == job.energy - 2
+    ensures job.left.count == job.count + 2
+    ensures job.left.data == job.data ++ [x,y]
+    ensures job.right.ticks == job.ticks
+    ensures job.right.energy == job.energy
+    ensures job.right.count == job.count
+    ensures job.right.data == job.data {
+  array scratch;
+  drop scratch;
+  open job;
+  unpack job as meter out;
+  unpack meter as t e;
+  if split e 2 as charge {
+    if split t 1 as tick {
+      spend tick;
+      spend charge;
+      push out x;
+      push out y;
+      pack t e as meter;
+      pack meter out as job;
+      seal job as Recorder;
+      left job Recorder;
+    } else {
+      merge charge into e;
+      pack t e as meter;
+      pack meter out as job;
+      seal job as Recorder;
+      right job Recorder;
+    }
+  } else {
+    pack t e as meter;
+    pack meter out as job;
+    seal job as Recorder;
+    right job Recorder;
+  }
+}
+
+proc finish(Recorder job) returns (quota(Ticks) t, quota(Energy) e, array out)
+    ensures t.balance == job.ticks
+    ensures e.balance == job.energy
+    ensures out.length == job.count
+    ensures out.contents == job.data {
+  open job;
+  unpack job as meter out;
+  unpack meter as t e;
+}

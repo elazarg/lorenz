@@ -1,6 +1,6 @@
 # V
 
-[Libraries](lib/README.md) · [V libraries in Lean](docs/Lean.md) · [Research goal](docs/Goal.md) · [What each command proves](docs/Verification.md) · [Hand pricing](docs/Portable.md) · [Label press pilot](trials/02-handoff/REPORT.md)
+[Model](docs/Model.md) · [Named quotas](docs/Quotas.md) · [Libraries](lib/README.md) · [V libraries in Lean](docs/Lean.md) · [Research goal](docs/Goal.md) · [What each command proves](docs/Verification.md) · [Hand pricing](docs/Portable.md) · [Label press pilot](trials/02-handoff/REPORT.md)
 
 V checks how much a program needs and what it delivers. A request for
 storage can return a charged refusal. The caller keeps the original
@@ -31,6 +31,64 @@ delivery of sample 31 and retirement of packet 42. At eleven cells the
 first attempt succeeds and saves ten steps. With a 50-step draw a larger
 pool can turn an admitted call into a rejected one.
 
+## Delegate part of a resource
+
+Give a procedure two calls out of five. It can split those two, spend
+them, or return unused calls. A replacement has the same limit. A
+separate `spends` promise specifies an exact debit or an inclusive range.
+With `--allow`, the runner can cap the pool’s initial grants independently
+of the author. The [quota guide](docs/Quotas.md) walks through the syntax,
+prices and [message worker](examples/quotas/retry.v).
+
+```sh
+"$v" portable examples/quotas/delegate.v
+"$v" funding examples/quotas/delegate.v --allow Calls=5
+"$v" portable examples/quotas/exact.v --spends Calls=1
+"$v" portable examples/quotas/batch.v --allow Credits=801 --spends Credits=0..800
+"$v" require examples/quotas/batch.v 2260 1 --spends Credits=800
+"$v" explore examples/quotas/retry.v 0
+"$v" portable examples/quotas/pair.v --allow Calls=2 --suffix 17,23 --spends Calls=2
+"$v" require examples/quotas/pair.v 46 2 --drops 17,23 --spends Calls=2
+"$v" require examples/quotas/retry.v 47 1 --spends Calls=1..2,Slots=0
+"$v" interface examples/stock/stock.vlib --resources
+"$v" portable examples/stock/line.v --allow Boards=3,Chips=5 --spends Boards=2,Chips=4
+"$v" portable examples/stock/receipts.v --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
+"$v" require examples/stock/receipts.v 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
+```
+
+The delegation and exact-payment clients have the same budget. The first
+interface permits zero to two calls. Its selected provider spends one.
+The second fixes the debit at one by promising the returned balance.
+The [log](docs/Quotas.md#budget-a-whole-log) limits 200 attempts to 800
+credits. Its selected provider needs 387 cells for all 200 writes.
+In [assembly](docs/Portable.md#price-a-production-line),
+the procedure needs two different resources at once. The
+[proof](Proofs/Stock.lean) shows that every conforming implementation
+takes a complete kit or returns all the parts.
+
+The [two-message wrapper](examples/quotas/pair.vlib) charges only
+for the prefix it delivers. If it charges one call for `[17,23]`,
+the log must gain exactly `[17]`. This follows from its
+[public promises](docs/Quotas.md#what-a-payment-buys) for every
+conforming replacement. The [session proof](Proofs/Session.lean)
+covers any number of requests.
+
+The [receipts client](examples/stock/receipts.v) combines both libraries.
+Prepare two positions in the log, assemble two kits and pay for two
+receipts. The [source proof](Proofs/Receipts.lean) fixes the grants,
+imports and header. Every conforming pair of providers fits 120 steps,
+25 cells and one frame, spends two boards, four chips and two calls,
+and finishes with the array `[17,17]`. The [`--suffix` check](docs/Quotas.md#which-drops-count)
+permits earlier private arrays. The `--drops` check fixes the whole list.
+With the supplied providers, eight cells suffice to deliver both 17s at
+85 steps. The [calculation](docs/Portable.md#send-one-receipt-per-kit)
+explains the difference.
+
+The [experiment report](experiments/quotas/REPORT.md) includes the failed
+predictions, separate reference models and [language survey](experiments/quotas/SURVEY.md).
+The [sampler exercise](trials/03-sampler/README.md) is ready for an
+independent author. Its reference solution is a calibration.
+
 ## Use a library
 
 The [library catalogue](lib/README.md) lists the public contracts and
@@ -47,7 +105,9 @@ with the built checker.
 ```
 
 Use `v interface` to see call signatures, prices, public observations and
-exit guarantees without the private representation. A [declared budget](docs/Modules.md#publishing-a-price)
+exit guarantees without the private representation. Add `--resources`
+for the fixed cell range, array presence and possible quota names of
+each public owner type. A [declared budget](docs/Modules.md#publishing-a-price)
 can keep the same price across different implementations. The
 [portable worksheet](docs/Portable.md) shows how to compose those prices.
 
@@ -276,17 +336,22 @@ are separate experiments. The checker makes no automatic lifetime changes.
   shows why the checker can advance to the next possible reservation
   change and stop once all reservations succeed.
 - [Profile](V/Profile.lean) checks exact uniform funding and compares
-  entire drop histories across all larger pools. [Require](V/Require.lean)
+  entire drop histories and spending totals across all larger pools. [Require](V/Require.lean)
   computes the least sufficient storage for a draw, depth and observation.
 - [Procedure ceilings](V/Provider.lean) cover all well-typed inputs
   within the declared size. [Stream delivery](V/Delivery.lean) proves
   when the payload must be appended and what survives a refusal. An
   [accepted header](V/Claims.lean) includes the final resource balance.
+- [Per-name conservation](V/Ledger.lean) equates each grant with spent
+  and returned units. [Portable spending bounds](V/QuotaBounds.lean)
+  hold through arbitrary conforming procedure changes.
 
 ## Scope
 
 [Named command theorems](V/SourceClaims.lean) connect a successful
 parse of a loaded project to the selected header, body and typed program.
+A [complete client in Lean](docs/Lean.md#check-a-complete-client) can
+start from a list of source texts and logical import names.
 [Structural checking](V/Source.lean) starts at the input string.
 [Execution receipts](V/Evaluate.lean) identify the exact reference result
 and event log. [Certified sweeps](V/Scan.lean) reuse refusal-free prefixes
@@ -301,15 +366,16 @@ source trees.
 
 The named language supports exact word formulas, procedure ceilings,
 equality of initialized sequences, bounds on owner measures and exits conditional
-on input length, spare capacity or reservation width. [Portable admission](V/Portable.lean)
+on combinations of length, spare capacity, reservation width and quota balances. [Portable admission](V/Portable.lean)
 uses the procedure contracts at every call in the compiled client.
 [Import.substitute](V/Imports.lean) also supports hand-written Lean
 proofs against abstract imports. [Import.substituteWith](V/Refinement.lean)
 lets those proofs require additional data laws established in Lean.
 Use `relink` to check a named pool's delivery
 and concrete budget after changing a provider file. An unannotated pool makes no delivery
-promise. `compare` observes array drops, which can miss differences in
-intermediate states. Hardware backends, device I/O and task slots stay
+promise. `compare` observes array drops and total spending per name. It
+can miss differences in intermediate states. A quota records application
+units in the abstract machine. Hardware backends, device I/O and task slots stay
 in the original project.
 
 ## Earlier programs
@@ -341,7 +407,7 @@ These commands are self-contained. The axiom audit includes private
 declarations and the CLI and allows only `propext`, `Classical.choice`
 and `Quot.sound`. The suite runs all example programs and independent
 Python oracles for heap operations, median maintenance, spanning forests,
-thresholds and provider changes. [The law suite](tests/laws.py)
+thresholds, quota transfers, assembly and provider changes. [The law suite](tests/laws.py)
 checks relationships between answers from the CLI. Run
 `python3 -B tests/laws.py --list` for the catalogue.
 

@@ -4,6 +4,7 @@ import V.Proof.Reduce
 import Lean.Elab.Term
 import Lean.Elab.Tactic.Rewrite
 import Lean.Elab.Command
+import Lean.Elab.Deriving.ToExpr
 
 namespace V.Proof
 open Lean Meta Elab Term
@@ -14,6 +15,7 @@ private def kind : Static.Kind → TermElabM (TSyntax `term)
   | .buffer => `(Static.Kind.buffer)
   | .pending => `(Static.Kind.pending)
   | .saved => `(Static.Kind.saved)
+  | .quota tag => `(Static.Kind.quota $(quote tag))
   | .writer => `(Static.Kind.writer)
   | .sum a b => do `(Static.Kind.sum $(← kind a) $(← kind b))
   | .pair a b => do `(Static.Kind.pair $(← kind a) $(← kind b))
@@ -39,20 +41,44 @@ private partial def sourceFiles (e : Expr) : TermElabM (List (String × String))
 
 /-- Read the proposed source graph only to infer the layout. The kernel
 repeats module resolution when it checks the resulting export. -/
-private def readSource (src : TSyntax `term) : TermElabM Named.Source := do
-  let v ← whnf (← elabTermEnsuringType src (mkConst ``Named.Source))
-  unless v.isAppOf ``Named.Source.mk do throwErrorAt src "expected a closed V source graph"
+private def readSource (src : Expr) : TermElabM Named.Source := do
+  let v ← whnf src
+  unless v.isAppOf ``Named.Source.mk do throwError "expected a closed V source graph"
   return ⟨← literal v.appFn!.appArg!, ← sourceFiles v.appArg!⟩
 
 /-- Import one public procedure from a V library or source graph. -/
 elab "vproc " key:str " from " src:term : term => do
-  let source ← readSource src
+  let source ← readSource (← elabTermEnsuringType src (mkConst ``Named.Source))
   let some p := source.procedure key.getString
     | throwErrorAt key "expected an exported procedure of a checked V library"
   let t ← `(Named.Export.mk (source := $src) (key := $key)
     (params := $(← fields p.params)) (results := $(← fields p.results))
     (by decide +kernel) (by decide +kernel))
   elabTerm t none
+
+deriving instance ToExpr for Fact.Dir
+deriving instance ToExpr for Fact.Term
+deriving instance ToExpr for Fact.Direction
+deriving instance ToExpr for Fact.Guard
+deriving instance ToExpr for Fact.Bound
+deriving instance ToExpr for Fact.Clause
+
+/-- A closed equation for the public postconditions. The list proposed
+by the elaborator must be definitionally equal to the actual clauses
+of the checked export, including order, labels, paths and guards. -/
+elab "v_clauses " f:term:max : term => do
+  let obj ← instantiateMVars (← elabTerm f none)
+  let args ← exportArgs obj
+  let source ← readSource args[0]!
+  let name ← literal args[1]!
+  let some procedure := source.procedure name
+    | throwErrorAt f "expected an exported procedure of a checked V library"
+  let lhs ← mkAppM ``Named.Signature.clauses #[← mkAppM ``Named.Export.api #[obj]]
+  let rhs := toExpr procedure.clauses
+  let statement ← mkEq lhs rhs
+  let proof ← mkEqRefl rhs
+  let decl ← withOptions (Elab.async.set · false) do mkAuxLemma [] statement proof
+  return mkConst decl
 
 private def readExports (gs : Option (Array (TSyntax `term))) : TermElabM (Option (Array Expr)) :=
   gs.mapM fun args => args.mapM fun g => do instantiateMVars (← elabTerm g none)
