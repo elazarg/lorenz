@@ -1,4 +1,5 @@
 import V.Wasm.WordEmit
+import V.ScalarExact
 import V.ScalarParse
 
 /-! Word helper declarations. Local declarations precede executable statements.
@@ -150,6 +151,16 @@ def helper (helpers : List Helper) : Parser Helper := do
         if let .publish _ := policy then pure (h.budget limit ok) else pure h
       else throw s!"'{fn}' needs {h.cost} steps, above {limit}"
   if ok : h.upper ≤ upper then return h.publish upper ok
+  -- A formula must already have passed the independent exact check.
+  -- Its unsigned range is therefore a valid premise for a new bound.
+  match eq : h.result with
+  | none => pure ()
+  | some t =>
+    if ok : Wasm.Kernel.upper t ≤ upper then
+      have bounded (args) : (h.run args).1.toNat ≤ upper := by
+        rw [h.correct args t eq]
+        exact Nat.le_trans (Wasm.Kernel.upper_ok _ _) ok
+      return {h with upper, bounded}
   -- Neither the target nor its range analysis may assume the proposed
   -- clause. The helper being compiled still carries its old upper bound.
   if let some proof := Wasm.Kernel.proveBound h upper then

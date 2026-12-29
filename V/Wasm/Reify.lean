@@ -1,4 +1,4 @@
-import V.ScalarExact
+import V.ScalarCanonical
 import V.Wasm.Function
 
 /-!

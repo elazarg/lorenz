@@ -45,7 +45,9 @@ def solver(root, tools):
     call("target", AFFINE, "--word", "scaleEight", "--ops", 4, error="no validated candidate fits")
     call("target", AFFINE, "--word", "cancelScale", "--result", 7, error="insufficient")
     a = run(tools, AFFINE, "scaleEight", scale, "--ops", 4)
-    b = run(tools, AFFINE, "cancelScale", fold, "--baseline", "--ops", 2, "--result", 7)
+    b = run(tools, AFFINE, "cancelScale", fold, "--baseline", "--ops", 2, "--result", 7,
+            "--suggest")
+    assert b.endswith("ensures result == 7\nensures result <= 7\n")
     assert price(a)["ops"] == 4 and price(b)["ops"] == 2
     assert "result<=7 v_steps<=14 " in b
     for path in (scale, fold):

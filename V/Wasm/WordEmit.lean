@@ -140,11 +140,15 @@ private def label (strategy : Strategy) :=
       | .storeAll => "locals"
     layout ++ if strategy.branch then "-if" else "-select"
 
-def proposals (arity : Nat) (t : Term) (baseline : Bool) : List Proposal := Id.run do
+/-- A proved public formula is another implementation candidate. Only the
+ordinary byte validator may approve the code it produces. -/
+def proposals (arity : Nat) (t : Term) (baseline : Bool) (promise : Option Term := none) :
+    List Proposal := Id.run do
   let mut seen : Std.HashSet ByteArray := {}
   let mut choices := []
-  let terms := if baseline then [t] else [t,(simplify t).canonical]
-  for term in terms do
+  let terms := if baseline then [("",t)] else
+    [("",t),("",(simplify t).canonical)] ++ promise.toList.map ("promise-",·)
+  for (origin,term) in terms do
     let uses := count term {}
     let modes := if baseline then [Sharing.storeAll] else [.inlineAll,.repeated,.storeAll]
     for share in modes do
@@ -154,7 +158,7 @@ def proposals (arity : Nat) (t : Term) (baseline : Bool) : List Proposal := Id.r
           let bytes := m.encode
           unless seen.contains bytes do
             seen := seen.insert bytes
-            choices := ⟨label plan,bytes⟩ :: choices
+            choices := ⟨origin ++ label plan,bytes⟩ :: choices
   return choices.reverse
 
 /-- The output bound must be justified by the submitted code and prior
@@ -173,7 +177,7 @@ def compile (h : Scalar.Helper) (req : Request) (goal : Option Nat := none)
   let original ← source h
   let candidates := match input with
     | some bytes => [⟨"binary",bytes⟩]
-    | none => proposals h.params.length original.val req.baseline
+    | none => proposals h.params.length original.val req.baseline h.result
   solve req candidates (check original goal) submitted
 
 structure Witness (h : Scalar.Helper) where
@@ -186,7 +190,7 @@ def proveBound (h : Scalar.Helper) (goal : Nat) : Option (Witness h) := do
   let original ← (source h .contract).toOption
   let mut prior := h.upper
   let mut best : Option (Witness h) := none
-  for plan in proposals h.params.length original.val false do
+  for plan in proposals h.params.length original.val false h.result do
     if let .ok c := validate original plan.bytes then
       let b := feedback c
       if b.val ≤ goal then return ⟨plan.bytes,c⟩

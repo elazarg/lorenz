@@ -39,6 +39,7 @@ private def usage : String := String.intercalate "\n" [
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
   "Use --word FN for a visible word helper and --result N for a result ceiling.",
+  "Add --suggest to --word or gpu --certify to recover checked source clauses.",
   "v demo --help                       list the reference demonstrations",
   "Use '-' for an empty CSV. Supply decimal 32-bit words, up to 4096 per array.",
   "Proofs, assumptions and limits for these commands are in docs/Verification.md."]

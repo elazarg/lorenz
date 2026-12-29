@@ -325,11 +325,14 @@ def main():
     parser.add_argument("--opt", default="opt-21", help="LLVM optimizer executable")
     parser.add_argument("--llc", default="llc-21", help="LLVM code generator executable")
     parser.add_argument("--baseline", action="store_true", help="start from V's baseline lowering")
+    parser.add_argument("--suggest", action="store_true", help="recover checked Lorenz source clauses")
     caps = ("ops", "bytes", "stack", "control", "locals", "pages", "result")
     for cap in caps:
         parser.add_argument("--" + cap, action="append", type=int, default=[], metavar="N")
     args = parser.parse_args()
     limits = [t for k in caps for n in getattr(args, k) for t in ("--" + k, str(n))]
+    if args.suggest:
+        limits.append("--suggest")
     try:
         word = lower_word(args.source, args.name, v=args.v, baseline=args.baseline)
         candidate = propose(word, opt=args.opt, llc=args.llc)

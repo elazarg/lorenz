@@ -1,5 +1,6 @@
 import V.Wasm.Dispatch
 import V.Wasm.WordEmit
+import V.Wasm.Suggest
 import V.CLI
 
 /-! The compiler and independent certificate checker share budget syntax. -/
@@ -32,6 +33,7 @@ structure Options where
   result : Option Nat
   search : Request
   candidates : List String
+  suggest : Bool
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
@@ -58,9 +60,12 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if let some n := bound then
     if word.isNone then throw "--result requires --word"
     result := some (← CLI.parseWord n).toNat
-  let search ← request review args
+  let suggest := args.contains "--suggest"
+  if suggest && word.isNone then throw "--suggest requires --word"
+  if args.count "--suggest" > 1 then throw "duplicate --suggest"
+  let search ← request review (args.erase "--suggest")
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
-  return ⟨word,result,search,extra.reverse⟩
+  return ⟨word,result,search,extra.reverse,suggest⟩
 
 structure Result where
   message : String
@@ -86,7 +91,10 @@ def word (h : Scalar.Helper) (opt : Options) (list : Bool) (input : Option ByteA
   let s ← Kernel.compile h opt.search opt.result input submitted
   let upper := (Kernel.feedback s.best.checked).val
   let label := s!"word {h.name} result<={upper} v_steps<={h.cost}"
-  return report s label list
+  let out := report s label list
+  unless opt.suggest do return out
+  let advice ← Kernel.fromModule s.best.checked
+  return {out with message := out.message ++ "\n" ++ advice.clauses}
 
 def read (path : System.FilePath) : IO (Except String ByteArray) := do
   try

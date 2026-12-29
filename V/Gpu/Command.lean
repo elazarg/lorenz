@@ -1,4 +1,5 @@
 import V.Gpu.Validate
+import V.Wasm.Suggest
 import V.Project
 
 /-! GPU commands never launch a kernel. Reports concern the selected
@@ -30,14 +31,17 @@ def find (root : Modules.Project) (name : String) : Except String Job := do
     | throw s!"no GPU request for '{name}' in this file"
   return j
 
-private def usage := "v gpu FILE FN [--inspect|--certify IMAGE.hsaco [--profile FILE]]"
+private def usage := "v gpu FILE FN [--inspect|--certify IMAGE.hsaco [--profile FILE] [--suggest]]"
 
 def run (job : Job) (args : List String) : IO (Except String String) := do
   if args.isEmpty then return .ok job.describe
   let [mode,file] := args.take 2 | return .error usage
   if mode != "--inspect" && mode != "--certify" then return .error usage
   let mut p := none
-  match args.drop 2 with
+  let opts := args.drop 2
+  let suggest := opts.contains "--suggest"
+  if suggest && mode != "--certify" then return .error "--suggest requires --certify"
+  match opts.erase "--suggest" with
   | [] => pure ()
   | ["--profile",path] =>
     match ← loadProfile path with
@@ -49,7 +53,12 @@ def run (job : Job) (args : List String) : IO (Except String String) := do
     let image ← bytes
     if mode == "--certify" then
       let c ← Native.validate job p image
-      return "certified native map\n" ++ job.launch ++ "\n" ++ c.toInspection.describe
+      let msg := "certified native map\n" ++ job.launch ++ "\n" ++ c.toInspection.describe
+      unless suggest do return msg
+      let some (t,_) := (Wasm.Kernel.reify Scalar.Term.var c.code.value.expr).run 1048576
+        | throw "cannot recover native expression"
+      let advice ← Wasm.Kernel.suggest job.helper t.val
+      return msg ++ "\n" ++ advice.clauses
     let r ← inspect job p image
     return "resource declarations fit (instructions unchecked)\n" ++ r.describe
 

@@ -1,0 +1,15 @@
+// A compiler proposed the formula 7. Lorenz rechecks these public
+// promises from the source without needing the compiler that found it.
+export cancelScale, successor;
+
+fn cancelScale(word x) returns word steps infer
+    ensures result == 7
+    ensures result <= 7 {
+  return x * 3 + x * 5 - (x << 3) + 7;
+}
+
+fn successor(word x) returns word steps infer
+    ensures result == 8
+    ensures result <= 8 {
+  return cancelScale(x) + 1;
+}

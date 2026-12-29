@@ -54,6 +54,11 @@ def search(root):
     text = invoke("triplePlus", dst)
     assert "O1 rejected" in text and "vgprs=5 exceeds 4" in text
     assert "selected O2 by code_bytes" in text and "v_steps<=6006" in text
+    command = [V, "gpu", MAPS, "triplePlus"]
+    suggestion = subprocess.check_output([*command, "--certify", dst, "--suggest"], text=True)
+    assert suggestion.endswith("ensures result == ((x * 3) + 7)\n")
+    denied = subprocess.run([*command, "--inspect", dst, "--suggest"], text=True, capture_output=True)
+    assert denied.returncode == 1 and "requires --certify" in denied.stderr
     # Change the tail guard from 1001 active lanes to 1002.
     change_instruction(dst, "triplePlus", 0xB00003E9, 0xB00003EA)
     invoke("triplePlus", dst, "--mode", "O2", error="exists")
