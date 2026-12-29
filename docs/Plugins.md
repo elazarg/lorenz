@@ -162,7 +162,14 @@ instruction grammar guided by the prepared plan. It reads operands
 and section sizes from the submitted bytes. It can reject equivalent
 binaries using a different loop structure. [The proof](../Lorenz/Plugin/Certificate.lean)
 uses the semantics of those instruction sequences and the existing
-scalar machine. The correspondence between that model and a real
+scalar machine. [The memory proof](../Lorenz/Plugin/Deployment.lean)
+starts with a length and a flat memory. On admission only the input
+prefix must be initialized. Every load stays within that prefix and
+every store stays within the output actually produced by this pass,
+even for a rejected frame. Denial needs no initialized words. Old
+scratch data cannot influence the result.
+
+The correspondence between that model and a real
 Wasm implementation is tested separately. Run
 `python3 -B tests/plugins.py` with Node and WABT installed to repeat
 the external checks.

@@ -17,6 +17,18 @@ private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit :
     check (cert.bill.pages == 1 && cert.bill.locals == 10) "frame layout"
     check ((read p (bytes.push 0)).isOk == false) "trailing data"
     let input := [42,0,0,7,0,1]
+    -- Restrict every access. Reducing either interval by a single word
+    -- must trap. Refusing admission is safe even with no accessible memory.
+    let fresh : Memory.Words := fun i => input[i]?.getD 0xdecafbad
+    let invoke := fun bytes steps mask =>
+      Memory.invoke p bytes fresh 6 steps 12 1 1 [] (· == [42,0,7]) mask
+    check (decide (invoke bytes 59 (Memory.regions p 6 3) = some ⟨4,some [42,0,7]⟩))
+      "flat memory payload"
+    check ((invoke bytes 59 (Memory.regions p 5 3)).isNone) "last input word unguarded"
+    check ((invoke bytes 59 (Memory.regions p 6 2)).isNone) "last output word unguarded"
+    check (decide (invoke bytes (rate * 6 + 10 |> BitVec.ofNat 32) (Memory.regions p 0 0) =
+      some ⟨0,none⟩)) "denial touched memory"
+    check ((invoke (bytes.push 0) 0 {}).isNone) "invalid bytes reached admission"
     let sample := p.tally input [] 59 12 1 1
     check (decide (sample = ⟨ops,3,depth⟩)) s!"path count {repr sample}"
     for (xs, payload) in [(input,some [42,0,7]), ([0,1],some []), ([],none),
@@ -33,6 +45,11 @@ private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit :
         let y := execute p bytes xs [] (BitVec.ofNat 32 a) (BitVec.ofNat 32 b)
           (BitVec.ofNat 32 f) (BitVec.ofNat 32 q) (fun _ => reply)
         check (decide (y = some r)) "source and decoded module disagree"
+        let memory : Memory.Words := fun i => xs[i]?.getD 0xdecafbad
+        let z := Memory.invoke p bytes memory (BitVec.ofNat 32 xs.length)
+          (BitVec.ofNat 32 a) (BitVec.ofNat 32 b) (BitVec.ofNat 32 f) (BitVec.ofNat 32 q)
+          [] (fun _ => reply) (Memory.regions p xs.length (provider.run [xs] []).1.length)
+        check (decide (z = y)) "flat and logical executions disagree"
   else throw (IO.userError "invalid frame provider")
 
 def main : IO Unit := do
