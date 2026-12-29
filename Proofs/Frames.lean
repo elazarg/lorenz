@@ -1,4 +1,5 @@
 import Lorenz.Proof
+import Lorenz.Stream.Append
 
 /-!
 # Exact framing and validation for the exported streams
@@ -123,6 +124,9 @@ private theorem test_eq (rs : Readers) (f : Frame) (key : String) (x : Word) :
 private theorem read_stack (f : Frame) o c :
     Frame.env ⟨f.vars, o, c⟩ = f.env := rfl
 
+private theorem pushed (f : Frame) (x : Word) vars cursors :
+    Frame.output ⟨vars, f.sink.push x, cursors⟩ = x :: f.output := rfl
+
 private def stuff (s : Registers) (x : Word) : Registers :=
   (s.1 + 1, if x = 0 then 0 :: 0 :: s.2 else x :: s.2)
 
@@ -137,7 +141,7 @@ private theorem stuff_step : Implements "frame.raw" encoderStep stuff := by
   intro rs f x k
   by_cases zero : x = 0#32 <;>
     simp [encoderStep, set, emit, Block.code, Prog.run, Prog.thenRun, sem, test_eq,
-      Act.apply, Expr.eval, Expr.run, Bin.eval, observe, read_write, read_stack, stuff, zero] <;>
+      Act.apply, Expr.eval, Expr.run, Bin.eval, observe, read_write, read_stack, pushed, stuff, zero] <;>
     exact ⟨rfl, rfl⟩
 
 private theorem write_output (f : Frame) k x : (f.write k x).output = f.output := rfl
@@ -149,7 +153,7 @@ private theorem consume_step (order : Bool) : Implements "phase" (decoderStep or
     simp [decoderStep, arm, phase, set, emit, Block.code, Prog.run, Prog.thenRun, sem, test_eq,
       Act.apply, Expr.eval, Expr.run, observe, read_write, consume]
   all_goals
-    repeat' (split <;> simp [*, read_write, read_stack, write_output, write_cursor])
+    repeat' (split <;> simp [*, read_write, read_stack, pushed, write_output, write_cursor])
 
 private def encoded (s : Registers) : List Word × Word :=
   ((1 :: 0 :: s.2).reverse, s.1)
@@ -301,5 +305,32 @@ theorem trailing (payload : List Word) (extra : Word) (rest : List Word) :
   change decoded (rest.foldl consume (3, payload.reverse)) = _
   rw [rejected]
   simp [decoded, flag]
+
+/-- These three providers only append. Each pass therefore needs exactly
+as many output slots as it emits, including on a rejected wire. -/
+theorem encoder_peak (payload : List Word) :
+    (encoder.provider.pass [payload] []).1.sink.high = (frame payload).length := by
+  have h := encoder.provider.peak_eq [payload] [] (by rw [encoder_body]; rfl)
+  change _ = (encode payload).1.length at h
+  rw [encode_eq] at h
+  exact h
+
+theorem decoder_peak (wire : List Word) :
+    (decoder.provider.pass [wire] []).1.sink.high = (decode wire).1.length :=
+  decoder.provider.peak_eq [wire] [] (by rw [decoder_body]; rfl)
+
+theorem fast_peak (wire : List Word) :
+    (fast.provider.pass [wire] []).1.sink.high = (decodeFast wire).1.length :=
+  fast.provider.peak_eq [wire] [] (by rw [fast_body]; rfl)
+
+theorem same_peak (wire : List Word) :
+    (fast.provider.pass [wire] []).1.sink.high = (decoder.provider.pass [wire] []).1.sink.high := by
+  rw [fast_peak, decoder_peak, fast_eq]
+
+theorem roundtrip_peaks (payload : List Word) :
+    (decoder.provider.pass [(encode payload).1] []).1.sink.high = payload.length ∧
+    (fast.provider.pass [(encode payload).1] []).1.sink.high = payload.length := by
+  rw [decoder_peak, fast_peak, roundtrip, roundtrip_fast]
+  exact ⟨rfl,rfl⟩
 
 end Lorenz.Library.Frames

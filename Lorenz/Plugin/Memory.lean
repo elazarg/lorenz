@@ -8,8 +8,9 @@ Loads use a cursor local, stores use the emission count and a fixed byte
 offset. Scalar operations use the WebAssembly expression semantics.
 
 The same execution succeeds with a watch on every load and store. The
-watch permits only initialized input words and the precise scratch slice
-produced by this pass. Even temporary accesses must respect those bounds.
+watch permits reads from initialized input and stores up to the largest
+scratch prefix reached. Rolling back a segment reduces the visible
+length. Its earlier stores still count toward the required space.
 -/
 namespace Lorenz.Plugin.Memory
 open Wasm (Word Env)
@@ -34,12 +35,19 @@ theorem Contains.slice_eq {mem : Words} {base : Nat} {xs : List Word}
   · intro i _ hi
     simpa [slice] using ok i _ (List.getElem?_eq_getElem hi)
 
+theorem Contains.prefix {mem : Words} {base : Nat} {xs ys : List Word}
+    (ok : Contains mem base xs) (shorter : ys <+: xs) : Contains mem base ys := by
+  obtain ⟨tail,rfl⟩ := shorter
+  intro i v hit
+  have lt := (List.getElem?_eq_some_iff.mp hit).choose
+  exact ok i v (by rwa [List.getElem?_append_left lt])
+
 structure Access where
   load : Nat → Bool := fun _ => true
   store : Nat → Bool := fun _ => true
 
-def regions (p : Plan) (input output : Nat) : Access :=
-  ⟨fun i => decide (i < input), fun i => decide (p.limit ≤ i ∧ i < p.limit + output)⟩
+def regions (p : Plan) (input high : Nat) : Access :=
+  ⟨fun i => decide (i < input), fun i => decide (p.limit ≤ i ∧ i < p.limit + high)⟩
 
 /-- The shift is an i32 instruction. The memory instruction adds its
 static offset to the unsigned address without modular reduction. -/
@@ -88,6 +96,28 @@ def Machine.emit (m : Machine) (p : Plan) (a : Access) (v : Word) : Option Machi
   let i ← index p.pages p.limit (m.env p.slots)
   if a.store i then some ({ m with mem := Wasm.store m.mem i v }.inc p.slots) else none
 
+theorem count_lt_first (p : Plan) : p.slots < p.first := by unfold Plan.first; omega
+
+theorem mark_lt_first {p : Plan} (yes : p.body.needsMark = true) : p.slots + 1 < p.first := by
+  rw [Plan.first,yes]
+  exact Nat.lt_succ_self _
+
+/-- Restore the saved length on zero. Otherwise advance the checkpoint.
+Both operations leave the underlying scratch words untouched. -/
+def Machine.settle (m : Machine) (p : Plan) (v : Word) : Machine :=
+  if v = 0 then m.set p.slots (m.env (p.slots+1))
+  else m.set (p.slots+1) (m.env p.slots)
+
+theorem Machine.settle_env (m : Machine) (p : Plan) (v : Word) {j : Nat}
+    (count : j ≠ p.slots) (mark : j ≠ p.slots + 1) : (m.settle p v).env j = m.env j := by
+  unfold settle
+  split <;> simp [Machine.set,Wasm.store,count,mark]
+
+@[simp] theorem Machine.settle_mem (m : Machine) (p : Plan) (v : Word) :
+    (m.settle p v).mem = m.mem := by
+  unfold settle
+  split <;> rfl
+
 /-- Execute the exit test even on the final visit. The extra natural
 counter bounds recursion and fails if the actual cursor fails to exit. -/
 def loop (p : Plan) (a : Access) (cur dst : Nat) (body : Machine → Option Machine) :
@@ -103,6 +133,7 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
   | .skip, _, m => some m
   | .set i e, _, m => (e.eval m.env).map (m.set i)
   | .emit e, _, m => (e.eval m.env).bind (m.emit p a)
+  | .finish e, _, m => (e.eval m.env).map (m.settle p)
   | .seq x y, cur, m => (execute p a x cur m).bind (execute p a y cur)
   | .branch e x y, cur, m => do
     if (← e.eval m.env) = 0 then execute p a y cur m else execute p a x cur m
@@ -110,7 +141,7 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
     loop p a cur i (execute p a b (cur+1)) (m.env 0).toNat (m.set cur 0)
 
 def run (p : Plan) (m : Machine) (a : Access := {}) : Option Machine :=
-  execute p a p.body (p.slots+1) m
+  execute p a p.body p.first m
 
 def start (xs args : List Word) (steps cells frames calls : Word) (mem : Words) : Machine :=
   ⟨(initial xs args steps cells frames calls).env,mem⟩
@@ -120,9 +151,10 @@ logical pass stores this list in reverse order. -/
 structure Agrees (p : Plan) (before : Machine) (s : State) (m : Machine) : Prop where
   locals : ∀ i, i < p.slots → m.env i = s.env i
   header : ∀ i, i < 5 → m.env i = before.env i
-  count : (m.env p.slots).toNat = s.output.length
+  count : (m.env p.slots).toNat = s.sink.size
+  mark : p.body.needsMark = true → (m.env (p.slots+1)).toNat = s.sink.mark
   scratch : Contains m.mem p.limit s.output.reverse
-  untouched : ∀ i, i < p.limit ∨ p.limit + s.output.length ≤ i → m.mem i = before.mem i
+  untouched : ∀ i, i < p.limit ∨ p.limit + s.sink.high ≤ i → m.mem i = before.mem i
 
 variable {p : Plan} {before m t u : Machine} {s : State}
 
@@ -142,7 +174,7 @@ theorem Agrees.payload (ok : Agrees p before s m) (size : p.limit < 2^30) :
       s.output.reverse := by
   rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (by omega),Nat.mul_div_cancel_left _ (by decide),
     ok.count]
-  simpa only [List.length_reverse] using ok.scratch.slice_eq
+  simpa only [State.output,List.length_reverse,s.sink.length_eq] using ok.scratch.slice_eq
 
 theorem eval_eq {slots : Nat} {e : Wasm.Expr} (safe : readsBelow slots e = true)
     {w w' : Env} (same : ∀ i, i < slots → w i = w' i) : e.eval w = e.eval w' := by
@@ -182,37 +214,73 @@ private theorem Agrees.set (ok : Agrees p before s m) {i : Nat}
     simp [Machine.set,Wasm.store,show j ≠ i by omega,ok.header j hj]
   count := by
     simpa [Machine.set,Wasm.store,show p.slots ≠ i by omega,State.write] using ok.count
+  mark yes := by
+    simpa [Machine.set,Wasm.store,show p.slots + 1 ≠ i by omega,State.write] using ok.mark yes
   scratch := ok.scratch
   untouched := ok.untouched
 
 private theorem Agrees.cursor (ok : Agrees p before s m) {cur : Nat}
-    (reserved : 5 ≤ p.slots) (high : p.slots < cur) (v : Word) :
-    Agrees p before s (m.set cur v) where
-  locals j hj := by simp [Machine.set,Wasm.store,show j ≠ cur by omega,ok.locals j hj]
-  header j hj := by simp [Machine.set,Wasm.store,show j ≠ cur by omega,ok.header j hj]
-  count := by simp [Machine.set,Wasm.store,Nat.ne_of_lt high,ok.count]
-  scratch := ok.scratch
-  untouched := ok.untouched
+    (reserved : 5 ≤ p.slots) (high : p.first ≤ cur) (v : Word) :
+    Agrees p before s (m.set cur v) := by
+  have large := Nat.lt_of_lt_of_le (count_lt_first p) high
+  refine ⟨?_,?_,?_,?_,ok.scratch,ok.untouched⟩
+  · intro j hj
+    simp [Machine.set,Wasm.store,show j ≠ cur by omega,ok.locals j hj]
+  · intro j hj
+    simp [Machine.set,Wasm.store,show j ≠ cur by omega,ok.header j hj]
+  · simp [Machine.set,Wasm.store,Nat.ne_of_lt large,ok.count]
+  · intro yes
+    have lt := Nat.lt_of_lt_of_le (mark_lt_first yes) high
+    simp [Machine.set,Wasm.store,Nat.ne_of_lt lt,ok.mark yes]
 
 private def push (m : Machine) (p : Plan) (count : Nat) (v : Word) : Machine :=
   { m with mem := Wasm.store m.mem (p.limit + count) v }.inc p.slots
 
 private theorem Agrees.emit (ok : Agrees p before s m) (reserved : 5 ≤ p.slots)
-    (small : s.output.length < 2^30) (v : Word) :
-    Agrees p before {s with output := v :: s.output} (push m p s.output.length v) where
+    (small : s.sink.size < 2^30) (v : Word) :
+    Agrees p before {s with sink := s.sink.push v} (push m p s.sink.size v) where
   locals j hj := by simp [push,Machine.inc,Machine.set,Wasm.store,Nat.ne_of_lt hj,ok.locals j hj]
   header j hj := by
     simp [push,Machine.inc,Machine.set,Wasm.store,show j ≠ p.slots by omega,ok.header j hj]
   count := by
     have first := increment_exact (i := m.env p.slots) (by rwa [ok.count])
-    simp only [push,Machine.inc,Machine.set,Wasm.store,ite_true,first,ok.count,List.length_cons]
+    simp only [push,Machine.inc,Machine.set,Wasm.store,ite_true,first,ok.count,Stream.Sink.push]
+  mark yes := by
+    simp [push,Machine.inc,Machine.set,Wasm.store,Stream.Sink.push,ok.mark yes]
   scratch := by
-    simpa only [push,Machine.inc,Machine.set,List.length_reverse,List.reverse_cons] using
-      extend ok.scratch v
+    simpa only [push,Machine.inc,Machine.set,State.output,Stream.Sink.push,List.length_reverse,
+      s.sink.length_eq,List.reverse_cons] using extend ok.scratch v
   untouched j hj := by
-    simp only [List.length_cons] at hj
-    change Wasm.store m.mem (p.limit + s.output.length) v j = _
+    change j < p.limit ∨ p.limit + max s.sink.high (s.sink.size+1) ≤ j at hj
+    change Wasm.store m.mem (p.limit + s.sink.size) v j = _
     rw [Wasm.store,ite_eq_right (by omega),ok.untouched _ (by omega)]
+
+private theorem Agrees.settle (ok : Agrees p before s m)
+    (reserved : 5 ≤ p.slots) (enabled : p.body.needsMark = true) (v : Word) :
+    Agrees p before {s with sink := s.sink.finish v} (m.settle p v) where
+  locals j hj := by
+    rw [Machine.settle_env _ _ _ (by omega) (by omega),ok.locals j hj]
+    rfl
+  header j hj := by rw [Machine.settle_env _ _ _ (by omega) (by omega),ok.header j hj]
+  count := by
+    change _ = (s.sink.finish v).size
+    rw [Stream.Sink.finish_size,Machine.settle]
+    split
+    · simp [Machine.set,Wasm.store,ok.mark enabled]
+    · simp [Machine.set,Wasm.store,ok.count]
+  mark yes := by
+    change _ = (s.sink.finish v).mark
+    rw [Stream.Sink.finish_mark,Stream.Sink.finish_size,Machine.settle]
+    split
+    · simp [Machine.set,Wasm.store,ok.mark yes]
+    · simp [Machine.set,Wasm.store,ok.count]
+  scratch := by
+    rw [Machine.settle_mem]
+    exact ok.scratch.prefix (s.sink.finish_prefix v)
+  untouched i hi := by
+    rw [Machine.settle_mem]
+    apply ok.untouched
+    simpa only [Stream.Sink.finish_high] using hi
 
 /-- The same input and final width apply inside every loop and branch. -/
 private structure Setup where
@@ -237,7 +305,7 @@ variable {d : Setup} {cur : Nat}
 /-- Ancestor cursors remain live while the current scan runs. No store
 to a local may affect a register beyond the declared frame either. -/
 private def Keeps (p : Plan) (cur : Nat) (m t : Machine) : Prop :=
-  ∀ j, p.slots < j → j < cur ∨ p.locals ≤ j → t.env j = m.env j
+  ∀ j, p.first ≤ j → j < cur ∨ p.locals ≤ j → t.env j = m.env j
 
 private theorem Keeps.refl (m : Machine) : Keeps p cur m m := fun _ _ _ => rfl
 
@@ -250,6 +318,7 @@ private theorem Keeps.down (h : Keeps p (cur+1) m t) : Keeps p cur m t :=
 private theorem Keeps.set (m : Machine) (i : Nat) (v : Word)
     (valid : i ≤ p.slots ∨ cur ≤ i ∧ i < p.locals) : Keeps p cur m (m.set i v) := by
   intro j hi out
+  have := count_lt_first p
   simp [Machine.set,Wasm.store,show j ≠ i by omega]
 
 private theorem length_eq (ok : Agrees d.p d.before s m) :
@@ -268,8 +337,8 @@ private theorem load_eq (ok : Agrees d.p d.before s m) {a : Access} (watch : All
   simp [Machine.load,loc,watch.1 _ lt,val]
 
 private theorem emit_eq (ok : Agrees d.p d.before s m) {a : Access} (watch : Allowed d a)
-    (fits : s.output.length < d.width) (v : Word) :
-    m.emit d.p a v = some (push m d.p s.output.length v) := by
+    (fits : s.sink.size < d.width) (v : Word) :
+    m.emit d.p a v = some (push m d.p s.sink.size v) := by
   have bound : d.p.limit + (m.env d.p.slots).toNat < d.p.pages * 16384 := by
     rw [ok.count]
     exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left fits _) d.room
@@ -277,19 +346,19 @@ private theorem emit_eq (ok : Agrees d.p d.before s m) {a : Access} (watch : All
   rw [ok.count] at loc
   simp [Machine.emit,loc,watch.2 _ fits,push]
 
-/-- Prove preservation and monotonicity together. Since an emission
-only appends, the final output bound pays for every prefix. -/
+/-- Prove preservation and monotonicity together. The final high-water
+mark covers every earlier store, including discarded segments. -/
 private def Sim (d : Setup) (cur : Nat) (source : State → Option State)
     (target : Access → Machine → Option Machine) (ready : Machine → Prop := fun _ => True) : Prop :=
-  ∀ {s r}, source s = some r → s.output.length ≤ r.output.length ∧
-    ∀ {m}, Agrees d.p d.before s m → ready m → r.output.length ≤ d.width →
+  ∀ {s r}, source s = some r → s.sink.high ≤ r.sink.high ∧
+    ∀ {m}, Agrees d.p d.before s m → ready m → r.sink.high ≤ d.width →
       ∃ t, Agrees d.p d.before r t ∧ Keeps d.p cur m t ∧ ∀ a, Allowed d a → target a m = some t
 
 private def Position (d : Setup) (cur : Nat) (rest : List Word) (m : Machine) : Prop :=
   (m.env cur).toNat + rest.length = d.xs.length ∧ d.xs.drop (m.env cur).toNat = rest
 
 private theorem visits_sound {i : Nat} {b : Code}
-    (high : d.p.slots < cur) (inside : cur < d.p.locals) (valid : 5 ≤ i ∧ i < d.p.slots)
+    (high : d.p.first ≤ cur) (inside : cur < d.p.locals) (valid : 5 ≤ i ∧ i < d.p.slots)
     (body : Sim d (cur+1) (b.eval d.xs) (fun a => execute d.p a b (cur+1)))
     (rest : List Word) :
     Sim d cur (visits i (b.eval d.xs) rest)
@@ -323,6 +392,7 @@ private theorem visits_sound {i : Nat} {b : Code}
     obtain ⟨w,hw,keep,visit⟩ := executeBody (known.set valid v) trivial (Nat.le_trans tail fit)
     have same : w.env cur = m.env cur := by
       rw [keep cur high (.inl (Nat.lt_succ_self _))]
+      have := count_lt_first d.p
       simp [Machine.set,Wasm.store,show cur ≠ i by omega]
     have next : ((w.inc cur).env cur).toNat = (m.env cur).toNat + 1 := by
       have size := d.size
@@ -346,7 +416,8 @@ private theorem visits_sound {i : Nat} {b : Code}
       load_eq known watch hit,visit a watch,finish a watch]
 
 private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p.slots = true)
-    (high : d.p.slots < cur) (space : cur + b.scans ≤ d.p.locals) :
+    (marks : b.needsMark = true → d.p.body.needsMark = true)
+    (high : d.p.first ≤ cur) (space : cur + b.scans ≤ d.p.locals) :
     Sim d cur (b.eval d.xs) (fun a => execute d.p a b cur) := by
   induction b generalizing cur with
   | skip =>
@@ -365,26 +436,41 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
   | emit e =>
     intro s r run
     obtain ⟨v,value,rfl⟩ := Option.map_eq_some_iff.mp run
-    refine ⟨Nat.le_succ _,?_⟩
+    refine ⟨Nat.le_max_left ..,?_⟩
     intro m known _ fits
-    have room : s.output.length < d.width := fits
-    have small : s.output.length < 2^30 := by
+    have room : s.sink.size < d.width := Nat.le_trans (Nat.le_max_right ..) fits
+    have small : s.sink.size < 2^30 := by
       have := d.pages
       have := d.room
       omega
-    refine ⟨push m d.p s.output.length v,known.emit d.reserved small v,?_,?_⟩
+    refine ⟨push m d.p s.sink.size v,known.emit d.reserved small v,?_,?_⟩
     · intro j hj _
+      have := count_lt_first d.p
       simp [push,Machine.inc,Machine.set,Wasm.store,show j ≠ d.p.slots by omega]
     · intro a watch
       have read : readsBelow d.p.slots e = true := safe
       simp [execute,eval_eq read known.locals,value,emit_eq known watch room]
+  | finish e =>
+    intro s r run
+    obtain ⟨v,value,rfl⟩ := Option.map_eq_some_iff.mp run
+    have enabled := marks rfl
+    refine ⟨Nat.le_of_eq (s.sink.finish_high v).symm,?_⟩
+    intro m known _ _
+    refine ⟨m.settle d.p v,known.settle d.reserved enabled v,?_,?_⟩
+    · intro j hj _
+      have := mark_lt_first enabled
+      exact Machine.settle_env _ _ _ (by omega) (by omega)
+    · intro a _
+      have read : readsBelow d.p.slots e = true := safe
+      simp [execute,eval_eq read known.locals,value]
   | seq x y hx hy =>
     rw [Code.scans] at space
+    rw [Code.needsMark,Bool.or_eq_true] at marks
     obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp safe
     intro s r run
     obtain ⟨u,one,two⟩ := Option.bind_eq_some_iff.mp run
-    obtain ⟨first,executeX⟩ := hx cur left high (by omega) one
-    obtain ⟨last,executeY⟩ := hy cur right high (by omega) two
+    obtain ⟨first,executeX⟩ := hx cur left (fun yes => marks (.inl yes)) high (by omega) one
+    obtain ⟨last,executeY⟩ := hy cur right (fun yes => marks (.inr yes)) high (by omega) two
     refine ⟨Nat.le_trans first last,?_⟩
     intro m known _ fits
     obtain ⟨t,ht,ct,executeT⟩ := executeX known trivial (Nat.le_trans last fits)
@@ -394,6 +480,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     simp [execute,executeT a watch,executeW a watch]
   | branch e x y hx hy =>
     rw [Code.scans] at space
+    rw [Code.needsMark,Bool.or_eq_true] at marks
     simp only [Code.scoped,Bool.and_eq_true] at safe
     obtain ⟨⟨read,left⟩,right⟩ := safe
     intro s r run
@@ -403,9 +490,9 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
         (fun a m => if v = 0 then execute d.p a y cur m else execute d.p a x cur m) := by
       by_cases zero : v = 0
       · simp only [ite_eq_left zero]
-        exact hy cur right high (by omega)
+        exact hy cur right (fun yes => marks (.inr yes)) high (by omega)
       · simp only [ite_eq_right zero]
-        exact hx cur left high (by omega)
+        exact hx cur left (fun yes => marks (.inl yes)) high (by omega)
     obtain ⟨size,exec⟩ := selected taken
     refine ⟨size,?_⟩
     intro m known _ fits
@@ -420,7 +507,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     have inside : cur < d.p.locals := by omega
     intro s r run
     obtain ⟨size,scan⟩ := visits_sound (b := b) high inside safe.1
-      (ih (cur+1) safe.2 (by omega) (by omega)) d.xs run
+      (ih (cur+1) safe.2 marks (by omega) (by omega)) d.xs run
     refine ⟨size,?_⟩
     intro m known _ fits
     have pos : Position d cur d.xs (m.set cur 0) := by
@@ -435,32 +522,35 @@ private theorem initial_agrees (p : Plan) (xs args : List Word) (steps cells fra
     (mem : Words) (arity : args.length + 5 ≤ p.slots) :
     let m := start xs args steps cells frames calls mem
     Agrees p m (initial xs args steps cells frames calls) m := by
-  refine ⟨fun _ _ => rfl,fun _ _ => rfl,?_,?_,fun _ _ => rfl⟩
-  · let values := [BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args
-    have length : values.length ≤ p.slots := by simp [values]; omega
+  let values := [BitVec.ofNat 32 xs.length,steps,cells,frames,calls] ++ args
+  have empty (i : Nat) (h : p.slots ≤ i) :
+      ((start xs args steps cells frames calls mem).env i).toNat = 0 := by
+    have length : values.length ≤ i := by simp [values]; omega
     simp only [start,initial_env]
-    change (values[p.slots]?.getD (0 : Word)).toNat = 0
+    change (values[i]?.getD (0 : Word)).toNat = 0
     rw [List.getElem?_eq_none length]
     rfl
-  · intro i v hit
-    cases hit
+  refine ⟨fun _ _ => rfl,fun _ _ => rfl,empty _ (Nat.le_refl _),
+    fun _ => empty _ (Nat.le_succ _),?_,fun _ _ => rfl⟩
+  intro i v hit
+  cases hit
 
 /-- The ordinary execution agrees with an execution that traps on
 any load or store outside its exact permitted word interval. -/
 structure Result (p : Plan) (before : Machine) (r : State) (out : Machine) : Prop
     extends Agrees p before r out where
-  checked : run p before (regions p (before.env 0).toNat r.output.length) = some out
+  checked : run p before (regions p (before.env 0).toNat r.sink.high) = some out
   outside : ∀ i, p.locals ≤ i → out.env i = before.env i
 
 /-- A successful logical pass with enough room runs on every memory
 containing the initialized input. User locals, budgets, scratch contents
-and the count are all recovered from the same final machine. -/
+and the count and optional mark are recovered from the same machine. -/
 theorem run_sound (p : Plan) (xs args : List Word) (steps cells frames calls : Word)
     (mem : Words) {r : State} (safe : p.body.scoped p.slots = true)
     (arity : args.length + 5 ≤ p.slots) (size : xs.length ≤ p.limit)
     (address : p.limit < 2^30) (pages : p.pages ≤ 65536) (loaded : Contains mem 0 xs)
     (logical : p.body.eval xs (initial xs args steps cells frames calls) = some r)
-    (room : p.limit + r.output.length ≤ p.pages * 16384) :
+    (room : p.limit + r.sink.high ≤ p.pages * 16384) :
     let before := start xs args steps cells frames calls mem
     ∃ out, run p before = some out ∧ Result p before r out := by
   let before := start xs args steps cells frames calls mem
@@ -468,8 +558,8 @@ theorem run_sound (p : Plan) (xs args : List Word) (steps cells frames calls : W
     simp only [before,start,initial_env]
     change (BitVec.ofNat 32 xs.length).toNat = xs.length
     rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (by omega)]
-  let d : Setup := ⟨p,xs,before,r.output.length,by omega,size,address,pages,room,loaded,length⟩
-  obtain ⟨_,exec⟩ := simulate d p.body (p.slots+1) safe (Nat.lt_succ_self _) (Nat.le_refl _) logical
+  let d : Setup := ⟨p,xs,before,r.sink.high,by omega,size,address,pages,room,loaded,length⟩
+  obtain ⟨_,exec⟩ := simulate d p.body p.first safe id (Nat.le_refl _) (Nat.le_refl _) logical
   obtain ⟨out,done,kept,pass⟩ := exec (initial_agrees p xs args steps cells frames calls mem arity)
     trivial (Nat.le_refl _)
   refine ⟨out,pass {} ⟨fun _ _ => rfl,fun _ _ => rfl⟩,done,?_,?_⟩
@@ -481,7 +571,7 @@ theorem run_sound (p : Plan) (xs args : List Word) (steps cells frames calls : W
     · intro j hj
       exact decide_eq_true ⟨Nat.le_add_right ..,Nat.add_lt_add_left hj _⟩
   · intro i hi
-    have lower : p.slots < i := by unfold Plan.locals at hi; omega
+    have lower : p.first ≤ i := by unfold Plan.locals at hi; omega
     exact kept i lower (.inr hi)
 
 /-- Discharge the layout obligations using preparation and a logical
@@ -491,7 +581,7 @@ theorem prepared_sound {e : Entry} (c : Prepared e) (xs args : List Word)
     (arity : args.length = e.provider.params.length) (size : xs.length ≤ e.limit)
     (loaded : Contains mem 0 xs)
     (logical : c.plan.body.eval xs (initial xs args steps cells frames calls) = some r)
-    (width : r.output.length ≤ e.provider.width xs.length) :
+    (width : r.sink.high ≤ e.provider.width xs.length) :
     let before := start xs args steps cells frames calls mem
     ∃ out, run c.plan before = some out ∧ Result c.plan before r out ∧
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
@@ -501,7 +591,7 @@ theorem prepared_sound {e : Entry} (c : Prepared e) (xs args : List Word)
     rw [arity,Nat.add_comm,← c.arity]
     exact c.regs.1
   have limit : c.plan.limit < 2^30 := c.limit.symm ▸ c.address
-  have space : c.plan.limit + r.output.length ≤ c.plan.pages * 16384 := by
+  have space : c.plan.limit + r.sink.high ≤ c.plan.pages * 16384 := by
     rw [c.limit]
     have budget := c.memory.2.2
     rw [Entry.room_eval] at budget

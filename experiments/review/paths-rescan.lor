@@ -1,0 +1,32 @@
+// Same contract as examples/plugins/paths.lor. Rescan once per match.
+stream keepPaths(mut array out, array input, word suffix) returns word steps infer {
+  let start = 0;
+  let pos = 0;
+  let ok = 1;
+  let tail = 0;
+
+  for x in input {
+    if x > 255 { set ok = 0; }
+    set pos = pos + 1;
+    if x == 0 {
+      let used = pos - start;
+      if used == 1 { set ok = 0; }
+      let hit = (used >= 5) & (tail == suffix);
+      if hit {
+        // Unsigned subtraction puts positions before start outside the range.
+        let cursor = 0;
+        for y in input {
+          if (cursor - start) < used { emit out y; }
+          set cursor = cursor + 1;
+        }
+      }
+      set start = pos;
+      set tail = 0;
+    } else {
+      set tail = (tail << 8) | x;
+    }
+  }
+  return ok & (start == pos);
+}
+
+plugin keepPaths upto 8192 publish with quota(Calls);

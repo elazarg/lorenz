@@ -7,11 +7,11 @@ A prepared plan retains the evidence used to check submitted code. -/
 namespace Lorenz.Plugin
 
 /-- Hold the budgets and input length read-only. Cursors and the
-emission count are invisible to the stream. -/
+output count and checkpoint are invisible to the stream. -/
 def Code.scoped (slots : Nat) : Code → Bool
   | .skip => true
   | .set i e => decide (5 ≤ i ∧ i < slots) && readsBelow slots e
-  | .emit e => readsBelow slots e
+  | .emit e | .finish e => readsBelow slots e
   | .seq a b => a.scoped slots && b.scoped slots
   | .branch t a b => readsBelow slots t && a.scoped slots && b.scoped slots
   | .scan i b => decide (5 ≤ i ∧ i < slots) && b.scoped slots

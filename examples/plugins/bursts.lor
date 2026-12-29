@@ -1,0 +1,39 @@
+// Filter bursts of unsigned byte samples in Fortran sequential files.
+// Each record has a four-byte little-endian length before and after its data.
+// Keep a burst if any raw sample reaches threshold. Subtract background from
+// each retained sample, clipping at zero. Reject split or truncated records.
+stream keepBursts(mut array dst, array input, word threshold, word background)
+    returns word steps infer {
+  let valid = (threshold <= 255) & (background <= 255);
+  let used = 0;
+  let size = 0;
+  let recent = 0;
+  let hit = 0;
+
+  for b in input {
+    if b > 255 { set valid = 0; }
+    set used = used + 1;
+    set recent = (recent >> 8) | (b << 24);
+    if used == 4 {
+      set size = recent;
+      if size > len(input) { set valid = 0; set size = 0; }
+    }
+
+    if (used > 4) & (used <= size + 4) {
+      set hit = hit | (b >= threshold);
+      emit dst b - min(b, background);
+    } else {
+      emit dst b;
+    }
+
+    if used == size + 8 {
+      if recent != size { set valid = 0; }
+      finish dst hit;
+      set used = 0;
+      set hit = 0;
+    }
+  }
+  return valid & (used == 0);
+}
+
+plugin keepBursts upto 8192 publish with quota(Calls);

@@ -43,7 +43,7 @@ theorem Code.eval_scoped {slots : Nat} {xs : List Word} {s t : State} {p : Code}
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
     obtain ⟨v,_,rfl⟩ := Option.map_eq_some_iff.mp run
     exact before.write safe.1 v
-  | emit e =>
+  | emit e | finish e =>
     obtain ⟨v,_,rfl⟩ := Option.map_eq_some_iff.mp run
     exact before
   | seq a b ha hb =>

@@ -99,6 +99,39 @@ They check the length of the regular file and the supplied grant
 before reading data, with one byte mapped to each word. The source
 commands simulate the host response. The Node host performs the write.
 
+## Filter records in one scan
+
+The [pathname filter](../examples/plugins/paths.lor) accepts nonempty
+NUL-terminated names, as produced by `find -print0`. It writes each byte
+to scratch while remembering the last four bytes of the name. At the
+terminator, `finish dst (length >= 4) & (tail == suffix);` keeps the name
+and terminator on a match. Otherwise the next name can reuse their space.
+An empty name or missing terminator invalidates the entire request.
+
+`.csv` packed in big-endian order is `778269558`. The 12 input bytes below
+require `25*n + 17 = 317` steps and `2*n = 24` cells. Using the same build
+and temporary directory as above, run
+
+```sh
+"$l" compile examples/plugins/paths.lor "$dir/paths.wasm" --pages 1
+printf 'a.csv\0b.txt\0' > "$dir/names"
+node tools/plugin.mjs "$dir/paths.wasm" --bytes "$dir/names" 317 24 1 1 778269558 --write "$dir/selected"
+od -An -c "$dir/selected"
+```
+
+The host receives `a.csv` and one NUL. The discarded `b.txt` bytes can
+remain in scratch. A checkpoint changes the payload length and offers
+no secure erasure.
+
+The [sample filter](../examples/plugins/bursts.lor) uses the same operation
+on a subset of [GNU Fortran sequential files](https://gcc.gnu.org/onlinedocs/gfortran/File-format-of-unformatted-sequential-files.html).
+Each record has a single byte array between two equal four-byte
+little-endian lengths. The filter selects records by the maximum raw
+sample and subtracts a background level with a floor of zero.
+It rejects split records, malformed lengths and truncated input before
+calling the host. Both examples accept up to 8,192 bytes in one Wasm
+page. [Reproduce the comparison with rescanning](../experiments/review/FINISH.md).
+
 ## Set a portable price
 
 ```text
@@ -200,7 +233,8 @@ A host that needs a deadline must enforce its own.
 
 The first target supports one reader, word parameters, linked scalar
 helpers, local assignments, conditionals, emissions, and nested
-single-reader scans. Both gates accept sums, products and `bits(n)`. The
+single-reader scans. A `finish` uses one additional local per function
+for the output checkpoint. Both gates accept sums, products and `bits(n)`. The
 compiler also handles maxima inferred from branches. For example, a
 stream that copies the input or emits two words needs `n + max(n, 2)`
 cells. A [checked crossing](../Lorenz/Loan/Crossing.lean) lets the guest
@@ -225,8 +259,9 @@ uses the semantics of those instruction sequences and the existing
 scalar machine. [The memory proof](../Lorenz/Plugin/Deployment.lean)
 starts with a length and a flat memory. On admission only the input
 prefix must be initialized. Every load stays within that prefix and
-every store stays within the output actually produced by this pass,
-even for a rejected frame. Denial needs no initialized words. Old
+every store stays within the largest scratch prefix the source pass
+writes, including discarded segments. Without `finish` the prefix is
+exactly the output, even for a rejected frame. Denial needs no initialized words. Old
 scratch data cannot influence the result. The [path cost proof](../Lorenz/Plugin/MemoryMeter.lean)
 uses those same loads, stores and control decisions. It accounts for
 each back edge and final exit test and proves agreement with `trace`.

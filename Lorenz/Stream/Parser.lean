@@ -82,7 +82,8 @@ private def block : Nat → Scope → Bool → Parser Block
     let mut scope := s
     let mut body := Block.skip
     for _ in [:257] do
-      match ← pop with
+      let op ← pop
+      match op with
       | "}" =>
         if result then throw "stream needs a final word return"
         return body
@@ -107,11 +108,11 @@ private def block : Nat → Scope → Bool → Parser Block
         let e ← scope.expr
         expect ";"
         body := .seq body (.step (.assign key e))
-      | "emit" =>
+      | "emit" | "finish" =>
         expect scope.target
         let e ← scope.expr
         expect ";"
-        body := .seq body (.step (.emit e))
+        body := .seq body (.step (if op == "emit" then .emit e else .finish e))
       | "for" =>
         let (source,inner) ← scope.scan
         let loop ← block depth inner false

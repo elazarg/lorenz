@@ -1,7 +1,8 @@
 import Lorenz.Stream.Model
 
-/-! The emission and work bounds hold for every branch and every initial frame.
-Each loop multiplies the price of one iteration by a bound on its visit count. -/
+/-! Work and peak scratch bounds hold for every branch and initial frame.
+Discarding a segment can free space without lowering the peak. Each loop
+multiplies the price of one iteration by a bound on its visit count. -/
 namespace Lorenz.Stream
 open Scalar
 
@@ -9,21 +10,22 @@ abbrev Code := Prog Op Frame Frame
 
 def Valid (p : Code) (work count : Nat) : Prop := ∀ f s,
   let r := p.run sem f s
-  r.2.Le (.tick work) ∧ r.1.output.length ≤ f.output.length + count
+  r.2.Le (.tick work) ∧ r.1.sink.high ≤ f.sink.high + count
 
-private theorem step_output (a : Act) (f : Frame) :
-    (a.apply f).output.length = f.output.length + a.count := by
+private theorem step_peak (a : Act) (f : Frame) :
+    (a.apply f).sink.high ≤ f.sink.high + a.count := by
   cases a with
+  | emit => exact Nat.max_le.mpr ⟨Nat.le_succ _, Nat.succ_le_succ f.sink.bounded⟩
   | advance scan =>
     simp only [Act.apply, Act.count, Nat.add_zero, Scan.advance]
     split
     · cases scan <;> simp [Frame.write]
-      split <;> rfl
-    · rfl
+      split <;> exact Nat.le_refl _
+    · exact Nat.le_refl _
   | _ => simp [Act.apply, Act.count, Frame.write]
 
-private theorem test_output (g : Test) (rs : Readers) (f : Frame) :
-    ((g.choose rs f).elim id id).output = f.output := by
+private theorem test_sink (g : Test) (rs : Readers) (f : Frame) :
+    ((g.choose rs f).elim id id).sink = f.sink := by
   cases g <;> simp only [Test.choose] <;> split <;> rfl
 
 namespace Valid
@@ -32,7 +34,7 @@ variable {p q : Code} {u v c d : Nat}
 
 theorem step (a : Act) : Valid (.prim (.step a)) a.cost a.count := by
   intro f _
-  exact ⟨.refl _, Nat.le_of_eq (step_output a f)⟩
+  exact ⟨.refl _, step_peak a f⟩
 
 theorem seq (hp : Valid p u c) (hq : Valid q v d) : Valid (.seq p q) (u+v) (c+d) := by
   intro f s
@@ -63,20 +65,20 @@ theorem loop (hp : Valid p u c) (n : Nat) : Valid (.loop n p) (n*u) (n*c) := by
 theorem branch (rs : Readers) (g : Test) (hp : Valid p u c) (hq : Valid q v d) :
     Valid (.seq (.prim (.test rs g)) (.branch p q)) (g.cost + max u v) (0 + max c d) := by
   intro f s
-  have ht := test_output g rs f
+  have ht := test_sink g rs f
   simp only [Prog.run, Prog.thenRun, sem, Nat.zero_add]
   rw [← Usage.tick_seq]
   cases he : g.choose rs f with
   | inl a =>
     rw [he] at ht
-    change a.output = f.output at ht
+    change a.sink = f.sink at ht
     have k := hp.weaken (Nat.le_max_left u v) (Nat.le_max_left c d) a
       ((Usage.tick g.cost).cells.remaining s)
     rw [← ht]
     exact ⟨Usage.seq_mono (.refl _) k.1, k.2⟩
   | inr b =>
     rw [he] at ht
-    change b.output = f.output at ht
+    change b.sink = f.sink at ht
     have k := hq.weaken (Nat.le_max_right u v) (Nat.le_max_right c d) b
       ((Usage.tick g.cost).cells.remaining s)
     rw [← ht]
@@ -112,11 +114,15 @@ theorem Func.work_bounded (f : Func) (readers : Readers) (args : List Word) (n :
   (f.body.valid readers n h (f.start readers args) 0).1.trans
     (Usage.tick_mono (by simpa only [Func.cost, Formula.bound_eval] using f.work.valid n))
 
+theorem Func.peak_bounded (f : Func) (readers : Readers) (args : List Word) (n : Nat)
+    (h : ∀ xs ∈ readers, xs.length ≤ n) : (f.pass readers args).1.sink.high ≤ f.width n := by
+  have peak := (f.body.valid readers n h (f.start readers args) 0).2
+  refine Nat.le_trans ?_ (f.output.valid n)
+  simpa only [pass, start, Sink.empty, Formula.bound_eval, Nat.zero_add] using peak
+
 theorem Func.bounded (f : Func) (readers : Readers) (args : List Word) (n : Nat)
     (h : ∀ xs ∈ readers, xs.length ≤ n) : (f.run readers args).1.length ≤ f.width n := by
-  have hlen := (f.body.valid readers n h (f.start readers args) 0).2
-  refine Nat.le_trans ?_ (f.output.valid n)
-  simpa only [run, pass, start, Formula.bound_eval, List.length_reverse, List.length_nil,
-    Nat.zero_add] using hlen
+  simp only [run, Frame.output, List.length_reverse, Sink.length_eq]
+  exact Nat.le_trans (f.pass readers args).1.sink.bounded (f.peak_bounded readers args n h)
 
 end Lorenz.Stream

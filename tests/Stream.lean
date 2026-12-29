@@ -27,14 +27,28 @@ private def checkPass (f : Func) (rs : Readers) (args : List Word)
   let (out, ret) := f.run rs args
   unless out == expected && ret == result do
     throw (IO.userError s!"{f.name} got {out}, returned {ret}")
-  let actual := (f.pass rs args).2.steps.peak
-  unless width == f.width n && out.length ≤ width && cost == f.cost n && actual ≤ cost do
+  let pass := f.pass rs args
+  let actual := pass.2.steps.peak
+  let peak := pass.1.sink.high
+  unless width == f.width n && out.length ≤ peak && peak ≤ width && cost == f.cost n && actual ≤ cost do
     throw (IO.userError s!"{f.name} n={n} work={actual}/{f.cost n} {f.formula}, width={f.width n} {f.widthFormula}")
 
 private def reject (s : String) : IO Unit := do
   if let .ok _ := readStream s then throw (IO.userError s!"accepted invalid program {s}")
 
 def main : IO Unit := do
+  let segments ← inlineStream "stream parts(mut array d, array a) steps infer {
+    for x in a { emit d x; finish d x; }
+    emit d 7; emit d 8; finish d 0;
+    emit d 9;
+  }"
+  checkPass segments [[0,2,0,3]] [] [2,3,9] 0 7 29
+  let state := (segments.pass [[0,2,0,3]] []).1.sink
+  unless (state.mark,state.size,state.high) == (2,3,4) do
+    throw (IO.userError "lost the committed prefix or the peak of a discarded segment")
+  reject "stream wrong(mut array d, array a) steps infer { finish a 0; }"
+  reject "stream missing(mut array d) steps infer { finish d; }"
+  reject "stream cheap(mut array d) steps 4 width 0 { emit d 1; finish d 0; }"
   let frame ← exampleFile "framing"
   unless frame.formula == "(10*n + 9)" && frame.widthFormula == "(2*n + 2)" do
     throw (IO.userError "unexpected framing formulas")

@@ -25,6 +25,11 @@ private def body (p : Plan) : Code → Nat → ByteArray → ByteArray
     let push := e.encode (address out p.slots)
     let store := putNat ((push.push 0x36).push 2) (4 * p.limit)
     inc store p.slots
+  | .finish e, _, out =>
+    let start := ((e.encode out).push 0x04).push 0x40
+    let saved := localSet (getLocal start p.slots) (p.slots+1)
+    let restored := localSet (getLocal (saved.push 0x05) (p.slots+1)) p.slots
+    restored.push 0x0b
   | .seq a b, cur, out => body p b cur (body p a cur out)
   | .branch test yes no, cur, out =>
     let start := ((test.encode out).push 0x04).push 0x40
@@ -47,7 +52,7 @@ private def function (p : Plan) :=
   let steps := exitIf ((p.steps.encode (getLocal input 1)).push 0x49) 0
   let cells := exitIf ((p.cells.encode (getLocal steps 2)).push 0x49) 0
   let frames := exitIf ((getLocal cells 3).push 0x45) 0
-  let pass := body p p.body (p.slots+1) frames
+  let pass := body p p.body p.first frames
   let valid := exitIf ((getLocal pass p.result).push 0x45) 1
   let funded := exitIf ((getLocal valid 4).push 0x45) 2
   let args := getLocal (lit funded (4 * p.limit)) p.slots

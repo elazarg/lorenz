@@ -31,7 +31,7 @@ private def state (f : Frame) (xs ys : List Word) : Frame :=
   { f with cursors := (xs,ys) :: f.cursors }
 
 private def send (f : Frame) (h : Heads) (x : Word) : Frame :=
-  { f.write h.item x with output := x :: f.output }
+  { f.write h.item x with sink := f.sink.push x }
 
 private theorem one (h : Heads) {le} (ok : h.agrees le) (xs ys : List Word)
     (f : Frame) (s : Nat) :
@@ -51,7 +51,7 @@ private theorem visits (h : Heads) {le} (ok : h.agrees le)
   induction n generalizing xs ys f s with
   | zero =>
     obtain ⟨rfl, rfl⟩ : xs = [] ∧ ys = [] := by simpa using len
-    simp [Prog.iter, state]
+    simp [Prog.iter, state, Frame.output]
   | succ n ih =>
     simp only [Prog.iter, Prog.thenRun, one h ok]
     cases xs <;> cases ys <;> simp only [List.length_cons, List.length_nil] at len
@@ -59,13 +59,13 @@ private theorem visits (h : Heads) {le} (ok : h.agrees le)
     · simp only [List.isEmpty, Bool.false_or, Bool.not_true, Bool.false_and, Bool.false_eq_true,
         ite_false, List.tail_cons, List.headD_cons]
       rw [ih _ _ (by simp; omega)]
-      simp [send]
+      simp [send, Frame.output, Sink.push]
     · simp only [List.isEmpty, Bool.true_or, ite_true, List.tail_cons, List.headD_cons]
       rw [ih _ _ (by simp; omega)]
-      simp [send]
+      simp [send, Frame.output, Sink.push]
     · simp only [List.isEmpty, Bool.false_or, Bool.not_false, Bool.true_and, List.tail_cons,
         List.headD_cons, List.cons_merge_cons]
-      split <;> rw [ih _ _ (by simp; omega)] <;> simp [send]
+      split <;> rw [ih _ _ (by simp; omega)] <;> simp [send, Frame.output, Sink.push]
 
 /-- No sortedness premise is needed for exact agreement on the output. -/
 theorem run (f : Func) (h : Heads) (body : f.body = h.block) {le} (ok : h.agrees le)

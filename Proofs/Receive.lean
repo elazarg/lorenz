@@ -51,10 +51,11 @@ structure Decoder {src bytes cap} (r : Replay src bytes cap) : Prop where
   quote : ∀ n, r.entry.quote n = ⟨8*n+11,n+n,1⟩
   size : r.entry.limit = 4096
   decode_eq : ∀ xs, r.entry.provider.run [xs] [] = decode xs
+  peak_eq : ∀ xs, (r.entry.provider.pass [xs] []).1.sink.high = (decode xs).1.length
 
-theorem original_ok : Decoder original := ⟨arity,price,limit,run⟩
+theorem original_ok : Decoder original := ⟨arity,price,limit,run,peak⟩
 theorem replacement_ok : Decoder replacement :=
-  ⟨fast_arity,fast_price,fast_limit, fun xs => (fast_run xs).trans (fast_eq xs)⟩
+  ⟨fast_arity,fast_price,fast_limit, fun xs => (fast_run xs).trans (fast_eq xs),fast_high⟩
 
 namespace Decoder
 variable {src bytes cap} {r : Replay src bytes cap} (d : Decoder r)
@@ -80,7 +81,7 @@ theorem receive (wire : List Word) (steps cells frames calls : Word)
     go {} = expected ∧ go (Memory.regions r.plan wire.length (decode wire).1.length) = expected := by
   have proof := r.run wire [] steps cells frames calls mem host len (by simp [d.params])
     (fun funded => staged ((d.admitted ..).mp funded))
-  simpa only [d.outcome,d.decode_eq] using proof
+  simpa only [d.outcome,d.peak_eq] using proof
 
 end Decoder
 

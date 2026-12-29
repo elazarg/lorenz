@@ -64,7 +64,7 @@ theorem run (xs args : List Word) (steps cells frames calls : Word)
     (len : xs.length < 2^32) (arity : args.length = r.entry.provider.params.length)
     (loaded : r.entry.admitted xs.length (allowance steps cells frames) = true →
       Memory.Contains mem 0 xs) :
-    let used := (r.entry.provider.run [xs] args).1.length
+    let used := (r.entry.provider.pass [xs] args).1.sink.high
     let expected := some (r.entry.run xs args (allowance steps cells frames) calls.toNat host)
     let run := fun a => r.invoke mem (BitVec.ofNat 32 xs.length) steps cells frames calls args host a
     run {} = expected ∧ run (Memory.regions r.plan xs.length used) = expected :=

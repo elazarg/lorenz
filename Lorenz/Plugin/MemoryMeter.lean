@@ -57,6 +57,8 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
   | .skip, _, m => (some m,zero)
   | .set i e, cur, m => (execute p a (.set i e) cur m,(e.spent m.env).unary)
   | .emit e, cur, m => (execute p a (.emit e) cur m,emit (e.spent m.env))
+  | .finish e, cur, m =>
+    (execute p a (.finish e) cur m,(e.spent m.env).enter ⟨2,1,0⟩)
   | .seq x y, cur, m => chain (executeMeter p a x cur m) (executeMeter p a y cur)
   | .branch e x y, cur, m =>
     let testCost := e.spent m.env
@@ -69,7 +71,7 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
     loopMeter p a cur i (executeMeter p a b (cur+1)) (m.env 0).toNat (m.set cur 0) startScan
 
 def meter (p : Plan) (m : Machine) (a : Access := {}) : Option Machine × Cost :=
-  executeMeter p a p.body (p.slots+1) m
+  executeMeter p a p.body p.first m
 
 private theorem loopMeter_loop (p : Plan) (a : Access) (cur dst : Nat)
     (body : Machine → Option Machine × Cost) (k : Nat) (m : Machine) (c : Cost) :
@@ -91,7 +93,7 @@ private theorem loopMeter_loop (p : Plan) (a : Access) (cur dst : Nat)
 theorem executeMeter_execute (p : Plan) (a : Access) (b : Code) (cur : Nat) (m : Machine) :
     (executeMeter p a b cur m).1 = execute p a b cur m := by
   induction b generalizing cur m with
-  | skip | set | emit => rfl
+  | skip | set | emit | finish => rfl
   | seq x y hx hy =>
     simp only [executeMeter,chain,hx,hy,execute]
     cases h : execute p a x cur m <;> simp [h,hx]
@@ -171,7 +173,7 @@ private structure Same (d : Reader) (s : State) (m : Machine) : Prop where
   input : Contains m.mem 0 d.xs
 
 private def Cursors (d : Reader) (cur : Nat) (m t : Machine) : Prop :=
-  ∀ j, d.p.slots < j → j < cur → t.env j = m.env j
+  ∀ j, d.p.first ≤ j → j < cur → t.env j = m.env j
 
 private def Coupled (d : Reader) (a : Access) (cur : Nat) (b : Code) : Prop :=
   ∀ {s r : State} {m t : Machine}, Same d s m → b.eval d.xs s = some r →
@@ -194,7 +196,7 @@ private theorem Same.cursor (h : Same d s m) (high : d.p.slots < cur) (v : Word)
   input := h.input
 
 private theorem Same.emit (h : Same d s m) {v : Word} (ok : m.emit d.p a v = some t) :
-    Same d {s with output := v :: s.output} t ∧ Cursors d cur m t := by
+    Same d {s with sink := s.sink.push v} t ∧ Cursors d cur m t := by
   have reserve := d.reserved
   unfold Machine.emit at ok
   obtain ⟨i,loc,write⟩ := Option.bind_eq_some_iff.mp ok
@@ -217,7 +219,23 @@ private theorem Same.emit (h : Same d s m) {v : Word} (ok : m.emit d.p a v = som
     change Wasm.store m.mem i v (0+j) = w
     rw [Wasm.store,ite_eq_right (by omega),h.input j w seen]
   · intro j hj _
+    have := count_lt_first d.p
     simp [Machine.inc,Machine.set,Wasm.store,show j ≠ d.p.slots by omega]
+
+private theorem Same.settle (h : Same d s m) (mark : d.p.body.needsMark = true) (v : Word) :
+    Same d {s with sink := s.sink.finish v} (m.settle d.p v) ∧
+      Cursors d cur m (m.settle d.p v) := by
+  have reserve := d.reserved
+  refine ⟨⟨?_,?_,?_⟩,?_⟩
+  · intro j hj
+    rw [Machine.settle_env _ _ _ (by omega) (by omega)]
+    exact h.locals j hj
+  · rw [Machine.settle_env _ _ _ (by omega) (by omega),h.length]
+  · rw [Machine.settle_mem]
+    exact h.input
+  · intro j hj _
+    have := mark_lt_first mark
+    exact Machine.settle_env _ _ _ (by omega) (by omega)
 
 private theorem load_word (same : Same d s m) {v x : Word}
     (hit : d.xs[(m.env cur).toNat]? = some x) (read : m.load d.p a cur = some v) : v = x := by
@@ -229,7 +247,7 @@ private theorem load_word (same : Same d s m) {v x : Word}
   split at read <;> cases read
   exact same.input _ _ hit
 
-private theorem loop_cost {i : Nat} {b : Code} (high : d.p.slots < cur)
+private theorem loop_cost {i : Nat} {b : Code} (high : d.p.first ≤ cur)
     (valid : 5 ≤ i ∧ i < d.p.slots) (body : Coupled d a (cur+1) b)
     (rest : List Word) {s r : State} {m t : Machine} (known : Same d s m)
     (size : (m.env cur).toNat + rest.length = d.xs.length)
@@ -250,6 +268,7 @@ private theorem loop_cost {i : Nat} {b : Code} (high : d.p.slots < cur)
     cases physical
     exact ⟨known,fun _ _ _ => rfl,rfl⟩
   | cons x xs ih =>
+    have count := count_lt_first d.p
     rw [List.length_cons] at size
     have more : ¬(m.env cur).toNat ≥ (m.env 0).toNat := by rw [known.length]; omega
     simp only [List.length_cons,loop,ite_eq_right more,bind] at physical
@@ -268,7 +287,7 @@ private theorem loop_cost {i : Nat} {b : Code} (high : d.p.slots < cur)
       have := d.address
       simp only [Machine.inc,Machine.set,Wasm.store,ite_true,same]
       exact increment_exact (by omega)
-    have inc : Same d u (w.inc cur) := current.cursor high _
+    have inc : Same d u (w.inc cur) := current.cursor (by omega) _
     have rest' : d.xs.drop ((w.inc cur).env cur).toNat = xs := by
       rw [next,← List.tail_drop,remaining,List.tail_cons]
     obtain ⟨result,stable,total⟩ := ih inc (by omega) rest' rest finish
@@ -282,7 +301,9 @@ private theorem loop_cost {i : Nat} {b : Code} (high : d.p.slots < cur)
         paid,total,List.foldl_cons,logicalStep,Code.meter_eval,head,test_visit]
 
 private theorem coupled (d : Reader) (a : Access) (cur : Nat) (b : Code)
-    (safe : b.scoped d.p.slots = true) (high : d.p.slots < cur) : Coupled d a cur b := by
+    (safe : b.scoped d.p.slots = true) (high : d.p.first ≤ cur)
+    (marked : b.needsMark = true → d.p.body.needsMark = true) : Coupled d a cur b := by
+  have count := count_lt_first d.p
   induction b generalizing cur with
   | skip =>
     intro s r m t h src dst
@@ -308,16 +329,27 @@ private theorem coupled (d : Reader) (a : Access) (cur : Nat) (b : Code)
     refine ⟨ht,kept,?_⟩
     rw [executeMeter,Code.meter,spent_eq read h.locals]
     exact emit_eq _
+  | finish e =>
+    have read : readsBelow d.p.slots e = true := safe
+    intro s r m t h src dst
+    obtain ⟨v,value,rfl⟩ := Option.map_eq_some_iff.mp src
+    rw [execute,eval_eq read h.locals,value] at dst
+    cases dst
+    obtain ⟨ht,kept⟩ := h.settle (cur := cur) (marked rfl) v
+    refine ⟨ht,kept,?_⟩
+    simp only [executeMeter,Code.meter,spent_eq read h.locals]
   | seq x y hx hy =>
+    simp only [Code.needsMark,Bool.or_eq_true,or_imp] at marked
     obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp safe
     intro s r m t h src dst
     obtain ⟨u,one,two⟩ := Option.bind_eq_some_iff.mp src
     obtain ⟨v,first,last⟩ := Option.bind_eq_some_iff.mp dst
-    obtain ⟨hu,kx,px⟩ := hx cur left high h one first
-    obtain ⟨hr,ky,py⟩ := hy cur right high hu two last
+    obtain ⟨hu,kx,px⟩ := hx cur left high marked.1 h one first
+    obtain ⟨hr,ky,py⟩ := hy cur right high marked.2 hu two last
     refine ⟨hr,fun j lo hi => (ky j lo hi).trans (kx j lo hi),?_⟩
     simp only [executeMeter,chain,executeMeter_execute,first,px,py,logicalSeq _ _ _ _ _ one]
   | branch e x y hx hy =>
+    simp only [Code.needsMark,Bool.or_eq_true,or_imp] at marked
     simp only [Code.scoped,Bool.and_eq_true] at safe
     obtain ⟨⟨read,left⟩,right⟩ := safe
     intro s r m t h src dst
@@ -326,10 +358,10 @@ private theorem coupled (d : Reader) (a : Access) (cur : Nat) (b : Code)
     simp only [executeMeter,Code.meter,spent_eq read h.locals,eval_eq read h.locals,value]
     by_cases zero : v = 0
     · simp only [ite_eq_left zero] at taken dst ⊢
-      obtain ⟨hr,kept,paid⟩ := hy cur right high h taken dst
+      obtain ⟨hr,kept,paid⟩ := hy cur right high marked.2 h taken dst
       exact ⟨hr,kept,congrArg _ paid⟩
     · simp only [ite_eq_right zero] at taken dst ⊢
-      obtain ⟨hr,kept,paid⟩ := hx cur left high h taken dst
+      obtain ⟨hr,kept,paid⟩ := hx cur left high marked.1 h taken dst
       exact ⟨hr,kept,congrArg _ paid⟩
   | scan i body ih =>
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
@@ -337,7 +369,7 @@ private theorem coupled (d : Reader) (a : Access) (cur : Nat) (b : Code)
     have init : (m.set cur 0).env cur = 0 := by simp [Machine.set,Wasm.store]
     rw [execute,h.length] at dst
     obtain ⟨hr,kept,paid⟩ := loop_cost (b := body) high safe.1
-      (ih (cur+1) safe.2 (by omega)) d.xs (h.cursor high 0)
+      (ih (cur+1) safe.2 (by omega) marked) d.xs (h.cursor (by omega) 0)
       (by rw [init]; simp) (by rw [init]; simp) src dst startScan
     refine ⟨hr,?_,?_⟩
     · intro j lo hi
@@ -347,7 +379,7 @@ private theorem coupled (d : Reader) (a : Access) (cur : Nat) (b : Code)
       exact paid
 
 /-- The operand expressions and all selected branches agree even when
-the physical count and scan cursors differ from unused logical locals. -/
+the physical count, checkpoint and cursors differ from unused logical locals. -/
 theorem meter_spent {e : Entry} (c : Prepared e) (xs args : List Word)
     (steps cells frames calls : Word) (mem : Words) {a : Access} {r : State} {out : Machine}
     (size : xs.length ≤ e.limit) (loaded : Contains mem 0 xs)
@@ -373,23 +405,24 @@ theorem meter_spent {e : Entry} (c : Prepared e) (xs args : List Word)
     simp only [start,initial_env]
     change (BitVec.ofNat 32 xs.length).toNat = xs.length
     rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt len]
-  exact (coupled d a (c.plan.slots+1) c.plan.body c.safe (Nat.lt_succ_self _)
+  exact (coupled d a c.plan.first c.plan.body c.safe (Nat.le_refl _) id
     initialOK logical physical).2.2
 
 /-- A prepared pass has the same path cost with or without strict
-access checks. The final control words are those used by Plan.tally. -/
+access checks. Check every word written, including any discarded by
+a checkpoint. The final control words are those used by Plan.tally. -/
 theorem prepared_meter {e : Entry} (c : Prepared e) (xs args : List Word)
     (steps cells frames calls : Word) (mem : Words)
     (arity : args.length = e.provider.params.length) (size : xs.length ≤ e.limit)
     (loaded : Contains mem 0 xs) :
     let s := initial xs args steps cells frames calls
     let m := start xs args steps cells frames calls mem
-    let used := (e.provider.run [xs] args).1.length
+    let used := (e.provider.pass [xs] args).1.sink.high
     ∃ out, meter c.plan m = (some out,c.plan.body.spent xs s) ∧
       meter c.plan m (regions c.plan xs.length used) = (some out,c.plan.body.spent xs s) ∧
       out.env c.plan.result = ((c.plan.body.meter xs s).1.getD s).env c.plan.result ∧
       out.env 4 = calls := by
-  obtain ⟨r,src,words,_,width⟩ := c.pass xs args steps cells frames calls arity
+  obtain ⟨r,src,_,_,buffer,width⟩ := c.pass xs args steps cells frames calls arity
   obtain ⟨t,plain,ok,flag,quota,_⟩ := prepared_sound c xs args steps cells frames calls mem
     arity size loaded src width
   have len : ((start xs args steps cells frames calls mem).env 0).toNat = xs.length := by
@@ -399,7 +432,7 @@ theorem prepared_meter {e : Entry} (c : Prepared e) (xs args : List Word)
   have guarded := ok.checked
   rw [len] at guarded
   dsimp only
-  rw [← words,List.length_reverse,Code.meter_eval,src]
+  rw [← buffer,Code.meter_eval,src]
   have costs {a : Access} (runOK : run c.plan (start xs args steps cells frames calls mem) a = some t) :
       meter c.plan (start xs args steps cells frames calls mem) a =
         (some t,c.plan.body.spent xs (initial xs args steps cells frames calls)) :=
@@ -602,7 +635,7 @@ theorem invokeMeter_tally {e : Entry} {bytes : ByteArray} (c : Certificate e byt
     (mem : Words) (host : List Word → Bool) (len : xs.length < 2^32)
     (arity : args.length = e.provider.params.length)
     (loaded : e.admitted xs.length (allowance steps cells frames) = true → Contains mem 0 xs) :
-    let used := (e.provider.run [xs] args).1.length
+    let used := (e.provider.pass [xs] args).1.sink.high
     let observed := fun a =>
       invokeMeter c.plan bytes mem (BitVec.ofNat 32 xs.length) steps cells frames calls args host a
     (observed {}).2 = c.plan.tally xs args steps cells frames calls ∧
@@ -646,7 +679,7 @@ theorem deployed_meter {e : Entry} {bytes : ByteArray} (c : Certificate e bytes)
     (mem : Memory.Words) (host : List Word → Bool)
     (len : xs.length < 2^32) (arity : args.length = e.provider.params.length)
     (loaded : e.admitted xs.length (allowance steps cells frames) = true → Memory.Contains mem 0 xs) :
-    let used := (e.provider.run [xs] args).1.length
+    let used := (e.provider.pass [xs] args).1.sink.high
     let cost := c.plan.tally xs args steps cells frames calls
     let expected := (some (e.run xs args (allowance steps cells frames) calls.toNat host),cost)
     let measured := fun a =>

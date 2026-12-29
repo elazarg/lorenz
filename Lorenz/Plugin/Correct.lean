@@ -72,11 +72,12 @@ theorem pass (arity : args.length = e.provider.params.length) :
     ∃ r, c.plan.body.eval xs (initial xs args steps cells frames calls) = some r ∧
       r.output.reverse = (e.provider.run [xs] args).1 ∧
       r.env c.plan.result = (e.provider.run [xs] args).2 ∧
-      r.output.length ≤ e.provider.width xs.length := by
+      r.sink = (e.provider.pass [xs] args).1.sink ∧
+      r.sink.high ≤ e.provider.width xs.length := by
   obtain ⟨r,hr,out,vars⟩ := lower_sound c.code (slot_inj _) xs _
     (e.provider.start [xs] args)
     ⟨rfl,initial_ok _ _ xs args steps cells frames calls c.one c.distinct arity⟩ 0
-  refine ⟨r,hr,congrArg List.reverse out,vars _ _ c.result,?_⟩
+  refine ⟨r,hr,congrArg (fun s : Stream.Sink => s.data.reverse) out,vars _ _ c.result,out,?_⟩
   rw [out]
   exact (e.pass_bounded xs args).2
 

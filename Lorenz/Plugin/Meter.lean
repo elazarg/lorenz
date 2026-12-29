@@ -7,6 +7,7 @@ A statement leaves the value stack unchanged. A scan pays four instructions
 for the cursor and the two labels, then four for the final exit test. Each
 visit pays for a test, a load into the binding and the back edge (4 + 5 + 5).
 A jump to the loop label resumes inside the loop. Delimiters are free.
+Both arms of a checkpoint use one local.get and one local.set.
 -/
 namespace Lorenz.Plugin
 
@@ -29,6 +30,7 @@ def Code.cost (n : Nat) : Code → Cost
   | .skip => ⟨0,0,0⟩
   | .set _ e => e.cost.unary
   | .emit e => emitCost e.cost
+  | .finish e => e.cost.enter ⟨2,1,0⟩
   | .seq a b => appendCost (a.cost n) (b.cost n)
   | .branch t y z => t.cost.branch (y.cost n) (z.cost n)
   | .scan _ b => scanCost n (b.cost n)
@@ -52,6 +54,7 @@ def Code.meter (xs : List Word) : Code → State → Option State × Cost
   | .skip, s => (some s, ⟨0,0,0⟩)
   | .set i e, s => ((Code.set i e).eval xs s, (e.spent s.env).unary)
   | .emit e, s => ((Code.emit e).eval xs s, emitCost (e.spent s.env))
+  | .finish e, s => ((Code.finish e).eval xs s, (e.spent s.env).enter ⟨2,1,0⟩)
   | .seq a b, s => chain appendCost (meter xs a s) (meter xs b)
   | .branch t y z, s =>
     let c := t.spent s.env
@@ -80,7 +83,7 @@ private theorem visits_state (i : Nat) (body : State → Run) (ys : List Word) (
 theorem Code.meter_eval (xs : List Word) (p : Code) (s : State) :
     (p.meter xs s).1 = p.eval xs s := by
   induction p generalizing s with
-  | skip | set | emit => rfl
+  | skip | set | emit | finish => rfl
   | seq a b ha hb => simp [meter, chain_state, ha, hb, Code.eval]
   | branch t y z hy hz =>
     cases h : t.eval s.env with
@@ -122,6 +125,7 @@ theorem Code.spent_le (xs : List Word) (p : Code) (s : State) {n : Nat} (le : xs
     have h := e.spent_le s.env
     simp only [meter, cost, emitCost, Cost.Le] at h ⊢
     omega
+  | finish e => exact (e.spent_le s.env).enter (Cost.Le.refl _)
   | seq a b ha hb =>
     have h := ha s
     simp only [meter, chain, cost]

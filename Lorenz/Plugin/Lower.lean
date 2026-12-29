@@ -20,6 +20,7 @@ def lower (slot : String → Option Nat) : Stream.Block → Except String Code
   | .skip => .ok .skip
   | .step (.assign key e) => do return .set (← localSlot slot key) (← lowerExpr slot e)
   | .step (.emit e) => do return .emit (← lowerExpr slot e)
+  | .step (.finish e) => do return .finish (← lowerExpr slot e)
   | .step _ => .error "stream plugin does not support explicit cursor operations"
   | .seq a b => do return .seq (← lower slot a) (← lower slot b)
   | .branch (.cond e) y n => do
@@ -31,7 +32,7 @@ def lower (slot : String → Option Nat) : Stream.Block → Except String Code
 /-- Only mapped names are observable. Assignment to any of these names
 must change precisely its corresponding WebAssembly local. -/
 def Models (slot : String → Option Nat) (s : State) (f : Stream.Frame) : Prop :=
-  s.output = f.output ∧ ∀ name i, slot name = some i → s.env i = f.env name
+  s.sink = f.sink ∧ ∀ name i, slot name = some i → s.env i = f.env name
 
 variable {slot : String → Option Nat}
 
@@ -143,14 +144,13 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
       refine ⟨s.write i (e.eval f.env),?_,known.write inj (localSlot_ok hs) _,rfl⟩
       rw [Code.eval,lowerExpr_sound he _ _ known.2]
       rfl
-    case emit e =>
+    case emit e | finish e =>
       obtain ⟨t,he,done⟩ := passed ok
       cases done
       intro s f known k
-      refine ⟨{s with output := e.eval f.env :: s.output},?_,⟨?_,known.2⟩,rfl⟩
-      · rw [Code.eval,lowerExpr_sound he _ _ known.2]
-        rfl
-      · exact congrArg (List.cons (e.eval f.env)) known.1
+      rw [Code.eval,lowerExpr_sound he _ _ known.2,Option.map_some]
+      refine ⟨_,rfl,⟨?_,known.2⟩,rfl⟩
+      simp only [Stream.Block.code,Prog.run,Stream.sem,Stream.Act.apply,known.1]
     all_goals contradiction
   | seq a b ha hb =>
     rw [lower] at ok
@@ -192,8 +192,8 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
       | succ _ => contradiction
     | zip | merge => contradiction
 
-/-- Executing a successfully lowered block preserves the output and all
-mapped locals for every input and any initial source store allowance. -/
+/-- Executing a successfully lowered block preserves the complete sink
+and all mapped locals for every input and any initial source store allowance. -/
 theorem lower_sound {b : Stream.Block} {code : Code} (ok : lower slot b = .ok code)
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
     (xs : List Wasm.Word) (s : State) (f : Stream.Frame) (known : Models slot s f) (k : Nat) :

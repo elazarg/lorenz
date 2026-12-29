@@ -90,6 +90,15 @@ private def commands (p : Plan) (cursor : Nat) : Code → Parser Unit
     count 2
     count (4 * p.limit)
     increment p.slots
+  | .finish e => do
+    expression e
+    literal [0x04,0x40]
+    localGet p.slots
+    localSet (p.slots+1)
+    tag 0x05
+    localGet (p.slots+1)
+    localSet p.slots
+    tag 0x0b
   | .seq a b => do commands p cursor a; commands p cursor b
   | .branch t y n => do
     expression t
@@ -141,7 +150,7 @@ private def function (p : Plan) : Parser Unit := do
   localGet 3
   tag 0x45
   returnIf 0
-  commands p (p.slots+1) p.body
+  commands p p.first p.body
   localGet p.result
   tag 0x45
   returnIf 1

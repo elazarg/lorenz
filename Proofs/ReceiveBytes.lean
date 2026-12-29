@@ -78,4 +78,12 @@ theorem run : ∀ xs : List Word, original.entry.provider.run [xs] [] = decode x
 theorem fast_run : ∀ xs : List Word, replacement.entry.provider.run [xs] [] = decodeFast xs := by
   kernel_rfl
 
+theorem peak (wire : List Word) :
+    (original.entry.provider.pass [wire] []).1.sink.high = (decode wire).1.length := by
+  rw [Stream.Func.peak_eq original.entry.provider _ _ (by kernel_rfl),run]
+
+theorem fast_high (wire : List Word) :
+    (replacement.entry.provider.pass [wire] []).1.sink.high = (decode wire).1.length := by
+  rw [Stream.Func.peak_eq replacement.entry.provider _ _ (by kernel_rfl),fast_run,fast_eq]
+
 end Lorenz.Library.Receive

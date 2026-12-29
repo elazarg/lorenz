@@ -1,4 +1,5 @@
 import Lorenz.Stream.Formula
+import Lorenz.Stream.Sink
 import Lorenz.Scalar
 
 /-! A stream is a pure, bounded visit over immutable readers. The same program
@@ -20,8 +21,10 @@ private theorem length_readAt (rs : Readers) (i n : Nat)
 /-- A separate cursor for each lexical scan. The output stack is reversed. -/
 structure Frame where
   vars : List (String × Word)
-  output : List Word := []
+  sink : Sink := .empty
   cursors : List (List Word × List Word) := []
+
+def Frame.output (f : Frame) : List Word := f.sink.data
 
 def Frame.env (f : Frame) : Env := fun name => (f.vars.lookup name).getD 0
 
@@ -78,19 +81,21 @@ def Scan.stepCost : Scan → Nat
 inductive Act where
   | assign (key : String) (e : Expr)
   | emit (e : Expr)
+  | finish (e : Expr)
   | enter (inputs : List Word × List Word)
   | advance (scan : Scan)
   | leave
 
 def Act.apply (f : Frame) : Act → Frame
   | .assign key e => f.write key (e.eval f.env)
-  | .emit e => { f with output := e.eval f.env :: f.output }
+  | .emit e => { f with sink := f.sink.push (e.eval f.env) }
+  | .finish e => { f with sink := f.sink.finish (e.eval f.env) }
   | .enter inputs => { f with cursors := inputs :: f.cursors }
   | .advance scan => scan.advance f
   | .leave => { f with cursors := f.cursors.tail }
 
 def Act.cost : Act → Nat
-  | .assign _ e | .emit e => e.cost + 1
+  | .assign _ e | .emit e | .finish e => e.cost + 1
   | .enter .. => 1
   | .advance scan => scan.stepCost
   | .leave => 0

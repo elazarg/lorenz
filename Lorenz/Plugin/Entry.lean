@@ -103,11 +103,10 @@ independent of the returned flag, the word arguments and the host. -/
 theorem pass_bounded :
     let r := e.provider.pass [xs] args
     r.2.Le (.tick (e.provider.cost xs.length)) ∧
-      r.1.output.length ≤ e.provider.width xs.length := by
+      r.1.sink.high ≤ e.provider.width xs.length := by
   have h : ∀ ys ∈ [xs], ys.length ≤ xs.length := by simp
   refine ⟨e.provider.work_bounded [xs] args xs.length h, ?_⟩
-  simpa only [Stream.Func.run, List.length_reverse] using
-    e.provider.bounded [xs] args xs.length h
+  exact e.provider.peak_bounded [xs] args xs.length h
 
 /-- Borrow both regions around the framed pass and return them after
 the terminal checks. The check for admission itself is host work. -/
@@ -136,13 +135,13 @@ private theorem finishing_le (flag : Word) (calls : Nat) : finishing flag calls 
   · decide
   · split <;> decide
 
-/-- Realized source usage counts the written prefix of scratch. A failed
+/-- Realized source usage counts the largest prefix written to scratch. A failed
 validation pays only the test after dispatch and the pass. An exhausted
 quota also pays for the split, and either host reply pays for the call. -/
 def usage : Usage :=
   if e.admitted xs.length b then
     let r := e.provider.pass [xs] args
-    charge r.2 (xs.length + r.1.output.length) (finishing (r.1.env "$result") calls)
+    charge r.2 (xs.length + r.1.sink.high) (finishing (r.1.env "$result") calls)
   else .zero
 
 theorem usage_bounded :

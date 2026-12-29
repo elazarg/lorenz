@@ -39,6 +39,12 @@ The caller's `upto` still limits the requested output allocation.
   `set acc.sum = acc.sum + x;` to update a field.
 - `emit dst expression;` appends one word. Readers and parameters are
   immutable. The destination cannot appear in an expression or scan.
+- `finish dst keep;` closes the segment since the preceding `finish` on
+  this pass. A nonzero word keeps it. Zero discards the segment and lets
+  later emissions reuse its space. The first segment starts at position
+  zero. The stream keeps an unfinished final segment. The checkpoint
+  belongs to the destination for the whole pass, including nested scans.
+  It cannot change words in the caller's original array.
 - Expressions use the shared unsigned 32-bit scalar language, including
   previously defined word helpers and `len(reader)`.
 - `if condition { ... } else { ... }` takes the first branch on a nonzero
@@ -71,11 +77,13 @@ Each visit adds one step for a single reader, two for a zip, or two plus
 the comparison expression for a merge. At most `n` visits occur in a scan
 or zip and at most `2*n` in a merge. Nested scans multiply visit bounds.
 
-A local write, return or emission costs the expression price plus one.
+A local write, return, emission or `finish` costs the expression price plus one.
 A register equality or inequality with a literal takes one step. Other
 conditionals add one to the expression price. A checked lookup
 adds two. An emission contributes one to the width. All other primitives
-contribute zero.
+contribute zero. An emission still counts when a later `finish` discards
+it. The inferred width bounds the largest scratch prefix written. This
+can exceed the final length, as in the [record filters](Plugins.md#filter-records-in-one-scan).
 
 | Example | One pass, steps | Emitted words |
 | --- | ---: | ---: |
@@ -117,9 +125,11 @@ be smaller than the ceiling.
 ## What Lean checks
 
 `Lorenz/Stream/Model.lean` lowers control to `Prog` with typed stream actions and
-tests. `Lorenz/Stream/Sound.lean` proves `Func.bounded` for the actual emitted
-list and `Func.work_bounded` for the demand of the selected execution path.
-Both results hold whenever each reader has length at most `n`. The price
+tests. `Lorenz/Stream/Sound.lean` proves `Func.peak_bounded` for scratch,
+`Func.bounded` for the returned list and `Func.work_bounded` for the
+selected path. For streams without `finish`, `Func.peak_eq` in
+`Lorenz/Stream/Append.lean` proves the peak equals the final length.
+These results hold whenever each reader has length at most `n`. The price
 and width are monotone. `Formula.simplify_eval` proves that the simplification
 used for display preserves the numeric value.
 

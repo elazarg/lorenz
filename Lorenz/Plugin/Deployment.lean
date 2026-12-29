@@ -39,11 +39,11 @@ variable {e : Entry} {bytes : ByteArray} (c : Certificate e bytes)
     (mem : Memory.Words) (host : List Word → Bool)
 
 /-- A permitted access mask can trap on *every* read past initialized
-input and every write outside the output actually produced, including
+input and every write outside the largest scratch prefix written, including
 accesses that would have been invisible in the final memory. -/
 theorem deployed (len : xs.length < 2^32) (arity : args.length = e.provider.params.length)
     (loaded : e.admitted xs.length (allowance steps cells frames) = true → Memory.Contains mem 0 xs) :
-    let used := (e.provider.run [xs] args).1.length
+    let used := (e.provider.pass [xs] args).1.sink.high
     let expected := some (e.run xs args (allowance steps cells frames) calls.toNat host)
     let run := fun a => Memory.invoke c.plan bytes mem (BitVec.ofNat 32 xs.length) steps cells frames calls args host a
     run {} = expected ∧ run (Memory.regions c.plan xs.length used) = expected := by
@@ -64,7 +64,7 @@ theorem deployed (len : xs.length < 2^32) (arity : args.length = e.provider.para
   simp only [Plan.execute,c.gates xs args steps cells frames calls len,bind,Option.bind_some,budget]
   split
   · rename_i permit
-    obtain ⟨r,pass,output,_,cost⟩ := c.pass xs args steps cells frames calls arity
+    obtain ⟨r,pass,_,_,buffer,cost⟩ := c.pass xs args steps cells frames calls arity
     have size := ((e.admitted_iff _ _).mp permit).1
     obtain ⟨out,exec,agree,flag,quota,payload⟩ :=
       Memory.prepared_sound c.toPrepared xs args steps cells frames calls mem arity size
@@ -77,7 +77,7 @@ theorem deployed (len : xs.length < 2^32) (arity : args.length = e.provider.para
     rw [n] at checked
     have result : Memory.finish c.plan out host = c.plan.finish r calls host := by
       simp only [Memory.finish,Plan.finish,flag,quota,payload]
-    rw [← output,List.length_reverse,pass]
+    rw [← buffer,pass]
     simp only [start,exec,checked,result,Option.bind_some,pure,and_self]
   · exact ⟨rfl,rfl⟩
 
