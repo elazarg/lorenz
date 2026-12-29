@@ -109,7 +109,7 @@ explains the difference.
 The [experiment report](../experiments/quotas/REPORT.md) includes the failed
 predictions, separate reference models and [language survey](../experiments/quotas/SURVEY.md).
 The [sampler exercise](../trials/03-sampler/README.md) is ready for an
-independent author. Run it from the tag `pre-lorenz`, whose names it uses. Its reference solution is a calibration.
+independent author. Its reference solution is a calibration.
 
 ## Use a library
 

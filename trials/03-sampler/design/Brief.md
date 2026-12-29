@@ -1,6 +1,6 @@
 # Three readings from a two-channel sampler
 
-Submit a V client and a prediction before running any tools on your
+Submit a Lorenz client and a prediction before running any tools on your
 answer. Use the supplied `Interface.txt` and guides. You may edit text
 and do arithmetic. Do not inspect implementations, other submissions
 or scoring code, use an evaluator or get feedback before submission.
@@ -12,7 +12,7 @@ measurements. The host authorizes five `Ticks` and nine `Energy` units.
 Only a share of each grant can leave the client. The provider can be
 replaced at link time. Rely only on the published interface.
 
-Write `client.v` with a single `use "provider.vlib";` and one named
+Write `client.lor` with a single `use "provider.lorlib";` and one named
 pool. The scorer supplies the provider. Use an exact numeric header
 with `steps`, `cells`, `frames` and `spends` in the order `Ticks` then
 `Energy`. Leave `delivers` out of the header. State the data prediction

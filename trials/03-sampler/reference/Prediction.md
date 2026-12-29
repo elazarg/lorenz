@@ -1,4 +1,4 @@
-budget 109 42 1
+budget 109 30 1
 exits left left right
 spent 2 4
 returned 3 5
@@ -21,20 +21,28 @@ The pool starts empty. Growth is nine, one for the initial push,
 six for the calls and two for the balances. The public prices have
 constant additive terms. Dispatch is already included in each.
 
-| Operation | Steps | Cumulative charged cells |
-| --- | ---: | ---: |
-| Two grants, array and first push | 2 + 1 + 5 | 6 |
-| Two literal splits | 3 + 3 | 8 |
-| Connect | 1 | 8 |
-| Three attempts at the full price, with two word arguments each | 3 × (24 + 2) | 38 |
-| Cancel and merge twice | 1 + 2 | 36 |
-| Push two balances | 5 + 5 | 42 |
-| Drop and return two quotas | 1 + 2 | 39 |
+| Operation | Steps | Peak | Charged cells after |
+| --- | ---: | ---: | ---: |
+| Two grants, array and first push | 2 + 1 + 5 | 6 | 6 |
+| Two literal splits | 3 + 3 | 8 | 8 |
+| Connect | 1 | 8 | 8 |
+| First attempt, with two word arguments | 24 + 2 | 18 | 14 |
+| Second attempt | 24 + 2 | 24 | 20 |
+| Third attempt | 24 + 2 | 30 | 26 |
+| Cancel and merge twice | 1 + 2 | 26 | 24 |
+| Push two balances | 5 + 5 | 30 | 30 |
+| Drop and return two quotas | 1 + 2 | 30 | 0 |
 
-This sums to 109 steps. A split refusal skips the calls. It also
-skips any merges of unobtained shares. Even charging one cell for each
-split, these arms have at most eight charged cells before the two
-balance pushes, so neither dominates the success path. The sample refusal receives the same public
-price as success. The peak of 42 occurs on the last push. Sequential
-calls reuse one frame. The last entry in the cells column is a bound
-carried by the calculation. All live owners are discharged on return.
+This sums to 109 steps. An attempt may use ten extra cells while it
+runs. The recorder has three fixed cells before and after, and each
+attempt grows the log by two. The storage rule therefore leaves at most
+3 − 3 + 3 × 2 = 6 cells charged afterwards. The other four are available
+to the next attempt. The calculation uses the public growth on both
+exits, so the refused third attempt is charged like a success.
+
+The peak of 30 occurs twice, during the third attempt and on the last
+push. A split refusal skips the calls. It also skips any merges of
+unobtained shares. Those arms have at most eight charged cells before
+the two balance pushes, so neither dominates the success path.
+Sequential calls reuse one frame. The last column is a bound carried by
+the calculation. All live owners are discharged on return.

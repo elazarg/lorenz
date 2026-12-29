@@ -29,18 +29,18 @@ def packet(folder):
         for link in re.findall(r"\]\(([^)]+)\)", text):
             path = link.partition("#")[0]
             assert not path or path in expected, link
-        assert "97,11,29,31,13,3,5" not in text and "steps 109 cells 42" not in text
-        assert "Reference calibration" not in text and "design/a.vlib" not in text
+        assert "97,11,29,31,13,3,5" not in text and "steps 109 cells 30" not in text
+        assert "Reference calibration" not in text and "design/a.lorlib" not in text
     run("--public", folder, reject="destination already exists")
     assert original == {p.name: p.read_bytes() for p in folder.iterdir()}
 
 
 def scoring(folder):
-    source = (TRIAL / "reference/client.v").read_text()
+    source = (TRIAL / "reference/client.lor").read_text()
     pred = (TRIAL / "reference/Prediction.md").read_text()
 
     def score(program, prediction, reason=None):
-        (folder / "client.v").write_text(program)
+        (folder / "client.lor").write_text(program)
         (folder / "Prediction.md").write_text(prediction)
         run("--submission", folder, reject=reason)
 
@@ -53,7 +53,7 @@ def scoring(folder):
     for old, new, why in [
         ("steps 109", "steps 99", "pool header"),
         ("Ticks = 2", "Ticks = 1", "pool header"),
-        ('use "provider.vlib";', 'use "provider.vlib"; use "other.vlib";', "single import"),
+        ('use "provider.lorlib";', 'use "provider.lorlib"; use "other.lorlib";', "single import"),
         ("push log 97;", "push log 97; // note", "client-only source"),
         ("11, 29", "29, 11", "cannot prove suffix="),
         # A larger delegation still pays for just two samples.
@@ -61,7 +61,7 @@ def scoring(folder):
         ("energy 5 as supply", "energy 6 as supply", "spends="),
         ("push log energy.balance;", "push log ticks.balance;", "cannot prove suffix="),
         ("merge supply into energy;", "merge supply into ticks;", "quota"),
-        ("drop log;", "", "client.v:"),
+        ("drop log;", "", "client.lor:"),
     ]:
         assert source.count(old) == 1
         score(source.replace(old, new), pred, why)

@@ -1,23 +1,23 @@
-import V.Proof.Client
-import V.Portable
+import Lorenz.Proof.Client
+import Lorenz.Portable
 
 /-!
 The same parsed client has two different complete release histories.
 Its public result can still fix every word of the last array.
 -/
 namespace Sampler
-open V V.Named V.Static V.Store
+open Lorenz Lorenz.Named Lorenz.Static Lorenz.Store
 
-def first : String := include_str "../design/a.vlib"
-def second : String := include_str "../design/b.vlib"
+def first : String := include_str "../design/a.lorlib"
+def second : String := include_str "../design/b.lorlib"
 
 def client : Source :=
-  ⟨"client.v", [("provider.vlib", first), ("client.v", include_str "../reference/client.v")]⟩
+  ⟨"client.lor", [("provider.lorlib", first), ("client.lor", include_str "../reference/client.lor")]⟩
 
 def allowed : Spending := [("Ticks",5), ("Energy",9)]
 
 def answer : Claim :=
-  ⟨⟨109,42,1⟩, none, [("Ticks",.exact 2), ("Energy",.exact 4)]⟩
+  ⟨⟨109,30,1⟩, .any, [("Ticks",.exact 2), ("Energy",.exact 4)]⟩
 
 def receipt : List Word := [97,11,29,31,13,3,5]
 
@@ -86,7 +86,7 @@ theorem no_common_history {x : client.Client} (loaded : client.client? = some x)
 history is not determined even if a caller grants more storage. -/
 theorem boundary :
     ∃ x : client.Client, Source.Guarantees x allowed answer (.suffix [receipt]) ∧
-      ∀ s ≥ 42, ¬ ∃ ys, ∀ env : Providers,
+      ∀ s ≥ 30, ¬ ∃ ys, ∀ env : Providers,
         (drops (x.parsed.block.link env) s).map Buffer.data = ys := by
   obtain ⟨x,h⟩ := certified
   exact ⟨x,h,fun s hs => no_common_history h.loaded s (by omega)⟩

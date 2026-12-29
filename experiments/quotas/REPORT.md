@@ -1285,7 +1285,8 @@ and a variant that charges the right fee but swaps the channels. It
 also checks the public promise that this defect would have to weaken.
 
 The designer's reference price of 109 steps, 42 cells and one frame
-agreed with Lorenz. Both providers preserve the final array. Their complete
+agreed with Lorenz. A later storage rule lowered the estimate to 30 cells,
+and the exercise was [recalibrated](../../trials/03-sampler/README.md#predictions-and-controls). Both providers preserve the final array. Their complete
 histories differ at every sufficiently large storage size. A
 [Lean proof](../../trials/03-sampler/score/Calibration.lean) uses the
 same compiled pool with two provider environments to show that no
