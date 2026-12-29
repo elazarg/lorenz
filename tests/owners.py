@@ -184,6 +184,68 @@ def invalid(path):
         expect(reason, invoke("run", path, 1_000_000, 256, 20, reject=True))
 
 
+def diagnostics(tmp):
+    path = tmp / "shop.lorlib"
+    shop = """linear Shop = (quota(Wood), (quota(Nails), quota(Hours)));
+proc open_shop(quota(Wood) w, quota(Nails) n, quota(Hours) h) returns (Shop shop) {
+  pack n h as nh;
+  pack w nh as shop;
+}"""
+    path.write_text(shop)
+    error = invoke("check", path, reject=True)
+    expect("expected Shop", error)
+    expect("seal shop as Shop;", error)
+    path.write_text(shop.replace("}", "  seal shop as Shop;\n}"))
+    invoke("check", path)
+
+    # The representation must match, the seal must be local, and the
+    # suggested command must restore every declared result.
+    (tmp / "foreign.lorlib").write_text("linear Item = array;")
+    for code in [
+        "linear Item = saved; proc wrap(array x) returns (Item x) {}",
+        'use "foreign.lorlib"; proc wrap(array x) returns (Item x) {}',
+        "linear Item = array; proc wrap(array x, array y) returns (Item x, saved y) {}",
+    ]:
+        path.write_text(code)
+        error = invoke("check", path, reject=True)
+        expect("expected Item", error)
+        assert "seal x as Item" not in error
+
+    pair = "linear Pair = (array, array);"
+    (tmp / "pair.lorlib").write_text(pair)
+    split = "proc split(Pair job) returns (array a, array b) { unpack job as a b; }"
+    path.write_text(pair + split)
+    expect("open job;", invoke("check", path, reject=True))
+    path.write_text(pair + split.replace("unpack", "open job; unpack"))
+    invoke("check", path)
+    for code in ['use "pair.lorlib";' + split, "linear Pair = array;" + split,
+                 pair + split.replace("as a b", "as a a")]:
+        path.write_text(code)
+        assert "open job;" not in invoke("check", path, reject=True)
+
+    client = tmp / "result.lor"
+    for result in ("sa", "a"):
+        code = f"proc start(array a) {{}} pool {{ array a; call start(a) as {result}; drop {result}; }}"
+        client.write_text(code)
+        expect(f"as ({result});", invoke("check", client, reject=True))
+        client.write_text(code.replace(f"as {result};", f"as ({result});"))
+        invoke("check", client)
+
+    client.write_text("proc f(array a) {} pool { array a; array b; call f(a) as b; }")
+    error = invoke("check", client, reject=True)
+    expect("'b' is still live", error)
+    assert "as (b);" not in error
+    for code in [
+        "proc f() {} pool { call f() as b; }",
+        "proc f(array a,array c) {} pool { array a; array c; call f(a,c) as b; }",
+        "proc f(array a) {} pool { array a; call f(a) as 3; }",
+    ]:
+        client.write_text(code)
+        error = invoke("check", client, reject=True)
+        expect("expected '('", error)
+        assert "one result" not in error
+
+
 if __name__ == "__main__":
     journal()
     paired_booking()
@@ -192,4 +254,5 @@ if __name__ == "__main__":
         median(tmp)
         dynamic(tmp / "dynamic.lor")
         invalid(tmp / "invalid.lor")
+        diagnostics(tmp)
     print("Named ownership, journal, paired booking, median and rejection tests passed.")

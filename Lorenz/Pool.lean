@@ -295,7 +295,14 @@ private def parseActual (lib : Library) (xs : Fields) (f : Signature) : Parser A
       rename := (param,arg) :: rename
   expect ")"
   let explicit ← accept "as"
-  if explicit then expect "("
+  if explicit then
+    if let result :: ";" :: _ ← get then
+      if f.results.length == 1 && Scalar.isName result then
+        let msg := s!"expected '(', found '{result}'\nEven one result name needs parentheses."
+        if (xs.lookup result).isSome && !rename.any (·.2 == result) then
+          throw s!"{msg} '{result}' is still live. Choose a fresh result name."
+        throw s!"{msg} Write 'as ({result});'."
+    expect "("
   let mut outs := []
   for (result,k) in f.results do
     if explicit && !outs.isEmpty then expect ","
@@ -509,6 +516,12 @@ private def branches (build : Build) (xs : Fields) (yes no : Body)
 
 private def shifted (p : Shift xs) (n := 0) : Chunk xs := ⟨p.ys, p.code, 1, n⟩
 
+/-- An open must be legal here and leave a pair that can actually be unpacked. -/
+private def unpackHint (ts : Types) (xs : Fields) (key a b : String) : String := Id.run do
+  let .ok opened := rewrap ts xs key none | return ""
+  let .ok _ := unpack opened.ys key a b | return ""
+  return s!"\n'{key}' is sealed. Insert 'open {key};' before 'unpack'."
+
 private def step (ts : Types) (ps : List Procedure) (build : Build) (xs : Fields) (cmd : Cmd) : Except String (Chunk xs) := do
   match cmd with
   | .each item key n body =>
@@ -535,7 +548,8 @@ private def step (ts : Types) (ps : List Procedure) (build : Build) (xs : Fields
     let some f := ps.find? (·.key == a.key) | throw "unknown procedure"
     applyProc xs f a
   | .pack a b dest => return shifted (← pack xs a b dest)
-  | .unpack src a b => return shifted (← unpack xs src a b)
+  | .unpack src a b =>
+    return shifted (← (unpack xs src a b).mapError fun msg => msg ++ unpackHint ts xs src a b)
   | .rewrap key target => return shifted (← rewrap ts xs key target)
   | .inject key other l => return shifted (← inject xs key other l)
   | .issue key e n =>
@@ -652,6 +666,17 @@ private def head (ts : Types) : Parser (String × Fields × Fields × Option Bil
   let clauses ← postconditions ts params outputs
   return (key, params, outputs, budget, debits, clauses, ← block)
 
+/-- Suggest a seal only if the defining module can perform it and it
+restores the entire declared result, including any other owners. -/
+private def resultHint (ts : Types) (actual outputs : Fields) : String := Id.run do
+  for (key,k) in outputs do
+    if actual.lookup key == some k then continue
+    let .sealed tag _ := k | return ""
+    let .ok wrapped := rewrap ts actual key (some tag) | return ""
+    let .ok _ := permute wrapped.ys outputs | return ""
+    return s!"\nTo return '{tag}', add 'seal {key} as {tag};' at the end of the procedure."
+  return ""
+
 /-- Report an actual unproved clause, including for multi-clause contracts. -/
 def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []) (ts : Types := {}) (site : Site := {}) :
     Except String (List Procedure × Tokens) := do
@@ -667,7 +692,8 @@ def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []
         let before := p
         let ⟨next,erase⟩ ← discard before.ys param
         p := ⟨next, .seq before.code erase, before.ops, before.growth⟩
-    let finish ← (p.to outputs).mapError (fun msg => site.report input s!"in '{key}', {msg}")
+    let finish ← (p.to outputs).mapError fun msg =>
+      site.report input s!"in '{key}', {msg}{resultHint ts p.ys outputs}"
     let inferred := Bill.cached finish
     let proc ← if hInternal : finish.internal = true then
       match yes : Fact.failure (layout params) finish.flow clauses with
