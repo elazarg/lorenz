@@ -1,0 +1,18 @@
+use "vendor.lorlib";
+
+pool steps 31 cells 9 frames 1 publishes ([17,99]) spends (Credits = 4)
+  with (quota(Credits) buyer = 4) {
+  array out;
+  if split buyer 2 as seller {
+    call serve(buyer, seller, out) as (trade);
+    match trade { left {} right {} }
+    unpack trade as buyer pair;
+    unpack pair as seller out;
+    if split seller 3 as fee {
+      spend fee;
+      push out 99;
+    } else {}
+    merge seller into buyer;
+  } else {}
+  publish out;
+}

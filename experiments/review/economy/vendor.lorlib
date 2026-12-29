@@ -1,0 +1,35 @@
+export serve;
+
+// Append 17 for two credits. Consume one, credit the seller with one.
+// On refusal return both balances and the original contents.
+proc serve(quota(Credits) buyer, quota(Credits) seller, array out)
+  returns (((quota(Credits), (quota(Credits), array)) |
+            (quota(Credits), (quota(Credits), array))) trade)
+  ensures trade.left when buyer.balance >= 2
+  ensures trade.right when buyer.balance <= 1
+  ensures trade.left.first.balance == buyer.balance - 2
+  ensures trade.left.second.first.balance == seller.balance + 1
+  ensures trade.left.second.second.contents == out.contents ++ [17]
+  ensures trade.right.first.balance == buyer.balance
+  ensures trade.right.second.first.balance == seller.balance
+  ensures trade.right.second.second.contents == out.contents {
+  if split buyer 2 as fee {
+    if split fee 1 as cost {
+      spend cost;
+      merge fee into seller;
+      push out 17;
+      pack seller out as pair;
+      pack buyer pair as trade;
+      left trade (quota(Credits), (quota(Credits), array));
+    } else {
+      merge fee into buyer;
+      pack seller out as pair;
+      pack buyer pair as trade;
+      right trade (quota(Credits), (quota(Credits), array));
+    }
+  } else {
+    pack seller out as pair;
+    pack buyer pair as trade;
+    right trade (quota(Credits), (quota(Credits), array));
+  }
+}
