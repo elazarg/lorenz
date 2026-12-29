@@ -139,6 +139,8 @@ the first decrease or range violation. The [distinct filter](../examples/plugins
 ends the inner search at its first match and continues the outer scan.
 Each `break;` becomes a single `br` to the nearest enclosing scan exit.
 The certifier checks that label, including any intervening conditionals.
+The instruction ceiling charges a path for later statements and the
+back edge only when it can reach them.
 
 ```sh
 "$l" trace examples/plugins/readings.lor 1,2,3 114 6 1 1 2 6

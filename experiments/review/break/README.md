@@ -40,6 +40,22 @@ of a word reads 512 words on 256 equal items including the outer loop.
 It still reads 33,152 on 256 unique items, so the worst case remains
 quadratic. The input region remains reserved even on an early exit.
 
+## Instruction ceilings
+
+A first structural estimate for the readings validator charged every
+visit for a possible exit, its skipped suffix and the next test. It
+gave 147,503 instructions. The [path calculation](../../../Lorenz/Plugin/ExitCost.lean)
+keeps two numbers for each block, its peak and the largest charge on
+a path that continues. With no continuing path even a million-visit
+scan executes at most one visit. Only the last visit can use an exit.
+For readings the new ceiling is 135,215, attained by the all-valid
+case above. For distinct the ceiling falls from 1,517,875 to 1,452,339.
+The checker still treats separate comparisons independently.
+
+`Code.spent_le_ceiling` proves the price covers the metered execution.
+`Code.ceiling_le` proves it cannot increase the structural bound. Neither
+the binary nor its stack or control limits change.
+
 ## A separate estimate from the published generators
 
 `trial_costs.py` uses 802 inputs per application from the study. It

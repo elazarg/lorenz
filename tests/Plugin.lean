@@ -88,6 +88,10 @@ private def early : IO Unit := do
   let p := c.plan
   let bytes := Emit.module p
   let _ ← IO.ofExcept (certify c bytes)
+  check ((p.bound 4096).ops == 135215) "early rejection charged on continuing visits"
+  let onlyFirst := Code.scan 5 (.seq .stop (.emit (.get 5)))
+  check ((onlyFirst.ceiling 0).ops == 8 && (onlyFirst.ceiling 1).ops == 14 &&
+    (onlyFirst.ceiling 1000000).ops == 14) "unreachable suffix increased the ceiling"
   -- Admit 4,096 words but trap on every access except the first load.
   let attempt := fun reads => Memory.invokeMeter p bytes (fun _ => 0) 4096
     122904 8192 1 1 [10,5000] (fun _ => true) (Memory.regions p reads 0)

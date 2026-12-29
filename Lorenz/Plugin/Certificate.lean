@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Correct
+import Lorenz.Plugin.ExitCost
 
 /-!
 # Meter the decoded operations and relate the result to the source
@@ -19,7 +20,7 @@ def totalCost (a b body : Cost) (base : Nat) : Cost :=
 /-- The gates cost 4 + 3 + 3 + 3 operations plus both prices.
 The full terminal sequence costs 3 + 3 + 6. -/
 def Plan.bound (p : Plan) (n : Nat) : Cost :=
-  totalCost p.steps.cost p.cells.cost (p.body.cost n) 25
+  totalCost p.steps.cost p.cells.cost (p.body.ceiling n) 25
 
 private def empty : Cost := ⟨0,0,0⟩
 
@@ -62,7 +63,7 @@ theorem Plan.tally_le (p : Plan) (xs args : List Word) (steps cells frames calls
   · exact total_le left right (empty_le _) (by decide)
   split
   · exact total_le left right (empty_le _) (by decide)
-  exact total_le left right (p.body.spent_le xs s (n := n) (by omega))
+  exact total_le left right (p.body.spent_le_ceiling xs s (n := n) (by omega))
     (by split <;> (try split) <;> decide)
 
 def Plan.bill (p : Plan) (size : Nat) : Bill :=
