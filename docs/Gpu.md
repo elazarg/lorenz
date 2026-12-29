@@ -1,0 +1,176 @@
+# A GPU resource contract
+
+A `gpu` declaration applies one visible word helper to independent array
+elements. Each active work-item takes the word at the same index in each
+input array and writes its result to a disjoint output array. The source
+sets the limits. The GPU compiler must find an implementation whose
+instructions and resource declarations pass Lorenz's checks.
+
+Here is a small standalone library.
+
+```v
+fn triplePlus(word x) returns word steps infer {
+  return x * 3 + 7;
+}
+
+gpu triplePlus {
+  items 1001;
+  threads 128;
+  read_bytes <= 4004;
+  write_bytes <= 4004;
+  v_steps <= 6006;
+  vgprs <= 4;
+  sgprs <= 11;
+  code_bytes <= 104;
+}
+```
+
+There are eight workgroups. Only 105 threads in the last group have
+an element to process. The other 23 must leave the arrays alone. The
+source price is six Lorenz steps per active invocation. The register budget
+applies to the compiled GPU code, so checking the source leaves it open.
+
+## Compile and recheck
+
+The [example library](../examples/compiler/maps.vlib) computes the group
+width with [`comptime`](Comptime.md) and also forbids spills, fixed shared
+allocation and fixed private storage for `triplePlus`.
+
+Run from the repository root after `lake build`. The solver uses LLVM 21
+with the AMDGPU target, `opt-21`, `llc-21`, `ld.lld-21` and
+`llvm-readelf-21`. The Lorenz commands alone can inspect a request or recheck
+an existing image. These commands operate offline.
+
+```sh
+v=.lake/build/bin/v
+src=examples/compiler/maps.vlib
+profile=examples/compiler/small.profile
+out=$(mktemp -d)
+"$v" comptime "$src"
+"$v" gpu "$src" triplePlus
+python3 -B tools/gpu.py "$src" triplePlus "$out/triple.hsaco"
+"$v" gpu "$src" triplePlus --certify "$out/triple.hsaco"
+python3 -B tools/gpu.py "$src" shiftWord "$out/shift.hsaco" --min sgprs
+python3 -B tools/gpu.py "$src" lane "$out/lane.hsaco" --profile "$profile"
+"$v" gpu "$src" lane --certify "$out/lane.hsaco" --profile "$profile"
+```
+
+The [solver](../tools/gpu.py) starts with a checked Lorenz word module.
+[LLVM](AMDGPU.md) proposes GPU objects at O1, O2 and O3 by default.
+Use `--mode O1 --mode O2` to try just those two. O0 is also available.
+Lorenz certifies each candidate against the requested function, all source
+limits and the optional allocation profile. Only successful candidates
+enter the ranking. `--min` chooses one machine cost, defaulting to
+`code_bytes`. Ties use the other costs in the order shown by `--help` and
+then proposal order. The tool rechecks the winner immediately before
+publishing it and refuses to overwrite an existing path.
+
+A miss only rules out the candidates that failed their checks. An
+unsupported instruction sequence can make validation inconclusive even
+when the machine code would work. The tool never substitutes a metadata
+check for an instruction check.
+
+## How the limits change the winner
+
+These are observed LLVM 21.1.8 results on the example. They can change
+with the backend. Generate the proposals and recheck their bills on
+each deployment.
+
+| Helper | O1 | O2 | Constraint |
+| --- | --- | --- | --- |
+| `triplePlus` | 5 vector registers, 104 bytes | 4 vector registers, 104 bytes | `vgprs <= 4` selects O2 |
+| `shiftWord` | 11 scalar registers, 140 bytes | 12 scalar registers, 136 bytes | `sgprs <= 11` selects O1 |
+
+For the two-input `shiftWord` map, raising the cap to 12 allows a choice
+between `--min sgprs` and `--min code_bytes`. The
+[regression test](../tests/gpu_solver.py) makes this change in a
+temporary copy, checks both images, and also tests a changed source
+between proposal and publication.
+
+```sh
+python3 -B tests/gpu_solver.py
+```
+
+Add `--coverage` to generate 30 small arithmetic functions on both a
+partial and an exact workgroup boundary. The test reports which of O1
+and O2 can be certified for each function and grid. The initial run
+accepted 43 of 60 objects at 1,001 items and 50 of 60 at 1,024 items.
+At each size, 25 of the 30 functions had a certified implementation.
+This is a coverage measurement for the initial validator and LLVM
+21.1.8. A change in instruction scheduling alone can affect the result.
+
+## Units and lifetime
+
+Place the declaration after the helpers and before procedures or the
+pool. `items` and `threads` are required. Other fields are optional and
+each field occurs at most once.
+
+| Source field | Meaning |
+| --- | --- |
+| `items` | Active indices on the one-dimensional grid |
+| `threads` | Work-items per workgroup, from 1 through 1,024 |
+| `read_bytes <= N` | Logical input size, four bytes per argument per item |
+| `write_bytes <= N` | Logical output size, four bytes per item |
+| `v_steps <= N` | Sum of the Lorenz helper's published step ceilings |
+| `vgprs <= N` | Vector registers per work-item |
+| `sgprs <= N` | Scalar registers per wave |
+| `group_bytes <= N` | Fixed shared bytes per workgroup |
+| `private_bytes <= N` | Fixed private bytes per work-item |
+| `vgpr_spills <= N` and `sgpr_spills <= N` | Reported vector and scalar spill counts |
+| `code_bytes <= N` | Bytes in the kernel's machine instruction symbol |
+| `resident_groups >= N` | Required simultaneous groups under the supplied profile |
+
+The seven machine upper bounds are also the available `--min` goals.
+Logical payload bounds say nothing about cache traffic. The unrounded
+register counts and fixed storage declarations are interpreted according
+to the [AMDGPU ABI](https://llvm.org/docs/AMDGPUUsage.html). For
+explicitly metered transfers or launches in a host pool, use distinct
+[named quotas](Quotas.md).
+
+## Allocation profile
+
+The caller supplies [a profile](../examples/compiler/small.profile)
+independently of the Lorenz source. Its capacities and allocation granularities
+are assumptions for one abstract resource pool. With a profile, at least
+one group must fit. A source clause `resident_groups >= N` requires a
+profile and raises the minimum to `N`.
+
+In the example, a 128-thread workgroup uses two 64-lane waves. The
+profile rounds four vector registers to eight per lane and eleven scalar
+registers to sixteen per wave. Each workgroup therefore needs 1,024
+vector slots and 32 scalar slots. With 4,096 vector slots, four groups
+can fit simultaneously. Reducing the capacity to 4,095 leaves room for
+only three groups and rejects `lane`. The [resource model](../V/Gpu/Model.lean)
+proves this maximum for the given profile. The profile makes no
+prediction about hardware scheduling or execution time.
+
+## What the checks establish
+
+`v gpu FILE FN` checks the request, including the rounded 32-bit grid,
+logical payload and Lorenz work. `--inspect` decodes the linked object and
+checks its ABI, resource declarations and allocation constraints.
+Different computations can have identical requirements. For example,
+these commands use `lane` as a proposed implementation of `triplePlus`.
+
+```sh
+"$v" gpu "$src" triplePlus --inspect "$out/lane.hsaco"
+"$v" gpu "$src" triplePlus --certify "$out/lane.hsaco"
+```
+
+The first command can accept the declarations. The second must fail
+because the two functions disagree. `--certify` additionally checks the
+recognized instruction sequence against the Lorenz helper using the
+[integer lane model](../V/Gpu/Instruction.lean).
+[`Certificate.step`](../V/Gpu/Validate.lean) relates each lane to the
+source for arbitrary input words. `address_ok` justifies its active
+array accesses, and `full_trace` accounts for the logical bytes in
+any permutation of the grid.
+
+Coverage is limited to a subset of `gfx90a` code objects and integer
+instructions. For example, the compiler can generate a `quotient`
+kernel using instructions the native checker cannot yet validate. The
+[launch model](../V/Gpu/Launch.lean) uses the requested grid and valid,
+aligned buffers. The host must supply the correct device, ABI, byte
+image, launch dimensions and disjoint arrays. The correspondence between
+the modeled instructions and physical hardware remains an assumption.
+No command here dispatches device work.
