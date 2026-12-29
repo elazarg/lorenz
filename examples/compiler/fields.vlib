@@ -1,0 +1,37 @@
+export lane, laneNumber, shiftWindow, shiftWord, quotient, remainder, offset;
+
+// Two views of the same packed header share bit two. Adding independent
+// maxima gives 19. Combining masks proves the tighter result.
+fn lane(word header) returns word steps infer ensures result <= 15 {
+  let region = header & 12;
+  let device = header & 7;
+  return region | device;
+}
+
+// This caller needs only the published ceiling on lane.
+fn laneNumber(word header) returns word steps infer ensures result <= 16 {
+  return lane(header) + 1;
+}
+
+// The count is always below 32, so a raw target shift is sound.
+fn shiftWindow(word value, word position) returns word steps infer {
+  return value >> (position & 31);
+}
+
+// The following operations require a guard or an equivalent implementation.
+fn shiftWord(word value, word position) returns word steps infer {
+  return value >> position;
+}
+
+fn quotient(word value, word divisor) returns word steps infer {
+  return value / divisor;
+}
+
+fn remainder(word value, word divisor) returns word steps infer {
+  return value % divisor;
+}
+
+// The wrapping offset from the earlier LLVM experiment.
+fn offset(word x) returns word steps infer {
+  return x + 4294967295 + 8;
+}

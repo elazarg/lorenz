@@ -156,6 +156,33 @@ def words : IO Unit := do
   unless (Kernel.feedback c).val == 15 && reduced.upper > 15 do
     throw (IO.userError "target result inference")
 
+private def parse (s : String) (prior : List V.Scalar.Helper := []) :
+    Except String V.Scalar.Helper := do
+  let (h,[]) ← V.Scalar.parseHelper prior (← V.Scalar.lex s)
+    | throw "leftover tokens in test helper"
+  return h
+
+def feedback : IO Unit := do
+  let lane := fun (clause : String) =>
+    "lane(word x) returns word steps infer " ++ clause ++ " { return (x & 12) | (x & 7); }"
+  let original ← IO.ofExcept (parse (lane ""))
+  let src ← IO.ofExcept (Kernel.source original .contract)
+  let h ← IO.ofExcept (parse (lane "ensures result <= 15"))
+  let some proof := h.rangeWitness | throw (IO.userError "no stored witness")
+  let cert ← IO.ofExcept (Kernel.validate src proof.bytes)
+  unless h.upper == 15 && (Kernel.feedback cert).val == 15 &&
+      proof.proved == 15 && proof.prior == original.upper && proof.prior > 15 &&
+      original.cost == h.cost do throw (IO.userError "invalid range transfer")
+  if let .ok _ := parse (lane "ensures result <= 14") then
+    throw (IO.userError "unsound range transfer")
+  if let .ok _ := Kernel.compile original {baseline := true} (some 15) then
+    throw (IO.userError "baseline range analysis assumed a requested bound")
+  let _ ← IO.ofExcept (Kernel.compile original {} (some 15))
+  let client := "g(word y) returns word steps infer ensures result <= 16 { return lane(y) + 1; }"
+  let _ ← IO.ofExcept (parse client [h])
+  if let .ok _ := parse client [original] then
+    throw (IO.userError "unpublished result leaked through a call")
+
 end TargetTests
 
 def main (args : List String) : IO Unit := do
@@ -164,4 +191,5 @@ def main (args : List String) : IO Unit := do
   TargetTests.validate
   TargetTests.dispatch
   TargetTests.words
+  TargetTests.feedback
   IO.println "WebAssembly target laws passed"

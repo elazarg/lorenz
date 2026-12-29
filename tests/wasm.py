@@ -3,7 +3,9 @@
 Run from the repository root. --all covers every shipped pool, including
 each funded interval boundary and its neighboring source budgets.
 """
+from itertools import product
 from pathlib import Path
+import random
 import json
 import re
 import shutil
@@ -157,6 +159,84 @@ def changes(root):
     return trials
 
 
+def compile_word(src, dst, name, *opts):
+    report = call("compile", src, dst, "--word", name, *opts)
+    bill = price(report)
+    assert bill["bytes"] == dst.stat().st_size and bill["pages"] == 0
+    limits = [item for key in COSTS for item in ("--" + key, bill[key])]
+    upper = int(re.search(r"result<=(\d+)", report).group(1))
+    check = call("certify", src, dst, "--word", name, "--result", upper, *limits)
+    assert price(check) == bill and f"result<={upper} " in check
+    if WABT:
+        subprocess.run([WABT, dst], check=True, timeout=15)
+    return bill
+
+
+def words(root):
+    fields = Path("examples/compiler/fields.vlib")
+    digits = Path("examples/words.v")
+    raw = root / "raw.vlib"
+    raw.write_text(fields.read_text().replace("ensures result <= 15", "")
+                   .replace("ensures result <= 16", ""))
+    assert "proof result<=15 prior=4294967295" in call("price", fields, "lane", 0)
+    assert "v_steps<=12 " in call("target", raw, "--word", "lane", "--result", 15)
+    call("target", raw, "--word", "lane", "--result", 15, "--baseline", error="result<=19")
+    call("target", raw, "--word", "lane", "--result", 14, error="insufficient")
+    call("target", raw, "--result", 14, error="requires --word")
+    call("target", raw, "--word", "lane", "--allow", "-", error="requires a pool")
+    call("target", raw, "--word", "absent", error="unknown word helper")
+    call("target", raw, "--word", "lane", "--word", "lane", error="duplicate")
+    bad = root / "bad.vlib"
+    bad.write_text(fields.read_text().replace("result <= 15", "result <= 14"))
+    call("check", bad, error="15 exceeds 14")
+    bad.write_text(fields.read_text().replace("ensures result <= 15", ""))
+    call("check", bad, error="'laneNumber' result bound")
+    score = lambda x: min(15, sum(map(int, str(x))))
+    cases = [
+        (fields, "lane", 1, lambda x: x & 15),
+        (fields, "laneNumber", 1, lambda x: (x & 15) + 1),
+        (fields, "shiftWindow", 2, lambda x, y: x >> (y & 31)),
+        (fields, "shiftWord", 2, lambda x, y: (x >> y) if y < 32 else 0),
+        (fields, "quotient", 2, lambda x, y: x // y if y else 0),
+        (fields, "remainder", 2, lambda x, y: x % y if y else x),
+        (fields, "offset", 1, lambda x: (x + 7) & MAX),
+        (digits, "score", 1, score),
+        (digits, "pairScore", 2, lambda x, y: score(x) + score(y)),
+    ]
+    rng = random.Random(0x57564D)
+    edges = [0, 1, 7, 10, 11, 15, 16, 31, 32, 33, 63, 64, 99, 1 << 31, MAX-1, MAX]
+    count = 0
+    results = {}
+    for src, name, n, oracle in cases:
+        samples = list(product(edges, repeat=n))
+        samples.extend(tuple(rng.getrandbits(32) for _ in range(n)) for _ in range(256))
+        for mode, opts in (("best", []), ("baseline", ["--baseline"]), ("small", ["--min", "bytes"])):
+            dst = root / f"{name}-{mode}.wasm"
+            results[name, mode] = compile_word(src, dst, name, *opts)
+            if NODE:
+                actual = engine(dst, samples)
+                assert len(actual) == len(samples)
+                for args, got in zip(samples, actual):
+                    assert got == str(oracle(*args)), (name, mode, args, got, oracle(*args))
+                count += len(samples)
+    assert results["shiftWindow", "best"]["control"] == 0
+    assert results["shiftWord", "best"]["control"] == 1
+    assert results["offset", "best"]["ops"] == 4
+    assert results["pairScore", "best"]["ops"] < results["pairScore", "baseline"]["ops"]
+    assert results["pairScore", "small"]["bytes"] < results["pairScore", "best"]["bytes"]
+    # An inclusive comparison would shift by 32 on the raw machine.
+    data = (root / "shiftWord-best.wasm").read_bytes()
+    assert data.count(b"\x41\x20\x49") == 1
+    changed = root / "inclusive.wasm"
+    changed.write_bytes(data.replace(b"\x41\x20\x49", b"\x41\x20\x4d"))
+    if WABT:
+        subprocess.run([WABT, changed], check=True)
+    if NODE:
+        assert engine(changed, [(71, 32)]) == ["71"]
+    call("certify", fields, changed, "--word", "shiftWord", error="inconclusive")
+    return count
+
+
 def main():
     extended = "--all" in sys.argv
     if extended or "--require-engine" in sys.argv:
@@ -168,11 +248,12 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         work = Path(name)
         count = changes(work)
+        word_count = words(work)
         for i, src in enumerate(paths):
             dst = work / f"client{i}.wasm"
             compile_pool(src, dst)
             count += check_run(src, dst)
-    print(f"WebAssembly: {len(paths)} pools, {count} engine comparisons, "
+    print(f"WebAssembly: {len(paths)} pools, {count} pool and {word_count} word comparisons, "
           f"node={'yes' if NODE else 'skipped'}, wabt={'yes' if WABT else 'skipped'}")
 
 

@@ -1,4 +1,4 @@
-import V.ScalarExact
+import V.Wasm.WordEmit
 import V.ScalarParse
 
 /-! Word helper declarations. Local declarations precede executable statements.
@@ -150,6 +150,16 @@ def helper (helpers : List Helper) : Parser Helper := do
         if let .publish _ := policy then pure (h.budget limit ok) else pure h
       else throw s!"'{fn}' needs {h.cost} steps, above {limit}"
   if ok : h.upper ≤ upper then return h.publish upper ok
+  -- Neither the target nor its range analysis may assume the proposed
+  -- clause. The helper being compiled still carries its old upper bound.
+  if let some proof := Wasm.Kernel.proveBound h upper then
+    let tighter := Wasm.Kernel.feedback proof.certificate
+    if ok : tighter.val ≤ upper then
+      return {h with
+        upper := upper
+        bounded := fun xs => Nat.le_trans (tighter.property xs) ok
+        rangeWitness := some ⟨h.upper,tighter.val,proof.bytes⟩}
+    throw s!"'{fn}' best certified result bound {tighter.val} exceeds {upper}"
   throw s!"'{fn}' result bound {h.upper} exceeds {upper}"
 
 end Parse

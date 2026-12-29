@@ -1,30 +1,52 @@
 import V.Wasm.Dispatch
+import V.Wasm.WordEmit
 import V.CLI
 
 /-! The compiler and independent certificate checker share budget syntax. -/
 namespace V.Wasm.Command
 
-def parse (review : Bool) : List String → Except String Request
+private def request (review : Bool) : List String → Except String Request
   | [] => pure {}
   | "--baseline" :: more => do
     if review then throw "--baseline only applies when generating code"
-    let r ← parse review more
+    let r ← request review more
     if r.baseline then throw "duplicate --baseline"
     return {r with baseline := true}
   | "--min" :: axis :: more => do
     if review then throw "--min only applies when generating code"
     if more.contains "--min" then throw "duplicate --min"
     let some key := goals.find? (·.name == axis) | throw s!"unknown cost '{axis}'"
-    let r ← parse review more
+    let r ← request review more
     return {r with minimize := key}
   | flag :: n :: more => do
     let some key := goals.find? (fun g => flag == "--" ++ g.name)
       | throw s!"unknown target option '{flag}'"
     let k ← CLI.natural key.name n
-    let r ← parse review more
+    let r ← request review more
     if (r.limits.lookup key).isSome then throw s!"duplicate {flag}"
     return {r with limits := (key,k) :: r.limits}
   | [flag] => throw s!"unknown or incomplete target option '{flag}'"
+
+structure Options where
+  word : Option String
+  result : Option Nat
+  search : Request
+
+private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
+  let (before,after) := args.span (· != flag)
+  if after.isEmpty then return (args,none)
+  let _ :: value :: more := after | throw s!"missing argument after {flag}"
+  if more.contains flag then throw s!"duplicate {flag}"
+  return (before ++ more,some value)
+
+def parse (review : Bool) (args : List String) : Except String Options := do
+  let (args,word) ← take "--word" args
+  let (args,bound) ← take "--result" args
+  let mut result := none
+  if let some n := bound then
+    if word.isNone then throw "--result requires --word"
+    result := some (← CLI.parseWord n).toNat
+  return ⟨word,result,← request review args⟩
 
 structure Result where
   message : String
@@ -44,6 +66,13 @@ def pool (p : Verify.Program) (req : Request) (list : Bool) (input : Option Byte
   | none => Pool.compile t req
   | some bytes => solve req [⟨"binary",bytes⟩] (Pool.validate t)
   return report s "pool" list
+
+def word (h : Scalar.Helper) (opt : Options) (list : Bool) (input : Option ByteArray) :
+    Except String Result := do
+  let s ← Kernel.compile h opt.search opt.result input
+  let upper := (Kernel.feedback s.best.checked).val
+  let label := s!"word {h.name} result<={upper} v_steps<={h.cost}"
+  return report s label list
 
 def read (path : System.FilePath) : IO (Except String ByteArray) := do
   try

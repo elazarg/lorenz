@@ -136,12 +136,17 @@ private def norm : Term Nat → Term Nat
 private theorem norm_eval (t : Term Nat) (env : Nat → Word) : t.norm.eval env = t.eval env := by
   induction t <;> simp_all [norm, eval, commutative_eq, choose_eq]
 
-def agrees (a b : Term Nat) : Bool := decide (a.combine.norm = b.combine.norm)
+def canonical (t : Term Nat) : Term Nat := t.combine.norm
+
+theorem canonical_eval (t : Term Nat) (env : Nat → Word) :
+    t.canonical.eval env = t.eval env := by rw [canonical,norm_eval,combine_eq]
+
+def agrees (a b : Term Nat) : Bool := decide (a.canonical = b.canonical)
 
 theorem agrees_sound {a b : Term Nat} (ok : a.agrees b = true) (env : Nat → Word) :
     a.eval env = b.eval env := by
-  have same : a.combine.norm = b.combine.norm := of_decide_eq_true ok
-  simpa only [norm_eval, combine_eq] using congrArg (Term.eval env) same
+  have same : a.canonical = b.canonical := of_decide_eq_true ok
+  simpa only [canonical_eval] using congrArg (Term.eval env) same
 
 end Term
 

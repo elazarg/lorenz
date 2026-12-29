@@ -121,6 +121,14 @@ inductive View where
   | linked
   deriving DecidableEq
 
+/-- Retain the certificate input when a checked target implementation
+discharges an otherwise unresolved source range. This metadata never
+substitutes for the proof in `Helper.bounded`. -/
+structure RangeWitness where
+  prior : Nat
+  proved : Nat
+  bytes : ByteArray
+
 structure Helper where
   name : String
   params : List String
@@ -133,6 +141,7 @@ structure Helper where
   within_spec : ∀ xs n, within xs n = limit n (run xs) := by intros; rfl
   upper : Nat
   bounded : ∀ xs, (run xs).1.toNat ≤ upper
+  rangeWitness : Option RangeWitness := none
   implementation : View → Check {t : Term Nat // ∀ xs, (run xs).1 = t.eval (values xs)} :=
     fun _ => failure
   result : Option (Term Nat) := none

@@ -29,7 +29,10 @@ private def stepListing (header : String) (published inferred : Nat) : String :=
 
 def price (lib : Library) (name : String) (n : Nat) : Except String String := do
   if let some f := lib.words.find? (·.name == name) then
-    return stepListing s!"word {name} steps={f.cost} result<={f.upper}{f.exactText}" f.cost f.inferred
+    let base := stepListing s!"word {name} steps={f.cost} result<={f.upper}{f.exactText}" f.cost f.inferred
+    if let some w := f.rangeWitness then
+      return base ++ s!"\nWebAssembly proof result<={w.proved} prior={w.prior} bytes={w.bytes.size}"
+    return base
   if let some f := lib.loans.find? (·.name == name) then
     return stepListing s!"loan {name} n={n} steps={f.cost n}" (f.cost n) (f.body.bound.eval n)
   if let some f := lib.streams.find? (·.name == name) then

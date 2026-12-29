@@ -33,6 +33,7 @@ private def usage : String := String.intercalate "\n" [
   "v certify FILE MODULE.wasm [CAPS]    check bytes independently against the source",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
+  "Use --word FN for a visible word helper and --result N for a result ceiling.",
   "v demo --help                       list the reference demonstrations",
   "Use '-' for an empty CSV. Supply decimal 32-bit words, up to 4096 per array.",
   "Proofs, assumptions and limits for these commands are in docs/Verification.md."]
@@ -503,17 +504,24 @@ private def target (op path : String) (args : List String) (limits : Limits) :
     IO (Except String String) := do
   let (file,opts) := if op == "target" then ("",args) else (args.headD "",args.drop 1)
   if op != "target" && (file.isEmpty || file.startsWith "--") then return .error usage
-  let request := Wasm.Command.parse (op == "certify") opts
-  let .ok req := request | return request.map fun _ => ""
+  let req ← match Wasm.Command.parse (op == "certify") opts with
+    | .ok req => pure req
+    | .error e => return .error e
+  if req.word.isSome && limits.isSome then return .error "--allow requires a pool"
   let mut bytes := none
   if op == "certify" then
     match ← Wasm.Command.read file with
     | .error e => return .error e
     | .ok b => bytes := some b
-  let compile := fun (block : Named.Program) => Wasm.Command.pool block.code req (op == "target") bytes
-  let result ← withSource path compile fun root => withPool root limits fun p => do
-    let _ ← checkPool p []
-    compile p.block
+  let compile := fun (block : Named.Program) =>
+    Wasm.Command.pool block.code req.search (op == "target") bytes
+  let result ← match req.word with
+  | none => withSource path compile fun root => withPool root limits fun p => do
+      let _ ← checkPool p []
+      compile p.block
+  | some fn => withSource path (fun _ => .error "--word requires a named word function") fun root => do
+      let some h := root.lib.words.find? (·.name == fn) | throw s!"unknown word helper '{fn}'"
+      Wasm.Command.word h req (op == "target") bytes
   match result with
   | .error e => return .error (located path e)
   | .ok out =>
