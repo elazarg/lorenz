@@ -55,7 +55,14 @@ private def tests (draw frames : Nat) : List Expr :=
 /-- Every comparison leaves the flag 0 or 1. This permits multiplication
 instead of a control transfer when testing a receipt address. -/
 private def gate (guard : Expr) (e : Expr) : List Expr :=
-  [.branch guard e (word 0),.bin .mul guard e,.bin .mul e guard]
+  let choices := [.branch guard e (word 0),.bin .mul guard e,.bin .mul e guard]
+  -- A one-unit gate is just a truth test. Only branch and select
+  -- interpret every nonzero input as true. Multiplication needs a flag.
+  match guard with
+  | .bin .ge (.get i) (.const w) =>
+    if w == 1 then [.branch (.get i) e (word 0),.select e (word 0) (.get i)] ++ choices
+    else choices
+  | _ => choices
 
 private def guarded (checks : List Expr) (e : Expr) : List Expr :=
   match checks with
@@ -85,6 +92,10 @@ private def combine (atCell : Nat) (acc left right : List Plan) : List Plan := I
   let mut best := acc
   for x in left do
     for y in right do
+      if atCell == 1 then
+        best := keep best (weigh (.branch (.get 1) y.expr x.expr))
+        best := keep best (weigh (.select y.expr x.expr (.get 1)))
+        best := keep best (weigh (.select x.expr y.expr (.eqz (.get 1))))
       let base := cut.size + x.size + y.size
       best := keep best ⟨.branch cut.expr x.expr y.expr,
         cut.cost.branch x.cost y.cost,base + 4⟩

@@ -104,10 +104,16 @@ def check_run(src, module, points=None):
 
 
 def changes(root):
+    # Zero versus positive needs no explicit comparison to one.
+    single = root / "one.v"
+    single.write_text("pool { word x = 3; drop x; }")
+    unit = root / "one.wasm"
+    assert compile_pool(single, unit)["ops"] <= 8
+    small_trials = check_run(single, unit)
     chosen = root / "ingest.wasm"
     best = compile_pool(SAMPLE, chosen)
     trace = [(d, n, f) for d in (46, 49, 50, 55, 56) for n in (7, 8, 9, 10, 11) for f in (1, 2)]
-    trials = check_run(SAMPLE, chosen, trace)
+    trials = small_trials + check_run(SAMPLE, chosen, trace)
     for k, value in best.items():
         call("certify", SAMPLE, chosen, "--"+k, value - 1, error="no validated candidate fits")
     modes = [("--baseline",), ("--min", "bytes"), ("--control", 0), ("--stack", 2)]
