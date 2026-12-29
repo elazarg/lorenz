@@ -126,6 +126,9 @@ def main():
             assert opt.code_bytes < baseline.code_bytes
             assert opt.vgprs < baseline.vgprs and opt.sgprs < baseline.sgprs
             count += replay(root, lane, n, 128, lambda x: x & 15)
+        subprocess.run(["lake", "env", "lean", "--run", "tests/GpuElf.lean",
+                        root / "lane-1024-O0.hsaco", root / "lane-1001-O2.hsaco"],
+                       check=True, timeout=90)
         local = root / "functions.vlib"
         local.write_text("fn seven() returns word steps infer { return 7; }\n"
                          "fn triplePlus(word x) returns word steps infer { return x * 3 + 7; }")
