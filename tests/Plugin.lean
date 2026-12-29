@@ -1,5 +1,5 @@
 import Lorenz.Plugin
-import Proofs.Frames
+import Proofs.Receive
 
 /-! Replay actual stream providers through the plugin machine. -/
 open Lorenz Lorenz.Library.Frames Lorenz.Plugin
@@ -52,7 +52,14 @@ private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit :
         check (decide (z = y)) "flat and logical executions disagree"
   else throw (IO.userError "invalid frame provider")
 
+private def checkDeployment {src bytes cap} (r : Replay src bytes cap) : IO Unit := do
+  let p ← IO.ofExcept (prepare r.entry)
+  check ((Emit.module p.plan).data == bytes.data) "module differs from the kernel-checked fixture"
+  check (decide (r.certificate.bill = cap)) "deployment price changed"
+
 def main : IO Unit := do
+  checkDeployment Library.Receive.original
+  checkDeployment Library.Receive.replacement
   casesFor decoder.provider 8 226 6
   casesFor fast.provider 7 234 5
   IO.println "Checked plugin calls, decoded operations and source receipts"

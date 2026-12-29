@@ -149,7 +149,14 @@ module under the requested limits. Search gives no optimality guarantee.
 | [Open plugin](Plugins.md) | [`Plugin.Certificate.deployed`](../Lorenz/Plugin/Deployment.lean) proves the outcome and attempted payload for every representable input, grant and host reply with matching argument count. When admitted, the host stages the input at offset zero. The same execution succeeds with a trap on any read beyond that input or store outside the produced slice. [`Certificate.checked`](../Lorenz/Plugin/Certificate.lean) bounds the logical instruction count. The trusted boundary includes the correspondence of the checked instruction grammar to the Wasm engine and the host callback's behavior. |
 | Open `--word FN` | [`Wasm.Kernel.paid`](../Lorenz/Wasm/WordCheck.lean) connects a call funded at the source price to the same result in the module for arbitrary arguments. `feedback` can tighten the published upper bound using the decoded result range. A cheaper target leaves the source price unchanged. |
 
-To fix a source and a module independently, combine `checkPool` and
+For a plugin, [`Plugin.replay`](../Lorenz/Plugin/Replay.lean) checks the
+source graph and the submitted bytes under a supplied target bill.
+[`Receive.swap`](../Proofs/Receive.lean) proves identical outcomes for
+two concrete binaries, including denied and malformed requests. Both
+plugin and pool proofs use `Named.Source.Program` to relate the parsed
+entry to every supplied text.
+
+To fix a pool source and a module independently, combine `checkPool` and
 `checkWasm` in [`Named.Source.checkWasm_sound`](../Lorenz/Wasm/Source.lean).
 Both checks select the same client and typed program. The
 [refund proof](CompilerProof.md) fixes two source texts and 153 bytes,

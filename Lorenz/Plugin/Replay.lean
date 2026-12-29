@@ -1,0 +1,74 @@
+import Lorenz.Proof.Client
+import Lorenz.Plugin.Source
+import Lorenz.Plugin.Deployment
+
+/-!
+# Checking source texts and submitted bytes together
+
+Compute a witness with `replay src bytes cap (by decide +kernel) (by decide +kernel)`.
+The witness relates the exact import graph, the plugin entry and the
+checked bytes. No code generator, file lookup or external engine is needed.
+-/
+namespace Lorenz.Plugin
+open Named (Source)
+open Wasm (Word Bill)
+
+abbrev Client (src : Source) := src.Program (P := fun _ => Entry) parse
+
+structure Replay (src : Source) (bytes : ByteArray) (cap : Bill) where
+  client : Client src
+  certificate : Certificate client.parsed bytes
+  within : certificate.bill.Fits cap
+
+def client? (src : Source) : Option (Client src) := src.program? (P := fun _ => Entry) parse
+
+def validate? (e : Entry) (bytes : ByteArray) (cap : Bill) :
+    Option {c : Certificate e bytes // c.bill.Fits cap} := do
+  let .ok plan := prepare e | none
+  let .ok c := certify plan bytes | none
+  if h : c.bill.Fits cap then return ⟨c,h⟩ else none
+
+/-- Keep source projections independent of binary validation. In
+particular, reducing `entry` never needs to recheck the binary. -/
+def replay (src : Source) (bytes : ByteArray) (cap : Bill)
+    (loaded : (client? src).isSome)
+    (accepted : (validate? ((client? src).get loaded).parsed bytes cap).isSome) :
+    Replay src bytes cap :=
+  let x := (client? src).get loaded
+  let c := (validate? x.parsed bytes cap).get accepted
+  ⟨x,c.val,c.property⟩
+
+namespace Replay
+variable {src : Source} {bytes : ByteArray} {cap : Bill} (r : Replay src bytes cap)
+
+abbrev entry : Entry := r.client.parsed
+abbrev plan : Plan := r.certificate.plan
+
+/-- One bill for this path, including the full fixed memory and binary. -/
+def bill (xs args : List Word) (steps cells frames calls : Word) : Bill :=
+  ⟨r.plan.tally xs args steps cells frames calls,r.plan.locals,r.plan.pages,bytes.size⟩
+
+theorem bounded (xs args : List Word) (steps cells frames calls : Word) :
+    (r.bill xs args steps cells frames calls).Fits cap := by
+  have small := r.plan.tally_le xs args steps cells frames calls (n := r.plan.limit) (by omega)
+  obtain ⟨ops,stack,control,rest⟩ := r.within
+  exact ⟨Nat.le_trans small.1 ops,Nat.le_trans small.2.1 stack,Nat.le_trans small.2.2 control,rest⟩
+
+/-- Guest execution from just the staged words, numeric arguments and callback. -/
+def invoke (mem : Memory.Words) (n steps cells frames calls : Word)
+    (args : List Word) (host : List Word → Bool) (access : Memory.Access := {}) : Option Outcome :=
+  Memory.invoke r.plan bytes mem n steps cells frames calls args host access
+
+theorem run (xs args : List Word) (steps cells frames calls : Word)
+    (mem : Memory.Words) (host : List Word → Bool)
+    (len : xs.length < 2^32) (arity : args.length = r.entry.provider.params.length)
+    (loaded : r.entry.admitted xs.length (allowance steps cells frames) = true →
+      Memory.Contains mem 0 xs) :
+    let used := (r.entry.provider.run [xs] args).1.length
+    let expected := some (r.entry.run xs args (allowance steps cells frames) calls.toNat host)
+    let run := fun a => r.invoke mem (BitVec.ofNat 32 xs.length) steps cells frames calls args host a
+    run {} = expected ∧ run (Memory.regions r.plan xs.length used) = expected :=
+  r.certificate.deployed xs args steps cells frames calls mem host len arity loaded
+
+end Replay
+end Lorenz.Plugin

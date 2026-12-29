@@ -1,0 +1,98 @@
+import Proofs.ReceiveBytes
+
+/-!
+# Which messages reach the host?
+
+Both submitted binaries have the same authorization rule. The
+cheaper worst-case path of the replacement changes its machine bill.
+It leaves even denials alone.
+-/
+namespace Lorenz.Library.Receive
+open Frames Plugin
+open Wasm (Word)
+
+abbrev Funded (n : Nat) (b : Budget) : Prop :=
+  n ≤ 4096 ∧ 8*n + 11 ≤ b.steps ∧ 2*n ≤ b.cells ∧ 1 ≤ b.frames
+
+def result (wire : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) : Outcome :=
+  if Funded wire.length b then settle (decode wire).1 (decode wire).2 calls host
+  else ⟨0,none⟩
+
+theorem framed (payload : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :
+    result (frame payload) b calls host =
+      if Funded (frame payload).length b then
+        if 0 < calls then ⟨if host payload then 4 else 3,some payload⟩ else ⟨2,none⟩
+      else ⟨0,none⟩ := by
+  simp [result,decode_frame,settle_eq]
+
+theorem malformed (wire : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool)
+    (invalid : ∀ payload, wire ≠ frame payload) :
+    result wire b calls host = if Funded wire.length b then ⟨1,none⟩ else ⟨0,none⟩ := by
+  have failed := (rejects_iff wire).mpr (by simpa only [encode_eq] using invalid)
+  simp [result,failed,settle_eq]
+
+theorem sent_iff (wire payload : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :
+    (result wire b calls host).sent = some payload ↔
+      Funded wire.length b ∧ 0 < calls ∧ wire = frame payload := by
+  by_cases ok : ∃ p, wire = frame p
+  · obtain ⟨p,rfl⟩ := ok
+    rw [framed, ← decode_iff, decode_frame]
+    split
+    · split <;> simp_all
+      rintro rfl
+      assumption
+    · simp_all
+  · have bad := not_exists.mp ok
+    rw [malformed _ _ _ _ bad]
+    split <;> simp [bad payload]
+
+structure Decoder {src bytes cap} (r : Replay src bytes cap) : Prop where
+  params : r.entry.provider.params = []
+  quote : ∀ n, r.entry.quote n = ⟨8*n+11,n+n,1⟩
+  size : r.entry.limit = 4096
+  decode_eq : ∀ xs, r.entry.provider.run [xs] [] = decode xs
+
+theorem original_ok : Decoder original := ⟨arity,price,limit,run⟩
+theorem replacement_ok : Decoder replacement :=
+  ⟨fast_arity,fast_price,fast_limit, fun xs => (fast_run xs).trans (fast_eq xs)⟩
+
+namespace Decoder
+variable {src bytes cap} {r : Replay src bytes cap} (d : Decoder r)
+include d
+
+theorem admitted (n : Nat) (b : Budget) : r.entry.admitted n b = true ↔ Funded n b := by
+  rw [Entry.admitted,d.size,d.quote]
+  by_cases size : n ≤ 4096 <;> simp [Funded,size,Nat.two_mul]
+
+theorem outcome (wire : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :
+    r.entry.run wire [] b calls host = result wire b calls host := by
+  simp only [Entry.run,d.admitted,d.decode_eq,result]
+
+/-- The ordinary execution and an execution trapped on any access
+outside the observed prefixes give the same answer. No assumption
+about previous contents of scratch or host acceptance is needed. -/
+theorem receive (wire : List Word) (steps cells frames calls : Word)
+    (mem : Memory.Words) (host : List Word → Bool)
+    (len : wire.length < 2^32)
+    (staged : Funded wire.length (allowance steps cells frames) → Memory.Contains mem 0 wire) :
+    let expected := some (result wire (allowance steps cells frames) calls.toNat host)
+    let go := fun a => r.invoke mem (BitVec.ofNat 32 wire.length) steps cells frames calls [] host a
+    go {} = expected ∧ go (Memory.regions r.plan wire.length (decode wire).1.length) = expected := by
+  have proof := r.run wire [] steps cells frames calls mem host len (by simp [d.params])
+    (fun funded => staged ((d.admitted ..).mp funded))
+  simpa only [d.outcome,d.decode_eq] using proof
+
+end Decoder
+
+/-- The two deployments can even start with different stale scratch. -/
+theorem swap (wire : List Word) (steps cells frames calls : Word)
+    (left right : Memory.Words) (host : List Word → Bool)
+    (len : wire.length < 2^32)
+    (staged : Funded wire.length (allowance steps cells frames) →
+      Memory.Contains left 0 wire ∧ Memory.Contains right 0 wire) :
+    original.invoke left (BitVec.ofNat 32 wire.length) steps cells frames calls [] host =
+    replacement.invoke right (BitVec.ofNat 32 wire.length) steps cells frames calls [] host :=
+  (original_ok.receive wire steps cells frames calls left host len (fun h => (staged h).1)).1.trans
+    (replacement_ok.receive wire steps cells frames calls right host len (fun h => (staged h).2)).1.symm
+
+end Lorenz.Library.Receive

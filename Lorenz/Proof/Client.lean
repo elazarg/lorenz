@@ -16,18 +16,21 @@ deriving instance DecidableEq for Claim
 
 namespace Source
 
-/-- Retain the connection from each input text through module resolution
-and the pool parser. No filesystem lookup occurs in this construction. -/
-structure Client (src : Source) where
+/-- Connect the provided texts to a parsed entry in the resolved graph.
+The entry parser chooses the client kind. A pool's result type itself
+depends on the resolved project. No filesystem lookup participates. -/
+structure Program (src : Source) {P : Modules.Project → Type u}
+    (parse : (root : Modules.Project) → Except String (P root)) where
   files : List Modules.SourceFile
   root : Modules.Project
-  parsed : Parsed root
+  parsed : P root
   tokens : src.graph? = some files
   resolved : Modules.elaborate files = .ok root
   entry : root.path.toString = src.root
-  compiled : parsePool root = .ok parsed
+  compiled : parse root = .ok parsed
 
-def client? (src : Source) : Option (Client src) :=
+def program? (src : Source) {P : Modules.Project → Type u}
+    (parse : (root : Modules.Project) → Except String (P root)) : Option (src.Program parse) :=
   match t : src.graph? with
   | none => none
   | some files =>
@@ -35,10 +38,14 @@ def client? (src : Source) : Option (Client src) :=
     | .error _ => none
     | .ok root =>
       if e : root.path.toString = src.root then
-        match h : parsePool root with
+        match h : parse root with
         | .error _ => none
         | .ok p => some ⟨files,root,p,t,g,e,h⟩
       else none
+
+abbrev Client (src : Source) := src.Program parsePool
+
+def client? (src : Source) : Option (Client src) := src.program? parsePool
 
 /-- The typed program named by the source-level certificate is the same one
 produced by compiling the entire graph in dependency order. -/

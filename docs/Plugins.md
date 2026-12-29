@@ -129,6 +129,18 @@ The second decoder tests for an escape first. It saves a comparison
 on the longest path and adds one on ordinary nonzero words. Recheck
 target caps on every replacement.
 
+The [two fixed modules](../Proofs/ReceiveBytes.lean) are checked by
+Lean's kernel against the client and each provider text. The
+[receive proof](../Proofs/Receive.lean) covers both for every wire,
+allowance, quota and host response. A call carrying `payload` occurs
+if and only if the request is funded, a credit is available and the
+wire is exactly `frame payload`. Even when earlier scratch contents
+differ, the two modules agree on status and attempted payload.
+`Replay.bounded` applies the machine limits in the table to every path.
+Run `lake build Proofs.Receive` to check the proof and
+`lake env lean --run tests/Plugin.lean` to compare fresh compiler output
+with the checked bytes.
+
 ## Boundary and current limits
 
 The exported `run(n,steps,cells,frames,calls,...words) -> i32` uses

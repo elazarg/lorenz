@@ -93,9 +93,13 @@ path = "examples/plugins/decode-frame.lorlib"
 name = "frameReplacement"
 path = "examples/plugins/decode-frame-fast.lorlib"
 
+[[input_file]]
+name = "frameClient"
+path = "examples/plugins/receive.lor"
+
 [[lean_lib]]
 name = "Proofs"
 needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoderSource",
   "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
   "pairClient", "stockSource", "receiptSource", "searchSource",
-  "frameEncoder", "frameDecoder", "frameReplacement"]
+  "frameEncoder", "frameDecoder", "frameReplacement", "frameClient"]
