@@ -22,7 +22,8 @@ def Image.Linked (image : Image) (b : ByteArray) : Prop :=
     image.Matches image.descriptor (text+4096-kd)
 
 theorem imageAt_linked {b : ByteArray} {kd text size : Nat} {m : Metadata} {image : Image}
-    (h : imageAt b kd text size m = .ok image) : image.Linked b ∧ image.toMetadata = m := by
+    {usesVcc : Bool} (h : imageAt b kd text size m usesVcc = .ok image) :
+    image.Linked b ∧ image.toMetadata = m := by
   unfold imageAt at h
   split at h
   · rename_i ranges

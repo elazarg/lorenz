@@ -8,6 +8,7 @@ a separate route through the linked object.
 
 ```sh
 lake build
+lake env lean --run tests/GpuNative.lean
 python3 -B experiments/compiler/gfx90a.py
 ```
 
@@ -27,6 +28,10 @@ rewriter or expected results from the checker. It follows the
 [MI200 instruction set](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf)
 for the instructions used here.
 
+* Before simulation, `llvm-mc-21` reassembles the entire disassembly
+  through `s_endpgm` for `gfx90a`. The encoding of each instruction must
+  match the words printed by `llvm-objdump-21`. This also detects operands
+  that the disassembler rounds to a legal register number.
 * Each wave starts with 64 active lanes, one shared scalar register
   file and a separate vector register file per lane. Comparisons,
   conditional masks and additions with carry use the individual bits of
@@ -46,7 +51,8 @@ for the instructions used here.
 ## Results
 
 The LLVM 21.1.8 run covered 30 helpers, O1 and O2, and 1,001 and 1,024
-items per map. All **120 linked images** matched the expected trace for
+items per map. All **120 linked images** (85 distinct files by content)
+round-tripped and matched the expected trace for
 1,920 waves, 121,500 active lanes and 1,380 idle lanes. These totals
 count repeated inputs across implementations.
 
@@ -56,13 +62,28 @@ and produced the wrong word at index zero. Admitting a shift by 32
 first failed at index 17. Extending the tail by one caused an invalid
 read. Relaxing a load wait exposed an unavailable register.
 
+Two more controls change raw register fields. The
+[MI200 ISA §§3.6.3–3.6.4](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf#page=24)
+requires even register pairs for 64-bit operands. Moving the multiply-add
+result to `v[3:4]` and the store source to `v3` preserved the simulated
+answer in an earlier replay. LLVM rejects that pair on assembly. For the
+odd saved EXEC pair `s[1:2]`, LLVM prints `s[0:1]` with a warning and the
+bytes change on reassembly. The [native tests](../../tests/GpuNative.lean)
+also check the last legal pair `v[254:255]` and reject an out-of-range pair.
+
+[LLVM records VCC use](https://github.com/llvm/llvm-project/blob/release/21.x/llvm/lib/Target/AMDGPU/AMDGPUResourceUsageAnalysis.cpp#L207-L215)
+in its register analysis. Inspection reads the `run.uses_vcc` symbol.
+Certification requires it to be one because every supported address
+calculation uses VCC to propagate a carry between the low and high words.
+
 Neither survey size has an entirely inactive wave. Changing both the
 tail test and logical length to 935 supplied one. The correct branch
 skipped to termination. Moving its target back one instruction word
 landed inside the preceding store and the simulator rejected it.
 
-This is a finite comparison under a fixed ABI and launch shape. It
-assumes the disassembly is faithful, uses a conservative delayed-load
+This is a finite comparison under a fixed ABI and launch shape. LLVM's
+assembler and disassembler can share errors. Reassembly can also reject
+a valid alternative encoding. The replay uses a conservative delayed-load
 schedule and models only these integer and memory instructions. It
 does not test hardware execution, cache behavior, timing, occupancy or
 arbitrary binaries. Simulation cannot substitute for `lorenz gpu --certify`.

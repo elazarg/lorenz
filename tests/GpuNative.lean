@@ -47,17 +47,39 @@ private def replace (ws : List Nat) (a b : Nat) : IO (List Nat) := do
   unless ws.count a == 1 do throw <| IO.userError "ambiguous native mutation"
   return ws.replace a b
 
-private def reject (ws : List Nat) (a b : Nat) (msg : String) : IO Unit := do
+private def reject (ws : List Nat) (a b : Nat) (msg := "") : IO Unit := do
   match Read.decode (encode (← replace ws a b)) with
   | .ok _ => throw <| IO.userError s!"accepted invalid instruction {b}"
-  | .error err => unless err.contains msg do throw <| IO.userError err
+  | .error err => unless msg.isEmpty || err.contains msg do throw <| IO.userError err
 
 def check : IO Unit := do
   let x := Alu.arg 0
   let y := Alu.arg 1
   accept overlap (.bin .add y x) 8
   accept flag (.bin .lt x y) 5
-  accept mixed (.bin .xor (.mad x (.lit 3) (.lit 7)) (.bin .band (.lit 31) y)) 7
+  let result := Alu.bin .xor (.mad x (.lit 3) (.lit 7)) (.bin .band (.lit 31) y)
+  accept mixed result 7
+  -- Move the low-word consumer with the pair. Only alignment rules out
+  -- v[7:8]. The last legal pair is v[254:255], counting both registers.
+  reject (← replace mixed 0x2a040702 0x2a040707) 0xd1e80002 0xd1e80007 "unaligned VGPR pair"
+  accept (← replace (← replace mixed 0x2a040702 0x2a0407fe) 0xd1e80002 0xd1e800fe) result 256
+  reject mixed 0xd1e80002 0xd1e800ff "out-of-range"
+  -- Fixed tuples in the offset shift, global addresses, saved EXEC,
+  -- scalar loads and multiply-add carry destination must also stay aligned.
+  reject mixed 0xd28f0000 0xd28f0001
+  reject mixed 0x00020082 0x00020282
+  reject mixed 0x047f0002 0x047f0003
+  reject mixed 0x007f0200 0x007f0201
+  reject mixed 0xbe80206a 0xbe81206a
+  reject mixed 0xc00a0002 0xc00a0082
+  reject mixed 0xc0060182 0xc00601c2
+  reject mixed 0xd1e80002 0xd1e80102
+  let code ← IO.ofExcept (Read.decode (encode mixed))
+  let im : Lorenz.Gpu.Elf.Image :=
+    ⟨⟨⟨64,7,12,0,0⟩,128,2,0,0,24⟩, encode mixed, .empty, true⟩
+  unless code.Compatible im do throw <| IO.userError "rejected matching native footprint"
+  if code.Compatible {im with usesVcc := false} then
+    throw <| IO.userError "accepted a missing VCC declaration"
   accept (← replace overlap 0x68040d07 0x1c040f06) (.extreme false x y) 8
   accept (← replace overlap 0x68040d07 0x1e040f06) (.extreme true x y) 8
   let fused := [0xd1fd0002,0x04090502]

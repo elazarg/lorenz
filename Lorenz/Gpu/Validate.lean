@@ -30,7 +30,9 @@ def Code.Compatible (c : Code) (im : Elf.Image) : Prop :=
   c.inputs = im.arity ∧ c.index.width = im.threads ∧
   c.vgprs = im.kernel.vgprs ∧ c.sgprs = im.kernel.sgprs ∧
   im.kernel.waveSize = 64 ∧ im.kernel.groupBytes = 0 ∧ im.kernel.privateBytes = 0 ∧
-  im.vgprSpills = 0 ∧ im.sgprSpills = 0
+  -- All supported maps use VCC for the address carry chains, even on
+  -- an exact grid with no tail comparison.
+  im.vgprSpills = 0 ∧ im.sgprSpills = 0 ∧ im.usesVcc = true
 
 instance (c im) : Decidable (Code.Compatible c im) := by unfold Code.Compatible; infer_instance
 

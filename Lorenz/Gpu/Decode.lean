@@ -156,6 +156,9 @@ private def File.get (r : File) (i : Nat) : Parser Value := do
 
 private def File.set (r : File) (i : Nat) (v : Value) (width := 1) : Parser File := do
   need (i ≥ 2 && i+width ≤ 256) "write to an address or out-of-range register"
+  -- MI200 ISA §3.6.4 requires even VGPR pairs. Address and shift pairs
+  -- are fixed by the grammar. V_MAD_U64_U32 has a variable destination.
+  need (i % width == 0) "unaligned VGPR pair"
   need (r.reserved.all fun k => k < i || k ≥ i + width) "overwrite of address or pending load"
   need (v.size ≤ 4096) "word expression too large"
   let rest := r.live.filter fun (k,_) => k < i || k ≥ i+width

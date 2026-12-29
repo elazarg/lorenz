@@ -47,18 +47,37 @@ REFERENCE = {
 }
 
 
+def assemble(instructions):
+    p = subprocess.run(
+        ["llvm-mc-21", "-triple=amdgcn-amd-amdhsa", "-mcpu=gfx90a", "-show-encoding"],
+        input="\n".join(instructions) + "\n", text=True, capture_output=True, timeout=10)
+    if p.returncode:
+        raise ValueError("gfx90a assembler rejected instruction: " + p.stderr.strip())
+    return [bytes(int(n, 16) for n in line.split(","))
+            for line in re.findall(r"encoding: \[([^]]+)\]", p.stdout)]
+
+
 def decode(image):
     """Take mnemonics, operands and byte addresses from LLVM's disassembler."""
     text = subprocess.check_output(["llvm-objdump-21", "-d", "--disassemble-symbols=run", "-"],
                                    input=image, timeout=10).decode()
     code = {}
+    assembly, encodings = [], []
     for line in text.split("<run>:\n", 1)[1].splitlines():
         inst, _, location = line.partition("//")
-        pc = int(location.split(":")[0], 16)
+        address, _, raw = location.partition(":")
+        pc = int(address, 16)
+        assembly.append(inst.strip())
+        encodings.append(b"".join(int(w, 16).to_bytes(4, "little") for w in raw.split()
+                                  if re.fullmatch(r"[0-9A-Fa-f]{8}", w)))
         op, _, args = inst.strip().partition(" ")
         op = op.removesuffix("_e32").removesuffix("_e64")
         code[pc] = (op, args.split(", ") if args else [])
         if op == "s_endpgm":
+            # LLVM can print an illegal VGPR pair or round an SGPR
+            # pair down in the operands. Require legal, identical encodings.
+            if assemble(assembly) != encodings:
+                raise ValueError("gfx90a reassembly changed instruction bytes")
             return code
     raise ValueError("missing s_endpgm")
 
@@ -239,19 +258,18 @@ def replay(image, items, expr, stats):
                 stats["active" if i < items else "idle"] += 1
 
 
-def change(image, old, new):
-    """Use the assembler to edit a single instruction in the linked object."""
-    out = subprocess.check_output(
-        ["llvm-mc-21", "-triple=amdgcn-amd-amdhsa", "-mcpu=gfx90a", "-show-encoding"],
-        input=f"{old}\n{new}\n", text=True, timeout=10)
-    a, b = (bytes(int(n, 16) for n in line.split(","))
-            for line in re.findall(r"encoding: \[([^]]+)\]", out))
+def replace_once(image, a, b):
     if len(a) != len(b) or image.count(a) != 1:
-        raise ValueError(f"expected a unique same-width mutation of {old}")
+        raise ValueError(f"expected a unique same-width mutation of {a.hex()}")
     return image.replace(a, b)
 
 
-def controls(add, shift):
+def change(image, old, new):
+    """Use the assembler to edit a single instruction in the linked object."""
+    return replace_once(image, *assemble([old, new]))
+
+
+def controls(add, shift, triple):
     def reject(image, items, expr, reason):
         try:
             replay(image, items, expr, Counter())
@@ -271,6 +289,15 @@ def controls(add, shift):
     reject(wrong, 1001, "x + 7", "invalid global read")
     wrong = change(add, "s_waitcnt vmcnt(0)", "s_waitcnt vmcnt(1)")
     reject(wrong, 1001, "x + 7", "pending")
+
+    # Malformed tuples need raw bytes. Move both the multiply-add result
+    # and the store source so the arithmetic alone would still pass.
+    wrong = replace_once(triple, bytes.fromhex("0200e8d1"), bytes.fromhex("0300e8d1"))
+    wrong = change(wrong, "global_store_dword v[0:1], v2, off", "global_store_dword v[0:1], v3, off")
+    reject(wrong, 1001, "x * 3 + 7", "assembler rejected")
+    # The disassembler prints the odd saved EXEC pair as s[0:1] with a warning.
+    wrong = replace_once(add, bytes.fromhex("6a2080be"), bytes.fromhex("6a2081be"))
+    reject(wrong, 1001, "x + 7", "reassembly changed")
 
     # Only the 935-item case has an entirely empty wave. The last wave
     # takes the branch, so corrupting its target now has an observable effect.
@@ -304,7 +331,7 @@ def study(root):
                     samples[expr] = image
     print(f"{4 * len(functions)} objects, {stats['s_endpgm']} waves, "
           f"{stats['active']} active lanes, {stats['idle']} idle lanes")
-    controls(samples["x + 7"], samples["x >> y"])
+    controls(samples["x + 7"], samples["x >> y"], samples["x * 3 + 7"])
     print("All arithmetic, access, termination and mutation checks passed")
 
 

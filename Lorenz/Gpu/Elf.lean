@@ -18,6 +18,7 @@ namespace Lorenz.Gpu.Elf
 structure Image extends Metadata where
   code : ByteArray
   descriptor : ByteArray
+  usesVcc : Bool
 
 def maxBytes := 1024 * 1024
 def maxCodeBytes := 256 * 1024
@@ -161,7 +162,7 @@ private def dynamicSymbols (b : ByteArray) (l : Layout) : Check Unit := do
   contents b (d+140) (strings ["run","run.kd"]) "dynamic symbol names"
   words b l.dynamic 8 [6,d,11,24,5,d+140,10,12,0x6ffffef5,d+72,4,d+108,0,0] "dynamic table"
 
-private def symbols (b : ByteArray) (l : Layout) (m : Metadata) : Check Unit := do
+private def symbols (b : ByteArray) (l : Layout) (m : Metadata) : Check Bool := do
   let names := ["run.private_seg_size","run.num_vgpr","run.num_agpr",
     "run.numbered_sgpr","run.uses_vcc","run.uses_flat_scratch",
     "run.has_dyn_sized_stack","run.has_recursion","run","run.kd","_DYNAMIC"]
@@ -188,6 +189,7 @@ private def symbols (b : ByteArray) (l : Layout) (m : Metadata) : Check Unit := 
   sym 9 154 0 2 8 l.rw 0
   sym 10 143 0x12 3 7 l.entry l.codeSize
   sym 11 147 0x11 0 6 l.kd 64
+  return vcc == 1
 
 /-- A fixed-width field in the kernel descriptor. -/
 def little (b : ByteArray) (offset width : Nat) : Option Nat :=
@@ -223,11 +225,12 @@ instance (m : Metadata) (kd : ByteArray) (delta : Nat) : Decidable (m.Matches kd
 
 /-- Read only in-bounds, disjoint records. The executable segment's
 virtual address is its file offset plus one 4 KiB page. -/
-def imageAt (b : ByteArray) (kdOff text size : Nat) (m : Metadata) : Except String Image :=
+def imageAt (b : ByteArray) (kdOff text size : Nat) (m : Metadata) (usesVcc : Bool) :
+    Except String Image :=
   if kdOff + 64 ≤ text ∧ text + size ≤ b.size ∧ 0 < size ∧ size ≤ maxCodeBytes then
     let kd := b.extract kdOff (kdOff+64)
     if m.Matches kd (text+4096-kdOff) then
-      .ok ⟨m,b.extract text (text+size),kd⟩
+      .ok ⟨m,b.extract text (text+size),kd,usesVcc⟩
     else .error "invalid gfx90a ELF: inconsistent kernel descriptor"
   else .error "invalid gfx90a ELF: code or descriptor range"
 
@@ -262,8 +265,8 @@ private def termination (b : ByteArray) (l : Layout) (image : Image) : Check Uni
 def decode (bytes : ByteArray) : Except String Image := do
   let l ← layout bytes
   let m ← readNote bytes
-  symbols bytes l m
-  let image ← imageAt bytes l.kd l.text l.codeSize m
+  let usesVcc ← symbols bytes l m
+  let image ← imageAt bytes l.kd l.text l.codeSize m usesVcc
   termination bytes l image
   return image
 
