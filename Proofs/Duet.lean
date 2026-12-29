@@ -2,12 +2,12 @@ import Proofs.Drain
 
 /-! Each proof abstracts over both the observation function on the
 reader and the implementations selected by the linker. -/
-namespace V.Library.Duet
+namespace Lorenz.Library.Duet
 open Static Named Store
 
 def source : Named.Source :=
-  ⟨"duet.vlib", [("drain.vlib", Drain.source),
-    ("duet.vlib", include_str "../examples/lib/duet.vlib")]⟩
+  ⟨"duet.lorlib", [("drain.lorlib", Drain.source),
+    ("duet.lorlib", include_str "../examples/lib/duet.lorlib")]⟩
 
 def stopPair := vproc "stopPair" from source
 
@@ -43,7 +43,7 @@ theorem stepLinked (take : Drain.takeLast.assumes env (Drain.takeLaw read))
     (stepPair.body.linked env).realizes (stepLaw read) := by
   refine stepPair.certifyLinked ?_
   rintro ⟨⟨a,b⟩,⟨⟩⟩ s
-  v_cases using [Drain.takeLast, Drain.stop]
+  lorenz_cases using [Drain.takeLast, Drain.stop]
   apply Drain.takeLast.useLaw take
   rintro ⟨(⟨x,u⟩ | empty), _⟩ _ _ ha
   · apply Drain.takeLast.useLaw take
@@ -62,7 +62,7 @@ theorem startLinked (start : Drain.start.assumes env (Drain.startLaw read)) :
     (startPair.body.linked env).realizes (startLaw read) := by
   refine startPair.certifyLinked ?_
   rintro ⟨a,b,⟨⟩⟩ s
-  v_cases using [Drain.start]
+  lorenz_cases using [Drain.start]
   apply Drain.start.useLaw start
   rintro ⟨u,_⟩ _ _ ha
   apply Drain.start.useLaw start
@@ -73,7 +73,7 @@ theorem stopLinked (stop : Drain.stop.assumes env (Drain.stopLaw read)) :
     (stopPair.body.linked env).realizes (stopLaw read) := by
   refine stopPair.certifyLinked ?_
   rintro ⟨⟨a,b⟩,⟨⟩⟩ s
-  v_cases using [Drain.stop]
+  lorenz_cases using [Drain.stop]
   apply Drain.stop.useLaw stop
   rintro ⟨u,_⟩ _ _ ha
   apply Drain.stop.useLaw stop
@@ -90,4 +90,4 @@ theorem stepped : stepPair.api.certifies (stepLaw Buffer.data) stepPair.provider
 theorem stopped : stopPair.api.certifies (stopLaw Buffer.data) stopPair.provider :=
   stopPair.certifyOriginal (stopLinked (Drain.stop.originalLaw Drain.stopped))
 
-end V.Library.Duet
+end Lorenz.Library.Duet

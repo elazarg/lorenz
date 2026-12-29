@@ -15,7 +15,7 @@ def chain(depth):
 
 
 with TemporaryDirectory() as tmp:
-    path = Path(tmp) / "pool.v"
+    path = Path(tmp) / "pool.lor"
 
     # N1. A compact call graph can cause quadratic list copying. The
     # smaller case still verifies. Bound checker work on the larger one.
@@ -44,7 +44,7 @@ pool { array a; repeat 600 { push a 1; } call k(a, 0); drop a; }
 
     # N4. A client can recover T from U by calling back. A nominal seal
     # must not hide the returned live handle from cancellation checking.
-    lib = Path(tmp) / "wrap.vlib"
+    lib = Path(tmp) / "wrap.lorlib"
     lib.write_text("""export T, U, start, r, c, back;
 linear T = array resume r cancel c;
 linear U = T;

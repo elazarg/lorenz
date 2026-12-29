@@ -1,10 +1,10 @@
-import V.Gpu.Validate
+import Lorenz.Gpu.Validate
 
 /-! Instruction schedules from LLVM 21 for a 1,001-item map. Replay and
 mutate the words without a GPU or an installation of LLVM. The linked
 object and the source result are separate obligations. -/
 namespace GpuNativeTests
-open V.Gpu.Native
+open Lorenz.Gpu.Native
 
 private def encode (words : List Nat) : ByteArray := Id.run do
   let mut b := ByteArray.empty

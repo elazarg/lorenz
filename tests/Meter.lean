@@ -1,9 +1,9 @@
-import V.Borrow
+import Lorenz.Borrow
 
 /-! Compare the path meter with executable reference receipts on small
 inputs. The large live branches are only run with a small allowance. -/
 
-open V
+open Lorenz
 open Scalar (Word)
 
 private def kernel (src : String) : IO Loan.Func := do

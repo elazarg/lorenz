@@ -1,5 +1,5 @@
-// Minimal host for certified V modules. This invokes WebAssembly directly.
-// Use 'v certify' with the intended source before running a submitted file.
+// Minimal host for certified Lorenz modules. This invokes WebAssembly directly.
+// Use 'lorenz certify' with the intended source before running a submitted file.
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
@@ -58,7 +58,7 @@ function readReceipt(bytes, start, cells) {
     }
   }
   if (start < 4 || bytes[0] !== 86 || bytes[1] !== 82 || bytes[2] !== 1 || bytes[3] !== 0) {
-    throw new Error('expected a V pool receipt')
+    throw new Error('expected a Lorenz pool receipt')
   }
   return {steps: demand(), cells: demand(), frames: demand(), trace: sequence(event)}
 }

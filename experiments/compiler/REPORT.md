@@ -1,4 +1,4 @@
-# A binary can discharge a V obligation
+# A binary can discharge a Lorenz obligation
 
 The [plan](PLAN.md) asked whether the compiler could help the checker
 and whether a cheaper program could preserve a resource-sensitive
@@ -14,13 +14,13 @@ from another optimizer.
 
 ## What decides a claim
 
-In [fields.vlib](../../examples/compiler/fields.vlib), `lane` claims that
+In [fields.lorlib](../../examples/compiler/fields.lorlib), `lane` claims that
 `(x & 12) | (x & 7)` is at most 15. The precompiler checker reported
 4,294,967,295. Even summing the two masks yields 19. The optimizer
-offered `x & 15`. V reconstructed that computation from 41 bytes,
+offered `x & 15`. Lorenz reconstructed that computation from 41 bytes,
 proved equality for all input words and used its range to publish 15.
 The caller then established 16 after adding one. Changing the first
-claim to 14 failed. The source still costs 12 V steps.
+claim to 14 failed. The source still costs 12 Lorenz steps.
 
 There is a circularity control in [the CLI tests](../../tests/wasm.py).
 Delete both range clauses. The simple lowering misses a request for
@@ -28,8 +28,8 @@ Delete both range clauses. The simple lowering misses a request for
 callee's clause and its caller fails. The public proof cannot use a
 private implementation to recover a missing promise.
 
-The answer for the [ingest pool](../../examples/ingest.v) depends on
-all three inputs. At two frames, the sampled V traces and all four
+The answer for the [ingest pool](../../examples/ingest.lor) depends on
+all three inputs. At two frames, the sampled Lorenz traces and all four
 compiled versions agreed.
 
 | Cells | 50 steps | 56 steps | Trace on the funded path |
@@ -39,7 +39,7 @@ compiled versions agreed.
 | 11 | admitted | admitted | Deliver on the first attempt |
 
 At 9 and 11 cells the last array is `[11,23,31]` in both runs.
-Their charges differ by ten V steps, and only one trace records a
+Their charges differ by ten Lorenz steps, and only one trace records a
 retry. Comparing the last array alone would miss both differences.
 
 ## Costs and tradeoffs
@@ -74,7 +74,7 @@ Across the 50 pools, default search reduced the operation ceiling on 41
 and tied on nine. The sum of the individual ceilings fell from 996 to 794.
 Control depth fell in all 50, but 29 used a deeper operand stack.
 Module size fell from 275,885 to 274,371 bytes in aggregate. The receipts
-can dominate storage. For example, `quotas/priority.v` still needs two
+can dominate storage. For example, `quotas/priority.lor` still needs two
 pages and 83,547 module bytes to answer in ten operations. The totals
 weight each program once. They give no estimate of workload frequency,
 elapsed time, JIT behavior or native stack use.
@@ -97,7 +97,7 @@ arm out and certifies eight operations and two operands. Both maxima
 were observed. Inverting the second test makes the trap reachable and
 validation fails.
 
-The [search](../../V/Wasm/Dispatch.lean) now includes the zero test
+The [search](../../Lorenz/Wasm/Dispatch.lean) now includes the zero test
 where appropriate. Relative to the first optimizer, the new default
 reduced 23 pool ceilings by two operations each and left 27 unchanged.
 The sum fell from 840 to 794. This cost an extra conditional level in
@@ -119,7 +119,7 @@ denials. Some selections can have identical bytes.
 | Long table | 2 | 142 | 72 |
 
 [The replay](study.py) checks each compiled file independently with
-`v certify`. [The Python machine](machine.py) reads WABT's disassembly,
+`lorenz certify`. [The Python machine](machine.py) reads WABT's disassembly,
 pairs the control delimiters, and executes the instructions on an explicit
 stack. It counts operations and records peak operands and labels along
 the actual path. A separate pass bounds costs with either arm possible.
@@ -130,10 +130,10 @@ can have different witnesses. The unreachable arm was the only structural
 overestimate in this run.
 
 Every raw i32 matched Node. Every rendered receipt or denial matched
-`v trace`, and each open word result matched a Python arithmetic oracle.
-Pool cases cover endpoints of the intervals in `v explore`, the step and
+`lorenz trace`, and each open word result matched a Python arithmetic oracle.
+Pool cases cover endpoints of the intervals in `lorenz explore`, the step and
 frame thresholds and their failing neighbors, zero and the maximum word.
-This sampling depends on V's partition. The [Lean proofs](../../V/Wasm/Validate.lean)
+This sampling depends on Lorenz's partition. The [Lean proofs](../../Lorenz/Wasm/Validate.lean)
 separately cover the entire unsigned input space in the decoded model.
 The tests cannot prove the correspondence between that model and
 external engines.
@@ -148,7 +148,7 @@ and the corresponding pair, which takes 244 operations.
 
 The negative controls distinguish several kinds of failure.
 
-* Both booking providers pass the [publish client](../../examples/batch/publish.v)
+* Both booking providers pass the [publish client](../../examples/batch/publish.lor)
   with the same header. At seven cells they reserve widths three and two
   in opposite orders and release identical arrays. The old bytes fail
   validation after substitution. The validator first encounters a varying
@@ -192,8 +192,8 @@ previous=$(mktemp -d)
 earlier=$(mktemp -d)
 git archive 4db0ea7 | tar -x -C "$previous"
 git archive 8b5861b | tar -x -C "$earlier"
-(cd "$previous" && lake build v)
-(cd "$earlier" && lake build v)
+(cd "$previous" && lake build lorenz)
+(cd "$earlier" && lake build lorenz)
 python3 -B experiments/compiler/study.py \
-  --previous "$previous/.lake/build/bin/v" --earlier "$earlier/.lake/build/bin/v"
+  --previous "$previous/.lake/build/bin/lorenz" --earlier "$earlier/.lake/build/bin/lorenz"
 ```

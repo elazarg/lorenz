@@ -1,6 +1,6 @@
-"""Ask LLVM for an implementation of a V word function.
+"""Ask LLVM for an implementation of a Lorenz word function.
 
-The proposal generator is outside the proof. Only 'v certify' can admit
+The proposal generator is outside the proof. Only 'lorenz certify' can admit
 its result. lower_wasm also serves other targets needing pure LLVM i32 IR.
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-V = ".lake/build/bin/v"
+LORENZ = ".lake/build/bin/lorenz"
 MAGIC = b"\0asm\x01\0\0\0"
 EXPORT = b"\x01\x03run\x00\x00"
 FUNCTION = b"\x01\x00"
@@ -130,7 +130,7 @@ class _IR:
 
 
 def lower_wasm(data: bytes) -> WordIR:
-    """Lower already certified V word bytes. No LLVM tools needed here.
+    """Lower already certified Lorenz word bytes. No LLVM tools needed here.
 
     The function is target-independent, alwaysinline and called @word.
     Its callers supply i32 values. The original wasm is kept for replay.
@@ -139,10 +139,10 @@ def lower_wasm(data: bytes) -> WordIR:
         raise ValueError("oversized word module")
     sections = list(_sections(data))
     if [k for k, _ in sections] != [1, 3, 7, 10]:
-        raise ValueError("expected a standalone V word module")
+        raise ValueError("expected a standalone Lorenz word module")
     (_, sig), (_, fn), (_, exports), (_, code) = sections
     if len(sig) < 3 or sig[2] > 64 or sig != _signature(sig[2]) or fn != FUNCTION or exports != EXPORT:
-        raise ValueError("unexpected V word ABI")
+        raise ValueError("unexpected Lorenz word ABI")
     arity = sig[2]
     args = tuple(f"%arg{i}" for i in range(arity))
     locals_ = list(args)
@@ -211,12 +211,12 @@ def lower_wasm(data: bytes) -> WordIR:
     raise ValueError("missing word return")
 
 
-def lower_word(source: Path | str, name: str, *, v: Path | str = V, baseline: bool = False) -> WordIR:
-    """Compile with V, then lower the exact verified bytes to LLVM IR."""
+def lower_word(source: Path | str, name: str, *, lorenz: Path | str = LORENZ, baseline: bool = False) -> WordIR:
+    """Compile with Lorenz, then lower the exact verified bytes to LLVM IR."""
     with TemporaryDirectory() as tmp:
         wasm = Path(tmp) / "word.wasm"
         flags = ["--baseline"] if baseline else []
-        _run([v, "compile", source, wasm, "--word", name, *flags])
+        _run([lorenz, "compile", source, wasm, "--word", name, *flags])
         return lower_wasm(wasm.read_bytes())
 
 
@@ -291,7 +291,7 @@ def _fresh_slots(body, arity):
 
 def _standalone(obj, arity):
     # Only copy the body. LLVM's unused memory import, linker metadata
-    # and feature sections are not part of the V word ABI. The validator
+    # and feature sections are not part of the Lorenz word ABI. The validator
     # will reject references to memory, globals or any other functions.
     sections = [(n, s) for n, s in _sections(obj) if n in (1, 3, 10)]
     if [n for n, _ in sections] != [1, 3, 10]:
@@ -302,7 +302,7 @@ def _standalone(obj, arity):
     body = _fresh_slots(_body(code), arity)
     if body[-1:] != b"\x0b":
         raise ValueError("missing LLVM function end")
-    # LLVM uses fall-through, V requires an explicit return.
+    # LLVM uses fall-through, Lorenz requires an explicit return.
     result = b"\x01" + _sized(body[:-1] + b"\x0f\x0b")
     return (MAGIC + b"\x01" + _sized(sig) + b"\x03" + _sized(fn)
             + b"\x07" + _sized(EXPORT) + b"\x0a" + _sized(result))
@@ -317,14 +317,14 @@ def propose(word: WordIR, *, opt="opt-21", llc="llc-21") -> bytes:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate a V word candidate with LLVM and certify the bytes.")
+    parser = argparse.ArgumentParser(description="Generate a Lorenz word candidate with LLVM and certify the bytes.")
     parser.add_argument("source", type=Path)
     parser.add_argument("name")
     parser.add_argument("output", type=Path)
-    parser.add_argument("--v", default=V, help="V executable")
+    parser.add_argument("--lorenz", default=LORENZ, help="Lorenz executable")
     parser.add_argument("--opt", default="opt-21", help="LLVM optimizer executable")
     parser.add_argument("--llc", default="llc-21", help="LLVM code generator executable")
-    parser.add_argument("--baseline", action="store_true", help="start from V's baseline lowering")
+    parser.add_argument("--baseline", action="store_true", help="start from Lorenz's baseline lowering")
     parser.add_argument("--suggest", action="store_true", help="recover checked Lorenz source clauses")
     caps = ("ops", "bytes", "stack", "control", "locals", "pages", "result")
     for cap in caps:
@@ -334,12 +334,12 @@ def main():
     if args.suggest:
         limits.append("--suggest")
     try:
-        word = lower_word(args.source, args.name, v=args.v, baseline=args.baseline)
+        word = lower_word(args.source, args.name, lorenz=args.lorenz, baseline=args.baseline)
         candidate = propose(word, opt=args.opt, llc=args.llc)
         with TemporaryDirectory() as tmp:
             test = Path(tmp) / "candidate.wasm"
             test.write_bytes(candidate)
-            report = _run([args.v, "certify", args.source, test, "--word", args.name, *limits])
+            report = _run([args.lorenz, "certify", args.source, test, "--word", args.name, *limits])
         with args.output.open("xb") as out:
             out.write(candidate)
         print(report.decode().strip())

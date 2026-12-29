@@ -1,7 +1,7 @@
 """Differential test for the opt + llc word candidate generator.
 
 Run from the repository root after lake build. Requires Node and WABT.
-The two affine cases require full independent V validation. A second
+The two affine cases require full independent Lorenz validation. A second
 suite also measures LLVM coverage outside the supported proof fragment.
 """
 import argparse
@@ -12,19 +12,19 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from wasm import MAX, NODE, V, WABT, call, engine, price
+from wasm import MAX, NODE, LORENZ, WABT, call, engine, price
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.llvm_word import _fresh_slots, lower_wasm, lower_word, propose
 
 
-AFFINE = Path("examples/compiler/affine.vlib")
-FIELDS = Path("examples/compiler/fields.vlib")
-DIGITS = Path("examples/words.v")
+AFFINE = Path("examples/compiler/affine.lorlib")
+FIELDS = Path("examples/compiler/fields.lorlib")
+DIGITS = Path("examples/words.lor")
 
 
 def run(tools, src, name, out, *flags, error=None):
-    cmd = [sys.executable, "-B", "tools/llvm_word.py", src, name, out, "--v", V,
+    cmd = [sys.executable, "-B", "tools/llvm_word.py", src, name, out, "--lorenz", LORENZ,
            "--opt", tools.opt, "--llc", tools.llc, *map(str, flags)]
     p = subprocess.run(cmd, text=True, capture_output=True, timeout=60)
     if error is None:
@@ -49,7 +49,7 @@ def solver(root, tools):
             "--suggest")
     assert b.endswith("ensures result == 7\nensures result <= 7\n")
     assert price(a)["ops"] == 4 and price(b)["ops"] == 2
-    assert "result<=7 v_steps<=14 " in b
+    assert "result<=7 lorenz_steps<=14 " in b
     for path in (scale, fold):
         subprocess.run([WABT, path], check=True)
     xs = samples(1)
@@ -95,7 +95,7 @@ def local_assignments():
 
 
 def differential(root, tools):
-    mixed = root / "mixed.vlib"
+    mixed = root / "mixed.lorlib"
     mixed.write_text("""
         fn literal() returns word steps infer { return 15; }
         fn reuse(word x, word y) returns word steps infer {
@@ -130,18 +130,18 @@ def differential(root, tools):
             before.write_bytes(w.wasm)
             after.write_bytes(propose(w, opt=tools.opt, llc=tools.llc))
             # Only test fixed sources and locally generated artifacts here.
-            # Production use requires a successful v certify before execution.
+            # Production use requires a successful lorenz certify before execution.
             subprocess.run([WABT, after], check=True)
             xs = samples(w.arity) if w.arity else [()]
             assert engine(after, xs) == engine(before, xs), name
             count += len(xs)
-            check = subprocess.run([V, "certify", path, after, "--word", name],
+            check = subprocess.run([LORENZ, "certify", path, after, "--word", name],
                                    text=True, capture_output=True, timeout=30)
             if check.returncode == 0:
                 checked += 1
             else:
                 assert check.returncode == 1 and ("inconclusive" in check.stderr or
-                                                   "invalid V WebAssembly" in check.stderr)
+                                                   "invalid Lorenz WebAssembly" in check.stderr)
                 assert name in ("ops", "score", "pairScore"), check.stderr
                 reason = check.stderr.strip().removeprefix(f"{path}: ")
                 print(f"  {name}: engine agreement only ({reason})")

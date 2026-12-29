@@ -1,8 +1,8 @@
-import V.Proof
+import Lorenz.Proof
 
 /-! A data proof needs a callable interface. Both altered libraries
 elaborate, but neither can supply the required Lean object. -/
-namespace V.Library.Interfaces
+namespace Lorenz.Library.Interfaces
 open Named Static Modules.Replacement
 
 def hidden := "export Stack, Secret, stackPop;
@@ -42,4 +42,4 @@ theorem extra_word :
   have bad : signatureStream altered.provider ≠ ⟨"mergeSorted", 2, 0, false⟩ := by decide +kernel
   exact bad f.matchesSig
 
-end V.Library.Interfaces
+end Lorenz.Library.Interfaces

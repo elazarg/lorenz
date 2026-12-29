@@ -1,6 +1,6 @@
 """Measure legacy library acceptance and fixed-length array coverage.
 
-The whole-file pass feeds each unmodified library to v check. The
+The whole-file pass feeds each unmodified library to lorenz check. The
 declaration pass isolates top-level array functions and their dependencies.
 It excludes ownership declarations and separates functions that grow buffers
 or stream output, including transitive calls to such functions.
@@ -148,14 +148,14 @@ def measure(binary, library, directory, verbose):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--v", type=Path, default=HERE / ".lake/build/bin/v")
+    parser.add_argument("--lorenz", type=Path, default=HERE / ".lake/build/bin/lorenz")
     parser.add_argument("--library", type=Path, required=True, help="legacy examples/library directory")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--strict", action="store_true",
                         help="Fail if coverage of the pre-greenfield corpus regresses")
     args = parser.parse_args()
     with TemporaryDirectory() as folder:
-        accepted, stats = measure(args.v.resolve(), args.library.resolve(), Path(folder), args.verbose)
+        accepted, stats = measure(args.lorenz.resolve(), args.library.resolve(), Path(folder), args.verbose)
         if args.strict and (accepted < 17 or stats["accepted"] < 75
                             or stats["explicit_pass"] < 11 or stats["unsupported"]):
             raise SystemExit("Legacy loan coverage regressed")

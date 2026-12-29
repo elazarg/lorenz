@@ -1,16 +1,16 @@
-# From V source to checked WebAssembly
+# From Lorenz source to checked WebAssembly
 
-After `lake build`, run these commands from the repository root. The V
-executable builds and checks the binary. Node runs it without V or Lean.
+After `lake build`, run these commands from the repository root. The Lorenz
+executable builds and checks the binary. Node runs it without Lorenz or Lean.
 
 ```sh
-v=.lake/build/bin/v
+lorenz=.lake/build/bin/lorenz
 out=$(mktemp -d)
-"$v" target examples/ingest.v
-"$v" compile examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
-"$v" certify examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
+"$lorenz" target examples/ingest.lor
+"$lorenz" compile examples/ingest.lor "$out/ingest.wasm" --ops 18 --stack 2
+"$lorenz" certify examples/ingest.lor "$out/ingest.wasm" --ops 18 --stack 2
 node tools/run.mjs "$out/ingest.wasm" 56 9 2
-"$v" trace examples/ingest.v 56 9 2
+"$lorenz" trace examples/ingest.lor 56 9 2
 ```
 
 The last two commands produce the same trace. At nine cells the first
@@ -31,9 +31,9 @@ validation.
 
 ## Choose a target budget
 
-The pool arguments are unsigned 32-bit **V** steps, cells and frames.
+The pool arguments are unsigned 32-bit **Lorenz** steps, cells and frames.
 `--allow` limits the initial named grants at compile and certification
-time. Target limits apply to a different machine. For example, the V bill
+time. Target limits apply to a different machine. For example, the Lorenz bill
 can stay at 56 steps while the target instruction ceiling falls from 22
 to 18. Both bills include the work required to reach their result.
 
@@ -54,11 +54,11 @@ impossibility proof. `compile` creates a new file after validation and
 refuses to overwrite an existing file.
 
 ```sh
-"$v" target examples/ingest.v --baseline
-"$v" target examples/ingest.v --control 0
-"$v" target examples/quotas/retry.v --allow Calls=5,Slots=1
-"$v" compile examples/stock/receipts.v "$out/stock.wasm" --min bytes
-"$v" certify examples/stock/receipts.v "$out/stock.wasm" --allow Boards=3,Chips=5,Calls=4
+"$lorenz" target examples/ingest.lor --baseline
+"$lorenz" target examples/ingest.lor --control 0
+"$lorenz" target examples/quotas/retry.lor --allow Calls=5,Slots=1
+"$lorenz" compile examples/stock/receipts.lor "$out/stock.wasm" --min bytes
+"$lorenz" certify examples/stock/receipts.lor "$out/stock.wasm" --allow Boards=3,Chips=5,Calls=4
 node tools/run.mjs "$out/stock.wasm" 85 8 1
 ```
 
@@ -74,7 +74,7 @@ submission breaks exact ties. Use `certify` to examine just one file.
 ## What is compiled
 
 A closed linked pool has no input arrays or external services. The only
-open values are its three allowances. V specializes the program on
+open values are its three allowances. Lorenz specializes the program on
 intervals of free cells, using the proof that all reservation decisions
 stay fixed until the next possible change. On a funded path it stores
 each refusal's absolute threshold. Subtract the actual opening cells
@@ -87,10 +87,10 @@ zero for denial or an offset into the exported `memory`. Each complete
 receipt contains all three peaks and signed net debits, each drop with
 its capacity and words, reservation decisions and all quota movements.
 The host [reader](../tools/run.mjs) restores distances and renders the
-trace. It does no V evaluation. All records are visible to the host.
+trace. It does no Lorenz evaluation. All records are visible to the host.
 Do not put secrets in a compiled pool.
 
-The [search](../V/Wasm/Dispatch.lean) tries storage comparisons, eager
+The [search](../Lorenz/Wasm/Dispatch.lean) tries storage comparisons, eager
 selection, conditional dispatch, common gates and sharing of identical
 receipts. A comparison produces zero or one, so multiplying an address
 by the flag can replace a conditional. Small tables try every consecutive
@@ -103,25 +103,25 @@ A named `fn` can run on arbitrary arguments supplied **after** compilation.
 The ABI is `run(i32, ...) -> i32` with no memory or imports. For example,
 
 ```sh
-"$v" compile examples/words.v "$out/digits.wasm" --word pairScore --result 30
+"$lorenz" compile examples/words.lor "$out/digits.wasm" --word pairScore --result 30
 node tools/run.mjs "$out/digits.wasm" 7 123
-"$v" target examples/words.v --word pairScore --baseline
-"$v" target examples/words.v --word pairScore --min bytes
-"$v" target examples/compiler/fields.vlib --word shiftWindow --control 0
-"$v" price examples/compiler/fields.vlib lane 0
+"$lorenz" target examples/words.lor --word pairScore --baseline
+"$lorenz" target examples/words.lor --word pairScore --min bytes
+"$lorenz" target examples/compiler/fields.lorlib --word shiftWindow --control 0
+"$lorenz" price examples/compiler/fields.lorlib lane 0
 ```
 
 The call returns 13. `pairScore` includes two calls to a helper with an
-early loop exit. The [symbolic interpreter](../V/ScalarCode.lean) recovers
-the word returned on each path. The [emitter](../V/Wasm/WordEmit.lean)
+early loop exit. The [symbolic interpreter](../Lorenz/ScalarCode.lean) recovers
+the word returned on each path. The [emitter](../Lorenz/Wasm/WordEmit.lean)
 tries sharing local values, reordering operands, simplifying expressions
 and choosing between branches and eager selection. It handles division by
 zero and large shifts explicitly. For `shiftWindow` the count is masked
 to 31 so the guard can be omitted. The linked view may unfold callees.
 
-The [validator](../V/Wasm/WordCheck.lean) follows assignments in the
+The [validator](../Lorenz/Wasm/WordCheck.lean) follows assignments in the
 decoded module, proves that the computation is total, and reconstructs its
-formula. [Rewrites](../V/Wasm/Rewrite.lean) establish equality with the
+formula. [Rewrites](../Lorenz/Wasm/Rewrite.lean) establish equality with the
 source for **every** input. Unsupported bodies or unproved equalities
 yield an inconclusive result. The search is bounded, including a limit of
 128 symbolic loop visits and 4,096 nodes for linked formulas. Ordinary
@@ -129,22 +129,22 @@ helper execution still works outside this fragment.
 
 `--result N` asks for an unsigned upper bound. The proof may use the
 published source bound, the range derived from the decoded code, or both.
-`Kernel.paid` connects the target result to a funded V call. The V step
+`Kernel.paid` connects the target result to a funded Lorenz call. The Lorenz step
 price stays fixed when the target code gets cheaper.
 
-This works in the other direction during `v check`. In
-[fields.vlib](../examples/compiler/fields.vlib), `lane` promises at most
+This works in the other direction during `lorenz check`. In
+[fields.lorlib](../examples/compiler/fields.lorlib), `lane` promises at most
 15. Its two locals hold `header & 12` and `header & 7`. Even adding the two
 mask bounds gives 19 because bit two appears twice. The optimizer proposes
 `header & 15`. After validating its bytes against the original function,
-the checker uses the new range to prove the source promise. `v price`
+the checker uses the new range to prove the source promise. `lorenz price`
 reports the original ceiling and the size of the witness. Changing the
 claim to 14 fails. A caller can now prove `lane(header) + 1 <= 16`.
 
 This fallback runs before publishing the proposed bound. It uses the
 contract view, where calls have only their published formulas, so no
 hidden body becomes part of another library's argument. A different
-target can reuse the resulting mathematical fact about the V helper.
+target can reuse the resulting mathematical fact about the Lorenz helper.
 
 For an external implementation, add `--suggest` to a word command.
 The [LLVM example](LLVM.md#recovering-a-source-promise) shows how to
@@ -154,30 +154,30 @@ in another compilation. The same option works on
 
 ## Evidence and assumptions
 
-1. [Specialization](../V/Wasm/Pool.lean) proves coverage and exact behavior
+1. [Specialization](../Lorenz/Wasm/Pool.lean) proves coverage and exact behavior
    from the elaborated program. Named source headers and grant caps are
    checked before code generation.
-2. The [binary reader](../V/Wasm/Decode.lean) accepts a restricted
+2. The [binary reader](../Lorenz/Wasm/Decode.lean) accepts a restricted
    [WebAssembly Core 1](https://www.w3.org/TR/wasm-core-1/) grammar. It
    reconstructs a single typed function with no calls, imports, writes to
    memory or loops. It checks section boundaries, reads initialized locals
    and requires one result per branch.
-3. [Abstract interpretation](../V/Wasm/Analyze.lean) of that function
+3. [Abstract interpretation](../Lorenz/Wasm/Analyze.lean) of that function
    bounds values and path costs on each input region. The
-   [validator](../V/Wasm/Validate.lean) checks admission and reads each
+   [validator](../Lorenz/Wasm/Validate.lean) checks admission and reads each
    expected receipt from the actual data segment. `certify` can check a
    different generator's module without rerunning the optimizer.
-4. `Certificate.run` in [Certificate.lean](../V/Wasm/Certificate.lean)
+4. `Certificate.run` in [Certificate.lean](../Lorenz/Wasm/Certificate.lean)
    proves successful metered execution for any target allowance covering
    the validated bill. `Pool.refines` covers **all** representable
-   budgets. `Pool.delivers_iff` transports a V goal in either direction,
+   budgets. `Pool.delivers_iff` transports a Lorenz goal in either direction,
    including spending and ordered data. A relink needs fresh validation.
 
-A [source-to-binary proof](CompilerProof.md) fixes two V files and the
+A [source-to-binary proof](CompilerProof.md) fixes two Lorenz files and the
 153 bytes of a module. It derives the exact spending and refund for
 every admissible storage size.
 
-The theorem ends at V's executable model of the decoded subset. It assumes
+The theorem ends at Lorenz's executable model of the decoded subset. It assumes
 that the host supplies the indicated arguments, sufficient resources
 and the certified bytes, and leaves the data segment intact. The mapping
 from this model to the external WebAssembly specification, the runtime,

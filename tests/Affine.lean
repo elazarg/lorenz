@@ -1,8 +1,8 @@
-import V.Wasm.Rewrite
+import Lorenz.Wasm.Rewrite
 
 /-! Equality checks between independently built word computations. -/
 namespace AffineTests
-open V.Wasm.Kernel
+open Lorenz.Wasm.Kernel
 
 private def x : Term := .var 0
 private def y : Term := .var 1
@@ -12,9 +12,9 @@ private def shifted : Term := .bin .shl x (.lit 3)
 private def cancelled : Term := .bin .add (.bin .sub scaled shifted) (.lit 7)
 
 -- A successful decision gives the equation with no restrictions on inputs.
-example (env : V.Wasm.Env) : scaled.eval env = shifted.eval env :=
+example (env : Lorenz.Wasm.Env) : scaled.eval env = shifted.eval env :=
   same_sound (by decide) env
-example (env : V.Wasm.Env) : cancelled.eval env = 7 :=
+example (env : Lorenz.Wasm.Env) : cancelled.eval env = 7 :=
   same_sound (y := .lit 7) (by decide) env
 example : same scaled (.bin .shl x (.lit 4)) = false := by decide
 example : same cancelled (.lit 6) = false := by decide
@@ -39,10 +39,10 @@ example : Affine.same (.bin .shl x (.lit 1)) (.bin .shr x (.lit 1)) = false := b
 
 -- Eager and lazy guards have different safety requirements. A raw shift
 -- must represent an explicitly masked operation, or be used under a guard.
-open V.Wasm (Bin Expr)
+open Lorenz.Wasm (Bin Expr)
 
 private def accepts (t : Term) (e : Expr) : Bool :=
-  match (reify V.Scalar.Term.var e).run 4096 with
+  match (reify Lorenz.Scalar.Term.var e).run 4096 with
   | none => false
   | some (result,_) => same t result.val
 
@@ -79,7 +79,7 @@ private def double : Nat → Term
 def limits : IO Unit := do
   unless Affine.same (double 11) (.lit 0) do throw (IO.userError "lost last funded node")
   if Affine.same (double 96) (.lit 0) then throw (IO.userError "unbounded expansion")
-  let deep := (List.range 4094).foldl (fun t _ => V.Scalar.Term.unary .neg t) x
+  let deep := (List.range 4094).foldl (fun t _ => Lorenz.Scalar.Term.unary .neg t) x
   unless Affine.same deep x do throw (IO.userError "failed within the nesting limit")
   if Affine.same (.unary .neg (.unary .neg deep)) x then
     throw (IO.userError "unbounded nesting")

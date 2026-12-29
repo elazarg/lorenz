@@ -2,11 +2,11 @@ import Proofs.Duet
 
 /-! A caller of Duet needs only its start and step laws. It can also
 discharge both of those imports transitively with the laws of Drain. -/
-namespace V.Library.Primed
+namespace Lorenz.Library.Primed
 open Static Named Store
 
-def source : Named.Source := ⟨"primed.vlib",
-  Duet.source.files ++ [("primed.vlib", include_str "../examples/lib/primed.vlib")]⟩
+def source : Named.Source := ⟨"primed.lorlib",
+  Duet.source.files ++ [("primed.lorlib", include_str "../examples/lib/primed.lorlib")]⟩
 
 def primed := vproc "primed" from source
 
@@ -24,7 +24,7 @@ theorem linked (start : Duet.startPair.assumes env (Duet.startLaw read))
     (primed.body.linked env).realizes (law read) := by
   refine primed.certifyLinked ?_
   rintro ⟨(a : Buffer), (b : Buffer), (x : Word), (y : Word), ⟨⟩⟩ s
-  v_cases using [Duet.startPair, Duet.stepPair]
+  lorenz_cases using [Duet.startPair, Duet.stepPair]
   apply Duet.startPair.useLaw start
   rintro ⟨⟨u,v⟩,⟨⟩⟩ _ _ h
   simp only [Duet.startLaw, Duet.pushed] at h
@@ -48,4 +48,4 @@ theorem certified : primed.api.certifies (law Buffer.data) primed.provider :=
     (Drain.start.originalLaw Drain.started) (Drain.takeLast.originalLaw Drain.taken)
     (Drain.stop.originalLaw Drain.stopped))
 
-end V.Library.Primed
+end Lorenz.Library.Primed

@@ -2,7 +2,7 @@ import Proofs.InsertProof
 
 /-! A client can discard the exit tag when it brings enough space. Its
 proof depends only on the strengthened public contract. -/
-namespace V.Library.Insert.Client
+namespace Lorenz.Library.Insert.Client
 open Named Store
 
 def rules := Import.singleLaw law
@@ -39,4 +39,4 @@ theorem link {providers : List Procedure} (h : Import.Certified rules providers)
 
 theorem supplied : Import.Certified rules [provider] := Import.single_iff.mpr certified
 
-end V.Library.Insert.Client
+end Lorenz.Library.Insert.Client

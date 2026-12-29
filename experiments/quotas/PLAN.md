@@ -1,6 +1,6 @@
 # Can a caller delegate a bound?
 
-The baseline is V at `f4a1db4`. A saved word can encode a counter. This
+The baseline is Lorenz at `f4a1db4`. A saved word can encode a counter. This
 experiment asks whether the *language* can guarantee an upper bound even
 when a provider changes its code and the caller sees only a signature.
 
@@ -106,7 +106,7 @@ executed operand, regardless of static precision.
 
 ## Can a single spending contract cover both retry paths?
 
-At eight cells V spends one call. At nine or more it spends two.
+At eight cells Lorenz spends one call. At nine or more it spends two.
 The exact goal for one has no sufficient minimum and the exact goal
 for two excludes the successful retry at eight. Predict that a closed
 interval of 1–2 calls and exactly zero slots admits all sizes from eight
@@ -121,7 +121,7 @@ same source goal again after substituting an idle provider.
 
 The conservation equation alone cannot distinguish a trace which spends
 one before receiving a grant from one that receives it first. Predict
-that V's existing gate replay suffices to reject this reorder. For each
+that Lorenz's existing gate replay suffices to reject this reorder. For each
 name the program starts and ends at zero. A local split or merge needs
 the transferred amount available but leaves the aggregate unchanged. A
 shortage witnesses the balance actually available to that owner. The
@@ -368,7 +368,7 @@ change contents and with a branch selected by spare capacity.
 
 ## What is missing from the printed interface?
 
-Two libraries print identical `v interface` output. One wraps a single
+Two libraries print identical `lorenz interface` output. One wraps a single
 saved word in `Box`. The other allows a choice of that word or a pair
 of words. The same loop calls a publicly one-cell task 1,000 times.
 Both linked programs used one cell. The portable prices were two and
@@ -763,4 +763,4 @@ has a smaller period than its width. Append a partial frame or an
 unrelated marker to some clients. Predict the exact number of ticks
 and every sample, both from the public contract and at a linked budget.
 Change one word or the number of frames in the requested result.
-V should fail both checks for the changed requests.
+Lorenz should fail both checks for the changed requests.

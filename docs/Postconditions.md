@@ -8,14 +8,14 @@ are separate from the [budget for running the call](Pool.md#procedure-ceilings).
 Try the [batch library](../examples/batch/README.md) from the repository root.
 
 ```sh
-v=.lake/build/bin/v
-"$v" check examples/batch/offsets-first.vlib
-"$v" check examples/batch/recover.vlib
+lorenz=.lake/build/bin/lorenz
+"$lorenz" check examples/batch/offsets-first.lorlib
+"$lorenz" check examples/batch/recover.lorlib
 ```
 
 ## Publishing an amount
 
-The [ticket library](../examples/batch/ticket.vlib) names the width of a
+The [ticket library](../examples/batch/ticket.lorlib) names the width of a
 pending write. Its `release` procedure takes a sealed ticket and returns
 an array under the same name.
 
@@ -33,7 +33,7 @@ The left side reads the **result**. The right side reads the **original
 argument**, even though the procedure consumed it. A caller can rely on
 at least the original ticket width in unused cells after cancellation.
 
-A [batch](../examples/batch/batch.vlib) can publish both ticket amounts.
+A [batch](../examples/batch/batch.lorlib) can publish both ticket amounts.
 
 ```v
 linear Batch = (Ticket, Ticket)
@@ -66,7 +66,7 @@ name per type. The selectors `first`, `second`, `left`, `right`, `spare`,
 An array exposes its initialized words as `contents`. A pending reservation
 exposes the same sequence, excluding the unfilled suffix. Compare a result
 sequence with an input sequence using `==`. For example, the
-[insertion library](../lib/insert.vlib) includes these two promises.
+[insertion library](../lib/insert.lorlib) includes these two promises.
 
 ```v
 ensures xs.left when xs.spare >= 1
@@ -84,8 +84,8 @@ example, a reservation can grow an array before the caller cancels it.
 To preserve the spare space too, add `ensures xs.right.spare == xs.spare`.
 
 Use `sequence` to expose a named sequence through a sealed owner.
-The [ticket](../examples/batch/ticket.vlib) and
-[batch](../examples/batch/batch.vlib) use this pattern.
+The [ticket](../examples/batch/ticket.lorlib) and
+[batch](../examples/batch/batch.lorlib) use this pattern.
 
 ```v
 linear Ticket = pending measure room = width sequence prefix = contents;
@@ -129,7 +129,7 @@ proc twice(array a, word x, word y)
 The `record` clause implies that the length grows by one. The caller
 can prove both clauses on `twice` using that single promise. Swapping
 the calls changes the order and breaks the first one. The
-[worker](../examples/quotas/worker.vlib) makes a similar promise
+[worker](../examples/quotas/worker.lorlib) makes a similar promise
 through a seal and only on a successful exit.
 
 ```v
@@ -160,7 +160,7 @@ promises that an empty stack takes the right exit. Every call must meet
 the resource ceiling, even if a guard is false.
 
 Join tests with `&&` to require several resources at once. In the
-[assembly contract](../examples/stock/stock.vlib), one board and two
+[assembly contract](../examples/stock/stock.lorlib), one board and two
 chips together force success. Two independent clauses force refusal
 if either part runs out.
 
@@ -179,7 +179,7 @@ exit guards only.
 ### Excluding an exit
 
 Write `!` before the result path to rule that path out. For example,
-the [two-message wrapper](../examples/quotas/pair.vlib) returns one
+the [two-message wrapper](../examples/quotas/pair.lorlib) returns one
 of three tags. The left arm delivered both words. The two nested right
 outcomes delivered just the first or neither. With one slot and one
 credit available it must deliver at least the first.
@@ -223,8 +223,8 @@ the published facts and the words returned.
 
 ## Reusing a slot
 
-The [stack](../lib/stack.vlib) exposes `depth`, `room` and the sequence `items`. The
-[exchange procedure](../examples/lib/stack-replace.vlib) calls
+The [stack](../lib/stack.lorlib) exposes `depth`, `room` and the sequence `items`. The
+[exchange procedure](../examples/lib/stack-replace.lorlib) calls
 `stackPop`, then `stackPush` only on the successful exit.
 
 | After the call | Guaranteed by the interface |
@@ -241,9 +241,9 @@ exchange returns to exactly the entry depth. Its client separately
 checks the old and new top words.
 
 ```sh
-"$v" check lib/stack.vlib
-"$v" check examples/lib/stack-replace.vlib
-"$v" check examples/stack.v
+"$lorenz" check lib/stack.lorlib
+"$lorenz" check examples/lib/stack-replace.lorlib
+"$lorenz" check examples/stack.lor
 ```
 
 The [drain](Resumption.md#prove-two-yields) uses the same rules to
@@ -252,7 +252,7 @@ every yield.
 
 ## Proving a retry
 
-The [recovery library](../examples/batch/recover.vlib) first proves a
+The [recovery library](../examples/batch/recover.lorlib) first proves a
 contract for an arbitrary batch. Its private tickets can be any width.
 
 ```v
@@ -312,7 +312,7 @@ The checker discards an exit when a single observation on that exit
 would need to be both above and below incompatible bounds. After
 substitution, it checks whether a retained upper bound plus one is at
 most the combined lower bound for **every** input. For example,
-[primed](../examples/lib/primed.vlib) pushes one word onto each of two
+[primed](../examples/lib/primed.lorlib) pushes one word onto each of two
 arrays before calling a [paired reader](Resumption.md#pair-two-readers).
 The first completion arm returns a first array with length at least one
 and at most zero. The second arm makes the same impossible promise about
@@ -333,7 +333,7 @@ two unknown lengths. It can also lose information after converting an
 owner size to a word, or when a proof needs a relationship between an
 exit tag and an earlier input that has already gone out of scope.
 A known upper bound below 2³² permits a natural measure to survive a
-word read. The [word analysis](../V/WordFlow.lean) evaluates short
+word read. The [word analysis](../Lorenz/WordFlow.lean) evaluates short
 expressions on known operands with the ordinary wrapping operators.
 It can also carry ranges through addition and subtraction when either
 every result wraps or none does. Comparisons can decide a branch when
@@ -356,7 +356,7 @@ describe repeated words from an initially empty buffer. The public
 clause for an append to an arbitrary input still allows up to 64 terms.
 Length and spare capacity have separate bounds. A general transformation
 may need a separate proof, as in [sorted insertion](Refinement.md), or
-a concrete delivery check. These observations cost no V steps or cells.
+a concrete delivery check. These observations cost no Lorenz steps or cells.
 The checker never compares runtime arrays to infer a clause.
 
 Each type can declare up to 64 measures and sequences in total. Each
@@ -378,7 +378,7 @@ add two analyses per clause and input alternative.
 
 Loops divide the allowance among visits and live alternatives. When
 the remaining allowance cannot cover four times the body's weight per
-visit, the checker can try an [arithmetic progression](../V/Progression.lean).
+visit, the checker can try an [arithmetic progression](../Lorenz/Progression.lean).
 This leaves room for a later change of guard to expose two independent
 binary choices. If only one proposal is left and ordinary iteration fits,
 the checker prefers iteration.
@@ -407,7 +407,7 @@ A shorter prefix can end before a later change of guard. If no length
 works, the checker returns to ordinary iteration.
 
 The segment search leaves at least half the allowance for other checks.
-The [loop checker](../V/Iteration.lean) divides the
+The [loop checker](../Lorenz/Iteration.lean) divides the
 remaining allowance evenly when that covers the body for each live
 alternative. Otherwise it tries to fund at least two alternatives on
 the next visit. With one incoming alternative, a pass that loses a
@@ -428,7 +428,7 @@ still change, and different branches may execute.
 
 Three other checks can preserve information when the visits differ.
 
-* With a known balance, count [payments](../V/OptionalStep.lean).
+* With a known balance, count [payments](../Lorenz/OptionalStep.lean).
   Each visit must either move one step along the proposed progression
   or leave the selected amounts alone. If there are more visits than
   affordable payments, verify that the remainder survives every later
@@ -442,7 +442,7 @@ Three other checks can preserve information when the visits differ.
   and check that any visits after exhaustion preserve the endpoint.
   In [assembly with receipts](Portable.md#send-one-receipt-per-kit)
   both parts can be spent even when the attempted receipt fails.
-* For an unknown caller, check the [change to one field](../V/Change.lean)
+* For an unknown caller, check the [change to one field](../Lorenz/Change.lean)
   with all other fields unknown. For a proposed debit `d`, test both
   `x + d` for any natural `x` and an arbitrary amount below `d`. A
   mandatory four-credit fee leaves at most three credits when short.
@@ -466,9 +466,9 @@ upper bound. It also flags input alternatives merged at the shape limit.
 The clause may still hold at runtime. For example, a caller can lack a
 bound simply because the callee did not publish it.
 
-[Clause.Holds](../V/Post/Path.lean) defines the meanings of the clauses.
-[Fact.check_sound](../V/Post/Split.lean) and
-[Procedure.obeys_declared](../V/Pool.lean) connect accepted clauses to
-execution. [Fact.publish_sound](../V/Post.lean) justifies what a caller
-can use. See the [request proof](../V/Request.lean) and
+[Clause.Holds](../Lorenz/Post/Path.lean) defines the meanings of the clauses.
+[Fact.check_sound](../Lorenz/Post/Split.lean) and
+[Procedure.obeys_declared](../Lorenz/Pool.lean) connect accepted clauses to
+execution. [Fact.publish_sound](../Lorenz/Post.lean) justifies what a caller
+can use. See the [request proof](../Lorenz/Request.lean) and
 [replacement rules](Modules.md#checking-replacement).

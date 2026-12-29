@@ -68,7 +68,7 @@ def ownership(path):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
-        file = Path(tmp) / "g8.v"
+        file = Path(tmp) / "g8.lor"
         g8(file)
         ownership(file)
     print("Local price composition, released owners and G8 budgets passed.")

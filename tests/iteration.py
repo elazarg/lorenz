@@ -12,7 +12,7 @@ MAX = (1 << 32) - 1
 
 def frames(tmp):
     """Keeping an unrelated owner live should preserve a provable debit."""
-    client = tmp / "surroundings.v"
+    client = tmp / "surroundings.lor"
     for before, after, drops in [
         ("array a;", "drop a;", ["-"]),
         ("array a; push a 7;", "drop a;", ["7"]),
@@ -45,7 +45,7 @@ def procedure_facts(tmp):
                     + body + " } right {} }")
         return f"if split {q} {amount} as {t} {{ {body} }} else {{}}"
 
-    client = tmp / "batch.v"
+    client = tmp / "batch.lor"
     for outer, inner in product([False, True], repeat=2):
         # Include both sides of the point where the expanded loop first
         # exceeds the analysis allowance.
@@ -76,7 +76,7 @@ def procedure_facts(tmp):
 
 def authority(tmp):
     """Even a lost array fact cannot delegate an untouched resource."""
-    client = tmp / "authority.v"
+    client = tmp / "authority.lor"
     write = """pool with (quota(Calls) c = 450, quota(Slots) s = 5) {
       array log; push log 7;
       repeat 400 {
@@ -93,8 +93,8 @@ def authority(tmp):
     invoke("verify", client, 4811, 6, 0, "--spends", "Slots=0,Calls=1..400")
     # With fewer cells, even the first append can refuse.
     invoke("verify", client, 4811, 4, 0, "--spends", "Calls=1..400", reject=True)
-    (tmp / "process.vlib").write_text((EX / "process.vlib").read_text())
-    client.write_text('use "process.vlib";\n' +
+    (tmp / "process.lorlib").write_text((EX / "process.lorlib").read_text())
+    client.write_text('use "process.lorlib";\n' +
                       write.replace("if split c 1 as part { spend part; } else {}", "call process(c);"))
     invoke("portable", client, "--spends", "Slots=0")
     invoke("portable", client, "--spends", "Calls=0", reject=True)
@@ -131,7 +131,7 @@ def authority(tmp):
 
 def rates(tmp):
     """Each change must hold for an independent residual at every visit."""
-    client = tmp / "rates.v"
+    client = tmp / "rates.lor"
 
     def check(body, n, slots, calls, paid, draw, cells=3, frames=0):
         client.write_text(f"""pool with (quota(Slots) s = {slots}, quota(Calls) c = {calls}) {{
@@ -182,17 +182,17 @@ def rates(tmp):
         invoke("verify", client, 25000, 3, 0, "--spends", paid)
 
     # The selected body is identical. Only the stronger public promise fixes the debit.
-    lib = tmp / "rate.vlib"
-    client.write_text(f"""use "rate.vlib";
+    lib = tmp / "rate.lorlib"
+    client.write_text(f"""use "rate.lorlib";
     pool with (quota(Slots) s = 5, quota(Calls) c = {MAX}) {{
       repeat 4096 {{ call process(c); }}
     }}""")
-    for name in ["exact.vlib", "process.vlib"]:
+    for name in ["exact.lorlib", "process.lorlib"]:
         lib.write_text((EX / name).read_text())
-        invoke("portable", client, "--spends", "Slots=0,Calls=4096", reject=name == "process.vlib")
+        invoke("portable", client, "--spends", "Slots=0,Calls=4096", reject=name == "process.lorlib")
         invoke("verify", client, 24580, 3, 1, "--spends", "Slots=0,Calls=4096")
 
-    priority = EX / "priority.v"
+    priority = EX / "priority.lor"
     amounts = "Passes=1200,Credits=3600"
     invoke("portable", priority, "--spends", amounts)
     invoke("check", priority)
@@ -202,8 +202,8 @@ def rates(tmp):
 
 def cache(tmp):
     """One loop initializes the array. The next loop can drain it."""
-    client = tmp / "cache.v"
-    example = EX / "cache.v"
+    client = tmp / "cache.lor"
+    example = EX / "cache.lor"
     text = example.read_text()
     body = "pool " + text[text.index("with ("):]
     invoke("check", example)
@@ -242,13 +242,13 @@ def cache(tmp):
     invoke("verify", client, 16000, 150, 0, "--spends", "Calls=1")
 
     # A zero growth contract suffices to reuse storage across an open call.
-    take, idle = tmp / "take.vlib", tmp / "skip.vlib"
+    take, idle = tmp / "take.lorlib", tmp / "skip.lorlib"
     signature = """export take;
     proc take(array log, quota(Reads) s)
       budget steps s + 15 cells 2 * s + 2 frames 1 growth 0"""
     take.write_text(signature + " { if pop x = log { if split s 1 as t { spend t; } else {} } }")
     idle.write_text(signature + " {}")
-    client.write_text("""use "take.vlib";
+    client.write_text("""use "take.lorlib";
     pool steps 32777 cells 7 frames 1 with (quota(Reads) s = 4) {
       array log; push log 7;
       repeat 2048 { call take(log,s); }
@@ -265,15 +265,15 @@ def cache(tmp):
 
 def optional_payments(tmp):
     """A visit can skip a four-unit fee. Neither possibility gives a fifth unit."""
-    client = tmp / "optional.v"
+    client = tmp / "optional.lor"
 
     def pay(amount, short=""):
         return f"if split c {amount} as t {{ spend t; }} else {{ {short} }}"
 
     def write(grant, success, failure="", provider=None):
-        prefix = 'use "process.vlib";' if provider else ""
+        prefix = 'use "process.lorlib";' if provider else ""
         if provider:
-            (tmp / "process.vlib").write_text((EX / provider).read_text())
+            (tmp / "process.lorlib").write_text((EX / provider).read_text())
         client.write_text(prefix + f"""pool with (quota(Calls) c = {grant}) {{
           array log; push log 7;
           repeat 200 {{
@@ -317,15 +317,15 @@ def optional_payments(tmp):
     expect("net=510 returned=1", invoke("funding", client, 8192))
 
     # The same selected code can promise either a fixed fee or just a price.
-    for provider in ["exact.vlib", "process.vlib"]:
+    for provider in ["exact.lorlib", "process.lorlib"]:
         write(1000, "call process(c);", provider=provider)
-        invoke("portable", client, "--spends", "Calls=0..200", reject=provider == "process.vlib")
+        invoke("portable", client, "--spends", "Calls=0..200", reject=provider == "process.lorlib")
         invoke("verify", client, 2609, 386, 1, "--spends", "Calls=200")
 
 
 def record_batch(tmp):
     """The spending promise survives an unknown starting balance and an opaque call."""
-    direct, batch = EX / "log.v", EX / "batch.v"
+    direct, batch = EX / "log.lor", EX / "batch.lor"
     for file, depth in [(direct, 0), (batch, 1)]:
         expect(f"steps<={2404 + depth} cells<=603 frames<={depth}", invoke("check", file))
         expect("portable spending=[Credits=0..800]", invoke("portable", file))
@@ -337,10 +337,10 @@ def record_batch(tmp):
                                                        "--spends", "Credits=" + claim))
     expect("same drops and spending for cells>=3", invoke("compare", direct, batch, 3))
 
-    lib = tmp / "record.vlib"
+    lib = tmp / "record.lorlib"
     source = (EX / lib.name).read_text()
     lib.write_text(source)
-    other = tmp / "candidate.vlib"
+    other = tmp / "candidate.lorlib"
     for old, new, field in [
         ("- 800", "- 799", "c.balance"),
         ("+ 200", "+ 199", "out.length"),
@@ -352,12 +352,12 @@ def record_batch(tmp):
     other.write_text(source.replace("quota(Credits) c, array out", "array out, quota(Credits) c"))
     invoke("check", other)
 
-    wrapper = tmp / "wrapper.vlib"
+    wrapper = tmp / "wrapper.lorlib"
     header = source[source.index("proc record"):source.index("{")]
-    wrapper.write_text('use "record.vlib"; export batch;\n' +
+    wrapper.write_text('use "record.lorlib"; export batch;\n' +
                        header.replace("proc record", "proc batch") + "{ call record(c, out); }")
     expect("ensures out.spare >= out.spare - 200", invoke("check", wrapper))
-    chosen = tmp / "client.v"
+    chosen = tmp / "client.lor"
     chosen.write_text(batch.read_text().replace("Credits = 0..800", "Credits = 800"))
     invoke("check", chosen)
     result = invoke("portable", chosen)
@@ -371,7 +371,7 @@ def record_batch(tmp):
     # Charging on refusal fits the cap. The linked programs differ on an empty log.
     other.write_text(source.replace("merge fee into c;", "spend fee;"))
     invoke("relink", chosen, lib, other)
-    replacement = tmp / "replacement.v"
+    replacement = tmp / "replacement.lor"
     replacement.write_text(chosen.read_text().replace(lib.name, other.name))
     expect("at 3 cells, left drops=[[]] spends=[Credits=0] right drops=[[]] spends=[Credits=800]",
            invoke("compare", chosen, replacement, 3, reject=True))
@@ -383,7 +383,7 @@ def record_batch(tmp):
 
 def changing_fields(tmp):
     """Repeat the same saturating adjustment at a word or sequence length."""
-    lib = tmp / "counts.vlib"
+    lib = tmp / "counts.lorlib"
     lib.write_text("""export add, remove, take;
       proc add(array out) ensures out.length == out.length + 4096 {
         repeat 4096 { push out 1; }
@@ -430,8 +430,8 @@ def choice_storage(tmp):
     }""")
     flip = two.replace("word z = 3; drop z; right x saved;",
                        "unpack x as x y; drop y; left x (saved,saved);")
-    client = tmp / "boxes.v"
-    source = """use "choice.vlib";
+    client = tmp / "boxes.lor"
+    source = """use "choice.lorlib";
     pool {
       word x = 7; call make(x);
       repeat 1000 { call task(x); }
@@ -442,13 +442,13 @@ def choice_storage(tmp):
         ("simple", simple, 2005, 1), ("choice", choice, 2005, 1),
         ("two", two, 5005, 3), ("flip", flip, 3505, 2),
     ]:
-        library = tmp / f"{name}.vlib"
+        library = tmp / f"{name}.lorlib"
         library.write_text(code)
         summaries.add(invoke("interface", library))
         fixed = "1" if name == "simple" else "1..2"
         expect(f"resources fixed={fixed} arrays=no quotas=[]", invoke("interface", library, "--resources"))
         for n in (0, 1, 2, 1000):
-            client.write_text(source.replace("choice.vlib", library.name).replace("1000", str(n)))
+            client.write_text(source.replace("choice.lorlib", library.name).replace("1000", str(n)))
             steps = 6 + n * 6
             cells = 1 + min(n, 1 if name == "simple" else 2)
             expect(f"steps<={steps} cells<={cells} frames<=1", invoke("portable", client, steps, cells, 1))
@@ -459,11 +459,11 @@ def choice_storage(tmp):
     assert len(summaries) == 1
     client.write_text(source.replace("pool {", "pool steps 6006 cells 3 frames 1 {"))
     for name in ["two", "flip", "simple"]:
-        invoke("relink", client, tmp / "choice.vlib", tmp / f"{name}.vlib", reject=name == "simple")
+        invoke("relink", client, tmp / "choice.lorlib", tmp / f"{name}.lorlib", reject=name == "simple")
 
 
 def long_loops(tmp):
-    client = tmp / "loop.v"
+    client = tmp / "loop.lor"
     grants = "quota(Slots) q = 5, quota(Calls) c = 9"
     borrow = "if split q 1 as t { merge t into q; } else {}"
     pay = "if split c 1 as t { spend t; } else {}"
@@ -506,21 +506,21 @@ def long_loops(tmp):
 
     # A procedure must cover every starting balance. The first visit
     # establishes two stable cases, empty and nonempty.
-    provider = tmp / "cycle.vlib"
+    provider = tmp / "cycle.lorlib"
     source = f"""export cycle;
     proc cycle(quota(Slots) q) budget steps s + 20481 cells 2 * s + 1 frames 1 growth 0
       ensures q.balance == q.balance {{
       repeat 4096 {{ {borrow} }}
     }}"""
     provider.write_text(source)
-    client.write_text("""use "cycle.vlib";
+    client.write_text("""use "cycle.lorlib";
     pool steps 20483 cells 2 frames 1 spends (Slots = 0)
         with (quota(Slots) q = 1) { call cycle(q); }""")
     expect("cells<=2*s+1", invoke("check", provider))
     expect("linked steps<=20481 cells<=1 frames<=1", invoke("price", provider, "cycle", 0))
     expect("cells<=2 ", invoke("portable", client, "--spends", "Slots=0"))
     invoke("check", client)
-    idle = tmp / "still.vlib"
+    idle = tmp / "still.lorlib"
     idle.write_text(source.replace("repeat 4096", "repeat 0"))
     invoke("relink", client, provider, idle)
     provider.write_text(source.replace("2 * s + 1", "2 * s + 0"))
@@ -530,7 +530,7 @@ def long_loops(tmp):
 
     # A published call can hold temporary storage without carrying it
     # across visits. Its private refusal path still saves steps.
-    lease = EX / "lease.v"
+    lease = EX / "lease.lor"
     expect("steps<=24584 cells<=4 frames<=1",
            invoke("portable", lease, "--spends", "Calls=9,Slots=0"))
     expect("minimum draw=16410 work=16410 cells=4 frames=1", invoke("funding", lease, 4))

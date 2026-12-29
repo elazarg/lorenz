@@ -1,15 +1,15 @@
-"""Check V's file-local, metered compile-time word interpreter."""
+"""Check Lorenz's file-local, metered compile-time word interpreter."""
 
 from tempfile import TemporaryDirectory
 from pathlib import Path
 
 from source import expect, invoke
 
-EXAMPLE = Path("examples/compiler/staged.vlib")
+EXAMPLE = Path("examples/compiler/staged.lorlib")
 
 
 def specialization(root):
-    plain = root / "plain.vlib"
+    plain = root / "plain.lorlib"
     plain.write_text("""
 fn lane(word tile) returns word steps at_most 4
     ensures result <= 127 ensures result == (tile & 127) {
@@ -134,18 +134,18 @@ pool steps 6 cells 2 frames 0 spends (Calls = @draw)
 
 
 def modules(root):
-    old = root / "@result.vlib"
-    new = root / "replacement.vlib"
-    src = root / "client.v"
+    old = root / "@result.lorlib"
+    new = root / "replacement.lorlib"
+    src = root / "client.lor"
     provider = """
 comptime local = 11;
 fn tag() returns word steps infer { return @local; }
 """
     old.write_text(provider)
-    src.write_text('use "@result.vlib"; comptime x = @local;')
+    src.write_text('use "@result.lorlib"; comptime x = @local;')
     expect("@local", invoke("check", src, reject=True))
     src.write_text("""
-use "@result.vlib";
+use "@result.lorlib";
 comptime result = tag();
 pool steps 10 cells 2 frames 0 delivers ([@result]) {
   array out;
@@ -166,7 +166,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         root = Path(directory)
         specialization(root)
-        meter(root / "meter.vlib")
-        syntax(root / "test.v")
+        meter(root / "meter.lorlib")
+        syntax(root / "test.lor")
         modules(root)
     print("Checked staged values, aggregate interpreter work, generated literals and relinking")

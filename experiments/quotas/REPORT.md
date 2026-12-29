@@ -1,6 +1,6 @@
 # What can a delegated budget guarantee?
 
-*29 December 2026. Baseline V at `f4a1db4`. [Plan and follow-ups](PLAN.md) ·
+*29 December 2026. Baseline Lorenz at `f4a1db4`. [Plan and follow-ups](PLAN.md) ·
 [Language survey](SURVEY.md) · [Using quotas](../../docs/Quotas.md)*
 
 A caller with five units gives two to a procedure. The procedure can
@@ -52,7 +52,7 @@ Let `B` be this sum and `D` the sum of spend events. The procedure law is
 B(input, t) = B(output, t) + D(history, t).
 ```
 
-The induction for [`Shape.accounts`](../../V/Accounts.lean) also accounts
+The induction for [`Shape.accounts`](../../Lorenz/Accounts.lean) also accounts
 for grants and returns. It composes by cancelling the intermediate balance
 at each sequence boundary. The inactive alternative of a choice holds
 nothing. For a provider, the proof that its body is internal excludes
@@ -90,10 +90,10 @@ prefix gives a net change of zero. The request then fails. Both programs
 are denied at the first gate. The [test](../../tests/Imports.lean)
 checks the two histories and equality of admitted observations.
 
-We proved [reassociation, identities and substitution](../../V/TraceLaws.lean)
+We proved [reassociation, identities and substitution](../../Lorenz/TraceLaws.lean)
 for the observation that gives the return value, entire charge and
 ordered events when admitted, and no result on denial. With this
-observation, the [conditional split](../../V/Quota.lean) has the same
+observation, the [conditional split](../../Lorenz/Quota.lean) has the same
 semantics as the split, match and success-arm unpack it abbreviates.
 This holds for arbitrary continuations, provider bindings, arguments
 and budgets. The proof starts at the elaborated commands. It makes no
@@ -101,7 +101,7 @@ claim of identical source limits or identical checker diagnostics.
 
 ### Can a reservation and a quota share a branch?
 
-A [five-attempt procedure](../../examples/quotas/charge.v) set aside a
+A [five-attempt procedure](../../examples/quotas/charge.lor) set aside a
 fee, then spent it on a successful write and merged it on refusal.
 `issue` and `match` accepted the procedure. The original `reserve`
 required both arms to restore **every** incoming owner, so it also
@@ -109,8 +109,8 @@ required the fee to survive. We kept the requirement that the named
 target return as an array and used the ordinary branch rule for all
 other owners.
 
-[Scoped requests](../../V/Request.lean) now elaborate through dynamic
-issue and match. [`Choice.after_trace`](../../V/Variant.lean) proves
+[Scoped requests](../../Lorenz/Request.lean) now elaborate through dynamic
+issue and match. [`Choice.after_trace`](../../Lorenz/Variant.lean) proves
 the equality of admitted observations. The literal shortcut for
 `issue` still saves the step of evaluating a width. We used identical
 word parameters to compare the four combinations of split and request
@@ -135,11 +135,11 @@ incomplete evidence of admission at every larger size.
 
 ## Can an interface determine the payment?
 
-No price alone sufficed. The [client](../../examples/quotas/delegate.v)
+No price alone sufficed. The [client](../../examples/quotas/delegate.lor)
 gave two of five calls to a procedure. We used providers that returned
 two, one or zero units. The same public bound of 11 steps, three cells
 and one frame for the client covered all three. All dropped the same
-empty list of arrays. The [idle provider](../../examples/quotas/idle.vlib)
+empty list of arrays. The [idle provider](../../examples/quotas/idle.lorlib)
 passed the price check and failed the client's payment promise on relink.
 [Imports.lean](../../tests/Imports.lean) also changes the environment
 under the very same compiled client.
@@ -157,8 +157,8 @@ implementation cannot sharpen its public promise.
 | Return at most the input minus one | 1–2 |
 | Return exactly the input minus one | 1 |
 
-[`Enclosed.range_sound`](../../V/QuotaBounds.lean) covers every typed
-binding and input storage size. [`Parsed.portable_goal`](../../V/QuotaNames.lean)
+[`Enclosed.range_sound`](../../Lorenz/QuotaBounds.lean) covers every typed
+binding and input storage size. [`Parsed.portable_goal`](../../Lorenz/QuotaNames.lean)
 turns portable admission and selected debit bounds into the linked
 verifier's goal at all larger sizes. A wide interval does not imply the
 endpoints are feasible. A claim of exact spending fails if the interval
@@ -168,16 +168,16 @@ does not prove it.
 
 * A one-unit charge was initially hard to prove at zero. A refused
   split establishes that the balance is smaller than the request.
-  Recording this [refusal fact](../../V/Partition.lean) proved the zero
+  Recording this [refusal fact](../../Lorenz/Partition.lean) proved the zero
   case and let a wrapper rely on the public guard.
 * Splitting off an unknown word and putting it back lost the relation
-  between the parts. A [symbolic difference](../../V/Partition.lean)
+  between the parts. A [symbolic difference](../../Lorenz/Partition.lean)
   retains the original total and the debit. Merging an equal amount
   restores the total in either order. Spending from the share before
   merging invalidates that argument.
-* [Division](../../examples/quotas/divide.v) leaves three calls and
+* [Division](../../examples/quotas/divide.lor) leaves three calls and
   requests `3 * 4` bytes from ten. The initial portable estimate allowed
-  zero to ten bytes of spending. [Word propagation](../../V/WordFlow.lean)
+  zero to ten bytes of spending. [Word propagation](../../Lorenz/WordFlow.lean)
   now proves the refusal and the exact result of zero. The concrete run
   drops `[10,3]` at 26 steps, six cells and one frame. Its portable bill
   is 30 steps, eleven cells and one frame.
@@ -194,9 +194,9 @@ does not prove it.
 
 ### Retry a message without paying twice
 
-The [worker](../../examples/quotas/worker.vlib) holds an outbox and a
+The [worker](../../examples/quotas/worker.lorlib) holds an outbox and a
 quota. It sets one call aside while requesting room for a word. A
-refusal merges the share back. The [caller](../../examples/quotas/retry.v)
+refusal merges the share back. The [caller](../../examples/quotas/retry.lor)
 can release a cached array, try again, send another message and cancel.
 It recovers the unspent calls and a reusable slot.
 
@@ -240,7 +240,7 @@ intervals to 0–2 boards and 0–4 chips. Two separate success clauses
 overpromised. Either condition alone would have forced success.
 
 We added conjunctions of public conditions. The same rule applies to
-credit and free room in the worker. A [stock procedure](../../examples/stock/stock.vlib)
+credit and free room in the worker. A [stock procedure](../../examples/stock/stock.lorlib)
 now promises success when both ingredients are present, explicit refusal
 when either is short, and balance equalities for both arms.
 [`Stock.atomic`](../../Proofs/Stock.lean) uses the public clauses and
@@ -254,7 +254,7 @@ stock. Both orders spend two boards and four chips. The
 [hand calculation](../../docs/Portable.md#price-a-production-line) gives
 a portable bill of 78 steps, 21 cells and one frame. Both concrete
 implementations need 15 cells. Checking boards first needs 67 steps.
-[Checking chips first](../../examples/stock/chips-first.vlib) needs 59.
+[Checking chips first](../../examples/stock/chips-first.lorlib) needs 59.
 
 [stock.py](../../tests/stock.py) tested 120 combinations of 0–5 boards,
 0–9 chips and both orders. Let `k = min(4, boards, floor(chips/2))`.
@@ -279,7 +279,7 @@ ceiling on the amounts a runner will supply. The altered client fails
 before execution. The [controls](../../tests/quotas.py) cover all ten
 pool commands, unknown names, extra permitted names, the empty list,
 zero and maximum amounts, both sides of a comparison and a replacement
-that spends nothing. [`Parsed.within_limits`](../../V/GrantLimit.lean)
+that spends nothing. [`Parsed.within_limits`](../../Lorenz/GrantLimit.lean)
 bounds the grant and the sum of spending and returns on every prefix of
 a run, including after substitution.
 
@@ -291,7 +291,7 @@ could put an undeclared name on the receipt. We strengthened pure edits
 to preserve the count of owners per name as well as the balance.
 [Imports.lean](../../tests/Imports.lean) now proves this construction
 impossible for every name. [`Enclosed.report_lookup` and
-`Parsed.authorized`](../../V/QuotaNames.lean) prove exact correspondence
+`Parsed.authorized`](../../Lorenz/QuotaNames.lean) prove exact correspondence
 between reported and declared names, and authorization of every movement
 under a supplied allowance. Simply ignoring zero payments would have
 hidden the error and confused an unused grant with an absent one.
@@ -301,7 +301,7 @@ hidden the error and confused an unused grant with an absent one.
 A total alone accepts impossible histories. If one unit is spent before
 the initial grant of five and four are returned, the final equality
 holds. So does a trace that tries to split five after one has already
-been spent. The existing [demand algebra](../../V/Resource.lean) rejected
+been spent. The existing [demand algebra](../../Lorenz/Resource.lean) rejected
 both rearrangements. It composes requirements by the following rule,
 where the net change is signed and the initial balance is nonnegative.
 
@@ -310,18 +310,18 @@ peak(x then y) = max(peak(x), net(x) + peak(y))
 net(x then y)  = net(x) + net(y)
 ```
 
-We gave every movement [two interpretations](../../V/QuotaDemand.lean).
+We gave every movement [two interpretations](../../Lorenz/QuotaDemand.lean).
 An internal split of two needs two available but has zero net cost.
 A payment of two needs two and uses both. An internal shortage requires
 the observed available balance, equal to request minus shortfall.
-[`Signature.Implementation.replay`](../../V/Accounts.lean) funds every
+[`Signature.Implementation.replay`](../../Lorenz/Accounts.lean) funds every
 such gate from procedure inputs. The original conservation equation is
 now a consequence of replay.
 
 For the caller, issuing the grant of five needs five units. Settlement
 returns four, so peak is five and net is one. With nine available, an
 unchanged caller retains the four units outside the pool and recovers
-four from it. [`Parsed.allowance_iff`](../../V/GrantLimit.lean) proves
+four from it. [`Parsed.allowance_iff`](../../Lorenz/GrantLimit.lean) proves
 that every declared name must be authorized and every caller replay
 must be funded, in both directions. `funding` now reports the peak, net
 and amount returned for each grant. The request model checks all three
@@ -336,7 +336,7 @@ subdivision of payments. We varied four names across all 24 declaration
 orders, increased the unused funds and divided charges into one-unit
 payments. Each pair compared equal. One additional unit spent under
 one name exposed a difference in each of the same 24 orders.
-[`Parsed.compare_iff`](../../V/QuotaNames.lean) gives both directions
+[`Parsed.compare_iff`](../../Lorenz/QuotaNames.lean) gives both directions
 of this characterization over completed storage profiles. Preserving
 the distinction between a missing name and a present zero was necessary
 for that result.
@@ -351,11 +351,11 @@ second grant widened to zero to nine calls. At 4,096 visits both price
 calculations asked for 4,098 cells. The program ran in three.
 
 We tested two independent rules. The first lets the checker stop applying
-the [abstract transfer](../../V/Iteration.lean) when it reproduces its
+the [abstract transfer](../../Lorenz/Iteration.lean) when it reproduces its
 input alternatives. A proof by induction on the remaining visit count
 uses the transfer at *any* free-cell count. Concrete choices can still
 change. The second uses storage conservation. Substitute the actual net
-cell change into the [amortized net inequality](../../V/Interface.lean).
+cell change into the [amortized net inequality](../../Lorenz/Interface.lean).
 It suffices to bound the change in
 
 ```text
@@ -373,7 +373,7 @@ the stronger deduction without exposing any provider body.
 | Split and restore a slot | 0 slots, 0 calls | 3 | 20,484 |
 | Try to spend one of nine calls | 0 slots, 9 calls | 3 | 12,310 |
 | Restore a slot each time and pay once **after** the loop | 0 slots, 1 call | 3 | 20,488 |
-| [Hold one slot, repeatedly invoke a public procedure](../../examples/quotas/lease.v) | 0 slots, 9 calls | 4 | 16,410 |
+| [Hold one slot, repeatedly invoke a public procedure](../../examples/quotas/lease.lor) | 0 slots, 9 calls | 4 | 16,410 |
 
 **First revision failed for a procedure.** The initial invariant rule
 worked at a known positive balance but lost every fact at an unknown
@@ -408,7 +408,7 @@ funded one payment and 26 funded all 16. See `long_loops` in the
 ## Paying a fixed fee until a balance runs out
 
 A stable invariant preserved the untouched slots. It lost the payment
-rate of one call per visit. To infer a [progression](../../V/Progression.lean),
+rate of one call per visit. To infer a [progression](../../Lorenz/Progression.lean),
 the checker takes the first change as a hypothesis. For a two-unit fee,
 it must derive a transition from `x + 2` to `x` for arbitrary natural
 `x`. It uses a separate variable for each changing amount. The proof of
@@ -427,7 +427,7 @@ possible depletion, then analyzed the rest from the resulting amounts.
 | 3,999 calls, spend a slot only if short, 4,000 visits | 3,999 calls, one slot |
 | Two fees per visit, one call and two slots, 3,000 visits | 3,000 calls, 6,000 slots |
 | Move a unit to another owner on each of 4,096 visits, then spend that owner | 4,096 out of 30,000 |
-| [Free passes before paid credits](../../examples/quotas/priority.v), 3,000 visits | 1,200 passes, 3,600 credits |
+| [Free passes before paid credits](../../examples/quotas/priority.lor), 3,000 visits | 1,200 passes, 3,600 credits |
 
 The [executable law](../../tests/laws.py) compared 4,096 attempts with
 one aggregate debit for 37 grant and fee combinations, including zero
@@ -455,7 +455,7 @@ With 5,000 units, the progression initially proved an exact total of
 4,096. Adding a live but unused array changed the estimate to 0–5,000.
 The first implementation assumed the entire state was numeric. The
 revised one keeps the original observations on one side of a product
-and the fresh variables on the other. [`Mark.inFirst_iff`](../../V/Fact.lean)
+and the fresh variables on the other. [`Mark.inFirst_iff`](../../Lorenz/Fact.lean)
 covers every observation, including the origin of an array's contents.
 All the retained facts must survive the symbolic visit. A control
 consumed the only item of a queue. The checker proved one payment in
@@ -467,15 +467,15 @@ the rest. It must preserve the audit sequence and pay at most the number
 of visits. Two independent problems appeared.
 
 * The empty tail of the input context had an abstract reference at
-  entry and the value zero after a visit. [Both now use zero](../../V/Post/Shape.lean),
+  entry and the value zero after a visit. [Both now use zero](../../Lorenz/Post/Shape.lean),
   the only possible observation for unit.
 * A conditional split with two possible outcomes got enough analysis
   work for just one. Giving every small subterm twice its weight lost
   facts on an unrelated restoration test. A second attempt preserved
   both branches except at 985 visits, just below the work limit in
   that version. The final rule budgets for the two possible outcomes
-  at [conditional split](../../V/Variant.lean) and at the start of
-  [iteration](../../V/Iteration.lean). It replaces the earlier retry,
+  at [conditional split](../../Lorenz/Variant.lean) and at the start of
+  [iteration](../../Lorenz/Iteration.lean). It replaces the earlier retry,
   which missed partial losses when one outcome survived.
 
 The [regression cases](../../tests/iteration.py) cross both spellings of
@@ -499,7 +499,7 @@ each observed debit lay inside both portable estimates and that the second
 interval was contained in the first. Both columns below use the final
 revision. Each counts single-valued intervals out of 72 per row.
 
-| Loop body | [Exit balances alone](Bounds.lean) | With the [authority check](../../V/Effects.lean) |
+| Loop body | [Exit balances alone](Bounds.lean) | With the [authority check](../../Lorenz/Effects.lean) |
 | --- | ---: | ---: |
 | One fee | 72 | 72 |
 | Two independent fees | 72 | 72 |
@@ -539,7 +539,7 @@ checks established zero and one respectively.
 ### Can the second visit start a regular pattern?
 
 The first run of the two columns gave 335 and 390. Removal accounted
-for 38 missed results in each. The [cache](../../examples/quotas/cache.v)
+for 38 missed results in each. The [cache](../../examples/quotas/cache.lor)
 starts with one word. A successful pop costs two reads and each miss
 costs a call. At 2,048 visits the linked run spent two reads and 2,047
 calls. The first change to the cache prevented a proof of the rate on
@@ -552,7 +552,7 @@ failed the symbolic check. It lost the last five payments in a test
 that started with 195 calls and five slots. Repeated failed proofs
 left too little work for ordinary iteration.
 
-The next [rule](../../V/Progression.lean) stopped seeking a pattern
+The next [rule](../../Lorenz/Progression.lean) stopped seeking a pattern
 on the second kind of failure. The two versions were compared with
 the earlier checker over three guards and 120 initial grants each,
 from 5 to 1,195 in tens. The revised checker lost no precision on those
@@ -569,9 +569,9 @@ procedure did the removal.
 We tried proving that total backing capacity plus potential can grow
 by at most twice the published growth. A pure edit could turn two saved
 words into an empty array with one spare cell. All previously required
-totals agreed. The new [edit rule](../../V/Static.lean) preserves
+totals agreed. The new [edit rule](../../Lorenz/Static.lean) preserves
 capacity too. [The control](../../tests/Imports.lean) proves that edit
-impossible. [Growth](../../V/Interface.lean) now includes the bound on
+impossible. [Growth](../../Lorenz/Interface.lean) now includes the bound on
 capacity plus potential. Primitives establish it, and procedure bills
 require it of every replacement.
 
@@ -589,7 +589,7 @@ Four explicit pushes gave the correct payments but `repeat 4` lost
 them. At 48 entries, even the explicit form lost them. We tried
 doubling the weight of all loops. That widened four generated
 estimates and broke a 16-visit regression. The revised
-[iteration rule](../../V/Iteration.lean) divides the allowance evenly
+[iteration rule](../../Lorenz/Iteration.lean) divides the allowance evenly
 when each live input can receive the body's weight. If that fails,
 it tries to fund two alternatives up front.
 
@@ -639,7 +639,7 @@ The old proof asked a guard to work for an unbounded residual balance.
 That value could be larger than the original grant or the largest word.
 We retained the checked first visit, bounded each independent variable
 by the proposed segment and allowed an output to satisfy more than the
-required facts. The range alone did little. [Word operations](../../V/WordFlow.lean)
+required facts. The range alone did little. [Word operations](../../Lorenz/WordFlow.lean)
 also had to preserve it. For addition and subtraction, keep natural
 bounds if the whole range fits. When every value wraps, translate both
 endpoints by a word modulus. A range crossing the wrap can still lose
@@ -665,7 +665,7 @@ of 504 intervals had **both** endpoints right. For example a grant of
 the writes can fail. The possible debits include zero and 800.
 Charging 801 is impossible with this implementation.
 
-We used the [same progression](../../V/OptionalStep.lean) to count
+We used the [same progression](../../Lorenz/OptionalStep.lean) to count
 payments. Prove that a visit either advances one payment or leaves
 the selected amounts unchanged. When exhaustion could precede the last
 visit, check that the residue cannot be spent by any remaining visit.
@@ -708,11 +708,11 @@ per visit. It tested the analytic formula against the checker.
 
 ### Public contracts for an unknown balance
 
-The [inline log](../../examples/quotas/log.v) has a known grant. Moving
+The [inline log](../../examples/quotas/log.lor) has a known grant. Moving
 it to a library lost the 800-credit limit. The analogous one- and
 two-visit promises passed but ten visits already failed. We tried
 projecting just one field, forgetting its neighbours and checking a
-[per-visit law](../../V/Change.lean) under two conditions. For a proposed
+[per-visit law](../../Lorenz/Change.lean) under two conditions. For a proposed
 debit `d`, the starting amount is either `x + d` or strictly below `d`.
 Both upper and lower bounds must hold on every relevant exit of each
 check. A failed attempt to grow the log can return the fee. A successful
@@ -723,12 +723,12 @@ The combination of split and reservation has three possible outcomes.
 In the first trial the checker lost all facts before proposing a rate.
 With one incoming alternative, the retry now allows up to four times
 the body's weight and pays for the original attempt as well. The
-[provider](../../examples/quotas/record.vlib) proves both balance bounds
+[provider](../../examples/quotas/record.lorlib) proves both balance bounds
 and three array bounds, even with reversed input order. A wrapper
 proved all five using just the public interface. Tightening any one of
 the three nonzero offsets by a unit failed.
 
-The [client](../../examples/quotas/batch.v) spends zero to 800 credits.
+The [client](../../examples/quotas/batch.lor) spends zero to 800 credits.
 At 387 cells and above it spends 800 for all 200 writes. We kept its
 exact-payment variant as a [control](../../tests/iteration.py). An idle
 replacement met the public interface and failed the linked exact claim.
@@ -754,7 +754,7 @@ We now prefer ordinary iteration on affordable deterministic visits
 and test a tighter and a wider law on the same pair of probes. Both
 are ordinary offsets `x - d + g` with subtraction saturating at zero.
 The parser now accepts this combined form as well as the two individual
-offsets. The [composition law](../../V/Change.lean) for repeating one
+offsets. The [composition law](../../Lorenz/Change.lean) for repeating one
 is exactly the existing `Demand.times` calculation. It concerns a
 **bound** at every input. A run still has to fund each actual gate.
 
@@ -784,7 +784,7 @@ The portable estimates were two and 1,001. The first type held a
 saved word. The second could also contain a pair. Although both
 implementations were idle, one contract permitted a change of size.
 
-The [storage rule](../../V/Storage.lean) now computes a range of fixed
+The [storage rule](../../Lorenz/Storage.lean) now computes a range of fixed
 costs, excluding array backing. It holds the width of that range in
 reserve once over the whole loop. Each visit still needs its temporary
 peak. The proof uses the difference between the largest possible fixed
@@ -806,7 +806,7 @@ compatibility. The optional `interface --resources` view exposes the
 aggregate fixed range, whether arrays are possible, and all potential
 quota names. The [interface law](../../tests/laws.py) checks that a
 permutation of hidden fields leaves this view unchanged and still fails
-the stricter layout check. [The public view proofs](../../V/Public.lean)
+the stricter layout check. [The public view proofs](../../Lorenz/Public.lean)
 connect this information to the compiler's rules.
 
 ## Can a word represent a whole balance?
@@ -816,9 +816,9 @@ expression requesting an amount uses 32-bit arithmetic. A procedure
 merging two shares could appear to cross the word boundary. We proved
 three links in the argument against this possibility.
 
-1. A [successful grant parse](../../V/Quota.lean) certifies distinct
+1. A [successful grant parse](../../Lorenz/Quota.lean) certifies distinct
    names, distinct local keys, at most 64 grants and one word per grant.
-2. An [observer of primitive inputs](../../V/Balance.lean) records the
+2. An [observer of primitive inputs](../../Lorenz/Balance.lean) records the
    types and values available at each edit, split, merge, payment and
    return. The total at an input cannot exceed the amount initially
    available plus grants. This includes the inputs to procedures after
@@ -845,7 +845,7 @@ at every size from two cells up for six boundary grants.
 ## Two providers and a complete source proof
 
 Can a caller predict one receipt per kit? The
-[client](../../examples/stock/receipts.v) starts with three boards, five
+[client](../../examples/stock/receipts.lor) starts with three boards, five
 chips and four call credits. It prepares room by pushing and trimming
 two words. Each successful assembly asks an independent worker to send
 17. The [worksheet](../../docs/Portable.md#send-one-receipt-per-kit)
@@ -896,7 +896,7 @@ allowed only two transitions, advancing all selected balances together
 or keeping them all. The worker could refuse while the kit was still
 consumed.
 
-We [generalized the proof](../../V/OptionalStep.lean). When a mandatory
+We [generalized the proof](../../Lorenz/OptionalStep.lean). When a mandatory
 field advances with each visit, give an optional field a declining floor
 and a fixed ceiling. Check the proposed transitions and the behavior
 after exhaustion. With no mandatory debit the earlier payment index
@@ -905,7 +905,7 @@ still works. The same 64 attempts now give exactly 64 boards and
 
 A second failure appeared after the loop. Three distinct exits divided
 the work for the remaining code into shares too small to retain facts.
-[Sequencing and visits](../../V/Flow.lean) can now use a single range
+[Sequencing and visits](../../Lorenz/Flow.lean) can now use a single range
 when each remaining alternative would be underfunded. A first version
 lost a tag before a match. A later one lost a symbolic input balance.
 Both are now protected, as are sequence identities. A single range
@@ -941,9 +941,9 @@ costs zero, restores the original worker and requires empty credit or no
 spare room. Initially, only the selected implementation's proof fixed
 the appended word. The new public clause supplies that information too.
 Both this proof and the stock proof read public clauses with
-[`v_clauses`](../../docs/Lean.md#read-the-public-clauses).
+[`lorenz_clauses`](../../docs/Lean.md#read-the-public-clauses).
 
-[Receipts.certified](../../Proofs/Receipts.lean) checks the three V
+[Receipts.certified](../../Proofs/Receipts.lean) checks the three Lorenz
 source texts together, including logical imports, against an independent
 header and grant ceilings. Its portable conclusion covers admission,
 all three payments and the final array `[17,17]` under any conforming
@@ -986,7 +986,7 @@ leaves room for other observable events during the call.
 
 ### Following the exact words
 
-The [first rule](../../V/Sequence.lean) keeps an input path and at most
+The [first rule](../../Lorenz/Sequence.lean) keeps an input path and at most
 64 additional terms. A parameter in a published suffix is replaced by
 its actual argument only with a proof that this word is known exactly.
 A constant fill uses the same transfer for every copy. The checker
@@ -1014,7 +1014,7 @@ width of 4,294,967,295, beyond the named source limit.
 
 ### What can we promise with room for just one?
 
-The [pair wrapper](../../examples/quotas/pair.vlib) stops after a
+The [pair wrapper](../../examples/quotas/pair.lorlib) stops after a
 refusal. Its tags record two, one or zero messages delivered. Our first
 guards forced both messages with two slots and two credits, and neither
 with no credit. With one credit and two slots they still allowed zero
@@ -1040,7 +1040,7 @@ and 35 ranges. At storage sizes zero through eight, all 410 admitted
 traces and all 490 denials matched. No larger size is needed to
 accommodate any resize in this grid. `require` matched all 100 least
 thresholds for delivery of the full affordable prefix with the stated
-step and frame allowances. The supplied [client](../../examples/quotas/pair.v)
+step and frame allowances. The supplied [client](../../examples/quotas/pair.lor)
 has a portable budget of 53 steps, 16 cells and two frames. It needs
 46 steps, five cells and two frames with the selected providers.
 
@@ -1051,7 +1051,7 @@ logs of starting, sending and cancelling. Each accepted word appears
 in order after the original contents. A refusal preserves the whole
 job. With one credit and one initial spare position per attempt,
 `Worker.exchange_all` proves delivery of the entire list. These are
-laws about the results of the individual V invocations. They leave
+laws about the results of the individual Lorenz invocations. They leave
 admission of the surrounding program to the usual budget check.
 
 ## Which releases survive replacement?
@@ -1068,10 +1068,10 @@ there exists a list X such that drops(client[E], s) = X ++ Y.
 
 Here a funded size means at or above the portable cell budget.
 `--drops` requires `X = []`. An earlier private release can be in `X`.
-Earlier words inside the last array cannot. The [proof](../../V/Output.lean)
+Earlier words inside the last array cannot. The [proof](../../Lorenz/Output.lean)
 uses the same `Verify.Holds` as the linked observation.
 
-The checker pairs the ordinary value with a [stack of releases](../../V/Releases.lean).
+The checker pairs the ordinary value with a [stack of releases](../../Lorenz/Releases.lean).
 A procedure call erases knowledge of that stack. Public clauses still
 describe the values that return. Releasing those values later can
 prove a fresh suffix. The concrete history has no such truncation.
@@ -1130,7 +1130,7 @@ and the 524 potentially variable ones remained unproved.
 
 A receipt log has the form `[17]ᵏ`. The loop count gives an upper bound
 on `k`. What establishes its exact value? We tried an independent
-[content invariant](../../V/Period.lean) and length proof. For a fixed
+[content invariant](../../Lorenz/Period.lean) and length proof. For a fixed
 block `B`, a bounded tail `T` and a measured length `L`, the equations are
 
 ```text
@@ -1193,7 +1193,7 @@ of a repeated array.
 For the one-cell procedure, `price` initially printed a linked bound of
 4,096 cells alongside the new public bound of one. Both were sufficient.
 Taking the smaller proved bound for each component gave one on both
-lines. [`Procedure.quote_fits`](../../V/Pool.lean) now guarantees the
+lines. [`Procedure.quote_fits`](../../Lorenz/Pool.lean) now guarantees the
 linked estimate always fits the public bill.
 
 The [baseline comparison](compat.py) extracted 80 files from `f4a1db4`.
@@ -1215,20 +1215,20 @@ From the repository root, use the pinned toolchain.
 
 ```sh
 lake build
-v=.lake/build/bin/v
-"$v" portable examples/quotas/delegate.v --allow Calls=5
-"$v" funding examples/quotas/delegate.v --allow Calls=9
-"$v" portable examples/quotas/exact.v --allow Calls=5 --spends Calls=1
-"$v" portable examples/quotas/lease.v --allow Calls=9,Slots=1 --spends Calls=9,Slots=0
-"$v" portable examples/quotas/priority.v --spends Passes=1200,Credits=3600
-"$v" portable examples/quotas/cache.v --spends Calls=2047,Reads=2
-"$v" interface examples/stock/stock.vlib --resources
-"$v" explore examples/quotas/retry.v 0
-"$v" require examples/quotas/retry.v 47 1 --spends Calls=1..2,Slots=0
-"$v" portable examples/stock/line.v --allow Boards=3,Chips=5 --spends Boards=2,Chips=4
-"$v" relink examples/stock/line.v examples/stock/stock.vlib examples/stock/chips-first.vlib
-"$v" portable examples/stock/receipts.v --allow Boards=3,Chips=5,Calls=4 --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
-"$v" require examples/stock/receipts.v 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
+lorenz=.lake/build/bin/lorenz
+"$lorenz" portable examples/quotas/delegate.lor --allow Calls=5
+"$lorenz" funding examples/quotas/delegate.lor --allow Calls=9
+"$lorenz" portable examples/quotas/exact.lor --allow Calls=5 --spends Calls=1
+"$lorenz" portable examples/quotas/lease.lor --allow Calls=9,Slots=1 --spends Calls=9,Slots=0
+"$lorenz" portable examples/quotas/priority.lor --spends Passes=1200,Credits=3600
+"$lorenz" portable examples/quotas/cache.lor --spends Calls=2047,Reads=2
+"$lorenz" interface examples/stock/stock.lorlib --resources
+"$lorenz" explore examples/quotas/retry.lor 0
+"$lorenz" require examples/quotas/retry.lor 47 1 --spends Calls=1..2,Slots=0
+"$lorenz" portable examples/stock/line.lor --allow Boards=3,Chips=5 --spends Boards=2,Chips=4
+"$lorenz" relink examples/stock/line.lor examples/stock/stock.lorlib examples/stock/chips-first.lorlib
+"$lorenz" portable examples/stock/receipts.lor --allow Boards=3,Chips=5,Calls=4 --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
+"$lorenz" require examples/stock/receipts.lor 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
 lake test
 lake env lean tests/Audit.lean
 python3 -B experiments/quotas/schedules.py
@@ -1237,8 +1237,8 @@ python3 -B experiments/quotas/fees.py
 python3 -B experiments/quotas/contracts.py
 python3 -B experiments/quotas/receipts.py
 python3 -B experiments/quotas/sequences.py
-(cd trials/01-observatory && python3 -B score/replay.py ../../.lake/build/bin/v)
-(cd trials/02-handoff && python3 -B score/replay.py ../../.lake/build/bin/v)
+(cd trials/01-observatory && python3 -B score/replay.py ../../.lake/build/bin/lorenz)
+(cd trials/02-handoff && python3 -B score/replay.py ../../.lake/build/bin/lorenz)
 ```
 
 The six experiment scripts listed above in `experiments/quotas` run separately from `lake test`.
@@ -1257,8 +1257,8 @@ For the baseline comparison use a full clone with the old commit.
 ```sh
 baseline=$(mktemp -d)
 git archive f4a1db4 | tar -x -C "$baseline"
-(cd "$baseline" && lake build v)
-python3 -B experiments/quotas/compat.py "$baseline/.lake/build/bin/v"
+(cd "$baseline" && lake build lorenz)
+python3 -B experiments/quotas/compat.py "$baseline/.lake/build/bin/lorenz"
 ```
 
 We also replayed the older [migration checks](../../tests/compare_legacy.sh)
@@ -1269,7 +1269,7 @@ the older snapshot's 4.37.0 pin. The comparison covered 264 codec calls,
 worked unmodified. This older comparison measures migration of selected
 programs across language generations.
 
-The quantities are V values. A payment is an event in a sequential
+The quantities are Lorenz values. A payment is an event in a sequential
 interpreter. There is no real billing service, persistent account,
 clock, parallel scheduler or isolation from host resource consumption.
 See the [verification map](../../docs/Verification.md#named-quotas)
@@ -1285,7 +1285,7 @@ and a variant that charges the right fee but swaps the channels. It
 also checks the public promise that this defect would have to weaken.
 
 The designer's reference price of 109 steps, 42 cells and one frame
-agreed with V. Both providers preserve the final array. Their complete
+agreed with Lorenz. Both providers preserve the final array. Their complete
 histories differ at every sufficiently large storage size. A
 [Lean proof](../../trials/03-sampler/score/Calibration.lean) uses the
 same compiled pool with two provider environments to show that no

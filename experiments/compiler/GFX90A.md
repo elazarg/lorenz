@@ -15,7 +15,7 @@ Run from the repository root with LLVM 21, including the AMDGPU target,
 LLD, `llvm-objdump-21` and `llvm-mc-21`. The script runs the
 [coverage generator](../../tests/gpu_solver.py), then replays every
 proposal regardless of its proof status. For a trusted local directory
-containing the generator's `survey.vlib` and objects, use `--corpus DIR`
+containing the generator's `survey.lorlib` and objects, use `--corpus DIR`
 to bypass generation. That path needs only Python and the disassembler
 and assembler. No GPU is required.
 
@@ -65,4 +65,4 @@ This is a finite comparison under a fixed ABI and launch shape. It
 assumes the disassembly is faithful, uses a conservative delayed-load
 schedule and models only these integer and memory instructions. It
 does not test hardware execution, cache behavior, timing, occupancy or
-arbitrary binaries. Simulation cannot substitute for `v gpu --certify`.
+arbitrary binaries. Simulation cannot substitute for `lorenz gpu --certify`.

@@ -1,4 +1,4 @@
-"""Laws of the V language, checked through the command line.
+"""Laws of the Lorenz language, checked through the command line.
 
 Each test states one law: a relation that must hold between answers of the
 tool, or between an answer and arithmetic done here. No test pins a price.
@@ -79,7 +79,7 @@ class Bench:
 
     def show(self, args):
         words = [a.name if isinstance(a, Path) else str(a) for a in args]
-        return "v " + " ".join(words)
+        return "lorenz " + " ".join(words)
 
     def call(self, *args, timeout=TIMEOUT):
         try:
@@ -259,7 +259,7 @@ def funding_is_exact(t):
     """The draw `funding` reports admits the run, one step or one frame less does
     not, and spare steps or frames change nothing. Checked on three paths of
     one program."""
-    path = t.file("mixed.v", MIXED)
+    path = t.file("mixed.lor", MIXED)
     sizes = [r.lo for r in t.rows(path) if r.funded] + [1000]
     require(len(sizes) >= 4, "test program lost its three funded thresholds")
     for cells in sizes:
@@ -279,9 +279,9 @@ def funding_is_exact(t):
 def estimate_covers_every_pool(t):
     """The unconditional estimate is at least the exact need at every pool size,
     admits a run on its own, and `check FILE S C F` flips exactly at it."""
-    programs = {"mixed.v": MIXED}
+    programs = {"mixed.lor": MIXED}
     for word in (0, 7, MASK):
-        programs[f"score{word}.v"] = SCORE + f"pool {{ array out; push out score({word}); drop out; }}"
+        programs[f"score{word}.lor"] = SCORE + f"pool {{ array out; push out score({word}); drop out; }}"
     for name, source in programs.items():
         path = t.file(name, source)
         steps, cells, frames = t.estimate(path)
@@ -314,7 +314,7 @@ proc grow(array a, word w) { reserve a w upto 8 { fill a 7; } else { } }
         "procedure": "array g; call grow(g, 3); drop g;",
     }
     def estimate(name, body):
-        return t.estimate(t.file(name + ".v", library + f"pool {{ {body} }}"))
+        return t.estimate(t.file(name + ".lor", library + f"pool {{ {body} }}"))
     alone = {name: estimate(name, body) for name, body in blocks.items()}
     for first in blocks:
         for second in blocks:
@@ -334,11 +334,11 @@ def cells_return_and_peaks_compose(t):
     work adds up linearly, and each array kept alive alongside adds the same
     amount to the peak: what one array holds, which is at least its capacity."""
     block = "array a;" + pushes("a", range(5)) + " drop a;"
-    once = t.file("once.v", f"pool {{ {block} }}")
+    once = t.file("once.lor", f"pool {{ {block} }}")
     single = t.funding(once, AMPLE[1])
     uses = []
     for count in (1, 2, 3):
-        path = t.file(f"reuse{count}.v", f"pool {{ repeat {count} {{ {block} }} }}")
+        path = t.file(f"reuse{count}.lor", f"pool {{ repeat {count} {{ {block} }} }}")
         uses.append(t.funding(path, AMPLE[1]))
         require(uses[-1].peak == single.peak,
                 f"{count} rounds peak at {uses[-1].peak} cells, one block at {single.peak}")
@@ -350,7 +350,7 @@ def cells_return_and_peaks_compose(t):
     peaks = [single.peak]
     for count in (2, 3):
         names = [f"a{i}" for i in range(count)]
-        live = t.file(f"live{count}.v", "pool {" + "".join(
+        live = t.file(f"live{count}.lor", "pool {" + "".join(
             f" array {n};{pushes(n, range(5))}" for n in names) + "".join(f" drop {n};" for n in names) + " }")
         peaks.append(t.funding(live, AMPLE[1]).peak)
     held = peaks[1] - peaks[0]
@@ -367,11 +367,11 @@ def frames_follow_nesting(t):
              "proc p3(array a) { call p2(a); }\n")
     def frames(name, body):
         return t.funding(t.file(name, procs + f"pool {{ array a; {body} drop a; }}"), AMPLE[1]).frames
-    depth = [frames(f"depth{k}.v", f"call p{k}(a);") for k in (1, 2, 3)]
+    depth = [frames(f"depth{k}.lor", f"call p{k}(a);") for k in (1, 2, 3)]
     require(depth[0] < depth[1] < depth[2], f"frames do not grow with depth: {depth}")
-    require(frames("twice.v", "call p1(a); call p1(a);") == depth[0],
+    require(frames("twice.lor", "call p1(a); call p1(a);") == depth[0],
             "two calls in a row need more frames than one")
-    words = t.file("words.v", SCORE + "pool { array out; push out score(5); push out score(score(77)); drop out; }")
+    words = t.file("words.lor", SCORE + "pool { array out; push out score(5); push out score(score(77)); drop out; }")
     require(t.funding(words, AMPLE[1]).frames == 0, "a word helper took a frame")
 
 
@@ -383,8 +383,8 @@ def refusal_preserves_and_charges(t):
     """A refused reservation leaves contents, length and capacity as they were,
     allocates nothing, and still costs steps."""
     body = "array a;" + pushes("a", (1, 2, 3))
-    asked = t.file("asked.v", f"pool {{ {body} reserve a 5 {{ fill a 9; }} else {{ }} drop a; }}")
-    plain = t.file("plain.v", f"pool {{ {body} drop a; }}")
+    asked = t.file("asked.lor", f"pool {{ {body} reserve a 5 {{ fill a 9; }} else {{ }} drop a; }}")
+    plain = t.file("plain.lor", f"pool {{ {body} drop a; }}")
     rows = [r for r in t.rows(asked) if r.funded]
     kept, grown = [[1, 2, 3]], [[1, 2, 3] + [9] * 5]
     require(all(r.drops in (kept, grown) for r in rows), "a refusal changed the array")
@@ -403,7 +403,7 @@ def explore_matches_every_size(t):
     """The table from `explore` is contiguous, ends at infinity, agrees with
     `funding` at every single cell count, including where more memory fails,
     and lists the arrays `trace` shows being dropped."""
-    path = t.file("mixed.v", MIXED)
+    path = t.file("mixed.lor", MIXED)
     rows = t.rows(path)
     require(rows[0].lo == 0 and rows[-1].hi is None, "table does not span 0..inf")
     require(all(a.hi + 1 == b.lo for a, b in zip(rows, rows[1:])), "table has a gap or overlap")
@@ -425,19 +425,19 @@ def explore_matches_every_size(t):
 def header_means_every_larger_pool(t):
     """A header, like `verify`, is accepted only if its budget and its deliveries
     hold at the stated size and at every larger one."""
-    path = t.file("mixed.v", MIXED)
+    path = t.file("mixed.lor", MIXED)
     rows = t.rows(path)
     last = rows[-1]
     for row, after in zip(rows, rows[1:]):
         if row.funded and not after.funded:
-            t.no("check", t.file("early.v", with_header(MIXED, row.draw, row.lo, row.frames)))
-    t.ok("check", t.file("exact.v", with_header(MIXED, last.draw, last.lo, last.frames, last.drops)))
-    t.no("check", t.file("small.v", with_header(MIXED, last.draw, last.lo - 1, last.frames)))
+            t.no("check", t.file("early.lor", with_header(MIXED, row.draw, row.lo, row.frames)))
+    t.ok("check", t.file("exact.lor", with_header(MIXED, last.draw, last.lo, last.frames, last.drops)))
+    t.no("check", t.file("small.lor", with_header(MIXED, last.draw, last.lo - 1, last.frames)))
     other = next(r.drops for r in rows if r.funded and r.drops != last.drops)
-    t.no("check", t.file("data.v", with_header(MIXED, last.draw, last.lo, last.frames, other)))
+    t.no("check", t.file("data.lor", with_header(MIXED, last.draw, last.lo, last.frames, other)))
 
     # Every size is funded here, and the small pools are the expensive ones.
-    dear = t.file("dear.v", DEAR)
+    dear = t.file("dear.lor", DEAR)
     tail = [r for r in t.rows(dear) if r.funded]
     start, steps, frames = tail[0].lo, max(r.draw for r in tail), max(r.frames for r in tail)
     require(tail[-1].draw < steps, "test program lost its expensive small pools")
@@ -445,8 +445,8 @@ def header_means_every_larger_pool(t):
     require(not t.verify(dear, steps - 1, start, frames), "one step less than the largest draw passed")
     require(not t.verify(dear, tail[-1].draw, start, frames),
             "a budget that only fits large pools passed for all of them")
-    t.ok("check", t.file("dear_header.v", with_header(DEAR, steps, start, frames)))
-    t.no("check", t.file("dear_short.v", with_header(DEAR, steps - 1, start, frames)))
+    t.ok("check", t.file("dear_header.lor", with_header(DEAR, steps, start, frames)))
+    t.no("check", t.file("dear_short.lor", with_header(DEAR, steps - 1, start, frames)))
     for cells in range(start, tail[-1].lo + 3):
         require(t.run(dear, steps, cells, frames), f"verified budget fails at {cells} cells")
     require(f"cells>={start} draw={steps} frames={frames}" in t.ok("explore", dear, start),
@@ -457,7 +457,7 @@ def header_means_every_larger_pool(t):
 def require_is_least(t):
     """`require` returns the least size from which every pool fits the given
     steps, frames and deliveries, as read off the full table."""
-    path = t.file("dear.v", DEAR)
+    path = t.file("dear.lor", DEAR)
     rows = t.rows(path)
     def expected(steps, drops=None):
         best = None
@@ -481,13 +481,13 @@ def require_is_least(t):
 def compare_sees_every_size(t):
     """`compare` reports equal deliveries exactly when the two tables agree from
     the given size up, and ignores differences in cost."""
-    base = t.file("base.v", RETRY)
+    base = t.file("base.lor", RETRY)
     rows = [r for r in t.rows(base) if r.funded]
     require(len({json.dumps(r.drops) for r in rows}) == 3, "test program lost its three behaviours")
     start, last = rows[0].lo, rows[-1].lo
-    dearer = t.file("dearer.v", RETRY.replace("array a;", "word z = 0; set z = z + 1; drop z;\n  array a;"))
+    dearer = t.file("dearer.lor", RETRY.replace("array a;", "word z = 0; set z = z + 1; drop z;\n  array a;"))
     require("same drops" in t.ok("compare", base, dearer, start), "a cost-only change was reported")
-    middle = t.file("middle.v", RETRY.replace("fill a 5", "fill a 4"))
+    middle = t.file("middle.lor", RETRY.replace("fill a 5", "fill a 4"))
     answer = t.no("compare", base, middle, start)
     found = re.search(r"at (\d+) cells", answer)
     require(found and start <= int(found.group(1)) < last, f"no counterexample size in: {answer[:120]}")
@@ -521,7 +521,7 @@ pool {
   drop a; drop report;
 }
 """
-    first, report = t.drops(t.file("commands.v", source))
+    first, report = t.drops(t.file("commands.lor", source))
     require(report.words == [10, 30, 901, 10, 0, 10, 0, 30, 30, 0, 10, 902, 0],
             f"array commands reported {report.words}")
     require(first.words == [] and first.capacity >= 3,
@@ -539,10 +539,10 @@ def cancelled_reservation_keeps_its_space(t):
         dropped = t.drops(path)[0]
         require(dropped.words == list(range(1, 2 + extra)), f"{name} dropped {dropped.words}")
         return t.funding(path, AMPLE[1]).peak, dropped.capacity
-    idle, capacity = peak("cancel.v", 0)
+    idle, capacity = peak("cancel.lor", 0)
     require(capacity >= 5, f"a cancelled request for 4 slots left capacity {capacity}")
-    require(peak("four.v", 4)[0] == idle, "pushes into cancelled space took new cells")
-    require(peak("five.v", 5)[0] > idle, "test lost its teeth: a fifth push was also free")
+    require(peak("four.lor", 4)[0] == idle, "pushes into cancelled space took new cells")
+    require(peak("five.lor", 5)[0] > idle, "test lost its teeth: a fifth push was also free")
 
 
 @law("frontends")
@@ -568,8 +568,8 @@ fn main() {
             if not merged or merged[-1][1] != entry:
                 merged.append((row.lo, entry))
         return merged
-    named = shape(t.rows(t.file("named.v", RETRY)))
-    direct = shape(t.rows(t.file("direct.v", structural)))
+    named = shape(t.rows(t.file("named.lor", RETRY)))
+    direct = shape(t.rows(t.file("direct.lor", structural)))
     require(len(named) == 4, "test program lost its three behaviours")
     require(named == direct, f"named pool behaves as {named}, structural twin as {direct}")
 
@@ -625,9 +625,9 @@ OWNERSHIP = [
      "proc make() returns (array out) { array out; push out 5; }\n"
      "pool { array out; call make(); drop out; }"),
     ("a sealed ticket opened outside its module",
-     'use "tickets.vlib";\n'
+     'use "tickets.lorlib";\n'
      "pool { array log; call order(log); match log { left { call redeem(log, 5); } right { } } drop log; }",
-     'use "tickets.vlib";\n'
+     'use "tickets.lorlib";\n'
      "pool { array log; call order(log); match log { left { open log; fill log 5; } right { } } drop log; }"),
 ]
 
@@ -636,13 +636,13 @@ OWNERSHIP = [
 def owners_are_linear(t):
     """Each ownership mistake in the table above is rejected by `check`, and the
     same program without the one mistaken statement is accepted."""
-    t.file("tickets.vlib", TICKETS)
+    t.file("tickets.lorlib", TICKETS)
     failures = []
     for index, (mistake, valid, mutant) in enumerate(OWNERSHIP):
-        accepted, text = t.call("check", t.file(f"valid{index}.v", valid))
+        accepted, text = t.call("check", t.file(f"valid{index}.lor", valid))
         if not accepted:
             failures.append(f"the valid twin of '{mistake}' is rejected: {text[:100]}")
-        accepted, text = t.call("check", t.file(f"mutant{index}.v", mutant))
+        accepted, text = t.call("check", t.file(f"mutant{index}.lor", mutant))
         if accepted:
             failures.append(f"accepted {mistake}")
         elif VERBOSE:
@@ -693,8 +693,8 @@ def repeated_fee_matches_one_aggregate_debit(t):
                   push result q.balance; drop result;
                 }}"""
 
-            loop = t.file("loop.v", source(visits, fee))
-            once = t.file("once.v", source(1, paid))
+            loop = t.file("loop.lor", source(visits, fee))
+            once = t.file("once.lor", source(1, paid))
             t.ok("compare", loop, once, 3)
             t.ok("portable", loop, "--spends", f"Fuel={paid}")
             t.ok("verify", loop, *AMPLE, "--drops", grant - paid, "--spends", f"Fuel={paid}")
@@ -706,7 +706,7 @@ def quota_debits_use_word_arithmetic(t):
     A known debit and the returned balance add up to the grant before
     and after linking."""
     for index, (x, y, expression, amount) in enumerate(word_cases()):
-        path = t.file(f"debit{index}.v", f"""pool with (quota(Fuel) q = {MASK}) {{
+        path = t.file(f"debit{index}.lor", f"""pool with (quota(Fuel) q = {MASK}) {{
           word x = {x};
           word y = {y};
           if split q ({expression}) as debit {{ spend debit; }} else {{}}
@@ -736,19 +736,19 @@ def debit_then_credit_composes_across_calls(t):
                        (200, 100, 200, 100), (500, 600, 100, 2), (2000, 5, 7, 1)]:
         take = d + max(0, k - g)
         give = h + max(0, g - k)
-        t.file("adjust.vlib", "export firstEdit, secondEdit;\n" +
+        t.file("adjust.lorlib", "export firstEdit, secondEdit;\n" +
                adjust("firstEdit", d, g) + "\n" + adjust("secondEdit", k, h))
-        source = f"""use "adjust.vlib"; export both;
+        source = f"""use "adjust.lorlib"; export both;
           proc both(array a) ensures a.length == a.length - {take} + {give} {{
             call firstEdit(a); call secondEdit(a);
           }}"""
-        t.ok("check", t.file("compose.vlib", source))
+        t.ok("check", t.file("compose.lorlib", source))
         for a, b in [(take + 1, give), (take, give + 1)]:
             bad = source.replace(f"- {take} + {give}", f"- {a} + {b}")
-            error = t.no("check", t.file("false.vlib", bad))
+            error = t.no("check", t.file("false.lorlib", bad))
             require("cannot prove ensures" in error, f"wrong rejection for {bad}")
         for start in sorted({0, max(0, take - 1), take, take + 1}):
-            path = t.file("sizes.v", f"""use "compose.vlib";
+            path = t.file("sizes.lor", f"""use "compose.lorlib";
               pool {{ array out; repeat {start} {{ push out 7; }}
                 call both(out); drop out; }}""")
             after = max(0, start - d) + g
@@ -770,7 +770,7 @@ def word_guards_preserve_the_payment_schedule(t):
         (MASK, ["c.balance + 2", f"c.balance != {MASK - 1}"], 1, 5),
     ]:
         for guard in tests:
-            path = t.file("guard.v", f"""pool with (quota(Calls) c = {start}, quota(Slots) s = 5) {{
+            path = t.file("guard.lor", f"""pool with (quota(Calls) c = {start}, quota(Slots) s = 5) {{
               repeat 2048 {{
                 if {guard} {{ if split c 1 as x {{ spend x; }} else {{}} }}
                 else {{ if split s 1 as y {{ spend y; }} else {{}} }}
@@ -789,8 +789,8 @@ def resource_summary_is_independent_of_field_order(t):
     source = """export Outer;
     linear Hidden = (quota(Z),array);
     linear Outer = ((quota(A),Hidden) | quota(Z));"""
-    old = t.file("old.vlib", source)
-    other = t.file("other.vlib", source.replace("quota(A),Hidden", "Hidden,quota(A)"))
+    old = t.file("old.lorlib", source)
+    other = t.file("other.lorlib", source.replace("quota(A),Hidden", "Hidden,quota(A)"))
     expected = "linear Outer\n  resources fixed=1..3 arrays=yes quotas=[A,Z]"
     for library in (old, other):
         require(t.ok("interface", library) == "linear Outer", "default interface leaked details")
@@ -798,7 +798,7 @@ def resource_summary_is_independent_of_field_order(t):
     t.no("check", other, "--against", old)
     t.no("interface", old, "--resources", "--resources")
     t.no("check", old, "--resources")
-    t.no("interface", t.file("pool.v", "pool {}"), "--resources")
+    t.no("interface", t.file("pool.lor", "pool {}"), "--resources")
 
 
 @law("words")
@@ -826,7 +826,7 @@ def word_arithmetic_is_one_language(t):
     ) + " drop out; }"
     failures = []
     for context, source in (("pool", inline), ("helper", helper), ("kernel", kernel), ("stream", stream)):
-        got = t.words(t.file(f"{context}.v", source))[0]
+        got = t.words(t.file(f"{context}.lor", source))[0]
         wrong = [f"{e} at x={x}, y={y} gives {g}, expected {v}"
                  for (x, y, e, v), g in zip(cases, got) if g != v]
         if len(got) != len(expected):
@@ -854,9 +854,9 @@ def exact_claims_respect_wrapping(t):
         claim("x", "return (x + y) / 2 * 2 - y;"),
     ]
     for index, source in enumerate(accepted):
-        t.ok("check", t.file(f"true{index}.vlib", source))
+        t.ok("check", t.file(f"true{index}.lorlib", source))
     for index, source in enumerate(rejected):
-        t.no("check", t.file(f"false{index}.vlib", source))
+        t.no("check", t.file(f"false{index}.lorlib", source))
 
 
 @law("words")
@@ -865,16 +865,16 @@ def ranges_are_tight_and_opaque(t):
     accounts for wrap-around, and is all a caller may assume."""
     def helper(bound, body, name="cap"):
         return f"fn {name}(word x) returns word steps infer ensures result <= {bound} {{ return {body}; }}\n"
-    t.ok("check", t.file("at.vlib", helper(7, "min(x, 7)")))
-    t.no("check", t.file("below.vlib", helper(6, "min(x, 7)")))
-    t.ok("check", t.file("plus.vlib", helper(8, "min(x, 7) + 1")))
-    t.no("check", t.file("wraps.vlib", helper(7, "min(x, 7) - 1")))
+    t.ok("check", t.file("at.lorlib", helper(7, "min(x, 7)")))
+    t.no("check", t.file("below.lorlib", helper(6, "min(x, 7)")))
+    t.ok("check", t.file("plus.lorlib", helper(8, "min(x, 7) + 1")))
+    t.no("check", t.file("wraps.lorlib", helper(7, "min(x, 7) - 1")))
     def caller(bound):
         return (helper(15, "min(x, 7)") +
                 f"fn two(word a, word b) returns word steps infer ensures result <= {bound} "
                 "{ return cap(a) + cap(b); }\n")
-    t.ok("check", t.file("published.vlib", caller(30)))
-    t.no("check", t.file("hidden.vlib", caller(29)))
+    t.ok("check", t.file("published.lorlib", caller(30)))
+    t.no("check", t.file("hidden.lorlib", caller(29)))
 
 
 @law("words")
@@ -903,7 +903,7 @@ fn oddBits(word input) returns word steps infer {
         return bin(word).count("1") * 100 + word.bit_length()
     source = SCORE + odd + "pool { array out;" + "".join(
         f" push out score({w}); push out oddBits({w});" for w in inputs) + " drop out; }"
-    got = t.words(t.file("flow.v", source))[0]
+    got = t.words(t.file("flow.lor", source))[0]
     want = [f(w) for w in inputs for f in (score, odd_bits)]
     require(got == want, f"helpers returned {got}, expected {want}")
 
@@ -923,8 +923,8 @@ def public_prices_survive_private_discounts(t):
         proc run(array a) { call move(a); }
         proc append(array a, array b) { call copy(b, a) upto 2 {} else {} }
     """
-    a = t.file("a.vlib", source)
-    b = t.file("b.vlib", source.replace("return x;", "return x + 0;")
+    a = t.file("a.lorlib", source)
+    b = t.file("b.lorlib", source.replace("return x;", "return x + 0;")
                .replace("set x = x;", "set x = x + 0;").replace("emit dst x;", "emit dst x + 0;"))
     require(t.ok("interface", a) == t.ok("interface", b), "private work changed a public price")
     for f, g in ((a, b), (b, a)):
@@ -932,7 +932,7 @@ def public_prices_survive_private_discounts(t):
     for name in ("ident", "move", "both", "copy"):
         left, right = (t.ok("price", path, name, 3).splitlines() for path in (a, b))
         require(left[0] == right[0] and left[1:] != right[1:], f"lost price distinction for {name}")
-    client = t.file("use.v", 'use "a.vlib"; ' + with_header("""
+    client = t.file("use.lor", 'use "a.lorlib"; ' + with_header("""
         pool {
           array a; array b; push a nested(5); call both(a); call run(a);
           call append(a, b); drop a; drop b;
@@ -942,14 +942,14 @@ def public_prices_survive_private_discounts(t):
     for before, after in [("steps 20", "steps 1"), ("8*n + 2", "n"), ("6*n + 3", "n"),
                           ("width 2*n", "width 0"), ("width 2*n", ""),
                           ("both(mut array a) steps infer", "both(mut array a) budget steps 8*n + 2")]:
-        t.no("check", t.file("low.vlib", source.replace(before, after)))
+        t.no("check", t.file("low.lorlib", source.replace(before, after)))
     for before, after in [("steps 20", "steps 21"), ("8*n + 2", "9*n + 2"),
                           ("6*n + 3", "7*n + 3"), ("width 2*n", "width 3*n")]:
-        wide = t.file("wide.vlib", source.replace(before, after))
+        wide = t.file("wide.lorlib", source.replace(before, after))
         t.ok("check", a, "--against", wide)
         t.no("check", wide, "--against", a)
-    inferred = t.file("inferred.vlib", source.replace("budget steps 20", "steps infer"))
-    local = t.file("checked.vlib", source.replace("budget steps 20", "steps at_most 20"))
+    inferred = t.file("inferred.lorlib", source.replace("budget steps 20", "steps infer"))
+    local = t.file("checked.lorlib", source.replace("budget steps 20", "steps at_most 20"))
     require(t.ok("interface", inferred) == t.ok("interface", local), "local check changed the bill")
 
 
@@ -967,7 +967,7 @@ fn halve(mut array a) returns word steps infer {
 }
 proc grow(array a, word w) { reserve a w upto 8 { fill a 7; } else { } }
 """
-    listing = t.listing(t.file("inferred.vlib", library))
+    listing = t.listing(t.file("inferred.lorlib", library))
     def lower(formula):
         found = re.fullmatch(r"(.*?)(?: \+ )?(\d+)", formula)
         require(found and int(found.group(2)) > 0, f"cannot lower the price '{formula}'")
@@ -978,7 +978,7 @@ proc grow(array a, word w) { reserve a w upto 8 { fill a 7; } else { } }
                    else r"(fn " + name + r"\(.*?) steps infer")
         changed, count = re.subn(pattern, lambda m: m.group(1) + " " + clause, library, count=1)
         require(count == 1, f"cannot redeclare {name}")
-        return t.file(f"{name}.vlib", changed)
+        return t.file(f"{name}.lorlib", changed)
     for name in ("score", "encode", "pairs", "halve"):
         price = re.search(r"steps=(.*?)(?: result<=|$)", listing[name]).group(1)
         t.ok("check", redeclare(name, f"steps at_most {price}"))
@@ -1007,9 +1007,9 @@ def kernels_keep_their_promises(t):
     source = CODEC + "pool {" + "".join(
         f" array a{i};{pushes(f'a{i}', a)} call encode(a{i}, {p}); call decode(a{i}, {p}); drop a{i};"
         for i, a in enumerate(arrays) for p in (0, 8)) + " }"
-    require(t.words(t.file("round.v", source)) == [a for a in arrays for _ in (0, 8)],
+    require(t.words(t.file("round.lor", source)) == [a for a in arrays for _ in (0, 8)],
             "decode did not undo encode")
-    require(t.words(t.file("anchor.v", CODEC + "pool { array a; push a 11; push a 15; "
+    require(t.words(t.file("anchor.lor", CODEC + "pool { array a; push a 11; push a 15; "
                            "call encode(a, 8); drop a; }")) == [[3, 4]], "encode([11,15], 8) is not [3,4]")
 
     prefix = CODEC + """
@@ -1018,16 +1018,16 @@ fn encodePrefix(mut array a, word previous) steps infer {
 }
 """ + ("pool { array a; push a 11; push a 15; push a 20; push a 30; call encodePrefix(a, 8); drop a;"
        " array b; push b 11; push b 15; call encodePrefix(b, 8); drop b; }")
-    require(t.words(t.file("prefix.v", prefix)) == [[3, 4, 20, 30], [11, 15]],
+    require(t.words(t.file("prefix.lor", prefix)) == [[3, 4, 20, 30], [11, 15]],
             "lending a prefix changed the suffix or ran without a valid end")
 
-    t.file("selection-sort.vlib", (ROOT / "lib/selection-sort.vlib").read_text())
-    sort = 'use "selection-sort.vlib";\n'
+    t.file("selection-sort.lorlib", (ROOT / "lib/selection-sort.lorlib").read_text())
+    sort = 'use "selection-sort.lorlib";\n'
     source = sort + "pool {" + "".join(
         f" array a{i};{pushes(f'a{i}', a)} call selectionSort(a{i}); array b{i};{pushes(f'b{i}', a)}"
         f" call selectionSort(b{i}); call selectionSort(b{i}); drop a{i}; drop b{i};"
         for i, a in enumerate(arrays)) + " }"
-    require(t.words(t.file("sort.v", source)) == [sorted(a) for a in arrays for _ in (1, 2)],
+    require(t.words(t.file("sort.lor", source)) == [sorted(a) for a in arrays for _ in (1, 2)],
             "sorting is not an ordered permutation, or sorting twice differs")
 
     probe = """
@@ -1043,7 +1043,7 @@ fn probe(mut array a, array r, word at) returns word steps infer {
                       " call probe(a, r, 2) into s; push out s;"
                       " call probe(a, r, 4294967295) into s; push out s;"
                       " drop a; drop r; drop out; drop s; }")
-    require(t.words(t.file("probe.v", source)) == [[1 + 50 + 99 + 99, 2 + 50 + 99 + 99], [40, 50], [50, 99, 99]],
+    require(t.words(t.file("probe.lor", source)) == [[1 + 50 + 99 + 99, 2 + 50 + 99 + 99], [40, 50], [50, 99, 99]],
             "a reader changed, a length changed, or an index outside the array was read")
 
 
@@ -1058,10 +1058,10 @@ fn clearUntil(mut array a, word stop) steps infer {
   for x in a { if x == stop { break; } set x = 0; }
 }
 """
-    lib = t.file("price.v", library)
+    lib = t.file("price.lor", library)
     def price(name, length):
         return int(re.search(r"steps=(\d+)", t.ok("price", lib, name, length)).group(1))
-    listing = t.listing(t.file("price.vlib", library))
+    listing = t.listing(t.file("price.lorlib", library))
     for name in ("encode", "clearUntil"):
         formula = listing[name].split("steps=")[1]
         require(re.fullmatch(r"(\d+|n|bits|max|[-+*(), ])+", formula), f"unreadable price formula: {formula}")
@@ -1071,8 +1071,8 @@ fn clearUntil(mut array a, word stop) steps infer {
                     f"`price {name} {n}` says {price(name, n)}, the listed formula {formula} gives {listed}")
     def charged(name, words, argument):
         body = "array a;" + pushes("a", words)
-        with_call = t.file("with.v", library + f"pool {{ {body} call {name}(a, {argument}); drop a; }}")
-        without = t.file("without.v", library + f"pool {{ {body} drop a; }}")
+        with_call = t.file("with.lor", library + f"pool {{ {body} call {name}(a, {argument}); drop a; }}")
+        without = t.file("without.lor", library + f"pool {{ {body} drop a; }}")
         return t.funding(with_call, AMPLE[1]).work - t.funding(without, AMPLE[1]).work
     overhead = {charged("encode", [3] * n, 5) - price("encode", n) for n in range(5)}
     require(len(overhead) == 1, f"encode is charged price plus {sorted(overhead)}, not one constant")
@@ -1107,7 +1107,7 @@ stream evens(mut array dst, array src) returns word steps infer {
                            + pushes("src", words) + " word got = 77;"
                            f" call evens(out, src) into got upto {limit} {{ }} else {{ }}"
                            " push out got; drop out; drop src; drop got; }")
-        return [r.drops[0] for r in t.rows(t.file(f"s{limit}_{words[0]}.v", source)) if r.funded]
+        return [r.drops[0] for r in t.rows(t.file(f"s{limit}_{words[0]}.lor", source)) if r.funded]
     refused = [100, 77]
     one = table([1, 3, 4, 5], 1)
     require(one[-1] == [100, 4, 1] and all(d in (refused, [100, 4, 1]) for d in one),
@@ -1142,7 +1142,7 @@ stream chain(mut array dst, array a, array b) steps infer {
     source = library + "pool { array a;" + pushes("a", a) + " array b;" + pushes("b", b) + "".join(
         f" array d{i}; call {name}(d{i}, a, b) upto 64 {{ }} else {{ }} drop d{i};"
         for i, name in enumerate(names)) + " drop a; drop b; }"
-    path = t.file("scans.v", source)
+    path = t.file("scans.lor", source)
     got = dict(zip(names, t.words(path)))
     want = {"zip": [x + y for x, y in zip(a, b)], "merge": sorted(a + b),
             "pairs": [x * 10 + y for x in a for y in b], "chain": a + b}
@@ -1164,8 +1164,8 @@ def procedure_ceiling_covers_calls(t):
     for name in ("grow", "both"):
         for length in (0, 1, 5):
             body = "array a;" + pushes("a", range(length))
-            called = t.file("called.v", procs + f"pool {{ {body} call {name}(a); drop a; }}")
-            plain = t.file("plain.v", procs + f"pool {{ {body} drop a; }}")
+            called = t.file("called.lor", procs + f"pool {{ {body} call {name}(a); drop a; }}")
+            plain = t.file("plain.lor", procs + f"pool {{ {body} drop a; }}")
             ceilings = [tuple(map(int, c)) for c in re.findall(
                 r"steps<=(\d+) cells<=(\d+) frames<=(\d+)", t.ok("price", called, name, length))]
             require(ceilings, f"no ceiling printed for {name}")
@@ -1200,7 +1200,7 @@ def replacement_is_an_order(t):
     paid statement, the cheaper replaces the dearer and never the reverse,
     for each of the four kinds."""
     for kind, (cheap, dear) in REPLACEABLE.items():
-        low, high = t.file(f"{kind}_low.vlib", cheap + "\n"), t.file(f"{kind}_high.vlib", dear + "\n")
+        low, high = t.file(f"{kind}_low.lorlib", cheap + "\n"), t.file(f"{kind}_high.lorlib", dear + "\n")
         t.ok("check", low, "--against", low)
         t.ok("check", high, "--against", high)
         t.ok("check", low, "--against", high)
@@ -1248,24 +1248,24 @@ def parentheses_and_fresh_names_preserve_arguments(t):
 def one_binding_per_module(t):
     """Every import permutation agrees on replacement, including a diamond,
     a dependency on the old provider and a distinct conflicting definition."""
-    old = t.file("old.vlib", "export f; fn f(word x) returns word steps infer { return 1; }")
-    t.file("mid.vlib", 'use "old.vlib"; export f;')
-    t.file("wrap.vlib", 'use "mid.vlib"; export g; '
+    old = t.file("old.lorlib", "export f; fn f(word x) returns word steps infer { return 1; }")
+    t.file("mid.lorlib", 'use "old.lorlib"; export f;')
+    t.file("wrap.lorlib", 'use "mid.lorlib"; export g; '
            'fn g(word x) returns word steps infer { return f(x); }')
     f = "fn f(word x) returns word steps infer { return 2; }"
-    cycle = t.file("cycle.vlib", 'use "wrap.vlib"; export f, g; ' + f)
-    plain = t.file("plain.vlib", f)
-    t.file("shared.vlib", "proc shared(array a) { push a 9; }")
-    diamond = t.file("diamond.vlib", 'use "./shared.vlib"; ' + old.read_text().replace("export f;", ""))
-    conflict = t.file("conflict.vlib", old.read_text().replace("export f;", "") +
+    cycle = t.file("cycle.lorlib", 'use "wrap.lorlib"; export f, g; ' + f)
+    plain = t.file("plain.lorlib", f)
+    t.file("shared.lorlib", "proc shared(array a) { push a 9; }")
+    diamond = t.file("diamond.lorlib", 'use "./shared.lorlib"; ' + old.read_text().replace("export f;", ""))
+    conflict = t.file("conflict.lorlib", old.read_text().replace("export f;", "") +
                       " proc shared(array a) { push a 8; }")
     for replacement in (cycle, plain, diamond, conflict):
         t.ok("check", replacement, "--against", old)
     body = "pool { array a; push a g(0); call shared(a); drop a; }"
     from itertools import permutations
     for deps in permutations(("old", "wrap", "shared")):
-        imports = "".join(f'use "{dep}.vlib"; ' for dep in deps)
-        client = t.file("client.v", imports + with_header(body, *AMPLE, [[1, 9]]))
+        imports = "".join(f'use "{dep}.lorlib"; ' for dep in deps)
+        client = t.file("client.lor", imports + with_header(body, *AMPLE, [[1, 9]]))
         t.ok("check", client)
         for new in (old, diamond):
             t.ok("relink", client, old, new)
@@ -1279,14 +1279,14 @@ def one_binding_per_module(t):
 def redundant_promises_preserve_clients(t):
     """A weaker restatement of a known ceiling cannot break a repeated call."""
     base = "export same; proc same(array a) ensures a.length == a.length "
-    original = t.file("identity.vlib", base + "{}")
-    client = t.file("repeat.v", 'use "identity.vlib"; '
+    original = t.file("identity.lorlib", base + "{}")
+    client = t.file("repeat.lor", 'use "identity.lorlib"; '
                     'proc outside(array x) ensures x.length == x.length { repeat 16 { call same(x); } } '
                     'pool { array a; call outside(a); drop a; }')
     t.ok("check", client)
     for offsets in [(1, 3, 7, 20), (20, 7, 3, 1, 7)]:
         extra = "".join(f"ensures a.length <= a.length + {k} " for k in offsets)
-        new = t.file("extra.vlib", base + extra + "{}")
+        new = t.file("extra.lorlib", base + extra + "{}")
         t.ok("check", new, "--against", original)
         t.ok("check", original, "--against", new)
         t.ok("relink", client, original, new)
@@ -1301,16 +1301,16 @@ def relink_equals_substitution(t):
     providers = {"cheaper": "export f;\nfn f(word x) returns word steps infer { return x + 1; }\n",
                  "different": "export f;\nfn f(word x) returns word steps infer { return x + 2; }\n"}
     body = "pool { array out; push out f(5); drop out; }"
-    probe = t.file("old/probe.v", 'use "f.vlib";\n' + body)
-    t.file("old/f.vlib", old)
+    probe = t.file("old/probe.lor", 'use "f.lorlib";\n' + body)
+    t.file("old/f.lorlib", old)
     need = t.funding(probe, AMPLE[1])
-    client = 'use "f.vlib";\n' + with_header(body, need.draw, need.peak, need.frames, [[6]])
-    t.ok("check", t.file("old/client.v", client))
+    client = 'use "f.lorlib";\n' + with_header(body, need.draw, need.peak, need.frames, [[6]])
+    t.ok("check", t.file("old/client.lor", client))
     for name, source in providers.items():
-        new = t.file(f"old/{name}.vlib", source)
-        t.file(f"{name}/f.vlib", source)
-        relinked, _ = t.call("relink", t.directory / "old/client.v", t.directory / "old/f.vlib", new)
-        substituted, _ = t.call("check", t.file(f"{name}/client.v", client))
+        new = t.file(f"old/{name}.lorlib", source)
+        t.file(f"{name}/f.lorlib", source)
+        relinked, _ = t.call("relink", t.directory / "old/client.lor", t.directory / "old/f.lorlib", new)
+        substituted, _ = t.call("check", t.file(f"{name}/client.lor", client))
         require(relinked == substituted, f"relink and substitution disagree on the {name} provider")
         require(relinked == (name == "cheaper"), f"the {name} provider got the wrong verdict")
 
@@ -1326,7 +1326,7 @@ def layout_does_not_matter(t):
         "lf": commented, "crlf": commented.replace("\n", "\r\n"), "cr": commented.replace("\n", "\r"),
         "tabs": commented.replace("  ", "\t"), "flat": " ".join(MIXED.split()),
     }
-    answers = {name: t.ok("explore", t.file(f"{name}.v", text), 0) for name, text in variants.items()}
+    answers = {name: t.ok("explore", t.file(f"{name}.lor", text), 0) for name, text in variants.items()}
     different = [name for name, answer in answers.items() if answer != answers["lf"]]
     require(not different, f"these layouts change the answer: {different}")
 
@@ -1345,14 +1345,14 @@ def hostile_input_fails_cleanly(t):
         "count": "pool { repeat 99999999999999999999999999999999 { } }",
         "unclosed": "pool { array a; push a 1;",
         "oversized": "// " + "x" * 70000 + "\npool { }",
-        "missing_import": 'use "nowhere.vlib";\npool { }',
-        "self_import": 'use "self_import.v";\npool { }',
+        "missing_import": 'use "nowhere.lorlib";\npool { }',
+        "self_import": 'use "self_import.lor";\npool { }',
         "noise": "".join(map(chr, range(33, 127))) * 40,
     }
     failures = []
     for name, text in cases.items():
         try:
-            accepted, said = t.call("check", t.file(f"{name}.v", text), timeout=5)
+            accepted, said = t.call("check", t.file(f"{name}.lor", text), timeout=5)
             if accepted:
                 failures.append(f"{name}: accepted")
             elif VERBOSE:
@@ -1366,15 +1366,15 @@ def hostile_input_fails_cleanly(t):
 def observed_parameter(t):
     """A successful request carries its actual width through an opaque owner.
     Another word of the same type cannot justify the same promise."""
-    source = (ROOT / "examples/batch/ticket.vlib").read_text().replace(
+    source = (ROOT / "examples/batch/ticket.lorlib").read_text().replace(
         "array a, word n", "array a, word other, word n")
-    t.ok("check", t.file("ticket.vlib", source))
+    t.ok("check", t.file("ticket.lorlib", source))
     for i, (old, new) in enumerate([
             ("a.left.room >= n", "a.left.room >= other"),
             ("a.left.room >= n", "a.left"),
             ("issue a n", "issue a other"),
             ("t.spare >= t.room", "t.spare >= 1")]):
-        wrong = t.file(f"broken{i}.vlib", source.replace(old, new))
+        wrong = t.file(f"broken{i}.lorlib", source.replace(old, new))
         require("cannot prove ensures" in t.no("check", wrong),
                 "mutation should fail the proof")
 
@@ -1384,7 +1384,7 @@ def conditional_amount_is_not_progress(t):
     """An amount promised on one exit says nothing about how often it is
     taken. Promising the tag itself excludes a provider that always refuses."""
     def provider(name, body, promise):
-        return t.file(name + ".vlib", f"""
+        return t.file(name + ".lorlib", f"""
             proc choose(array a) returns ((array | array) a)
                 ensures a.left.spare >= a.spare {promise} {{
               {body}
@@ -1406,7 +1406,7 @@ def replacement_keeps_bounds(t):
     """Increasing a public literal lower bound is a refinement.
     Renaming or moving a measure on a pair changes the contract."""
     def request(n):
-        return t.file(f"width{n}.vlib", f"""
+        return t.file(f"width{n}.lorlib", f"""
             proc get(array a) returns ((pending | array) a)
                 ensures a.left.width >= {n} {{ issue a 3; }}
         """)
@@ -1415,7 +1415,7 @@ def replacement_keeps_bounds(t):
     t.no("check", weak, "--against", strong)
     def pair(name, measures):
         source = f"export Pair; linear Pair = (pending, pending) {measures};"
-        return t.file(name + ".vlib", source)
+        return t.file(name + ".lorlib", source)
     original = pair("original", "measure size = first.width")
     extra = pair("extra", "measure other = second.width measure size = first.width")
     t.ok("check", extra, "--against", original)
@@ -1450,7 +1450,7 @@ def refusal_preserves_words_independently_of_amounts(t):
     """
 
     def provider(name, strong, mutate):
-        return t.file(name + ".vlib", code.replace("PROMISE", promise if strong else "")
+        return t.file(name + ".lorlib", code.replace("PROMISE", promise if strong else "")
                       .replace("EDIT", "call change(a);" if mutate else ""))
 
     strong, weak = provider("good", True, False), provider("weak", False, False)
@@ -1464,7 +1464,7 @@ def refusal_preserves_words_independently_of_amounts(t):
     require("cannot prove " + promise in err and "no equality of initialized words" in err,
             "a same-size mutation proved preservation")
     for impl, expected in ((strong, [0, 4294967295]), (corrupt, [1, 0])):
-        client = t.file("caller.v", f'use "{impl.name}";' + """
+        client = t.file("caller.lor", f'use "{impl.name}";' + """
             pool { array a; push a 0; push a 4294967295; call append(a);
               match a { left {} right {} } drop a; }
         """)
@@ -1483,9 +1483,9 @@ def sequence_equality_follows_the_owner(t):
           pack y x as pair;
         }
     """
-    provider = t.file("flip.vlib", source)
-    client = t.file("roundtrip.vlib", """
-        use "flip.vlib";
+    provider = t.file("flip.lorlib", source)
+    client = t.file("roundtrip.lorlib", """
+        use "flip.lorlib";
         proc roundtrip(array a, array b)
             ensures a.contents == a.contents
             ensures b.contents == b.contents
@@ -1498,7 +1498,7 @@ def sequence_equality_follows_the_owner(t):
         }
     """)
     t.ok("check", client)
-    wrong = t.file("wrong.vlib", source.replace("== y.contents", "== x.contents"))
+    wrong = t.file("wrong.lorlib", source.replace("== y.contents", "== x.contents"))
     require("different input" in t.no("check", wrong), "origin ignored the input path")
     provider.write_text(source.replace("contents", "length"))
     t.ok("check", provider)
@@ -1510,7 +1510,7 @@ def sequence_equality_follows_the_owner(t):
     # No identity survives a new allocation, a write, or a trim.
     for body in ["drop a; array a;", "push a 0;", "trim a;",
                  "issue a 2; match a { left { fill a 0; } right {} }"]:
-        bad = t.file("edit.vlib", "proc edit(array a) ensures a.contents == a.contents { "
+        bad = t.file("edit.lorlib", "proc edit(array a) ensures a.contents == a.contents { "
                      + body + " }")
         require("cannot prove ensures" in t.no("check", bad), f"forgot write in {body}")
 
@@ -1521,22 +1521,22 @@ def sequence_suffix_substitutes_in_order(t):
     the public suffix still permits a length promise when supplied separately."""
     clause = "ensures a.contents == a.contents ++ [n]"
     original = f"proc add(array a, word n) {clause} {{ push a n; }}"
-    add = t.file("add.vlib", original)
+    add = t.file("add.lorlib", original)
     code = """
-        use "add.vlib";
+        use "add.lorlib";
         proc example(array a, word x, word y)
             ensures a.length == a.length + 4
             ensures a.contents == a.contents ++ [y,x,x,4294967295] {
           call add(a,y); call add(a,x); call add(a,x); call add(a,0xFFFFFFFF);
         }
     """
-    wrapper = t.file("example.vlib", code)
+    wrapper = t.file("example.lorlib", code)
     t.ok("check", wrapper)
     for change in ["x,y,x", "y,y,x", "y,x,0"]:
-        bad = t.file("bad.vlib", code.replace("y,x,x", change))
+        bad = t.file("bad.lorlib", code.replace("y,x,x", change))
         require("appended words differ" in t.no("check", bad), "accepted reordered suffix")
     for invalid in ["a", "a.length", "4294967296", "n+1", "n,", ",n", "n][1", "x"]:
-        bad = t.file("bad.vlib", original.replace("[n]", f"[{invalid}]"))
+        bad = t.file("bad.lorlib", original.replace("[n]", f"[{invalid}]"))
         require("cannot prove ensures" not in t.no("check", bad), f"parsed suffix [{invalid}]")
     add.write_text(original.replace(clause, "ensures a.length == a.length + 1"))
     require("cannot prove ensures a.contents" in t.no("check", wrapper), "used private body")
@@ -1557,14 +1557,14 @@ def sequence_suffix_survives_rollback(t):
           if pop last = a { push b last; }
         }
     """
-    lib = t.file("transfer.vlib", code)
+    lib = t.file("transfer.lorlib", code)
     t.ok("check", lib)
     for wrong in [code.replace("[y,x]", "[x,y]"), code.replace("push a y;", ""),
                   code.replace("trim a;", ""), code.replace("push a x;", "trim a; push a x;")]:
-        require("cannot prove ensures" in t.no("check", t.file("wrong.vlib", wrong)),
+        require("cannot prove ensures" in t.no("check", t.file("wrong.lorlib", wrong)),
                 "inferred an unknown input word")
-    path = t.file("client.v", """
-        use "transfer.vlib";
+    path = t.file("client.lor", """
+        use "transfer.lorlib";
         pool {
           array a; array b; push a 1; push b 2;
           call transfer(a, b, 0, 4294967295); drop a; drop b;
@@ -1576,7 +1576,7 @@ def sequence_suffix_survives_rollback(t):
 @law("release histories")
 def an_exact_list_implies_every_whole_suffix(t):
     """A suffix ignores earlier arrays, never earlier words of a result."""
-    path = t.file("terminal.v", """
+    path = t.file("terminal.lor", """
         pool {
           array a; push a 1; push a 2;
           array b; push b 4; push b 5; trim b;
@@ -1602,7 +1602,7 @@ def public_data_survives_private_releases(t):
     """Only releases after the last opaque call can establish a suffix."""
     proc = """proc visit(array x) budget steps s + 4 cells 2*s + 2 frames 1 growth 0
         ensures x.contents == x.contents { BODY }"""
-    providers = [t.file(f"v{n}.vlib", proc.replace("BODY", body))
+    providers = [t.file(f"v{n}.lorlib", proc.replace("BODY", body))
                  for n, body in enumerate(["", "array y; drop y;"])]
     for old, new in [providers, providers[::-1]]:
         t.ok("check", new, "--against", old)
@@ -1614,7 +1614,7 @@ def public_data_survives_private_releases(t):
               call visit(x); drop x;
             }}
         """
-        path = t.file("client.v", source)
+        path = t.file("client.lor", source)
         t.ok("portable", path, "--suffix", "9")
         expected = ["3", *(["-"] if n else []), "9"]
         t.ok("verify", path, *AMPLE, "--drops", *expected)
@@ -1640,7 +1640,7 @@ def a_refusal_can_change_the_guaranteed_suffix(t):
           array b; push b 11; drop b;
         }
     """
-    path = t.file("resize.v", source)
+    path = t.file("resize.lor", source)
     t.ok("portable", path, "--suffix", "11")
     for optional in ["7", "-"]:
         t.no("portable", path, "--suffix", optional, "11")
@@ -1657,7 +1657,7 @@ def a_refusal_can_change_the_guaranteed_suffix(t):
 def bounded_history_never_invents_a_start(t):
     """A truncated history retains a suffix and loses completeness."""
     for n in [0, 1, 7, 63, 64, 65, 128, 1024]:
-        path = t.file("batch.v", f"pool {{ repeat {n} {{ array a; push a 3; drop a; }} }}")
+        path = t.file("batch.lor", f"pool {{ repeat {n} {{ array a; push a 3; drop a; }} }}")
         xs = ["3"] * n
         if n <= 64:
             t.ok("portable", path, "--drops", *xs)
@@ -1673,7 +1673,7 @@ def bounded_history_never_invents_a_start(t):
 @law("release histories")
 def repeated_blocks_have_an_independent_copy_count(t):
     """A periodic prefix can stop at a whole block or partway through one."""
-    path = t.file("samples.v", "")
+    path = t.file("samples.lor", "")
     for n in [0, 1, 32, 33, 200, 2048]:
         body = f"array a; repeat {n} {{ push a 7; push a 9; }}"
         extra = "push a 7; push a 3;" if n < 2048 else ""
@@ -1699,7 +1699,7 @@ def repeated_blocks_have_an_independent_copy_count(t):
 def pop_can_recover_the_last_word_of_a_nonempty_period(t):
     """At length zero no copy exists. A prior positive length permits one pop."""
     for n in [0, 1, 33, 100, 360]:
-        path = t.file("shrink.v", f"""
+        path = t.file("shrink.lor", f"""
             pool {{
               array a; array b;
               repeat {n} {{ push a 0; }}
@@ -1720,7 +1720,7 @@ def pop_can_recover_the_last_word_of_a_nonempty_period(t):
 @law("release histories")
 def a_successful_first_write_does_not_prove_a_period(t):
     """Values can change after several visits and reservations can fail."""
-    path = t.file("change.v", "")
+    path = t.file("change.lor", "")
     for step, result in [
         ("push a len(a);", list(range(100))),
         ("if len(a) < 81 { push a 7; } else { push a 9; }", [7]*81 + [9]*19),
@@ -1738,33 +1738,33 @@ def excluded_exit_keeps_other_alternatives(t):
     """With room for one message, exclude neither being sent. Either one
     or both can succeed. Weaker guards transfer only under their conditions."""
     base = ROOT / "examples/quotas"
-    t.file("worker.vlib", (base / "worker.vlib").read_text())
-    src = (base / "pair.vlib").read_text()
+    t.file("worker.lorlib", (base / "worker.lorlib").read_text())
+    src = (base / "pair.lorlib").read_text()
     clause = "ensures !job.right.right when job.credit >= 1 && job.room >= 1"
-    strong = t.file("pair.vlib", src)
+    strong = t.file("pair.lorlib", src)
     require(clause in t.ok("interface", strong), "missing negative tag")
     for guard in ["job.credit >= 1", "job.room >= 1"]:
         bad = src.replace(clause, f"ensures !job.right.right when {guard}")
-        require("cannot prove ensures !job.right.right" in t.no("check", t.file("bad.vlib", bad)),
+        require("cannot prove ensures !job.right.right" in t.no("check", t.file("bad.lorlib", bad)),
                 "excluded a possible path")
-    weak = t.file("weak.vlib", src.replace(clause, clause.replace("room >= 1", "room >= 2")))
+    weak = t.file("weak.lorlib", src.replace(clause, clause.replace("room >= 1", "room >= 2")))
     t.ok("check", strong, "--against", weak)
     require(f"does not preserve {clause}" in t.no("check", weak, "--against", strong),
             "weakened an exclusion")
-    one = (base / "pair.v").read_text().replace("repeat 2", "repeat 1")
-    path = t.file("pair.v", one)
+    one = (base / "pair.lor").read_text().replace("repeat 2", "repeat 1")
+    path = t.file("pair.lor", one)
     require("Calls=1..2" in t.ok("portable", path, "--spends", "Calls=1..2"), "lost one slot")
     t.no("portable", path, "--spends", "Calls=2")
-    path.write_text(one.replace("pair.vlib", "weak.vlib"))
+    path.write_text(one.replace("pair.lorlib", "weak.lorlib"))
     require("Calls=0..2" in t.ok("portable", path), "lost the guard on an exclusion")
     t.no("portable", path, "--spends", "Calls=1..2")
     # A binary negative promise lets an importing wrapper prove the other tag.
-    offer = t.file("offer.vlib", """
+    offer = t.file("offer.lorlib", """
         proc offer(array a) returns ((pending | array) a)
             ensures !a.right when a.spare >= 1 { issue a 1; }
     """)
-    t.ok("check", t.file("accept.vlib", """
-        use "offer.vlib";
+    t.ok("check", t.file("accept.lorlib", """
+        use "offer.lorlib";
         proc request(array a) returns ((pending | array) a)
             ensures a.left when a.spare >= 1 { call offer(a); }
     """))
@@ -1776,17 +1776,17 @@ def excluded_exit_keeps_other_alternatives(t):
 def sequence_aliases_are_typed_and_private(t):
     """The public name, observation kind and resolved field all matter."""
     base = "linear O = (array, array) sequence original = first.contents;"
-    old = t.file("old.vlib", base)
+    old = t.file("old.lorlib", base)
     for other in ["sequence original = second.contents", "measure original = first.length",
                   "sequence renamed = first.contents"]:
-        new = t.file("new.vlib", "linear O = (array, array) " + other + ";")
+        new = t.file("new.lorlib", "linear O = (array, array) " + other + ";")
         t.ok("check", new)
         t.no("check", new, "--against", old)
     visible = t.ok("interface", old)
     require("sequence original" in visible and "first" not in visible, "private path disclosed")
     for decl in ["measure x = contents", "sequence x = length",
                  "sequence x = contents measure x = spare"]:
-        t.no("check", t.file("bad.vlib", "linear T = array " + decl + ";"))
+        t.no("check", t.file("bad.lorlib", "linear T = array " + decl + ";"))
     for clause in ["a.contents == 0", "a.contents == a.spare", "a.length == a.contents",
                    "a.contents <= a.contents", "a.contents == a.contents + 1",
                    "o.first.contents == a.contents", "o.contents == a.contents",
@@ -1794,7 +1794,7 @@ def sequence_aliases_are_typed_and_private(t):
                    "a.left when o.original >= 1"]:
         result = "returns ((array | array) a, O o)" if "when" in clause else ""
         body = "left a array;" if result else ""
-        bad = t.file("use.vlib", f'use "old.vlib"; proc read(array a, O o) {result} '
+        bad = t.file("use.lorlib", f'use "old.lorlib"; proc read(array a, O o) {result} '
                      f'ensures {clause} {{ {body} }}')
         require("cannot prove ensures" not in t.no("check", bad), f"untyped clause {clause}")
 
@@ -1805,29 +1805,29 @@ def recovery_uses_only_public_measures(t):
     again. Erasing any promise along the way breaks that derivation even
     though the executable bodies are identical."""
     base = ROOT / "examples/batch"
-    sources = {p.name: p.read_text() for p in base.glob("*.vlib")}
+    sources = {p.name: p.read_text() for p in base.glob("*.lorlib")}
     for name, source in sources.items():
         t.file(name, source)
-    client = t.directory / "recover.vlib"
+    client = t.directory / "recover.lorlib"
     for provider in ("records-first", "offsets-first"):
         t.ok("check", t.file(client.name, sources[client.name].replace("offsets-first", provider)))
-    wrong = t.file("wrong.vlib", sources[client.name].replace("issue index 2", "issue index 3"))
+    wrong = t.file("wrong.lorlib", sources[client.name].replace("issue index 2", "issue index 3"))
     require("cannot prove ensures index.left" in t.no("check", wrong), "unfunded retry")
     for name, assertion in [
-            ("ticket.vlib", "ensures t.spare >= t.room"),
-            ("ticket.vlib", "ensures t.contents == t.prefix"),
-            ("batch.vlib", "ensures data.contents == job.entries"),
-            ("offsets-first.vlib", "ensures job.right.second.contents == index.contents"),
-            ("batch.vlib", "ensures offsets.spare >= job.offsets"),
-            ("offsets-first.vlib", "ensures job.left.offsets >= 2")]:
+            ("ticket.lorlib", "ensures t.spare >= t.room"),
+            ("ticket.lorlib", "ensures t.contents == t.prefix"),
+            ("batch.lorlib", "ensures data.contents == job.entries"),
+            ("offsets-first.lorlib", "ensures job.right.second.contents == index.contents"),
+            ("batch.lorlib", "ensures offsets.spare >= job.offsets"),
+            ("offsets-first.lorlib", "ensures job.left.offsets >= 2")]:
         weakened = t.file(name, sources[name].replace(assertion, ""))
         t.ok("check", weakened)
         require("cannot prove ensures" in t.no("check", client),
                 f"client should need {assertion}")
         t.file(name, sources[name])
-    batch = sources["batch.vlib"]
+    batch = sources["batch.lorlib"]
     for wrong in ("job.records", "job.second.room"):
-        t.no("check", t.file("batch.vlib", batch.replace(
+        t.no("check", t.file("batch.lorlib", batch.replace(
             "offsets.spare >= job.offsets", "offsets.spare >= " + wrong)))
 
 
@@ -1836,24 +1836,24 @@ def reservation_order_is_observable(t):
     """Two mutually conforming providers can leave different space for a
     retry. Dropping the competing array first removes that distinction."""
     base = ROOT / "examples/batch"
-    for source in base.glob("*.vlib"):
+    for source in base.glob("*.lorlib"):
         t.file(source.name, source.read_text())
-    old, new = [t.directory / (order + "-first.vlib") for order in ("offsets", "records")]
+    old, new = [t.directory / (order + "-first.lorlib") for order in ("offsets", "records")]
     t.ok("check", old, "--against", new)
     t.ok("check", new, "--against", old)
     goal = [[], [42, 42]]
     for kind, bounds in (("retry", [4, 7]), ("early", [3, 3])):
-        source = (base / (kind + ".v")).read_text()
+        source = (base / (kind + ".lor")).read_text()
         clients = []
         for provider in (old, new):
             body = re.sub(r'use ".*?";', f'use "{provider.name}";', source)
             body = re.sub(r'pool .*?\{', 'pool {', body)
-            clients.append(t.file(kind + provider.stem + ".v", body))
+            clients.append(t.file(kind + provider.stem + ".lor", body))
         steps, frames = AMPLE[0], AMPLE[2]
         require([t.least(p, steps, frames, goal) for p in clients] == bounds,
                 f"wrong delivery thresholds for {kind}")
         claim = with_header(clients[0].read_text(), steps, bounds[0], frames, goal)
-        client = t.file("claim.v", claim)
+        client = t.file("claim.lor", claim)
         t.ok("check", client)
         if kind == "early":
             t.ok("relink", client, old, new)
@@ -1874,19 +1874,19 @@ def portable_price_follows_the_interface(t):
         """
     one = provider("push a 7;")
     two = provider("push a 8; push a 9;")
-    ref = t.file("other.vlib", one)
-    mid = t.file("mid.vlib", """
-        use "add.vlib";
+    ref = t.file("other.lorlib", one)
+    mid = t.file("mid.lorlib", """
+        use "add.lorlib";
         export wrapped;
         proc wrapped(array a) { call add(a); }
     """)
-    client = t.file("client.v", """
-        use "mid.vlib";
+    client = t.file("client.lor", """
+        use "mid.lorlib";
         pool { array a; call wrapped(a); drop a; }
     """)
     estimates = []
     for source, words in ((one, [7]), (two, [8, 9])):
-        impl = t.file("add.vlib", source)
+        impl = t.file("add.lorlib", source)
         t.ok("check", impl, "--against", ref)
         t.ok("check", ref, "--against", impl)
         found = re.search(r"steps<=(\d+) cells<=(\d+) frames<=(\d+)", t.ok("portable", client))
@@ -1901,7 +1901,7 @@ def portable_price_follows_the_interface(t):
             small[i] -= 1
             t.no("portable", client, *small)
     require(estimates[0] == estimates[1], "private body changed a public estimate")
-    bad = t.file("under.vlib", mid.read_text().replace("proc wrapped(array a)",
+    bad = t.file("under.lorlib", mid.read_text().replace("proc wrapped(array a)",
         "proc wrapped(array a) budget steps s + 96 cells 2*s + 20 frames 4 growth 2"))
     require("cannot prove budget" in t.no("check", bad), "underpriced wrapper")
 
@@ -1912,7 +1912,7 @@ def progress_uses_the_promised_threshold(t):
     promise progress with less room. The caller needs the promise to apply
     to the right input and the threshold it actually has."""
     def request(filename, n, body="issue a 2;"):
-        return t.file(filename + ".vlib", f"""
+        return t.file(filename + ".lorlib", f"""
             proc take(array a) returns ((pending | array) a)
                 ensures a.left when a.spare >= {n} {{ {body} }}
         """)
@@ -1924,16 +1924,16 @@ def progress_uses_the_promised_threshold(t):
         require("cannot prove ensures a.left when" in t.no("check", bad), "unearned exit")
     for name, threshold, valid in (("two", 2, True), ("three", 2, False), ("two", 3, True)):
         body = f"""
-            use "{name}.vlib";
+            use "{name}.lorlib";
             proc wrap(array b, array a) returns (array b, (pending | array) a)
                 ensures a.left when a.spare >= {threshold} {{ call take(a); }}
         """
-        caller = t.file("wrap.vlib", body)
+        caller = t.file("wrap.lorlib", body)
         if valid:
             t.ok("check", caller)
         else:
             require("cannot prove ensures" in t.no("check", caller), "guard was too weak")
-        wrong = t.file("wrong.vlib", body.replace("when a.spare", "when b.spare"))
+        wrong = t.file("wrong.lorlib", body.replace("when a.spare", "when b.spare"))
         require("cannot prove ensures" in t.no("check", wrong), "guard followed the wrong input")
 
 
@@ -1951,7 +1951,7 @@ def next_prices(t, path, owner, size):
 def fit_uses_the_current_handle(t):
     """The non-consuming fit test agrees with the public next-call price on
     all three axes. A different live array cannot alter the quote."""
-    lib = t.file("drain.vlib", (ROOT / "examples/lib/drain.vlib").read_text())
+    lib = t.file("drain.lorlib", (ROOT / "examples/lib/drain.lorlib").read_text())
     for size in (0, 1, 3, 8):
         prices = next_prices(t, lib, "Drain", size)
         for (op, name), price in zip([("resume", "takeLast"), ("cancel", "stop")], prices):
@@ -1966,7 +1966,7 @@ def fit_uses_the_current_handle(t):
                     budget[axis] -= 1
                 limit = "steps %d cells %d frames %d" % tuple(budget)
                 source = f"""
-                    use "drain.vlib";
+                    use "drain.lorlib";
                     pool {{
                       array a;
                       repeat {size} {{ push a 9; }}
@@ -1977,7 +1977,7 @@ def fit_uses_the_current_handle(t):
                       drop flag; drop a;
                     }}
                 """
-                got = t.words(t.file("probe.v", source))
+                got = t.words(t.file("probe.lor", source))
                 require(got == [[7, int(axis is None)], [9] * size], f"{op} {size} {limit}: {got}")
 
 
@@ -1985,27 +1985,27 @@ def fit_uses_the_current_handle(t):
 def yielded_state_reprices_the_next_call(t):
     """Popping one item yields a smaller owner. Reusing the initial price
     would make the caller miss its second turn."""
-    lib = t.file("lib/drain.vlib", (ROOT / "examples/lib/drain.vlib").read_text())
+    lib = t.file("lib/drain.lorlib", (ROOT / "examples/lib/drain.lorlib").read_text())
     initial, _ = next_prices(t, lib, "Drain", 3)
     after, _ = next_prices(t, lib, "Drain", 2)
     require(any(a > b for a, b in zip(initial, after)), "yield must shrink the quoted size")
-    source = (ROOT / "examples/drain.v").read_text()
+    source = (ROOT / "examples/drain.lor").read_text()
     source = re.sub(r'pool .*?\{', 'pool {', source)
     for price, expected in ((after, [[30, 20], [10]]), ((0, 0, 0), [[30], [10, 20]])):
         client = re.sub(r"steps \d+ cells \d+ frames \d+",
                         "steps %d cells %d frames %d" % price, source)
-        require(t.words(t.file("client.v", client)) == expected, "wrong continuation")
+        require(t.words(t.file("client.lor", client)) == expected, "wrong continuation")
     for wrong in ("cancel(job); cancel(job);", "cancel(job); resume(job);", "open job;"):
-        t.no("check", t.file("wrong.v", source.replace("cancel(job);", wrong, 1)))
+        t.no("check", t.file("wrong.lor", source.replace("cancel(job);", wrong, 1)))
 
 
 @law("resumption")
 def resumption_is_public(t):
     """Importing a handle preserves its operations. Replacement cannot
     detach or redirect a method while leaving all procedure prices intact."""
-    source = (ROOT / "examples/lib/drain.vlib").read_text()
-    old = t.file("drain.vlib", source)
-    bridge = t.file("bridge.vlib", 'use "drain.vlib"; export Drain, takeLast, stop;')
+    source = (ROOT / "examples/lib/drain.lorlib").read_text()
+    old = t.file("drain.lorlib", source)
+    bridge = t.file("bridge.lorlib", 'use "drain.lorlib"; export Drain, takeLast, stop;')
     require(next_prices(t, old, "Drain", 5) == next_prices(t, bridge, "Drain", 5),
             "re-export lost the contract")
     detached = source.replace(" resume takeLast cancel stop", "")
@@ -2013,24 +2013,24 @@ def resumption_is_public(t):
         "takeLast, stop;", "takeLast, stop, close;")
     redirected += "\nproc close(Drain job) returns (array job) { open job; }"
     for variant in (detached, redirected):
-        path = t.file("new.vlib", variant)
+        path = t.file("new.lorlib", variant)
         t.ok("check", path)
         require("resumption contract" in t.no("check", path, "--against", old),
                 "method identity should be checked")
-    t.no("check", t.file("missing.vlib", 'use "drain.vlib"; export Drain, takeLast;'))
+    t.no("check", t.file("missing.lorlib", 'use "drain.lorlib"; export Drain, takeLast;'))
     for mutation in ("resume absent cancel stop", "resume stop cancel stop",
                      "resume takeLast", "resume start cancel stop"):
-        t.no("check", t.file("invalid.vlib", source.replace("resume takeLast cancel stop", mutation)))
+        t.no("check", t.file("invalid.lorlib", source.replace("resume takeLast cancel stop", mutation)))
     for cancel in ("proc stop(Drain job, word w) returns (array job) { open job; }",
                    "proc stop(Drain job) returns ((Drain | array) job) { left job array; }"):
-        t.no("check", t.file("invalid.vlib", source.split("proc stop")[0] + cancel))
+        t.no("check", t.file("invalid.lorlib", source.split("proc stop")[0] + cancel))
 
 
 @law("resumption")
 def successor_can_change_protocol(t):
     """The next owner decides the method, arity and price. The caller
     can switch from opening a session to sending words without unpacking it."""
-    lib = t.file("stage.vlib", """
+    lib = t.file("stage.lorlib", """
         linear First = array resume begin cancel stopFirst;
         linear More = array resume append cancel stopMore;
         proc begin(First job) returns (More job) {
@@ -2047,7 +2047,7 @@ def successor_can_change_protocol(t):
     more, _ = next_prices(t, lib, "More", 0)
     require(first != more, "expected distinct allowances")
     source = """
-        use "stage.vlib";
+        use "stage.lorlib";
         pool {
           array job; call make(job);
           resume(job);
@@ -2055,30 +2055,30 @@ def successor_can_change_protocol(t):
           cancel(job); drop job;
         }
     """
-    require(t.words(t.file("stage.v", source)) == [[42]], "method did not follow the new type")
-    t.no("check", t.file("early.v", source.replace("resume(job);", "")))
-    t.no("check", t.file("late.v", source.replace("resume(job, 42);", "resume(job);")))
+    require(t.words(t.file("stage.lor", source)) == [[42]], "method did not follow the new type")
+    t.no("check", t.file("early.lor", source.replace("resume(job);", "")))
+    t.no("check", t.file("late.lor", source.replace("resume(job, 42);", "resume(job);")))
 
 
 @law("resumption")
 def cheaper_turn_can_change_delivery(t):
     """A cheaper advertised resume can enable a different branch on
     rebuild. Conformance still holds and relinking detects the data change."""
-    body = (ROOT / "examples/lib/drain.vlib").read_text()
+    body = (ROOT / "examples/lib/drain.lorlib").read_text()
     marker = "returns (((saved, Drain) | array) job)"
     liberal = body.replace(marker, marker +
         " budget steps s + 100 + n*n cells 2*s + 12 frames 2 growth 0")
-    old, new = t.file("old.vlib", liberal), t.file("new.vlib", body)
+    old, new = t.file("old.lorlib", liberal), t.file("new.lorlib", body)
     t.ok("check", new, "--against", old)
     t.no("check", old, "--against", new)
     offer, _ = next_prices(t, new, "Drain", 2)
     larger, _ = next_prices(t, old, "Drain", 2)
     require(larger[0] > offer[0], "no change to resume price")
-    client = (ROOT / "examples/drain.v").read_text().replace("lib/drain.vlib", "old.vlib")
+    client = (ROOT / "examples/drain.lor").read_text().replace("lib/drain.lorlib", "old.lorlib")
     client = re.sub(r'pool .*?\{', 'pool {', client)
     client = re.sub(r"steps \d+ cells \d+ frames \d+",
                     "steps %d cells %d frames %d" % offer, client)
-    path = t.file("observe.v", with_header(client, *AMPLE, [[30], [10, 20]]))
+    path = t.file("observe.lor", with_header(client, *AMPLE, [[30], [10, 20]]))
     t.ok("check", path)
     t.ok("portable", path)
     message = t.no("relink", path, old, new)
@@ -2087,7 +2087,7 @@ def cheaper_turn_can_change_delivery(t):
                             ((larger[0] - 1, *larger[1:]), [[30], [10, 20]])):
         tested = re.sub(r"steps \d+ cells \d+ frames \d+",
                         "steps %d cells %d frames %d" % price, client)
-        require(t.words(t.file("reprice.v", tested)) == expected, "wrong polynomial cutoff")
+        require(t.words(t.file("reprice.lor", tested)) == expected, "wrong polynomial cutoff")
 
 
 # ---------------------------------------------------------------------------
@@ -2100,7 +2100,7 @@ def catalogue():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("cli", nargs="?", default=ROOT / ".lake/build/bin/v")
+    parser.add_argument("cli", nargs="?", default=ROOT / ".lake/build/bin/lorenz")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("-k", default="")
     parser.add_argument("-v", action="store_true")

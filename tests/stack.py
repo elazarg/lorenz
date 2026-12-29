@@ -6,9 +6,9 @@ from tempfile import TemporaryDirectory
 
 from source import ROOT, expect, expanded, invoke
 
-STACK = ROOT / "lib/stack.vlib"
-ADAPTER = ROOT / "examples/lib/stack-replace.vlib"
-CLIENT = ROOT / "examples/stack.v"
+STACK = ROOT / "lib/stack.lorlib"
+ADAPTER = ROOT / "examples/lib/stack-replace.lorlib"
+CLIENT = ROOT / "examples/stack.lor"
 MAX = 2**32 - 1
 
 
@@ -20,8 +20,8 @@ def boundary(root):
         expect(why, invoke("verify", CLIENT, *budget, "--drops", "4,31", "8", reject=True))
 
     # The same full stack has no room to extend until the new block fits.
-    path = root / "extend.v"
-    path.write_text("""use "lib/stack.vlib";
+    path = root / "extend.lor"
+    path.write_text("""use "lib/stack.lorlib";
 pool {
   array s; push s 0; push s 4294967295; call asStack(s);
   call stackPush(s, 5);
@@ -37,8 +37,8 @@ pool {
 
 
 def contracts(root):
-    wrapper = root / "examples/lib/stack-replace.vlib"
-    replacement = root / "lib/stack.vlib"
+    wrapper = root / "examples/lib/stack-replace.lorlib"
+    replacement = root / "lib/stack.lorlib"
     original = expanded(STACK, replacement)
     replacement.write_text(original.replace("s.room - 1", "s.room"))
     expect("cannot prove ensures s.left.room >= s.room", invoke("check", replacement, reject=True))
@@ -74,8 +74,8 @@ def contracts(root):
 def shifted(root):
     # Three removals followed by a different number of pushes. Both
     # shifted targets need the full excluded interval, including length 2.
-    provider = root / "cut.vlib"
-    client = root / "refill.vlib"
+    provider = root / "cut.lorlib"
+    client = root / "refill.lorlib"
     source = """export cut;
 proc cut(array a) returns ((array | array) a)
     ensures a.right when a.length <= 2
@@ -84,7 +84,7 @@ proc cut(array a) returns ((array | array) a)
   if pop x = a { left a array; } else { right a array; }
 }"""
     for count, shift in [(2, "- 1"), (4, "+ 1")]:
-        client.write_text(f"""use "cut.vlib";
+        client.write_text(f"""use "cut.lorlib";
 proc refill(array a) returns ((array | array) a)
     ensures a.left.length == a.length {shift} {{
   call cut(a);
@@ -103,9 +103,9 @@ proc refill(array a) returns ((array | array) a)
 def histories(root):
     # Observe the tag and saved word after each operation, including empty
     # pops, empty exchanges, and successful pops of zero and UINT32_MAX.
-    path = root / "examples/history.v"
+    path = root / "examples/history.lor"
     for actions in product(("push", "pop", "replace"), repeat=3):
-        lines = ['use "../lib/stack.vlib";', 'use "lib/stack-replace.vlib";',
+        lines = ['use "../lib/stack.lorlib";', 'use "lib/stack-replace.lorlib";',
                  'pool { array s; call asStack(s); word item = 7; array events;']
         stack, item, events = [], 7, []
         for op, value in zip(actions, [0, MAX, 9]):
@@ -134,8 +134,8 @@ if __name__ == "__main__":
         root = Path(tmp)
         (root / "lib").mkdir()
         (root / "examples/lib").mkdir(parents=True)
-        (root / "lib/stack.vlib").write_text(STACK.read_text())
-        (root / "examples/lib/stack-replace.vlib").write_text(ADAPTER.read_text())
+        (root / "lib/stack.lorlib").write_text(STACK.read_text())
+        (root / "examples/lib/stack-replace.lorlib").write_text(ADAPTER.read_text())
         boundary(root)
         histories(root)
         contracts(root)

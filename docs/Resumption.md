@@ -5,7 +5,7 @@ for the next turn and for cancellation. Its current size determines a
 sufficient budget for either operation. The caller can inspect both
 prices before giving up the owner.
 
-The [drain library](../examples/lib/drain.vlib) removes one word at a time
+The [drain library](../examples/lib/drain.lorlib) removes one word at a time
 from the end of an array.
 
 ```v
@@ -38,7 +38,7 @@ at least one word, so its next turn must yield too. At zero the drain
 must finish with an empty array. A caller starting with one word therefore
 gets one yield and then completion, provided it funds both turns.
 
-The [two-turn client](../examples/lib/drain-two.vlib) appends each yield to `seen`
+The [two-turn client](../examples/lib/drain-two.lorlib) appends each yield to `seen`
 and tags it left after the second yield. It cancels the successor to
 recover the prefix. If a turn finishes early, the client tags `seen`
 right and keeps the array returned by that turn. The checker proves
@@ -69,7 +69,7 @@ progress clauses, but fails the check on the delivered words.
 ## Pair two readers
 
 The LAS Duet experiment asks whether two independently suspended
-readers can act as one. [Duet](../examples/lib/duet.vlib) packages
+readers can act as one. [Duet](../examples/lib/duet.lorlib) packages
 both owners and forwards their remaining lengths.
 
 ```v
@@ -85,19 +85,19 @@ wins. If the right reader finishes after the left yields, Duet cancels
 the left successor and pushes back the unmatched word. Cancellation
 between turns returns both remaining prefixes.
 
-The [example](../examples/duet.v) pairs 20 with 30, then encounters the
+The [example](../examples/duet.lor) pairs 20 with 30, then encounters the
 end of the right input. It returns `[10]`, `[]` and the observed pair
 `[20,30]`. Replacing the push back with a push of zero preserves the
 length contracts. Relinking detects that the first output becomes `[0]`.
 
 ```sh
-.lake/build/bin/v check examples/duet.v
-.lake/build/bin/v check examples/lib/primed.vlib
+.lake/build/bin/lorenz check examples/duet.lor
+.lake/build/bin/lorenz check examples/lib/primed.lorlib
 python3 -B tests/duet.py
 ```
 
-The [caller](../examples/lib/primed.vlib) pushes a word on each input.
-V proves `ensures job.left` from the published [bounds](Postconditions.md)
+The [caller](../examples/lib/primed.lorlib) pushes a word on each input.
+Lorenz proves `ensures job.left` from the published [bounds](Postconditions.md)
 on the two completion exits. Lean additionally proves which words are
 returned and what remains, by [composing the three libraries](Lean.md#compose-procedure-laws).
 
@@ -106,10 +106,10 @@ returned and what remains, by [composing the three libraries](Lean.md#compose-pr
 Run from the repository root after `lake build`.
 
 ```sh
-v=.lake/build/bin/v
-"$v" next examples/lib/drain.vlib Drain 3
-"$v" next examples/lib/drain.vlib Drain 2
-"$v" trace examples/drain.v
+lorenz=.lake/build/bin/lorenz
+"$lorenz" next examples/lib/drain.lorlib Drain 3
+"$lorenz" next examples/lib/drain.lorlib Drain 2
+"$lorenz" trace examples/drain.lor
 ```
 
 | Current logical size | Resume steps / cells / frames | Cancel steps / cells / frames |
@@ -117,7 +117,7 @@ v=.lake/build/bin/v
 | 3 | 11 / 7 / 1 | 4 / 6 / 1 |
 | 2 | 10 / 5 / 1 | 3 / 4 / 1 |
 
-The [client](../examples/drain.v) starts with `[10,20,30]`. Its first
+The [client](../examples/drain.lor) starts with `[10,20,30]`. Its first
 resume returns 30 and a smaller handle. The caller unpacks both, records
 30 and checks the successor against a smaller allowance.
 
@@ -154,7 +154,7 @@ frames F` to ask the same question about cancellation.
   are additional to the suspended state and the caller's own context.
   Charge the test, argument expressions and continuation separately.
 - A positive answer means the offer covers the public bill.
-  In the [dispatch model](../V/Next.lean) this buys admission for every
+  In the [dispatch model](../Lorenz/Next.lean) this buys admission for every
   permitted word argument list and implementation of that signature.
   A negative answer means the public ceiling exceeds the offer.
   A concrete call might still be cheaper.
@@ -201,7 +201,7 @@ procedures defined with the type. Export or re-export both with it.
   delivery claim fails `relink`.
 
 Suspension is explicit. A library packages its live state in an owner
-and returns. The [delta encoder](../examples/lib/segmented-delta.vlib)
+and returns. The [delta encoder](../examples/lib/segmented-delta.lorlib)
 keeps two saved words and an array between calls and accepts a reset
 bit on each turn. Its completed state is private. The drain example
 makes completion visible to the caller.
@@ -217,13 +217,13 @@ exactly when
 max 1 (n % 2^32) ≤ k
 ```
 
-The V guard reads the length as a 32-bit word. For an input of four
-words, four turns suffice. The [sample client](../examples/segmented-delta.v)
+The Lorenz guard reads the length as a 32-bit word. For an input of four
+words, four turns suffice. The [sample client](../examples/segmented-delta.lor)
 also tries a fifth. An empty input starts with an active cursor and
 needs one turn to signal completion. Completion remains private. The
 proof leaves the values of the encoded words unspecified.
 
-[`Next.dispatchAll`](../V/Proof/Dispatch.lean) supplies a fresh allowance
+[`Next.dispatchAll`](../Lorenz/Proof/Dispatch.lean) supplies a fresh allowance
 at the current handle's quote for each call. It applies when a method
 returns exactly one handle of the same type. `dispatchAll_induct`
 lets the proof use both the receipt and a certified law on each step.
@@ -231,12 +231,12 @@ The encoder's `countdown` theorem works with any fixed provider certified
 for its progress law. Funding an entire pool and paying for the caller's
 work are separate obligations.
 
-Try a [provider that never moves the cursor](../examples/lib/stalled-encoder.vlib).
+Try a [provider that never moves the cursor](../examples/lib/stalled-encoder.lorlib).
 
 ```sh
-v=.lake/build/bin/v
-"$v" check examples/lib/stalled-encoder.vlib --against examples/lib/segmented-delta.vlib
-"$v" relink examples/segmented-delta.v examples/lib/segmented-delta.vlib examples/lib/stalled-encoder.vlib
+lorenz=.lake/build/bin/lorenz
+"$lorenz" check examples/lib/stalled-encoder.lorlib --against examples/lib/segmented-delta.lorlib
+"$lorenz" relink examples/segmented-delta.lor examples/lib/segmented-delta.lorlib examples/lib/stalled-encoder.lorlib
 ```
 
 The replacement lowers the published step bound for `advance` from
@@ -249,13 +249,13 @@ the countdown law.
 
 ## Proofs
 
-[Bill.threshold_iff](../V/Threshold.lean) proves that the three budget
+[Bill.threshold_iff](../Lorenz/Threshold.lean) proves that the three budget
 comparisons reduce to one size threshold. The compiler finds it by
-binary search. [Next.test_run](../V/NextTest.lean) proves the four-step
+binary search. [Next.test_run](../Lorenz/NextTest.lean) proves the four-step
 test returns the original handle in the correct branch.
 
-[Next.test_invoke and Next.invoke_eq_dispatch](../V/Next.lean) connect
-the test to the [linked procedure call](../V/Pool.lean) on this handle
+[Next.test_invoke and Next.invoke_eq_dispatch](../Lorenz/Next.lean) connect
+the test to the [linked procedure call](../Lorenz/Pool.lean) on this handle
 and its packed arguments. The call has the same admission result as
 `Next.dispatch`, including under provider replacement. A positive test
 establishes admission, the declared exit facts and the receipt. Resolving

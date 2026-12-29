@@ -1,5 +1,5 @@
 import Proofs.Worker
-import V.Proof.Client
+import Lorenz.Proof.Client
 
 /-!
 # A public price for each possible delivered prefix
@@ -7,11 +7,11 @@ import V.Proof.Client
 This theorem uses the signature of the two-message wrapper itself.
 A replacement need not call the single-message worker to satisfy it.
 -/
-namespace V.Library.SendPair
+namespace Lorenz.Library.SendPair
 open Named Static Store Fact Worker
 
-def files : Named.Source := ⟨"pair.vlib",
-  [("worker.vlib", Worker.source), ("pair.vlib", include_str "../examples/quotas/pair.vlib")]⟩
+def files : Named.Source := ⟨"pair.lorlib",
+  [("worker.lorlib", Worker.source), ("pair.lorlib", include_str "../examples/quotas/pair.lorlib")]⟩
 
 def sendPair := vproc "sendPair" from files
 abbrev Result := Sum Job (Sum Job Job)
@@ -42,7 +42,7 @@ private theorem fromClauses (j : Job) (x y : Word) (r : Result) (paid : Nat)
       ((layout sendPair.api.results).measure.view (r,())))
     (balance : (layout sendPair.api.results).measure.units (r,()) "Calls" + paid = j.1.balance) :
     Outcome j x y r paid := by
-  rw [v_clauses sendPair] at facts
+  rw [lorenz_clauses sendPair] at facts
   let arg : Tree := .pair (view j) (.pair (.atom x.toNat) (.pair (.atom y.toNat) (.atom 0)))
   rcases r with next | (next | next) <;>
     change next.1.balance + 0 + 0 + paid = j.1.balance at balance
@@ -77,10 +77,10 @@ theorem certified (f : sendPair.api.Implementation) (j : Job) (x y : Word) (s : 
       (Ledger.total Ledger.spend "Calls" (f.code.history sem observe input s)) :=
   fromClauses j x y _ _ (f.facts (j,x,y,()) s) (f.conserves (j,x,y,()) s "Calls")
 
-/-- From the imported V texts through cancellation, release and settlement.
+/-- From the imported Lorenz texts through cancellation, release and settlement.
 Private releases before the result are allowed under substitution. -/
-def client : Source := ⟨"pair.v",
-  files.files ++ [("pair.v", include_str "../examples/quotas/pair.v")]⟩
+def client : Source := ⟨"pair.lor",
+  files.files ++ [("pair.lor", include_str "../examples/quotas/pair.lor")]⟩
 
 def bill : Claim := ⟨⟨53,16,2⟩,some [[17,23]],[("Calls",.exact 2)]⟩
 
@@ -89,4 +89,4 @@ theorem delivered : ∃ x : client.Client,
   apply Source.checkPool_sound
   decide +kernel
 
-end V.Library.SendPair
+end Lorenz.Library.SendPair

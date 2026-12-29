@@ -1,12 +1,12 @@
-import V.Scalar
+import Lorenz.Scalar
 
-open V.Scalar
+open Lorenz.Scalar
 
 -- Both kernel reduction of source proofs and compiled parsing go
 -- through the same literal reader.
-example : V.decimal? "0004294967295" = some 4294967295 := by decide +kernel
-example : V.decimal? "12345678901234567890" = some 12345678901234567890 := by decide +kernel
-example : V.decimal? "123456789012345678901" = none := by decide +kernel
+example : Lorenz.decimal? "0004294967295" = some 4294967295 := by decide +kernel
+example : Lorenz.decimal? "12345678901234567890" = some 12345678901234567890 := by decide +kernel
+example : Lorenz.decimal? "123456789012345678901" = none := by decide +kernel
 example : word? "1_0" = none := by decide +kernel
 example : (Parse.amount.run ["1_0"]).toOption = some (10, []) := by decide +kernel
 example : word? "4294967295" = some 4294967295 := by decide +kernel
@@ -33,10 +33,10 @@ def main : IO Unit := do
               "_1", "1_", "0_0", "1__0", "0_2_4", "1_0_",
               "4294967295", "18446744073709551616"] do
     let strict := if raw.all Char.isDigit then raw.toNat? else none
-    unless V.decimal? raw == strict && V.decimal? raw (separators := true) == raw.toNat? do
+    unless Lorenz.decimal? raw == strict && Lorenz.decimal? raw (separators := true) == raw.toNat? do
       throw (IO.userError s!"decimal literal mismatch for '{raw}'")
-  let toks ← IO.ofExcept (lex "use \"sub/file.v\"; // comment\r\na_1<<2 <= 0x34")
-  unless toks == ["use", "\"sub/file.v\"", ";", "a_1", "<<", "2", "<=", "0x34"] do
+  let toks ← IO.ofExcept (lex "use \"sub/file.lor\"; // comment\r\na_1<<2 <= 0x34")
+  unless toks == ["use", "\"sub/file.lor\"", ";", "a_1", "<<", "2", "<=", "0x34"] do
     throw (IO.userError "lexer mismatch")
   let (e, rest) ← IO.ofExcept (parseExpr [] ["len(a)", "r.x"] (← IO.ofExcept (lex "len(a) - r.x in b")))
   unless rest == ["in", "b"] && e.cost == 3 && e.eval (bind ["len(a)", "r.x"] [8, 3]) == 5 do
@@ -51,7 +51,7 @@ def main : IO Unit := do
   ] do checkExpr src val
   for bad in ["4294967296", "0x", "0x7G", "1x", "min(0)", "unbound", "len(a)",
     "1+2*", "3 < 4 <= 5", "f()", "(1+2", "\"unclosed"] do reject (readExpr bad) bad
-  let src ← IO.FS.readFile "examples/words.v"
+  let src ← IO.FS.readFile "examples/words.lor"
   let "fn" :: ts ← IO.ofExcept (lex src) | throw (IO.userError "missing score")
   let (score, "fn" :: tail) ← IO.ofExcept (parseHelper [] ts) | throw (IO.userError "missing pairScore")
   let (pair, "pool" :: _) ← IO.ofExcept (parseHelper [score] tail) | throw (IO.userError "missing pool")

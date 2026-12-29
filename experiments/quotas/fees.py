@@ -6,7 +6,7 @@ from random import Random
 import subprocess
 from tempfile import TemporaryDirectory
 
-from schedules import Case, MAX, V, interval
+from schedules import Case, MAX, LORENZ, interval
 
 
 def grid():
@@ -58,10 +58,10 @@ def check(path, data):
         path.write_text(source)
         maximum = fee * min(visits, grant // fee)
         for cells, cost in [(minimum, 0), (8192, maximum)]:
-            result = subprocess.check_output([V, "funding", path, str(cells)], text=True, timeout=10)
+            result = subprocess.check_output([LORENZ, "funding", path, str(cells)], text=True, timeout=10)
             expected = f"quota Calls peak={grant} net={cost} returned={grant - cost}"
             assert expected in result.splitlines(), (source, result, expected)
-        price = subprocess.check_output([V, "portable", path], text=True, timeout=10)
+        price = subprocess.check_output([LORENZ, "portable", path], text=True, timeout=10)
         lo, hi = interval(price, "Calls")
         assert lo == 0 and maximum <= hi <= grant, (source, price, maximum)
         if "quota(Slots)" in source:
@@ -79,7 +79,7 @@ def consecutive(path):
             for visits in range(225, 531):
                 case = Case(order, visits, 7, 1, grant, 5, 6)
                 path.write_text(case.source())
-                result = subprocess.check_output([V, "portable", path], text=True, timeout=10)
+                result = subprocess.check_output([LORENZ, "portable", path], text=True, timeout=10)
                 want = 7 * min(visits, grant // 7)
                 assert interval(result, "Calls") == (0, want), (case, result, want)
                 assert interval(result, "Slots") == (0, 0), (case, result)
@@ -89,7 +89,7 @@ def consecutive(path):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
-        file = Path(folder) / "fees.v"
+        file = Path(folder) / "fees.lor"
         for label, data in [("Grid", grid()), ("Empty log", empty_log())]:
             counts = check(file, data)
             print(label, dict(counts), flush=True)

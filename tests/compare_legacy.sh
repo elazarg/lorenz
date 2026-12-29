@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run after lake build. Pass --legacy DIR to reuse a built original checkout
-# with .lake/build/bin/v and examples/. Otherwise build from local Git history.
+# with .lake/build/bin/lorenz and examples/. Otherwise build from local Git history.
 set -euo pipefail
 
 usage() {
@@ -14,8 +14,8 @@ case "$#:${1:-}" in
 esac
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-v=.lake/build/bin/v
-if [[ ! -x $v ]]; then
+lorenz=.lake/build/bin/lorenz
+if [[ ! -x $lorenz ]]; then
   echo "Build the current checker with lake build first." >&2
   exit 1
 fi
@@ -43,6 +43,6 @@ fi
 python3 -B tests/differential.py --v1 "$old" --library "$library" --cases 128 --seed 2026
 python3 -B tests/arrays.py --v1 "$old" --library "$library" --cases 24 --seed 2026
 python3 -B tests/loan_compat.py --library "$library" --strict
-timeout 20s "$v" trace "$library/selection-sort.v"
-timeout 20s "$v" check "$legacy/examples/exact-words/compact.vlib" \
+timeout 20s "$lorenz" trace "$library/selection-sort.v"
+timeout 20s "$lorenz" check "$legacy/examples/exact-words/compact.vlib" \
   --against "$legacy/examples/exact-words/reference.vlib"

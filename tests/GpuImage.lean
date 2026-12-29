@@ -14,7 +14,7 @@ example. Run with `python3 -B tests/gpu_solver.py --kernel`.
 The production reader keeps its ordinary array implementation.
 -/
 
-namespace V.Gpu.Elf.KernelReplay
+namespace Lorenz.Gpu.Elf.KernelReplay
 
 def pack (xs : List UInt8) := xs.foldr (fun c v => c.toNat + 256*v) 0
 
@@ -115,7 +115,7 @@ private def transform (env : Environment) (x : Expr) :
       return seen.insert name (mkApp (mkConst ``Access.compareBytes) x)
     if name == ``ByteArray.extract then
       return seen.insert name (mkApp (mkConst ``Access.extract) x)
-    if !(`V.Gpu).isPrefixOf (privateToUserName name) then return seen
+    if !(`Lorenz.Gpu).isPrefixOf (privateToUserName name) then return seen
     let some (.defnInfo d) := env.find? name | return seen
     unless d.levelParams.isEmpty do return seen
     seen := seen.insert name (mkConst name)
@@ -130,8 +130,8 @@ private def transform (env : Environment) (x : Expr) :
 
 elab "elf_decoder_with_access%" : term => do
   Meta.withLocalDeclD `access (mkConst ``Access) fun x => do
-    let transformed := transform (← getEnv) x 128 ``V.Gpu.Elf.decode {}
-    let some body := transformed.find? ``V.Gpu.Elf.decode | throwError "failed to unfold decoder"
+    let transformed := transform (← getEnv) x 128 ``Lorenz.Gpu.Elf.decode {}
+    let some body := transformed.find? ``Lorenz.Gpu.Elf.decode | throwError "failed to unfold decoder"
     Meta.mkLambdaFVars #[x] body
 
 noncomputable def run : Access → ByteArray → Except String Elf.Image := elf_decoder_with_access%
@@ -140,10 +140,10 @@ theorem unwrap : run slow = Elf.decode := by rfl
 
 theorem equivalent : run quick = Elf.decode := correct ▸ unwrap
 
-end V.Gpu.Elf.KernelReplay
+end Lorenz.Gpu.Elf.KernelReplay
 
 namespace GpuProof
-open V V.Gpu V.Gpu.Launch
+open Lorenz Lorenz.Gpu Lorenz.Gpu.Launch
 
 set_option maxRecDepth 16000
 set_option maxHeartbeats 8000000

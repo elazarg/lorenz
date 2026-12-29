@@ -4,7 +4,7 @@ Lean checks claims about the **typed program returned by elaboration**.
 Some checks also fix the source texts, the bytes of a compiled module
 or the resources available for a particular launch. The command line
 runs the checks and formats their answers. Names below omit the Lean
-namespace prefix `V`.
+namespace prefix `Lorenz`.
 
 Start with a [source claim](#review-one-claim), a [compile-time
 value](#compile-time-values), a [WebAssembly module](#compiled-webassembly)
@@ -17,34 +17,34 @@ From the repository root after `lake build`, compare one execution with a
 claim about every pool of at least 13 cells.
 
 ```sh
-v=.lake/build/bin/v
-"$v" trace examples/telemetry.v 71 13 2
-"$v" check examples/telemetry.v
+lorenz=.lake/build/bin/lorenz
+"$lorenz" trace examples/telemetry.lor 71 13 2
+"$lorenz" check examples/telemetry.lor
 lake env lean tests/Audit.lean
 ```
 
-1. Read the [pool](../examples/telemetry.v) and its [provider](../examples/lib/record.vlib).
+1. Read the [pool](../examples/telemetry.lor) and its [provider](../examples/lib/record.lorlib).
    Check the three drops in order. The last array `[4,0]` records the
    first logged sample and the number of misses. The trace spends 71
    steps at 13 cells. The static estimate allows 97 steps and 33 cells.
    The header proof establishes that 71 steps suffice from 13 cells up.
-2. Read [`Demand.seq`](../V/Resource.lean), [`Prog.run`](../V/Core.lean)
-   and [`Prog.admit_iff`](../V/Admission.lean). Given valid primitive
+2. Read [`Demand.seq`](../Lorenz/Resource.lean), [`Prog.run`](../Lorenz/Core.lean)
+   and [`Prog.admit_iff`](../Lorenz/Admission.lean). Given valid primitive
    charges, every gate admits exactly when the receipt for that cell
    count fits the budget. A charged reservation refusal is an ordinary
    result of an admitted run.
 3. Follow `namedCommand` and `checkGoal` in [Main.lean](../Main.lean) to
-   [`Evaluate.verify`](../V/Scan.lean). Its successful return carries
-   evidence that the reference sweep succeeded. [`Store.interval`](../V/Stable.lean)
+   [`Evaluate.verify`](../Lorenz/Scan.lean). Its successful return carries
+   evidence that the reference sweep succeeded. [`Store.interval`](../Lorenz/Stable.lean)
    explains why the sweep may skip cell counts between allocation changes.
-4. Read [`Parsed.header_sound`](../V/SourceClaims.lean) for the conclusion.
+4. Read [`Parsed.header_sound`](../Lorenz/SourceClaims.lean) for the conclusion.
    The [axiom audit](../tests/Audit.lean) checks declarations imported
-   from `V`, `Proofs` and `Main` against `propext`, `Classical.choice` and
+   from `Lorenz`, `Proofs` and `Main` against `propext`, `Classical.choice` and
    `Quot.sound`. It does not check that a file expresses its author's intent.
 
 ## Source certificates in Lean
 
-[Source.Client](../V/Proof/Client.lean) starts with an ordered list of
+[Source.Client](../Lorenz/Proof/Client.lean) starts with an ordered list of
 source strings and logical import names. `Client.program` connects the
 lexer, imports, resolved root and pool parser to `compileGraph`.
 `Source.checkPool_sound` checks an independently supplied header and
@@ -61,11 +61,11 @@ the CLI's formatting and a source author's intentions are outside it.
 
 ## Compile-time values
 
-[`v comptime FILE`](Comptime.md) reports declarations in the requested
+[`lorenz comptime FILE`](Comptime.md) reports declarations in the requested
 file. It evaluates closed word expressions using earlier linked helpers.
-Use `v check` to verify a pool header separately.
+Use `lorenz check` to verify a pool header separately.
 
-| Evidence in [Comptime.lean](../V/Comptime.lean) | Conclusion |
+| Evidence in [Comptime.lean](../Lorenz/Comptime.lean) | Conclusion |
 | --- | --- |
 | `Comptime.Stage.exactRun`, `Stage.assertion` | The recorded value and step debit are the same in every runtime environment. A successful assertion has a nonzero value. |
 | `Stage.literal`, `File.expand_reference` | The literal gives the same value. Expanding a newly declared `@name` produces one token that reads back as that word, count or amount. |
@@ -75,34 +75,34 @@ The meter covers expression evaluation. Parsing and other compiler work
 have separate [limits](../experiments/compiler/LIMITS.md). Rebinding a
 helper triggers fresh evaluation. A replacement can meet its
 published price while changing a generated literal. If the expanded pool
-tokens change, `v relink` rejects the replacement.
+tokens change, `lorenz relink` rejects the replacement.
 
 ## Compiled WebAssembly
 
-[`v target`, `v compile` and `v certify`](Compiler.md) distinguish the
+[`lorenz target`, `lorenz compile` and `lorenz certify`](Compiler.md) distinguish the
 source budget from the resources needed to run a binary. The first two
 search for a fitting implementation. The third checks supplied bytes
 directly. An [LLVM proposal](LLVM.md) faces the same checks as a built-in
 candidate.
 
-[`Wasm.Certificate.run`](../V/Wasm/Certificate.lean) proves successful
+[`Wasm.Certificate.run`](../Lorenz/Wasm/Certificate.lean) proves successful
 metered execution on every input under any target budget covering the
-validated bill. The [decoder](../V/Wasm/Decode.lean) and
-[analysis](../V/Wasm/Analyze.lean) cover a single function in a restricted
+validated bill. The [decoder](../Lorenz/Wasm/Decode.lean) and
+[analysis](../Lorenz/Wasm/Analyze.lean) cover a single function in a restricted
 subset. The bill counts executed instructions including the return,
 peak operand stack and control depths, locals including parameters,
 fixed memory pages and complete module bytes.
-[`Wasm.Solution.run`](../V/Wasm/Search.lean) applies this to the selected
+[`Wasm.Solution.run`](../Lorenz/Wasm/Search.lean) applies this to the selected
 module under the requested limits. Search gives no optimality guarantee.
 
 | Source | What the certificate adds |
 | --- | --- |
-| Closed pool | [`Wasm.Pool.refines` and `delivers_iff`](../V/Wasm/Validate.lean) cover all unsigned 32-bit triples of steps, cells and frames. Denial is a successful return of zero. On admission the receipt gives the exact peaks, net debits, dropped arrays and capacities, reservation outcomes, shortfalls and ordered quota movements. |
-| Named pool | [`Wasm.Pool.deploy`](../V/Wasm/Source.lean) checks any declared header and optional `--allow` caps. `Verified.settles` accounts for payment and refund. `Verified.authorized` covers every prefix of the quota trace when caps are supplied. `Verified.relink` requires unchanged pool tokens and a freshly validated replacement. The bills and traces can differ while both modules meet the same header. |
-| Open `--word FN` | [`Wasm.Kernel.paid`](../V/Wasm/WordCheck.lean) connects a call funded at the source price to the same result in the module for arbitrary arguments. `feedback` can tighten the published upper bound using the decoded result range. A cheaper target leaves the source price unchanged. |
+| Closed pool | [`Wasm.Pool.refines` and `delivers_iff`](../Lorenz/Wasm/Validate.lean) cover all unsigned 32-bit triples of steps, cells and frames. Denial is a successful return of zero. On admission the receipt gives the exact peaks, net debits, dropped arrays and capacities, reservation outcomes, shortfalls and ordered quota movements. |
+| Named pool | [`Wasm.Pool.deploy`](../Lorenz/Wasm/Source.lean) checks any declared header and optional `--allow` caps. `Verified.settles` accounts for payment and refund. `Verified.authorized` covers every prefix of the quota trace when caps are supplied. `Verified.relink` requires unchanged pool tokens and a freshly validated replacement. The bills and traces can differ while both modules meet the same header. |
+| Open `--word FN` | [`Wasm.Kernel.paid`](../Lorenz/Wasm/WordCheck.lean) connects a call funded at the source price to the same result in the module for arbitrary arguments. `feedback` can tighten the published upper bound using the decoded result range. A cheaper target leaves the source price unchanged. |
 
 To fix a source and a module independently, combine `checkPool` and
-`checkWasm` in [`Named.Source.checkWasm_sound`](../V/Wasm/Source.lean).
+`checkWasm` in [`Named.Source.checkWasm_sound`](../Lorenz/Wasm/Source.lean).
 Both checks select the same client and typed program. The
 [refund proof](CompilerProof.md) fixes two source texts and 153 bytes,
 then derives one unit spent and four returned at every covered storage
@@ -110,20 +110,20 @@ size. For arbitrary conforming provider substitutions,
 `Named.Source.Guarantees.compiled` transfers the portable observation
 after validation against the new environment.
 
-The compiler can also help [check a source bound](../V/Scalar.lean).
-[`Wasm.Kernel.proveBound`](../V/Wasm/WordEmit.lean) tries to establish
+The compiler can also help [check a source bound](../Lorenz/Scalar.lean).
+[`Wasm.Kernel.proveBound`](../Lorenz/Wasm/WordEmit.lean) tries to establish
 `ensures result <= N` before publishing the proposed clause. Calls use
 the published formulas available to the client. This keeps a hidden
 callee body out of the proof even when a separate linked `--word` build
-can unfold it. For [`lane`](../examples/compiler/fields.vlib), run
-`v price examples/compiler/fields.vlib lane 0` to see the original bound
+can unfold it. For [`lane`](../examples/compiler/fields.lorlib), run
+`lorenz price examples/compiler/fields.lorlib lane 0` to see the original bound
 and the size of the module that proves the tighter bound of 15.
 
-With `--suggest`, [`Wasm.Kernel.Suggestion`](../V/Wasm/Suggest.lean)
+With `--suggest`, [`Wasm.Kernel.Suggestion`](../Lorenz/Wasm/Suggest.lean)
 relates the parsed source formula to all returns of the original helper.
 Its `bounded` theorem justifies the recovered ceiling. Exact claims,
 including those proposed by a compiler, are
-[checked separately](../V/ScalarExact.lean) before any use of their
+[checked separately](../Lorenz/ScalarExact.lean) before any use of their
 ranges or reuse in code generation.
 
 ## GPU maps
@@ -132,11 +132,11 @@ The [GPU commands](Gpu.md) have three distinct conclusions.
 
 | Check | Evidence and scope |
 | --- | --- |
-| `v check` or `v gpu FILE FN` | [`Gpu.Job`](../V/Gpu/Contract.lean) checks that the rounded grid fits the 32-bit index space and that logical reads, writes and the sum of helper prices fit the requested caps. Device limits remain pending. |
-| `--inspect IMAGE` | [`Gpu.Inspection.linked`](../V/Gpu/Check.lean) ties the metadata, descriptor and code to the [submitted image](../V/Gpu/ElfProof.lean). Inspection checks arity, workgroup size, reported resources and any allocation requirement. A different computation can pass these checks. |
-| `--certify IMAGE` | [`Gpu.Native.Certificate`](../V/Gpu/Validate.lean) adds instruction decoding and checks the register footprint, indexing, tail guard and word computation. `step` gives the linked helper's result for each active lane and no access for an idle lane. `address_ok` proves aligned, in-bounds addressing for valid regions. `full_trace` gives the exact logical byte totals in any permutation of the grid. |
+| `lorenz check` or `lorenz gpu FILE FN` | [`Gpu.Job`](../Lorenz/Gpu/Contract.lean) checks that the rounded grid fits the 32-bit index space and that logical reads, writes and the sum of helper prices fit the requested caps. Device limits remain pending. |
+| `--inspect IMAGE` | [`Gpu.Inspection.linked`](../Lorenz/Gpu/Check.lean) ties the metadata, descriptor and code to the [submitted image](../Lorenz/Gpu/ElfProof.lean). Inspection checks arity, workgroup size, reported resources and any allocation requirement. A different computation can pass these checks. |
+| `--certify IMAGE` | [`Gpu.Native.Certificate`](../Lorenz/Gpu/Validate.lean) adds instruction decoding and checks the register footprint, indexing, tail guard and word computation. `step` gives the linked helper's result for each active lane and no access for an idle lane. `address_ok` proves aligned, in-bounds addressing for valid regions. `full_trace` gives the exact logical byte totals in any permutation of the grid. |
 
-[`Gpu.Native.Certificate.end_to_end`](../V/Gpu/Certified.lean)
+[`Gpu.Native.Certificate.end_to_end`](../Lorenz/Gpu/Certified.lean)
 connects the submitted bytes to a complete trace. Each output slot
 occurs once, and actual source charges fit the declared budget.
 [`GpuProof.concrete`](../tests/GpuImage.lean) specializes this to the
@@ -144,7 +144,7 @@ occurs once, and actual source charges fit the declared budget.
 offline [GPU solver](Gpu.md#what-the-checks-establish).
 
 With a caller-supplied `--profile`,
-[`Gpu.Shape.feasible_iff`](../V/Gpu/Model.lean) characterizes how many
+[`Gpu.Shape.feasible_iff`](../Lorenz/Gpu/Model.lean) characterizes how many
 whole groups fit after allocation rounding. `Inspection.required`
 establishes the requested minimum, defaulting to one group. An explicit
 `resident_groups` requirement needs a profile when inspecting or
@@ -153,29 +153,29 @@ images and can rank the ones that pass these checks.
 
 ## Pool commands
 
-For named pools, [`Named.Parsed`](../V/SourceClaims.lean) records successful
+For named pools, [`Named.Parsed`](../Lorenz/SourceClaims.lean) records successful
 header parsing and compilation of the root's pool tokens. `Parsed.compiled`
 also assumes successful graph elaboration and `parsePool`. All the
 `Parsed` results below refer to that fixed block. Structural files use
-[`Source.check_sound`](../V/Source.lean) and
-[`Verify.source_sound`](../V/Verify.lean) after `Source.check` succeeds.
+[`Source.check_sound`](../Lorenz/Source.lean) and
+[`Verify.source_sound`](../Lorenz/Verify.lean) after `Source.check` succeeds.
 Both frontends use the same typed block and receipt checks.
 
 | Command | Evidence required and conclusion |
 | --- | --- |
-| `check` estimate | [`Block.quote_sound`](../V/Check.lean) bounds usage at every cell count. `Parsed.check_sound` needs `block.check b = true` and gives admission at that budget. A larger estimate can leave a cheaper run possible. |
-| `check` with a header | `Parsed.header_sound` needs the parsed claim and a successful sweep for its goal. It proves admission and the requested observation at every size from the declared minimum. [`Claim.sound`](../V/Claims.lean) adds cell, frame and step settlement. The estimate and header are separate checks. |
-| `run`, `trace` | [`Evaluate.run`](../V/Evaluate.lean) returns a receipt with the exact run and event history on success. Given a successful `Evaluate.fits` at that size, `Parsed.run_sound` proves admission, history and settlement. |
+| `check` estimate | [`Block.quote_sound`](../Lorenz/Check.lean) bounds usage at every cell count. `Parsed.check_sound` needs `block.check b = true` and gives admission at that budget. A larger estimate can leave a cheaper run possible. |
+| `check` with a header | `Parsed.header_sound` needs the parsed claim and a successful sweep for its goal. It proves admission and the requested observation at every size from the declared minimum. [`Claim.sound`](../Lorenz/Claims.lean) adds cell, frame and step settlement. The estimate and header are separate checks. |
+| `run`, `trace` | [`Evaluate.run`](../Lorenz/Evaluate.lean) returns a receipt with the exact run and event history on success. Given a successful `Evaluate.fits` at that size, `Parsed.run_sound` proves admission, history and settlement. |
 | `funding` | With the same receipt, `Parsed.funding_iff` characterizes admission by all three peaks. At fixed adequate storage and depth, the step peak is the minimum draw. `Parsed.funding_quotas` identifies each quota peak and net. |
-| `verify` | A successful sweep gives `Parsed.verify_sound` at every size from the start. [`Verify.Holds`](../V/Verify.lean) requires admission plus any requested observation, which can be a prefix of the first drop, the exact list or a suffix of whole dropped arrays, plus selected spending bounds. |
-| `explore` | A completed [`Evaluate.table`](../V/Scan.lean) gives the reference table. [`Profile.complete` and `exact_row`](../V/Profile.lean) cover every larger size. `Parsed.explore_iff` characterizes uniform funding, including inadequate storage. |
-| `require` | A table starting at zero gives `Parsed.require_iff` via [`Profile.least_storage`](../V/Require.lean). It identifies the least sufficient threshold or proves none exists for the goal. |
-| `compare` | Both tables must complete from the same start. The CLI also checks storage on both sides. No conflicts gives identical ordered drop data and per-name spending by `Parsed.compare_delivery`. [`Profile.changed_delivery`](../V/Profile.lean) gives a witness for a conflicting pair. Each program needs its own funding. |
-| `portable` | [`Block.portable_bound`](../V/Check.lean) and [`Parsed.portable_sound`](../V/Portable.lean) bound the same compiled client under every typed procedure environment. A passing portable budget buys admission at that size and above. Optional `--spends` checks spending bounds from public clauses. Add `--drops` or `--suffix` to [require data](#portable-releases) too. |
+| `verify` | A successful sweep gives `Parsed.verify_sound` at every size from the start. [`Verify.Holds`](../Lorenz/Verify.lean) requires admission plus any requested observation, which can be a prefix of the first drop, the exact list or a suffix of whole dropped arrays, plus selected spending bounds. |
+| `explore` | A completed [`Evaluate.table`](../Lorenz/Scan.lean) gives the reference table. [`Profile.complete` and `exact_row`](../Lorenz/Profile.lean) cover every larger size. `Parsed.explore_iff` characterizes uniform funding, including inadequate storage. |
+| `require` | A table starting at zero gives `Parsed.require_iff` via [`Profile.least_storage`](../Lorenz/Require.lean). It identifies the least sufficient threshold or proves none exists for the goal. |
+| `compare` | Both tables must complete from the same start. The CLI also checks storage on both sides. No conflicts gives identical ordered drop data and per-name spending by `Parsed.compare_delivery`. [`Profile.changed_delivery`](../Lorenz/Profile.lean) gives a witness for a conflicting pair. Each program needs its own funding. |
+| `portable` | [`Block.portable_bound`](../Lorenz/Check.lean) and [`Parsed.portable_sound`](../Lorenz/Portable.lean) bound the same compiled client under every typed procedure environment. A passing portable budget buys admission at that size and above. Optional `--spends` checks spending bounds from public clauses. Add `--drops` or `--suffix` to [require data](#portable-releases) too. |
 
 ## Portable releases
 
-[`Releases.sound`](../V/Releases.lean) pairs a value description with
+[`Releases.sound`](../Lorenz/Releases.lean) pairs a value description with
 a second component for the history. A drop records the released array
 at the front of this stack. A replaceable call forgets the stack. Its
 returned values still satisfy the public clauses. The analysis reuses
@@ -183,41 +183,41 @@ the same sequence, choice and iteration rules as other facts. A local
 release after the call can establish a suffix. Forgetting arrays on an
 analysis limit discards any claim of completeness.
 
-An array created in the client can have a [repeated prefix](../V/Period.lean).
+An array created in the client can have a [repeated prefix](../Lorenz/Period.lean).
 The content invariant says its words equal `B` repeated some number of
 times followed by `T`. A separate proof gives the length `L`. For
 nonempty `B` the unique count is `(L − length(T)) / length(B)`.
 An empty block leaves only `T`. `Tracks.period` validates the initial
 pattern and `Sequence.pack_ok` verifies a new decomposition by expansion.
-[`Progression.predict_sound`](../V/Progression.lean) checks the inductive
+[`Progression.predict_sound`](../Lorenz/Progression.lean) checks the inductive
 step for an arbitrary later visit. The candidate period alone proves
 nothing about future writes. A positive length lets
-[`Tracks.expose`](../V/Sequence.lean) expose one last complete block
-before popping a word. [`Output.expand_ok`](../V/Output.lean) justifies
+[`Tracks.expose`](../Lorenz/Sequence.lean) expose one last complete block
+before popping a word. [`Output.expand_ok`](../Lorenz/Output.lean) justifies
 reconstruction when the length is exact and the result fits the limit.
 
-[`Block.outputs_cover`](../V/Output.lean) relates those descriptions to
+[`Block.outputs_cover`](../Lorenz/Output.lean) relates those descriptions to
 the actual `Store.drops` in execution order for every environment and
 cell count. `Output.proves_sound` checks one description. `Parsed.portable_output`
 combines all exits with admission and spending. Its conclusion is the
 same `Verify.Holds` as a successful linked check, universally quantified
-over providers. For `--suffix`, [`Verify.Holds.suffix`](../V/Verify.lean)
+over providers. For `--suffix`, [`Verify.Holds.suffix`](../Lorenz/Verify.lean)
 says that some earlier list followed by the requested arrays is the
 whole observed list. No word may be added inside a requested array.
 
 ## Equivalence after admission
 
-[`Prog.admittedTrace`](../V/TraceLaws.lean) observes the returned value,
+[`Prog.admittedTrace`](../Lorenz/TraceLaws.lean) observes the returned value,
 exact usage and entire ordered history of an admitted run. Rejection
 returns no observation. `admittedTrace_iff` connects that choice to
 gate-by-gate admission. Sequencing is associative for this observation.
 The individual rules for sequencing, products, branching, looping and
 calling preserve equality under a surrounding program.
 
-[`splitChoice.expansion`](../V/Quota.lean) identifies the conditional
-split with a split, a match and an unpack. [`reserveChoice.expansion`](../V/Request.lean)
+[`splitChoice.expansion`](../Lorenz/Quota.lean) identifies the conditional
+split with a split, a match and an unpack. [`reserveChoice.expansion`](../Lorenz/Request.lean)
 identifies a scoped reservation with a dynamic issue and a match. The
-[choice laws](../V/Variant.lean) `Choice.prepare_trace` and `Choice.after_trace`
+[choice laws](../Lorenz/Variant.lean) `Choice.prepare_trace` and `Choice.after_trace`
 cover the resulting typed continuations under every provider binding.
 The cheaper literal specialization of `issue` is outside the second law.
 These proofs concern execution of the compiled commands. Source limits, static
@@ -232,36 +232,36 @@ and equal admission behavior at every budget.
 
 ## Named quotas
 
-A successful [pool parse](../V/SourceClaims.lean) retains the typed body
-and its grants. [`Parsed.quotas`](../V/Ledger.lean) identifies the grant
+A successful [pool parse](../Lorenz/SourceClaims.lean) retains the typed body
+and its grants. [`Parsed.quotas`](../Lorenz/Ledger.lean) identifies the grant
 parser's result and proves that for each name, total spending plus returns
 equals the declared amount. It holds for every choice of free cells and
 every conforming procedure environment. `Parsed.receipt_quotas` connects
 that result to the evaluator's exact log, including an upper bound on
-every prefix. [`Signature.Implementation.conserves`](../V/Accounts.lean) proves the local form
+every prefix. [`Signature.Implementation.conserves`](../Lorenz/Accounts.lean) proves the local form
 for a procedure's input and output. An external typed implementation
 must prove that it contains no grant or settlement operations.
 
-Each quota event has two [gate projections](../V/QuotaDemand.lean).
-[`Demand.replay_iff`](../V/Resource.lean) characterizes a successful
+Each quota event has two [gate projections](../Lorenz/QuotaDemand.lean).
+[`Demand.replay_iff`](../Lorenz/Resource.lean) characterizes a successful
 replay by its peak requirement and signed net cost. In the program,
-[`Shape.accounts`](../V/Accounts.lean) replays the transfers from the
+[`Shape.accounts`](../Lorenz/Accounts.lean) replays the transfers from the
 units in its inputs. At the pool boundary, `Enclosed.program_replay`
 starts and finishes at zero. On the caller's side,
 `Enclosed.caller_demand` gives a peak equal to the declared grant and a
 net equal to the actual spending. [`Parsed.funding_quotas` and
-`Parsed.funding_return`](../V/GrantLimit.lean) establish the values in
+`Parsed.funding_return`](../Lorenz/GrantLimit.lean) establish the values in
 the quota lines of `funding` from the actual metered receipt.
 
-[`Ledger.report_total`](../V/Spending.lean) links the observation used
-by the checker to the sum of the spend events. [`Verify.Holds.spending_range`](../V/Verify.lean)
+[`Ledger.report_total`](../Lorenz/Spending.lean) links the observation used
+by the checker to the sum of the spend events. [`Verify.Holds.spending_range`](../Lorenz/Verify.lean)
 recovers the inclusive bounds for each requested name. `Holds.spends`
 specializes this to equality. A grant supplies a
 zero entry, including for a name with no spending. The conservation
 theorem sums grants by name and needs no uniqueness assumption.
 
-[`Grant.parse_valid`](../V/Quota.lean) gives unique names and local
-keys, at most 64 grants and 32-bit amounts. [`Parsed.grant_paid`](../V/Balance.lean)
+[`Grant.parse_valid`](../Lorenz/Quota.lean) gives unique names and local
+keys, at most 64 grants and 32-bit amounts. [`Parsed.grant_paid`](../Lorenz/Balance.lean)
 therefore equates the debit and return together to **one declaration**.
 `Shape.input_bound` uses a proof-only observer of primitive inputs,
 including the edits that evaluate expressions. `Parsed.input_units` and
@@ -273,23 +273,23 @@ entire balance. The result assumes a parsed pool. Standalone procedures
 still quantify over arbitrary natural inputs, and arithmetic on words
 can wrap.
 
-[`Enclosed.report_lookup`](../V/QuotaNames.lean) identifies the reported
+[`Enclosed.report_lookup`](../Lorenz/QuotaNames.lean) identifies the reported
 names with the declared names. `Shape.locality` proves the key step.
 A procedure receiving no owner of some name cannot produce an owner or
 event for that name. This needs an owner count in addition to the balance
 because an empty owner can still produce a zero-spend event.
 
-[`Ledger.report_eq`](../V/Spending.lean) proves that comparison is
+[`Ledger.report_eq`](../Lorenz/Spending.lean) proves that comparison is
 independent of declaration order and payment subdivision. Given both
-completed tables, [`Parsed.compare_iff`](../V/QuotaNames.lean) proves
+completed tables, [`Parsed.compare_iff`](../Lorenz/QuotaNames.lean) proves
 that there is no conflict exactly when the dropped words in order, the
 set of granted names and the total spent under each name agree at every
 covered storage size. The CLI additionally checks storage sufficiency.
 
-With `--allow`, [`Grant.checkLimits`](../V/GrantLimit.lean) checks the
+With `--allow`, [`Grant.checkLimits`](../Lorenz/GrantLimit.lean) checks the
 total grant for each name against a separate table supplied by the
 runner. `Parsed.within_limits` bounds the grant and the sum of spending
-and returns on every prefix. [`Parsed.authorized`](../V/QuotaNames.lean)
+and returns on every prefix. [`Parsed.authorized`](../Lorenz/QuotaNames.lean)
 also requires the name of every movement to be in that table. Both
 hold across procedure changes. `Parsed.allowance_iff` proves the policy
 succeeds exactly when each declared name is authorized and its caller
@@ -297,14 +297,14 @@ gates replay from the supplied balance. Without this option the runner accepts
 the source's choice of grants. Argument parsing and the selection of
 limits by the caller remain outside these theorems.
 
-[`Effects.quiet`](../V/Effects.lean) proves a zero debit when the name
+[`Effects.quiet`](../Lorenz/Effects.lean) proves a zero debit when the name
 cannot reach a payment. Primitive payments mention a single name.
 Branches combine both sets of possible payments. Procedures can spend
 only the units they receive. The checker traverses the argument types,
 including both alternatives of a sum and the fixed representation under
 each seal. A provider's current body is irrelevant to that test.
 
-[`Enclosed.range_sound` and `Parsed.portable_range`](../V/QuotaBounds.lean)
+[`Enclosed.range_sound` and `Parsed.portable_range`](../Lorenz/QuotaBounds.lean)
 bound the actual history and establish every requested spending
 claim when `coversSpending` succeeds. `Parsed.portable_spends` gives
 the single-amount case. Their premise is independent of
@@ -313,35 +313,35 @@ claim's own bounds, independently of the command's requested
 `--spends` bounds. Use the portable admission theorem as well to
 conclude that the run is funded. A wide interval is insufficient evidence
 for a precise spend. It need not have witnesses at both endpoints.
-[`Parsed.portable_goal`](../V/QuotaNames.lean) combines a portable budget
+[`Parsed.portable_goal`](../Lorenz/QuotaNames.lean) combines a portable budget
 and portable spending bounds into `Verify.Holds` with no array observation
 for all providers and all larger storage sizes.
 
-[`Progression.predict_sound`](../V/Progression.lean) proves every inferred
+[`Progression.predict_sound`](../Lorenz/Progression.lean) proves every inferred
 constant-rate segment against `Prog.iter` for the exact number of visits
-it covers. [`Holds.of_entails`](../V/Strength.lean) justifies using a
+it covers. [`Holds.of_entails`](../Lorenz/Strength.lean) justifies using a
 stronger result to establish the requested facts at the next visit.
-[`Mark.inFirst_iff`](../V/Fact.lean) preserves the meaning
+[`Mark.inFirst_iff`](../Lorenz/Fact.lean) preserves the meaning
 of the existing facts, including sequence origins, when adding fresh
 variables for the changing amounts.
 
-[`Analysis.across_sound`](../V/Flow.lean) preserves every alternative
+[`Analysis.across_sound`](../Lorenz/Flow.lean) preserves every alternative
 through the next transfer, including a join of numeric intervals before
-a short continuation. [`Mark.shared_ok`](../V/Strength.lean) proves that
+a short continuation. [`Mark.shared_ok`](../Lorenz/Strength.lean) proves that
 a joined description holds for each original alternative.
 
-[`Progression.optional_sound`](../V/OptionalStep.lean) bounds payments
+[`Progression.optional_sound`](../Lorenz/OptionalStep.lean) bounds payments
 when a visit can leave the amount unchanged. It also verifies a mix of
-mandatory and optional charges against one common visit count. [`Change.Rate.step`](../V/Change.lean)
+mandatory and optional charges against one common visit count. [`Change.Rate.step`](../Lorenz/Change.lean)
 justifies both sides of a proposed change on an arbitrary projection.
 `Change.Offset.times_succ` and `Change.Rate.iter` compose the resulting
 lower and upper bounds through every visit. `Change.infer_sound` checks
 the observations used to start that induction. These offsets describe
 saturating bounds. Admission still requires every peak to fit.
-[`Holds.tighten`](../V/Strength.lean) combines independently proved facts
+[`Holds.tighten`](../Lorenz/Strength.lean) combines independently proved facts
 about the same value.
 
-[`Analysis.loop_sound`](../V/Iteration.lean) joins the segments, payment
+[`Analysis.loop_sound`](../Lorenz/Iteration.lean) joins the segments, payment
 bounds, ordinary iteration and invariants. The suffix proof
 uses the free space left by individual visits, including on hypothetical
 runs below the storage threshold. `Analysis.segmentLimit_bound` accounts
@@ -352,7 +352,7 @@ that are discarded or retried at a shorter length.
 clauses and conservation to prove all-or-nothing assembly for an arbitrary
 provider. [Worker.publicOutcome](../Proofs/Worker.lean) proves the
 per-send debit, exact append, progress with credit and spare capacity,
-and restoration on refusal. Both use [`v_clauses`](Lean.md#read-the-public-clauses)
+and restoration on refusal. Both use [`lorenz_clauses`](Lean.md#read-the-public-clauses)
 to recover the public promises. `Worker.payment` requires an extra law
 about progress on a resize. `Worker.certified` proves it for the
 supplied implementation.
@@ -370,7 +370,7 @@ composition and observing **all** of its array drops are separate
 obligations.
 
 [SendPair.certified](../Proofs/SendPair.lean) uses only the public
-signature of [a wrapper](../examples/quotas/pair.vlib). The payment
+signature of [a wrapper](../examples/quotas/pair.lorlib). The payment
 equals the length of the accepted prefix. It lies between
 `min(2, credit, room)` and `min(2, credit)` inclusive. This theorem
 makes no assumption that a replacement delegates to the original
@@ -378,66 +378,66 @@ single-message provider.
 
 ## Libraries and replacement
 
-[`PriceBound`](../V/Interface.lean) states the growth and amortized
+[`PriceBound`](../Lorenz/Interface.lean) states the growth and amortized
 charge inequalities on executions. `Growth` bounds both logical size
 and capacity plus potential. A pure edit must preserve total backing
-capacity. [`Shape.estimate`](../V/Block.lean) proves both growth
-inequalities and the direct bound. [`PriceBound.ofShape`](../V/Pricing.lean)
-recovers the structural price. In [the loop proof](../V/Storage.lean),
+capacity. [`Shape.estimate`](../Lorenz/Block.lean) proves both growth
+inequalities and the direct bound. [`PriceBound.ofShape`](../Lorenz/Pricing.lean)
+recovers the structural price. In [the loop proof](../Lorenz/Storage.lean),
 `Kind.storage_bounds` places the fixed portion of the storage inside
 its type’s range. `PriceBound.reuse` applies
-[`Shape.balanced`](../V/Conservation.lean) with the unused portion of
+[`Shape.balanced`](../Lorenz/Conservation.lean) with the unused portion of
 that range held in reserve. It bounds the peak and net change across
 the entire loop, including changes of alternative. [`Procedure.quote_fits`
-and `Procedure.sound`](../V/Pool.lean) show that a linked estimate
+and `Procedure.sound`](../Lorenz/Pool.lean) show that a linked estimate
 fits the bill and still covers the execution.
 
 | Command | Evidence required and conclusion |
 | --- | --- |
-| Library `interface`, `check`, `price` | For elaborated definitions, [`Scalar.Helper`](../V/ScalarExpr.lean) carries proofs of cost, range and any exact formula. [`Loan.Func.sound`](../V/Loan/Program.lean) bounds work at the maximum input length and [`index_safe`](../V/Loan/Safety.lean) excludes invalid accesses. [`Stream.Func.work_bounded` and `bounded`](../V/Stream/Sound.lean) bound one pass and emissions when each reader fits the size. |
-| Procedure `check`, `price` | Given a bound on logical input size, [`Procedure.billed`](../V/Provider.lean) covers dispatch, work and growth. [`Procedure.sound` and `obeys_declared`](../V/Pool.lean) cover the linked estimate and resolved exit clauses respectively. |
-| `next`, `if fits` | Given a resolved method and sufficient size bound, its bill covers the method. [`Next.test_run`](../V/NextTest.lean) checks the actual handle size. [`Next.dispatch_sound`](../V/Next.lean) proves admission for a typed implementation with matching arguments and a sufficient budget. See L3 below. |
-| `check NEW --against OLD` | [`Compatible`](../V/SourceClaims.lean) includes nominal types, public measure paths and methods, procedure conformance and a successful library check. [`Modules.against_sound`](../V/Replace.lean) and [`Named.conforms_sound`](../V/Provider.lean) give matching exports with the checked bounds, word formulas and procedure clauses. |
-| `relink` | [`relinkGraphs`](../Main.lean) returns evidence of [`Relinked`](../V/SourceClaims.lean) for the loaded graphs and chosen path. [`Rewire.edges` and `unique_paths`](../V/Modules.lean) describe the substituted sources and their unique canonical paths. The provider selected in the rebuilt registry is compatible and both registries have the same client path and pool tokens. `Parsed.relink_sound` proves both satisfy the original header, including any exact drops and spending bounds, at every covered size. A headerless client has no delivery guarantee. |
+| Library `interface`, `check`, `price` | For elaborated definitions, [`Scalar.Helper`](../Lorenz/ScalarExpr.lean) carries proofs of cost, range and any exact formula. [`Loan.Func.sound`](../Lorenz/Loan/Program.lean) bounds work at the maximum input length and [`index_safe`](../Lorenz/Loan/Safety.lean) excludes invalid accesses. [`Stream.Func.work_bounded` and `bounded`](../Lorenz/Stream/Sound.lean) bound one pass and emissions when each reader fits the size. |
+| Procedure `check`, `price` | Given a bound on logical input size, [`Procedure.billed`](../Lorenz/Provider.lean) covers dispatch, work and growth. [`Procedure.sound` and `obeys_declared`](../Lorenz/Pool.lean) cover the linked estimate and resolved exit clauses respectively. |
+| `next`, `if fits` | Given a resolved method and sufficient size bound, its bill covers the method. [`Next.test_run`](../Lorenz/NextTest.lean) checks the actual handle size. [`Next.dispatch_sound`](../Lorenz/Next.lean) proves admission for a typed implementation with matching arguments and a sufficient budget. See L3 below. |
+| `check NEW --against OLD` | [`Compatible`](../Lorenz/SourceClaims.lean) includes nominal types, public measure paths and methods, procedure conformance and a successful library check. [`Modules.against_sound`](../Lorenz/Replace.lean) and [`Named.conforms_sound`](../Lorenz/Provider.lean) give matching exports with the checked bounds, word formulas and procedure clauses. |
+| `relink` | [`relinkGraphs`](../Main.lean) returns evidence of [`Relinked`](../Lorenz/SourceClaims.lean) for the loaded graphs and chosen path. [`Rewire.edges` and `unique_paths`](../Lorenz/Modules.lean) describe the substituted sources and their unique canonical paths. The provider selected in the rebuilt registry is compatible and both registries have the same client path and pool tokens. `Parsed.relink_sound` proves both satisfy the original header, including any exact drops and spending bounds, at every covered size. A headerless client has no delivery guarantee. |
 
-[`Bound.fits_sound` and `Quote.publish`](../V/Loan/Compare.lean) justify
-the polynomial ceilings for loans and streams. [Formula.bound_eval](../V/Stream/Formula.lean)
+[`Bound.fits_sound` and `Quote.publish`](../Lorenz/Loan/Compare.lean) justify
+the polynomial ceilings for loans and streams. [Formula.bound_eval](../Lorenz/Stream/Formula.lean)
 connects the stream's work and emission formulas to those same bounds.
-The [public view](../V/Public.lean) renders the selected bindings and
+The [public view](../Lorenz/Public.lean) renders the selected bindings and
 their signatures. For `--resources`, `Kind.resources_iff` identifies
 the listed names with the ones used by the authority check.
 `Named.Types.covers_resources` preserves the aggregate storage and
 quota summary of each compatible owner type. Text formatting remains
 outside the proof boundary.
 
-[Amount.le_iff](../V/Amount.lean) characterizes comparison for independent
+[Amount.le_iff](../Lorenz/Amount.lean) characterizes comparison for independent
 natural observations. `eval_join` proves pointwise maximum and `shift_ref`
 connects successive changes to the resource algebra. The
-[interval rules](../V/Interval.lean) and [storage proofs](../V/Extent.lean)
+[interval rules](../Lorenz/Interval.lean) and [storage proofs](../Lorenz/Extent.lean)
 cover changes to length, width and spare.
-[Partition](../V/Partition.lean) tracks remaining balances through
-splits and merges. [WordFlow](../V/WordFlow.lean) proves that its bounded
+[Partition](../Lorenz/Partition.lean) tracks remaining balances through
+splits and merges. [WordFlow](../Lorenz/WordFlow.lean) proves that its bounded
 simplifications preserve the value of a word expression.
-[Analysis.loop_sound](../V/Iteration.lean) relates repeated analysis to
+[Analysis.loop_sound](../Lorenz/Iteration.lean) relates repeated analysis to
 the interpreter, including loss of precision when its allowance runs out.
-[Fact.check_sound](../V/Post/Split.lean) checks the provider's clauses.
-[Fact.publish_sound](../V/Post.lean) justifies the caller's deductions.
-[Post.possible_sound](../V/Post.lean) proves that filtering contradictory
+[Fact.check_sound](../Lorenz/Post/Split.lean) checks the provider's clauses.
+[Fact.publish_sound](../Lorenz/Post.lean) justifies the caller's deductions.
+[Post.possible_sound](../Lorenz/Post.lean) proves that filtering contradictory
 numeric bounds retains every reachable result.
 These theorems concern resolved observations. Numeric equality expands
 into a lower and an upper bound. A sequence clause compares initialized
-words directly. [Satisfies.append_eq](../V/Post/Path.lean) gives
+words directly. [Satisfies.append_eq](../Lorenz/Post/Path.lean) gives
 the exact input prefix and ordered suffix on a reached result path.
 `Satisfies.contents_eq` specializes this to preservation.
-[Post.rebase_sound](../V/Post.lean) transports that input path through
+[Post.rebase_sound](../Lorenz/Post.lean) transports that input path through
 a call and substitutes the word arguments. Each term must be exact.
-[Tracks.pop](../V/Sequence.lean) recovers both the predecessor and
+[Tracks.pop](../Lorenz/Sequence.lean) recovers both the predecessor and
 the final word in a known nonempty suffix. `fitsWords` prevents a
 larger natural from being mistaken for that 32-bit word.
-[write_copies](../V/Pool.lean) relates a constant indexed write to
-the ordinary ticket fill. [Post.present_sound and Post.absent_sound](../V/Post/Path.lean)
+[write_copies](../Lorenz/Pool.lean) relates a constant indexed write to
+the ordinary ticket fill. [Post.present_sound and Post.absent_sound](../Lorenz/Post/Path.lean)
 distinguish known, missing and opaque paths. An exclusion requires
-the whole path to be absent. [Clause.covers_sound](../V/Post/Compare.lean)
+the whole path to be absent. [Clause.covers_sound](../Lorenz/Post/Compare.lean)
 preserves these clauses under replacement.
 
 ## Data laws for library code
@@ -446,11 +446,11 @@ The [library proofs](Lean.md) cover stack push and pop, sorted insertion,
 one pass of the merge stream and the [funded encoder countdown](Resumption.md#counting-funded-resumes).
 Run `lake build Proofs` and
 `lake env lean examples/LibraryLaws.lean` to review their claims.
-[Signature.certifies_iff](../V/Refinement.lean) reuses the ordinary
-contract of a matching provider. [Import.substituteWith](../V/Refinement.lean)
+[Signature.certifies_iff](../Lorenz/Refinement.lean) reuses the ordinary
+contract of a matching provider. [Import.substituteWith](../Lorenz/Refinement.lean)
 applies the link theorem to clients that require the additional law.
-[View.sound](../V/Boundary.lean) relates the program with visible calls
-to the ordinary linked execution, including usage. [OpenBody.sound](../V/Proof/Open.lean)
+[View.sound](../Lorenz/Boundary.lean) relates the program with visible calls
+to the ordinary linked execution, including usage. [OpenBody.sound](../Lorenz/Proof/Open.lean)
 applies the same continuation transformer at these boundaries.
 [Primed.fromDrain](../Proofs/Primed.lean) composes two levels of source calls
 under a single provider environment. Its assumptions identify which
@@ -461,27 +461,27 @@ semantics for the source language.
 
 ## Demonstrations
 
-Run `v demo --help` for the commands below. Lean clients importing
-`V` get the language without these examples. The executable imports
+Run `lorenz demo --help` for the commands below. Lean clients importing
+`Lorenz` get the language without these examples. The executable imports
 the demonstrations separately and includes them in the axiom audit.
 
 `guarantee log` and `guarantee ingest` use evidence about [embedded
-sources](../V/Examples.lean) at the supplied cell count. `Examples.log`
+sources](../Lorenz/Examples.lean) at the supplied cell count. `Examples.log`
 checks both sources at two frames. `Examples.reading` checks the exact
-draw and drops at three frames. The [demo commands](../V/Demo.lean)
+draw and drops at three frames. The [demo commands](../Lorenz/Demo.lean)
 execute separate Lean programs.
 
 | Command | Model and premises |
 | --- | --- |
-| `booking` | [`Booking.client_result` and `pool_result`](../V/Booking.lean) give the arrays and usage at four cells. |
-| `log` | [`SampleLog.portable` and `funded`](../V/Retry.lean) require a conforming provider and at least five cells. Admission uses the stated draw and two frames. |
-| `ingest`, `ingest-early` | [`Ingest.admitted_iff` and `profile_exact`](../V/Ingest.lean) characterize admission and the outcomes from seven cells for the chosen release order. |
-| `codec` | [`Codec.encode_exact` and `decode_exact`](../V/Codec.lean) give data and work for the actual input length and previous word. |
+| `booking` | [`Booking.client_result` and `pool_result`](../Lorenz/Booking.lean) give the arrays and usage at four cells. |
+| `log` | [`SampleLog.portable` and `funded`](../Lorenz/Retry.lean) require a conforming provider and at least five cells. Admission uses the stated draw and two frames. |
+| `ingest`, `ingest-early` | [`Ingest.admitted_iff` and `profile_exact`](../Lorenz/Ingest.lean) characterize admission and the outcomes from seven cells for the chosen release order. |
+| `codec` | [`Codec.encode_exact` and `decode_exact`](../Lorenz/Codec.lean) give data and work for the actual input length and previous word. |
 
 ## Proof boundaries
 
 - **Source and CLI.** Filesystem resolution, lexing, name binding,
-  [measure resolution](../V/Measure.lean), lowering and rendering are
+  [measure resolution](../Lorenz/Measure.lean), lowering and rendering are
   reviewed as code. There is no independent text semantics or theorem
   about printed output. A valid proof about a resolved path would
   survive a bug selecting the wrong path. [Generated parser tests](../tests/Measures.lean)
@@ -490,27 +490,27 @@ execute separate Lean programs.
   Six fixed declarations also have checked field equalities for every
   value of the associated type. Parsed clauses imply preservation or an
   exact two-word append for arbitrary input and output buffers.
-- **Provider selection (L1).** [`Parsed.substitute`](../V/Portable.lean)
+- **Provider selection (L1).** [`Parsed.substitute`](../Lorenz/Portable.lean)
   requires `CoversCalls` for the compiled client. Each direct call
-  selects the supplied implementation. [Completeness](../V/Block.lean)
+  selects the supplied implementation. [Completeness](../Lorenz/Block.lean)
   proves those bindings determine the entire linked client. The command
   `portable` proves admission even under partial rebinding. It does
   not require the user to supply a complete replacement.
-- **Primitive edits (L2).** [`Edit.preflight_ok`](../V/Store.lean)
+- **Primitive edits (L2).** [`Edit.preflight_ok`](../Lorenz/Store.lean)
   requires an optional meter to accept exactly when the reference
   charge fits. The edit author supplies the underlying operation and
   its charge. Matching resource totals and prices alone cannot establish
   equal output data.
-- **Resumption (L3).** [`Next.invoke_eq_dispatch` and `test_invoke`](../V/Next.lean)
+- **Resumption (L3).** [`Next.invoke_eq_dispatch` and `test_invoke`](../Lorenz/Next.lean)
   cover the linked procedure call on a resolved handle with packed word
   arguments. Identifying that method and staging those arguments from
-  [source](../V/Pool.lean) remain elaborator responsibilities.
+  [source](../Lorenz/Pool.lean) remain elaborator responsibilities.
 - **WebAssembly.** The theorem ends at the metered model of the decoded
   subset. The host must use the certified bytes and ABI and preserve
   initialized memory. [Engine tests](../experiments/compiler/REPORT.md)
   provide empirical evidence about execution outside the model.
 - **GPU.** Native validation covers a subset of `gfx90a` integer maps.
-  The [launch model](../V/Gpu/Launch.lean) assumes the indicated grid and
+  The [launch model](../Lorenz/Gpu/Launch.lean) assumes the indicated grid and
   valid, aligned, disjoint buffers. Device selection, actual dispatch,
   correspondence with hardware, scheduling and cache traffic are outside
   the proof.

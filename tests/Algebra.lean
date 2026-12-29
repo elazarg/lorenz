@@ -1,8 +1,8 @@
-import V.Wasm.Rewrite
+import Lorenz.Wasm.Rewrite
 
 /-! Check the case splitter without an external optimizer. -/
 namespace AlgebraTests
-open V.Wasm.Kernel
+open Lorenz.Wasm.Kernel
 
 private def x : Term := .var 0
 private def y : Term := .var 1
@@ -18,15 +18,15 @@ example : same (.bin .mod x y) (.bin .sub x (.bin .mul (.bin .div x y) y)) := by
 example : same (.bin .mod x y) (.bin .sub x (.bin .mul (.bin .div x y) x)) = false := by decide
 
 private def clipped (a : Term) : Term :=
-  let q := V.Scalar.Term.bin .div a (.lit 10)
-  let d := V.Scalar.Term.bin .mod a (.lit 10)
+  let q := Lorenz.Scalar.Term.bin .div a (.lit 10)
+  let d := Lorenz.Scalar.Term.bin .mod a (.lit 10)
   .select (.bin .eq q (.lit 0)) (.bin .min d (.lit 15)) (.bin .min q (.lit 15))
 
-private def optimized (a : Term) (bound : V.Wasm.Word) : Term :=
-  let q := V.Scalar.Term.bin .div a (.lit 10)
+private def optimized (a : Term) (bound : Lorenz.Wasm.Word) : Term :=
+  let q := Lorenz.Scalar.Term.bin .div a (.lit 10)
   .select (.bin .lt a (.lit bound)) a (.select (.bin .lt q (.lit 15)) q (.lit 15))
 
-example (env : V.Wasm.Env) : (clipped x).eval env = (optimized x 10).eval env :=
+example (env : Lorenz.Wasm.Env) : (clipped x).eval env = (optimized x 10).eval env :=
   same_sound (by decide) env
 example : same (clipped x) (optimized x 11) = false := by decide
 example : same (.bin .add (clipped x) (clipped y))
@@ -41,7 +41,7 @@ private def flag : Term :=
     (.bin .add (.bin .eq x y) (.bin .mul (.bin .ne x y) (.lit 2)))
     (.select (.bin .eq x (.lit 0)) (.lit 9) (.bin .min x y))
 
-private def packed (n : V.Wasm.Word) : Term :=
+private def packed (n : Lorenz.Wasm.Word) : Term :=
   .select (.bin .gt x y) y (.select (.bin .eq x y) (.lit 1) (.lit n))
 
 example : same (.bin .lt x y) (.bin .gt y x) := by decide
@@ -52,7 +52,7 @@ example : same flag (packed 3) = false := by decide
 private def pair (count : Term) : Term :=
   .bin .bor (.bin .shl x count) (.bin .shr x count)
 
-private def guarded (n : V.Wasm.Word) : Term :=
+private def guarded (n : Lorenz.Wasm.Word) : Term :=
   .select (.bin .lt y (.lit n)) (pair (.bin .band y (.lit 31))) (.lit 0)
 
 example : same (pair y) (guarded 32) := by decide

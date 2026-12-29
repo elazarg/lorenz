@@ -8,9 +8,9 @@ from tempfile import TemporaryDirectory
 
 from source import ROOT, expect, invoke
 
-LIB = ROOT / "lib/insert.vlib"
-EXAMPLE = ROOT / "examples/insert.v"
-APPEND = ROOT / "examples/lib/append-only.vlib"
+LIB = ROOT / "lib/insert.lorlib"
+EXAMPLE = ROOT / "examples/insert.lor"
+APPEND = ROOT / "examples/lib/append-only.lorlib"
 MAX = (1 << 32) - 1
 
 
@@ -41,7 +41,7 @@ def boundary():
 
 def compare(path, value):
     # Cover every nondecreasing input of length 0..3 over three word values.
-    lines = ['use "insert.vlib";', 'pool {']
+    lines = ['use "insert.lorlib";', 'pool {']
     expected = []
     for n in range(4):
         for xs in combinations_with_replacement((0, 7, MAX), n):
@@ -61,5 +61,5 @@ if __name__ == "__main__":
     boundary()
     with TemporaryDirectory() as tmp:
         shutil.copyfile(LIB, Path(tmp) / LIB.name)
-        total = sum(compare(Path(tmp) / "client.v", x) for x in (0, 7, 8, MAX))
+        total = sum(compare(Path(tmp) / "client.lor", x) for x in (0, 7, 8, MAX))
     print(f"Checked {total} sorted insertions and charged refusal")

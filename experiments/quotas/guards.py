@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-V = Path(__file__).resolve().parents[2] / ".lake/build/bin/v"
+LORENZ = Path(__file__).resolve().parents[2] / ".lake/build/bin/lorenz"
 MAX = (1 << 32) - 1
 
 
@@ -46,7 +46,7 @@ def check(path, n, c, guard, calls, slots):
     }}""")
     expected = f"Calls={calls},Slots={slots}"
     for command in [("portable", path), ("verify", path, 30000, 3, 0)]:
-        result = subprocess.run([V, *map(str, command), "--spends", expected],
+        result = subprocess.run([LORENZ, *map(str, command), "--spends", expected],
                                 text=True, capture_output=True, timeout=10)
         if result.returncode:
             raise AssertionError((n, c, guard, expected, command[0], result.stderr))
@@ -55,7 +55,7 @@ def check(path, n, c, guard, calls, slots):
 if __name__ == "__main__":
     results = Counter()
     with TemporaryDirectory() as folder:
-        path = Path(folder) / "guard.v"
+        path = Path(folder) / "guard.lor"
         for group, *params in cases():
             check(path, *params)
             results[group] += 1

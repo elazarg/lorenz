@@ -1,10 +1,10 @@
-import V.Wasm
-import V.Ingest
-import V.Scalar
+import Lorenz.Wasm
+import Lorenz.Ingest
+import Lorenz.Scalar
 
 /-! Direct checks of the target. No native decision procedure is used. -/
 namespace TargetTests
-open V.Wasm
+open Lorenz.Wasm
 
 private def trap : Expr := .bin .div (.const 5) (.const 0)
 private def safe : Expr := .branch (.get 0) (.const 9) trap
@@ -71,20 +71,20 @@ def receipts : IO Unit := do
     if let .ok _ := output (bytes.extract 0 n) 4 10 then
       throw (IO.userError "accepted a truncated receipt")
   for early in [false,true] do
-    let p := V.Ingest.program early
+    let p := Lorenz.Ingest.program early
     let .ok t := Pool.partition p | throw (IO.userError "storage partition failed")
     for cells in (List.range 20 ++ [Pool.top - 1]) do
       let [r] := t.rows.filter fun r => r.lo ≤ cells && cells < r.hi
         | throw (IO.userError "overlap or gap")
       for steps in [0,50,56,100] do
-        let b : V.Budget := ⟨steps,cells,3⟩
+        let b : Lorenz.Budget := ⟨steps,cells,3⟩
         let planned := (r.result b).map (Receipt.restore cells)
         unless planned = Pool.reference p b do throw (IO.userError "interval mismatch")
 
 -- Handwritten code outside the search procedure. Validation must accept
 -- both lowerings, and reject a changed gate even with a valid body.
 def validate : IO Unit := do
-  let p : V.Verify.Program := .tick 5
+  let p : Lorenz.Verify.Program := .tick 5
   let .ok table := Pool.partition p | throw (IO.userError "no tick table")
   let image := Receipt.write header ⟨.tick 5,[]⟩
   let gate : Expr := .bin .lt (.get 0) (.const 5)
@@ -97,7 +97,7 @@ def validate : IO Unit := do
     | .error msg => throw (IO.userError msg)
     | .ok c =>
       for n in [4,5,6,Pool.top-1] do
-        let b : V.Budget := ⟨n,0,0⟩
+        let b : Lorenz.Budget := ⟨n,0,0⟩
         unless Pool.run bytes (Pool.inputs b) c.bill = some (Pool.reference p b) do
           throw (IO.userError "bad hand-coded entry")
   let wrong := Receipt.write header ⟨.tick 4,[]⟩
@@ -106,7 +106,7 @@ def validate : IO Unit := do
     if let .ok _ := Pool.validate table bytes then throw (IO.userError "accepted invalid target")
 
 def dispatch : IO Unit := do
-  let p := V.Ingest.program false
+  let p := Lorenz.Ingest.program false
   let .ok table := Pool.partition p | throw (IO.userError "ingest partition")
   let .ok candidate := Pool.compile table {} | throw (IO.userError "no dispatch")
   let .ok baseline := Pool.compile table {baseline := true} | throw (IO.userError "no baseline")
@@ -120,18 +120,18 @@ def dispatch : IO Unit := do
   for a in candidate.frontier ++ [baseline.best] do
     for cells in [0,6,7,8,9,10,11,12,Pool.top-1] do
       for steps in [0,50,57,100] do
-        let b : V.Budget := ⟨steps,cells,3⟩
+        let b : Lorenz.Budget := ⟨steps,cells,3⟩
         unless Pool.run a.bytes (Pool.inputs b) a.bill = some (Pool.reference p b) do
           throw (IO.userError "execution mismatch")
   if let .ok _ := Pool.compile table {limits := [(.ops,candidate.best.bill.ops - 1)]} then
     throw (IO.userError "ignored work limit")
-  let .ok alt := Pool.partition (V.Ingest.program true) | throw (IO.userError "second partition")
+  let .ok alt := Pool.partition (Lorenz.Ingest.program true) | throw (IO.userError "second partition")
   if let .ok _ := Pool.validate alt candidate.best.bytes then
     throw (IO.userError "validated against different cleanup order")
 
-def helper (body : String) : IO V.Scalar.Helper := do
+def helper (body : String) : IO Lorenz.Scalar.Helper := do
   let src := "f(word x, word y) returns word steps infer { return " ++ body ++ "; }"
-  let (h,[]) ← IO.ofExcept (V.Scalar.parseHelper [] (← IO.ofExcept (V.Scalar.lex src)))
+  let (h,[]) ← IO.ofExcept (Lorenz.Scalar.parseHelper [] (← IO.ofExcept (Lorenz.Scalar.lex src)))
     | throw (IO.userError "leftover tokens")
   return h
 
@@ -156,9 +156,9 @@ def words : IO Unit := do
   unless (Kernel.feedback c).val == 15 && reduced.upper > 15 do
     throw (IO.userError "target result inference")
 
-private def parse (s : String) (prior : List V.Scalar.Helper := []) :
-    Except String V.Scalar.Helper := do
-  let (h,[]) ← V.Scalar.parseHelper prior (← V.Scalar.lex s)
+private def parse (s : String) (prior : List Lorenz.Scalar.Helper := []) :
+    Except String Lorenz.Scalar.Helper := do
+  let (h,[]) ← Lorenz.Scalar.parseHelper prior (← Lorenz.Scalar.lex s)
     | throw "leftover tokens in test helper"
   return h
 

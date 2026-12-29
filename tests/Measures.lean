@@ -1,7 +1,7 @@
-import V.Variant
-import V.Post
+import Lorenz.Variant
+import Lorenz.Post
 
-open V V.Named V.Static V.Scalar.Parse
+open Lorenz Lorenz.Named Lorenz.Static Lorenz.Scalar.Parse
 
 -- Generate source from known addresses, wrapping the terminals in each
 -- of the four possible product and sum selectors.

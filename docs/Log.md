@@ -3,15 +3,15 @@
 Run from the repository root after `lake build`.
 
 ```sh
-v=.lake/build/bin/v
+lorenz=.lake/build/bin/lorenz
 log=examples/log
-"$v" check "$log/client.v"
-"$v" trace "$log/client.v" 41 7 2
-"$v" relink "$log/client.v" "$log/buffered.vlib" "$log/direct.vlib"
+"$lorenz" check "$log/client.lor"
+"$lorenz" trace "$log/client.lor" 41 7 2
+"$lorenz" relink "$log/client.lor" "$log/buffered.lorlib" "$log/direct.lorlib"
 ```
 
 The client asks for four copies of reading 52 after the previous reading
-41. It imports [submit.vlib](../examples/log/submit.vlib), which calls
+41. It imports [submit.lorlib](../examples/log/submit.lorlib), which calls
 `appendSamples`. The buffered implementation holds the reading in one
 extra cell during reservation. The direct implementation fills from
 the parameter. The submitter handles both providers with the same code.
@@ -37,21 +37,21 @@ seven cells explores a scenario outside that promise. The following
 smaller guarantee requires only the prefix of the first drop.
 
 ```sh
-"$v" verify "$log/client.v" 41 7 2 41,52
+"$lorenz" verify "$log/client.lor" 41 7 2 41,52
 ```
 
 ## A replacement that fails only in a larger pool
 
-[compact.v](../examples/log/compact.v) archives one representative reading.
+[compact.lor](../examples/log/compact.lor) archives one representative reading.
 It trims three extra copies after a complete write, or retires the scratch
 entry itself after a retry. Its exact drop history must be `[[41,52],[]]`
 with 50 steps, two frames and at least seven cells.
 
 ```sh
-"$v" verify "$log/compact.v"
-"$v" relink "$log/compact.v" "$log/buffered.vlib" "$log/direct.vlib"
-"$v" check "$log/wrong-word.vlib" --against "$log/buffered.vlib"
-"$v" relink "$log/compact.v" "$log/buffered.vlib" "$log/wrong-word.vlib"
+"$lorenz" verify "$log/compact.lor"
+"$lorenz" relink "$log/compact.lor" "$log/buffered.lorlib" "$log/direct.lorlib"
+"$lorenz" check "$log/wrong-word.lorlib" --against "$log/buffered.lorlib"
+"$lorenz" relink "$log/compact.lor" "$log/buffered.lorlib" "$log/wrong-word.lorlib"
 ```
 
 The final command should fail. The candidate multiplies the reading by
@@ -63,7 +63,7 @@ contains 208. Checking the minimum size alone would miss this error.
 relinked client: at 9 cells, expected drops=[[41,52],[]], observed drops=[[41,208],[]]
 ```
 
-The other negative control, `always-full.vlib`, pays for a refusal on
+The other negative control, `always-full.lorlib`, pays for a refusal on
 every call. It passes the same procedure comparison and fails the compact
 client at seven cells. Both controls illustrate the separate questions
 answered by `--against` and `relink`. The first checks the provider's
@@ -72,15 +72,15 @@ the new provider in its import graph.
 
 ## Ingest after a refusal
 
-[ingest.v](../examples/ingest.v) keeps packet ID 42 pending until reading 31
+[ingest.lor](../examples/ingest.lor) keeps packet ID 42 pending until reading 31
 enters the log. After the first attempt it releases a two-cell decoder and
 retries if needed. A final zero heartbeat requires no additional write.
 The delivery list includes the decoder, the pending IDs and the log in
 their actual drop order.
 
 ```sh
-"$v" trace examples/ingest.v
-"$v" verify examples/ingest.v
+"$lorenz" trace examples/ingest.lor
+"$lorenz" verify examples/ingest.lor
 python3 -B tests/log.py
 ```
 

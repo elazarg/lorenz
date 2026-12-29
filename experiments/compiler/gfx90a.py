@@ -285,7 +285,7 @@ def controls(add, shift):
 
 
 def study(root):
-    src = (root / "survey.vlib").read_text()
+    src = (root / "survey.lorlib").read_text()
     functions = re.findall(r"^fn (f\d+)\(.*?return (.+); }$", src, re.MULTILINE)
     if sorted(expr for _, expr in functions) != sorted(REFERENCE):
         raise ValueError("expected the 30-function arithmetic survey")

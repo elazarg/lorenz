@@ -9,7 +9,7 @@ EX = ROOT / "examples"
 
 
 def thresholds():
-    ingest = EX / "ingest.v"
+    ingest = EX / "ingest.lor"
     table = invoke("explore", ingest, 7)
     expect("minimum for cells>=7 draw=56 frames=2", table)
     for region, cost in [("7..8", 49), ("9..10", 56), ("11..inf", 46)]:
@@ -19,8 +19,8 @@ def thresholds():
     expect("minimum cells=9", invoke("require", ingest, 56, 2, "--drops", 99, "-", "11,23,31"))
     for query in [(56, 1), (45, 2), (56, 2, "98"), (56, 2, "--drops", 99, 42, "11,23")]:
         expect("no sufficient minimum", invoke("require", ingest, *query, reject=True))
-    expect("minimum cells=1537", invoke("require", EX / "grow.v", 2036, 0))
-    prepare = EX / "prepare.v"
+    expect("minimum cells=1537", invoke("require", EX / "grow.lor", 2036, 0))
+    prepare = EX / "prepare.lor"
     # Freeing a successful ticket can leave a larger block alive during cleanup.
     invoke("run", prepare, 36, 7, 2)
     for k in [8, 9, 10]:
@@ -30,18 +30,18 @@ def thresholds():
 
 
 def comparisons():
-    buffered, direct = (EX / f"sample-log-{name}.v" for name in ("buffered", "direct"))
+    buffered, direct = (EX / f"sample-log-{name}.lor" for name in ("buffered", "direct"))
     expect("at 9 cells, left drops=[[41,52],[9]]", invoke("compare", buffered, direct, 7, reject=True))
     # The two profiles cross different boundaries and then agree forever.
     expect("right minimum draw=26", invoke("compare", buffered, direct, 10))
     expect("lacks storage", invoke("compare", buffered, direct, 0, reject=True))
-    for path, minimum in [(buffered, 5), (EX / "ingest.v", 7), (EX / "queue.v", 20)]:
+    for path, minimum in [(buffered, 5), (EX / "ingest.lor", 7), (EX / "queue.lor", 20)]:
         expect(f"same drops for cells>={minimum}", invoke("compare", path, path, minimum))
 
 
 def bookings(tmp):
     rng = random.Random(290)
-    path = tmp / "booking.v"
+    path = tmp / "booking.lor"
     # Each query asks to deliver the complete payload. The first growth needs
     # a contiguous new block, even though it retires the old one immediately.
     for i in range(14):

@@ -1,11 +1,11 @@
-import V.Proof
-import V.Library.Insert
+import Lorenz.Proof
+import Lorenz.Library.Insert
 
 /-! Exact insertion for the exported procedure, for all lengths and allowances. -/
-namespace V.Library.Insert
+namespace Lorenz.Library.Insert
 open Named Store
 
-def source := include_str "../lib/insert.vlib"
+def source := include_str "../lib/insert.lorlib"
 def insert := vproc "insort_right" from source
 abbrev api := insert.api
 abbrev provider := insert.provider
@@ -43,7 +43,7 @@ open CodeProof in
 theorem certified : api.certifies law provider := by
   apply insert.certify
   rintro ⟨(b : Buffer), (v : Word), _⟩ s
-  v_cases
+  lorenz_cases
   rw [resolved_eq]
   apply b.reserve_cases 1 s
   · intro p enough h
@@ -56,4 +56,4 @@ theorem certified : api.certifies law provider := by
       exact ⟨rfl, insert_sorted v sorted⟩
   · exact fun small => ⟨rfl, small⟩
 
-end V.Library.Insert
+end Lorenz.Library.Insert

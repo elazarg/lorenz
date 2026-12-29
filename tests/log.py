@@ -10,11 +10,11 @@ from source import ROOT, expect, invoke, run
 
 
 LOG = ROOT / "examples" / "log"
-FULL = LOG / "client.v"
-COMPACT = LOG / "compact.v"
-BUFFERED = LOG / "buffered.vlib"
-DIRECT = LOG / "direct.vlib"
-INGEST = ROOT / "examples" / "ingest.v"
+FULL = LOG / "client.lor"
+COMPACT = LOG / "compact.lor"
+BUFFERED = LOG / "buffered.lorlib"
+DIRECT = LOG / "direct.lorlib"
+INGEST = ROOT / "examples" / "ingest.lor"
 
 
 def trace(path, cells, steps, peak, expected, reservations):
@@ -45,7 +45,7 @@ def source_log(path, staging):
 
 
 def relink():
-    # Only submit.vlib imports the provider. Its callers see just submitSamples.
+    # Only submit.lorlib imports the provider. Its callers see just submitSamples.
     expect("verified steps=34 cells>=10 frames=2 stable_from=10 drops=[[41,52,52,52,52],[]]",
            invoke("check", FULL))
     expect("steps=41 cells>=7 frames=2 stable_from=10 first_prefix=[41,52]",
@@ -62,7 +62,7 @@ def relink():
     expect("at 10 cells, need", invoke("verify", COMPACT, 49, 7, 2, "--drops", "41,52", "-",
                                       reject=True))
 
-    for provider in [DIRECT, LOG / "always-full.vlib", LOG / "wrong-word.vlib"]:
+    for provider in [DIRECT, LOG / "always-full.lorlib", LOG / "wrong-word.lorlib"]:
         expect("checked 1 procedure", invoke("check", provider, "--against", BUFFERED))
     expect("cannot prove procedure", invoke("check", BUFFERED, "--against", DIRECT, reject=True))
     expect("steps=34 cells>=10 frames=2 stable_from=10 drops=[[41,52,52,52,52],[]]",
@@ -77,7 +77,7 @@ def relink():
         # direct provider has enough space to corrupt all four copies.
         (COMPACT, "wrong-word", 9, "[[41,208],[]]"),
     ]:
-        reason = invoke("relink", client, BUFFERED, LOG / f"{bad}.vlib", reject=True)
+        reason = invoke("relink", client, BUFFERED, LOG / f"{bad}.lorlib", reject=True)
         expect(f"relinked client: at {first} cells", reason)
         expect("observed drops=" + observed, reason)
 
@@ -106,7 +106,7 @@ def ingest(directory):
 
     # Retire the decoder before the first attempt in a private source copy.
     # The exact drops stay fixed, and the nine-cell proof now costs ten steps less.
-    early = directory / "early.v"
+    early = directory / "early.lor"
     call = "  call submitReading(log, pending, 31);"
     release = "  drop decode;"
     text = INGEST.read_text()

@@ -18,7 +18,7 @@ pool steps 6 cells 2 frames 0 spends (Calls = 1)
 }
 ```
 
-The trace starts with the application grant. The last line gives V's
+The trace starts with the application grant. The last line gives Lorenz's
 execution costs. The two cells hold the original owner and its share.
 
 ```text
@@ -47,14 +47,14 @@ throughout the program, including its imports.
 | `spend part;` | Consume the whole owner and record its remaining amount as spent. |
 
 The pool must finish with precisely its original grant **names and types**.
-V records their balances as returns and releases their cells. To spend
+Lorenz records their balances as returns and releases their cells. To spend
 everything, split by `q.balance` and spend the share. The remaining owner
 has balance zero. There is no implicit loss of a leftover share, even
 one with balance zero. Use `merge`, `spend`, or return the owner to the
 caller. Both arms are checked for ownership even if a guard is constant.
 
 The conditional form expands to the following ordinary operations.
-The [division example](../examples/quotas/divide.v) returns the choice
+The [division example](../examples/quotas/divide.lor) returns the choice
 across a procedure boundary. The [equivalence proof](Verification.md#equivalence-after-admission)
 covers any behavior in the two arms, including calls to a replacement.
 
@@ -122,22 +122,22 @@ proc empty(quota(Calls) q) ensures q.balance == 0 {
 Build once with `lake build`. Run the examples from the repository root.
 
 ```sh
-v=.lake/build/bin/v
+lorenz=.lake/build/bin/lorenz
 q=examples/quotas
-"$v" trace "$q/delegate.v"
-"$v" portable "$q/delegate.v"
-"$v" check "$q/idle.vlib" --against "$q/process.vlib"
-"$v" relink "$q/delegate.v" "$q/process.vlib" "$q/idle.vlib"
+"$lorenz" trace "$q/delegate.lor"
+"$lorenz" portable "$q/delegate.lor"
+"$lorenz" check "$q/idle.lorlib" --against "$q/process.lorlib"
+"$lorenz" relink "$q/delegate.lor" "$q/process.lorlib" "$q/idle.lorlib"
 ```
 
-The last command intentionally fails. The [client](../examples/quotas/delegate.v)
-delegates two of five calls. The [provider](../examples/quotas/process.vlib)
+The last command intentionally fails. The [client](../examples/quotas/delegate.lor)
+delegates two of five calls. The [provider](../examples/quotas/process.lorlib)
 uses one and returns one. The caller recovers four in total. The
-[idle replacement](../examples/quotas/idle.vlib) fits the same price and
+[idle replacement](../examples/quotas/idle.lorlib) fits the same price and
 returns both. Neither implementation drops an array. The spending promise
 detects the change.
 
-The [stronger interface](../examples/quotas/exact.vlib) adds a single
+The [stronger interface](../examples/quotas/exact.lorlib) adds a single
 balance equality to the same implementation. The estimate remains 11
 steps, three cells and one frame. The portable spending range contracts
 from `Calls=0..2` to `Calls=1`.
@@ -156,8 +156,8 @@ payment a command failure. Even with a different request on the
 command line, the header line refers to the original source promise.
 
 ```sh
-"$v" portable "$q/exact.v" --spends Calls=1
-"$v" portable "$q/divide.v" 30 11 1 --spends Calls=1,Bytes=0
+"$lorenz" portable "$q/exact.lor" --spends Calls=1
+"$lorenz" portable "$q/divide.lor" 30 11 1 --spends Calls=1,Bytes=0
 ```
 
 | Question | Check |
@@ -194,9 +194,9 @@ three boards and five chips. It also requires proof that every conforming
 provider spends exactly two boards and four chips.
 
 ```sh
-"$v" portable examples/stock/line.v --allow Boards=3,Chips=5 --spends Boards=2,Chips=4
-"$v" trace "$q/delegate.v" --allow Calls=5
-"$v" trace "$q/delegate.v" --allow Calls=4
+"$lorenz" portable examples/stock/line.lor --allow Boards=3,Chips=5 --spends Boards=2,Chips=4
+"$lorenz" trace "$q/delegate.lor" --allow Calls=5
+"$lorenz" trace "$q/delegate.lor" --allow Calls=4
 ```
 
 The last command rejects the request for five calls before execution.
@@ -223,7 +223,7 @@ Use `funding` to see both what the caller must put up and what it
 ultimately pays on the selected path.
 
 ```sh
-"$v" funding "$q/delegate.v" --allow Calls=9
+"$lorenz" funding "$q/delegate.lor" --allow Calls=9
 ```
 
 ```text
@@ -237,24 +237,24 @@ the caller finishes with eight. A program with no quotas produces only
 the first line. The charge for a given resource can change with storage,
 so `funding` accepts a cell count like `funding FILE 8`.
 
-The [same demand calculation](../V/Resource.lean) covers steps, storage,
+The [same demand calculation](../Lorenz/Resource.lean) covers steps, storage,
 frames and application units. An operation first needs a quantity and
 then gives some back. Joining a share of two requires two units to exist
 and leaves both available. Paying those two requires the same amount
 and gives none back. Adding up debits alone would miss a transfer that
-uses funds before they arrive. [Replay](../V/QuotaDemand.lean) checks
+uses funds before they arrive. [Replay](../Lorenz/QuotaDemand.lean) checks
 the sequence. The type checker separately tracks who owns each share.
 
 ## One slot for a batch
 
-The [batch client](../examples/quotas/lease.v) holds a slot while making
-4,096 attempts to process a call. Read its [public contract](../examples/quotas/exact.vlib)
+The [batch client](../examples/quotas/lease.lor) holds a slot while making
+4,096 attempts to process a call. Read its [public contract](../examples/quotas/exact.lorlib)
 as “take one call if any remain”. After nine attempts the balance is zero.
 Every later attempt still needs work and a frame.
 
 ```sh
-"$v" portable "$q/lease.v" --allow Calls=9,Slots=1 --spends Calls=9,Slots=0
-"$v" funding "$q/lease.v" 4
+"$lorenz" portable "$q/lease.lor" --allow Calls=9,Slots=1 --spends Calls=9,Slots=0
+"$lorenz" funding "$q/lease.lor" 4
 ```
 
 Both commands give **four cells**. Two hold the original grants, one
@@ -267,14 +267,14 @@ attempts are cheaper. All nine calls are spent and the slot is returned.
 
 ## Switch resources on exhaustion
 
-The [priority example](../examples/quotas/priority.v) asks for one free
+The [priority example](../examples/quotas/priority.lor) asks for one free
 pass on each of 3,000 visits. If there are no passes, the fallback
 costs two credits. The first 1,200 visits consume the passes. The
 remaining 1,800 cost 3,600 credits out of 5,000.
 
 ```sh
-"$v" portable "$q/priority.v" --allow Passes=1200,Credits=5000 --spends Passes=1200,Credits=3600
-"$v" funding "$q/priority.v" 3
+"$lorenz" portable "$q/priority.lor" --allow Passes=1200,Credits=5000 --spends Passes=1200,Credits=3600
+"$lorenz" funding "$q/priority.lor" 3
 ```
 
 The portable check proves both payments with 24,004 steps, four cells
@@ -285,14 +285,14 @@ same rule works when a public procedure contract specifies the debit.
 
 ## Drain a cache
 
-In [this pool](../examples/quotas/cache.v), a cache starts with one
+In [this pool](../examples/quotas/cache.lor), a cache starts with one
 entry. Removing it costs two reads. A miss costs one call. In 2,048
 attempts only the first finds an entry. The analyzer proves the first
 removal and then proves a rate of one call for the remaining visits.
 
 ```sh
-"$v" portable "$q/cache.v" --spends Calls=2047,Reads=2
-"$v" funding "$q/cache.v" 5
+"$lorenz" portable "$q/cache.lor" --spends Calls=2047,Reads=2
+"$lorenz" funding "$q/cache.lor" 5
 ```
 
 Two grants and the array header cost three cells. Initializing the
@@ -305,7 +305,7 @@ five cells because the array actually holds just one word. It returns
 
 ## Pay for a write
 
-The [charge example](../examples/quotas/charge.v) sets a fee aside.
+The [charge example](../examples/quotas/charge.lor) sets a fee aside.
 Writing the balance commits the fee. A refused reservation returns
 the fee to its original owner. In both cases, only `q`, `out` and the
 word parameter `amount` remain in scope.
@@ -328,9 +328,9 @@ width, replacing `reserve` by `issue out amount upto 1;` followed by a
 A literal `issue out 1;` saves one step by skipping expression evaluation.
 
 ```sh
-"$v" explore "$q/charge.v" 0
-"$v" trace "$q/charge.v" 59 6 1
-"$v" require "$q/charge.v" 59 1 --spends Fuel=3
+"$lorenz" explore "$q/charge.lor" 0
+"$lorenz" trace "$q/charge.lor" 59 6 1
+"$lorenz" require "$q/charge.lor" 59 1 --spends Fuel=3
 ```
 
 With six cells, only the first two of five writes succeed. The array
@@ -340,8 +340,8 @@ three units unused. Nine cells guarantee all three payments.
 ## Budget a whole log
 
 Try 200 writes, each costing four credits on success. The
-[inline loop](../examples/quotas/log.v) starts with 801 credits. The
-[library](../examples/quotas/record.vlib) must accept **any** initial
+[inline loop](../examples/quotas/log.lor) starts with 801 credits. The
+[library](../examples/quotas/record.lorlib) must accept **any** initial
 balance and array. Its first two promises limit the charge to 800 credits
 and forbid an increase in the balance.
 
@@ -351,15 +351,15 @@ ensures c.balance <= c.balance
 ```
 
 Three more promises bound the change in length and spare capacity. They
-permit zero new entries. The [client](../examples/quotas/batch.v) can
+permit zero new entries. The [client](../examples/quotas/batch.lor) can
 prove its spending range from the published promises alone.
 
 ```sh
-"$v" interface "$q/record.vlib"
-"$v" portable "$q/batch.v" --allow Credits=801 --spends Credits=0..800
-"$v" compare "$q/log.v" "$q/batch.v" 3
-"$v" funding "$q/batch.v" 386
-"$v" require "$q/batch.v" 2260 1 --spends Credits=800
+"$lorenz" interface "$q/record.lorlib"
+"$lorenz" portable "$q/batch.lor" --allow Credits=801 --spends Credits=0..800
+"$lorenz" compare "$q/log.lor" "$q/batch.lor" 3
+"$lorenz" funding "$q/batch.lor" 386
+"$lorenz" require "$q/batch.lor" 2260 1 --spends Credits=800
 ```
 
 Calling the library adds one step and one frame. The portable estimate
@@ -382,17 +382,17 @@ for an exact result or require a stronger [procedure law](Lean.md).
 
 ## Retry without paying twice
 
-The [worker](../examples/quotas/worker.vlib) holds a quota and an outbox.
+The [worker](../examples/quotas/worker.lorlib) holds a quota and an outbox.
 It sets one call aside, tries to reserve the next slot, and commits the
 payment only after writing the message. On refusal it merges the fee
 back. Cancellation returns both the outbox and the unused grant.
 
 ```sh
-"$v" explore "$q/retry.v" 0
-"$v" trace "$q/retry.v" 47 8 1
-"$v" require "$q/retry.v" 47 1 --spends Calls=1..2,Slots=0
-"$v" require "$q/retry.v" 42 1 --drops 99 17,23 --spends Calls=2,Slots=0
-"$v" portable "$q/retry.v" 59 20 1 --spends Calls=0..2,Slots=0
+"$lorenz" explore "$q/retry.lor" 0
+"$lorenz" trace "$q/retry.lor" 47 8 1
+"$lorenz" require "$q/retry.lor" 47 1 --spends Calls=1..2,Slots=0
+"$lorenz" require "$q/retry.lor" 42 1 --drops 99 17,23 --spends Calls=2,Slots=0
+"$lorenz" portable "$q/retry.lor" 59 20 1 --spends Calls=0..2,Slots=0
 ```
 
 | Free cells | Outcome | Steps | Calls spent | Slots spent |
@@ -401,7 +401,7 @@ back. Cancellation returns both the outbox and the unused grant.
 | 8 | Release the cache, retry 17 successfully, refuse 23 | 47 | 1 | 0 |
 | 9 or more | Deliver 17 and 23 on their first attempts | 42 | 2 | 0 |
 
-The [client](../examples/quotas/retry.v) starts with five calls and one
+The [client](../examples/quotas/retry.lor) starts with five calls and one
 slot. It delegates two calls and holds the slot until cancellation.
 The linked client can guarantee one or two payments from eight cells up.
 No minimum size guarantees exactly one payment, since the cost changes at
@@ -412,7 +412,7 @@ proves exactly when the selected worker can grow a full buffer.
 
 ## What a payment buys
 
-The [worker](../examples/quotas/worker.vlib) publishes an ordered
+The [worker](../examples/quotas/worker.lorlib) publishes an ordered
 sequence called `sent`. A successful send appends its argument and
 deducts one credit. A refusal keeps both the credit and earlier words.
 The negative test that changed `fill out message;` to `fill out 0;`
@@ -423,15 +423,15 @@ ensures job.left.sent == job.sent ++ [message]
 ensures job.right.sent == job.sent
 ```
 
-The [wrapper](../examples/quotas/pair.vlib) tries two messages and
-stops at the first refusal. The [client](../examples/quotas/pair.v)
+The [wrapper](../examples/quotas/pair.lorlib) tries two messages and
+stops at the first refusal. The [client](../examples/quotas/pair.lor)
 prepares two positions. It sends 17 and 23 and recovers the log by
 cancelling the returned job.
 
 ```sh
-"$v" interface "$q/pair.vlib"
-"$v" portable "$q/pair.v" --allow Calls=2 --suffix 17,23 --spends Calls=2
-"$v" require "$q/pair.v" 46 2 --drops 17,23 --spends Calls=2
+"$lorenz" interface "$q/pair.lorlib"
+"$lorenz" portable "$q/pair.lor" --allow Calls=2 --suffix 17,23 --spends Calls=2
+"$lorenz" require "$q/pair.lor" 46 2 --drops 17,23 --spends Calls=2
 ```
 
 | Exit | Words added | Calls paid |
@@ -453,7 +453,7 @@ For a longer session, the [proof of ordered delivery](../Proofs/Session.lean)
 allows a different provider on every attempt. Each success adds the
 next accepted message exactly once. If there is one credit and one
 spare position per request, every message succeeds. This theorem also
-covers launch and cancellation. The counts describe V events and the
+covers launch and cancellation. The counts describe Lorenz events and the
 returned buffer. They make no claim about an external transport.
 
 ## Which drops count?
@@ -476,9 +476,9 @@ refers to the entire list with the linked providers. A portable query
 uses only the observations explicitly requested.
 
 ```sh
-"$v" portable "$q/pair.v" --suffix 17,23 --spends Calls=2
-"$v" verify "$q/pair.v" 53 16 2 --suffix 17,23 --spends Calls=2
-"$v" require "$q/pair.v" 46 2 --suffix 17,23 --spends Calls=2
+"$lorenz" portable "$q/pair.lor" --suffix 17,23 --spends Calls=2
+"$lorenz" verify "$q/pair.lor" 53 16 2 --suffix 17,23 --spends Calls=2
+"$lorenz" require "$q/pair.lor" 46 2 --suffix 17,23 --spends Calls=2
 ```
 
 The [public proof](../Proofs/SendPair.lean) covers every conforming
@@ -501,7 +501,7 @@ commands can still test the requested result.
 
 ## Combine resources across two providers
 
-The [assembly client](../examples/stock/receipts.v) imports a stock
+The [assembly client](../examples/stock/receipts.lor) imports a stock
 library and a worker. From three boards and five chips it makes two kits.
 On each success it asks the worker to record 17. Four credits pay for up
 to four sends. The number of guaranteed sends depends on how much spare
@@ -521,8 +521,8 @@ less one. A refusal returns the original buffer. Stopping exposes the
 remaining room, so restarting can use the same guarantee.
 
 ```sh
-"$v" portable examples/stock/receipts.v --allow Boards=3,Chips=5,Calls=4 --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
-"$v" require examples/stock/receipts.v 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
+"$lorenz" portable examples/stock/receipts.lor --allow Boards=3,Chips=5,Calls=4 --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
+"$lorenz" require examples/stock/receipts.lor 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
 ```
 
 A replacement that writes zeros fails the worker's append promise.
@@ -544,16 +544,16 @@ input units = output units + sum of spend events
 ```
 
 At the outer boundary the input becomes the declared grant and the
-output becomes the recorded return. The [procedure](../V/Accounts.lean)
-and [pool](../V/Ledger.lean) proofs use the actual interpreter. A pure edit also
+output becomes the recorded return. The [procedure](../Lorenz/Accounts.lean)
+and [pool](../Lorenz/Ledger.lean) proofs use the actual interpreter. A pure edit also
 preserves the number of owners of each name. Even an owner of zero units
-cannot be fabricated from a saved word. [QuotaNames.lean](../V/QuotaNames.lean)
+cannot be fabricated from a saved word. [QuotaNames.lean](../Lorenz/QuotaNames.lean)
 proves the receipt includes exactly the declared names. The
-[portable analysis](../V/QuotaBounds.lean) subtracts the possible returned
+[portable analysis](../Lorenz/QuotaBounds.lean) subtracts the possible returned
 amounts from the grant on each symbolic exit and takes the interval
 covering all those outcomes.
 
-There is also a [direct test for zero](../V/Effects.lean). Suppose a
+There is also a [direct test for zero](../Lorenz/Effects.lean). Suppose a
 loop writes `slots.balance` into an array, charges `Calls` on successful
 writes and never spends or delegates a slot. Even if the checker loses
 track of the array's length, it can prove `Slots=0`. Passing a sealed
@@ -564,7 +564,7 @@ See the [proof map](Verification.md#named-quotas)
 and [experiments](../experiments/quotas/REPORT.md).
 
 Quota names and amounts are application choices. `spend` records a debit
-in V. It makes no system call, performs no billing, and cannot by itself
+in Lorenz. It makes no system call, performs no billing, and cannot by itself
 tie a payment to useful work. For that connection use a checked data
 contract, an observed delivery or a stronger Lean law. A reusable slot
 is a convention enforced here by a zero-spending proof. The language

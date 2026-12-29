@@ -1,4 +1,4 @@
-import V.Gpu.Source
+import Lorenz.Gpu.Source
 
 /-!
 Check the Lorenz source and the 104 machine-code bytes of the gfx90a
@@ -6,7 +6,7 @@ Check the Lorenz source and the 104 machine-code bytes of the gfx90a
 code, argument layout and resource declarations match this body.
 -/
 namespace GpuProof
-open V V.Gpu V.Gpu.Launch
+open Lorenz Lorenz.Gpu Lorenz.Gpu.Launch
 
 def program := "
   fn triplePlus(word x) returns word steps infer {
@@ -19,7 +19,7 @@ def program := "
     threads 128;
     read_bytes <= @size;
     write_bytes <= @size;
-    v_steps <= 6006;
+    lorenz_steps <= 6006;
     vgprs <= 4;
     sgprs <= 11;
     vgpr_spills <= 0;
@@ -102,13 +102,13 @@ end GpuProof
 open GpuProof in
 def main : IO Unit := do
   unless checked.isSome do throw (IO.userError "native source replay failed")
-  let changed := V.Named.Source.single (program.replace "3 + 7" "3 + 8")
+  let changed := Lorenz.Named.Source.single (program.replace "3 + 7" "3 + 8")
   if (changed.gpuMap? "triplePlus" text).isSome then throw (IO.userError "wrong source formula")
   if (source.gpuMap? "triplePlus" (text.set! 8 0xea)).isSome then
     throw (IO.userError "wrong number of active lanes")
   -- The changed addend still decodes as a legal multiply-add.
   let altered := text.set! 90 0x21
-  unless (V.Gpu.Native.Read.decode altered).toOption.isSome do
+  unless (Lorenz.Gpu.Native.Read.decode altered).toOption.isSome do
     throw (IO.userError "malformed arithmetic control")
   if (source.gpuMap? "triplePlus" altered).isSome then throw (IO.userError "wrong addend")
   IO.println "Checked source, native instructions, tail lanes and resource caps"

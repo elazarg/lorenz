@@ -1,4 +1,4 @@
-"""Compare two V executables on the frozen, pre-quota source corpus."""
+"""Compare two Lorenz executables on the frozen, pre-quota source corpus."""
 
 import argparse
 from collections import Counter
@@ -16,7 +16,7 @@ def git(*args):
 
 
 def corpus(folder):
-    """Load only V sources. Preserve relative paths used by imports."""
+    """Load only Lorenz sources. Preserve relative paths used by imports."""
     for entry in git("ls-tree", "-r", "-z", "--name-only", REV).decode().split("\0"):
         path = Path(entry)
         if path.suffix in {".v", ".vlib"}:
@@ -77,8 +77,8 @@ def check_prices(old, new, path, interface, folder, count):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", type=Path, help=f"V executable built from {REV[:7]}")
-    parser.add_argument("candidate", type=Path, nargs="?", default=ROOT / ".lake/build/bin/v")
+    parser.add_argument("baseline", type=Path, help=f"Lorenz executable built from {REV[:7]}")
+    parser.add_argument("candidate", type=Path, nargs="?", default=ROOT / ".lake/build/bin/lorenz")
     opts = parser.parse_args()
     old, new = opts.baseline.resolve(), opts.candidate.resolve()
     if old.samefile(new):

@@ -34,7 +34,7 @@ def threshold(path, steps, cells, frames, prefix):
 
 
 def journal():
-    path = EXAMPLES / "journal.v"
+    path = EXAMPLES / "journal.lor"
     quote(path, 145, 21, 3)
     threshold(path, 109, 13, 3, f"0,5,{MAX_WORD}")
     run(path, 11, 81, 80, 11, 3)
@@ -53,7 +53,7 @@ def journal():
 
 
 def paired_booking():
-    path = EXAMPLES / "paired-booking.v"
+    path = EXAMPLES / "paired-booking.lor"
     quote(path, 60, 32, 2)
     threshold(path, 35, 7, 2, "7,7,7")
     expect("steps<=13 cells<=11 frames<=1", invoke("price", path, "bookPair", 0))
@@ -89,7 +89,7 @@ def assert_heaps(dropped, values, initial):
 
 
 def median(directory):
-    path = EXAMPLES / "median.v"
+    path = EXAMPLES / "median.lor"
     quote(path, 2103, 34, 3)
     run(path, 16, 615, 615, 16, 3)
     run(path, 18, 596, 596, 18, 3)
@@ -108,9 +108,9 @@ def median(directory):
     # Use an independent sorted-list oracle over varied samples, including ties,
     # unsigned extremes, an empty stream and a report that's too short to update.
     (directory / "lib").mkdir()
-    shutil.copy(EXAMPLES / "lib/median-heaps.vlib", directory / "lib")
+    shutil.copy(EXAMPLES / "lib/median-heaps.lorlib", directory / "lib")
     definitions = path.read_text().split("pool {", 1)[0]
-    pool = directory / "median.v"
+    pool = directory / "median.lor"
     rng = random.Random(4811)
     cases = [([], [12, 34]), ([MAX_WORD], [0, 0]), ([MAX_WORD, MAX_WORD], [1, 2]),
              ([3, 5], [87]), ([3, 5], []), ([8, 5, 1, 9], [3, 4, 5])]
@@ -190,6 +190,6 @@ if __name__ == "__main__":
     with TemporaryDirectory() as root:
         tmp = Path(root)
         median(tmp)
-        dynamic(tmp / "dynamic.v")
-        invalid(tmp / "invalid.v")
+        dynamic(tmp / "dynamic.lor")
+        invalid(tmp / "invalid.lor")
     print("Named ownership, journal, paired booking, median and rejection tests passed.")

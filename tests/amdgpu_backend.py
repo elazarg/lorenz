@@ -12,7 +12,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import amdgpu, llvm_word
 
-FIELDS = Path("examples/compiler/fields.vlib")
+FIELDS = Path("examples/compiler/fields.lorlib")
 MAX = 2**32 - 1
 
 
@@ -129,7 +129,7 @@ def main():
         subprocess.run(["lake", "env", "lean", "--run", "tests/GpuElf.lean",
                         root / "lane-1024-O0.hsaco", root / "lane-1001-O2.hsaco"],
                        check=True, timeout=90)
-        local = root / "functions.vlib"
+        local = root / "functions.lorlib"
         local.write_text("fn seven() returns word steps infer { return 7; }\n"
                          "fn triplePlus(word x) returns word steps infer { return x * 3 + 7; }")
         cases = [
@@ -140,7 +140,7 @@ def main():
             (FIELDS, "remainder", lambda x, y: x % y if y else x),
             (FIELDS, "shiftWord", lambda x, y: x >> y if y < 32 else 0),
             (FIELDS, "shiftWindow", lambda x, y: x >> (y & 31)),
-            ("examples/words.v", "pairScore",
+            ("examples/words.lor", "pairScore",
              lambda x, y: sum(min(15, sum(map(int, str(v)))) for v in (x, y))),
         ]
         for idx, (source, key, oracle) in enumerate(cases):

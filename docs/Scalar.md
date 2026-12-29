@@ -3,8 +3,8 @@
 Run these commands from the repository root after `lake build`.
 
 ```sh
-.lake/build/bin/v price examples/words.v score 0
-.lake/build/bin/v price examples/words.v pairScore 0
+.lake/build/bin/lorenz price examples/words.lor score 0
+.lake/build/bin/lorenz price examples/words.lor pairScore 0
 lake env lean --run tests/Scalar.lean
 python3 -B tests/scalar_review.py
 ```
@@ -117,9 +117,9 @@ the bound as well. For example, `x & 0xff` and `x >> 24` both establish
 `x % min(y,8)` can still equal `x` when `y` is zero. Reads of mutable
 locals and parameters can span the full range.
 
-When this first pass cannot prove a clause, V can also use a
+When this first pass cannot prove a clause, Lorenz can also use a
 [validated target implementation](Compiler.md#open-words-and-compiler-feedback)
-as a witness. This proof is independent of the V step price.
+as a witness. This proof is independent of the Lorenz step price.
 
 ## Exact results
 
@@ -158,18 +158,18 @@ branches, `next` and `break`. An unresolved comparison fails. This can happen ev
 when the claim is true, for example with a callee lacking a published
 formula or a loop whose symbolic expansion exceeds the budget. The exact checker limits repeat counts to 128, checks symbolic
 terms against a 1024-node limit, and uses a 65,536-unit symbolic
-evaluation budget. [Algebraic comparisons](../V/Wasm/Algebra.lean)
+evaluation budget. [Algebraic comparisons](../Lorenz/Wasm/Algebra.lean)
 have their own work limits. Exhaustion leaves a claim unproved.
 
 `Helper.correct` links the published positional formula to the executed
-word for all inputs. `Replacement.exact_word` in `V.Modules` proves
+word for all inputs. `Replacement.exact_word` in `Lorenz.Modules` proves
 equality of returned values for an accepted replacement when the old
 helper published an exact formula.
 
 ## Proof boundary
 
-`V.Scalar.Expr.paid` and `Expr.bounded` prove work and range bounds.
-`V.Scalar.WordCode` lowers helpers to `V.Prog`. A return produces a
+`Lorenz.Scalar.Expr.paid` and `Expr.bounded` prove work and range bounds.
+`Lorenz.Scalar.WordCode` lowers helpers to `Lorenz.Prog`. A return produces a
 word carrying its bound. The primitive price proof and
 `Prog.quote_sound` justify the price of every composed helper.
 `WordCode.visits_eq` justifies the smaller static visit count.

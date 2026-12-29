@@ -5,19 +5,19 @@ an unfinished write, and specify the result it must deliver. From
 the repository root, run this example after `lake build`.
 
 ```sh
-v=.lake/build/bin/v
-"$v" check examples/telemetry.v
-"$v" trace examples/telemetry.v
-"$v" relink examples/telemetry.v examples/lib/record.vlib examples/lib/record-compact.vlib
+lorenz=.lake/build/bin/lorenz
+"$lorenz" check examples/telemetry.lor
+"$lorenz" trace examples/telemetry.lor
+"$lorenz" relink examples/telemetry.lor examples/lib/record.lorlib examples/lib/record-compact.lorlib
 ```
 
-The [client](../examples/telemetry.v) keeps nonzero samples and records any
+The [client](../examples/telemetry.lor) keeps nonzero samples and records any
 missed writes. Its header commits to the full drop history for every pool
 with at least 13 cells. The first implementation takes 71 steps and two frames. The compact
 provider inlines a private helper and takes 65 steps and one frame.
 
 ```v
-use "lib/record.vlib";
+use "lib/record.lorlib";
 
 pool steps 71 cells 13 frames 2 delivers ([4,0,8,15], [4,8,15], [4,0]) {
   array samples;
@@ -53,14 +53,14 @@ A [quota grant](Quotas.md) gives a pool an initial owner. Use
 `pool with (quota(Calls) q = 5) { ... }`, or add the grant list after a
 budget and its optional delivery clauses. A budget can include
 `spends (Calls = 1)` or `spends (Calls = 1..2)` after any `delivers` clause.
-The pool must return the grant owner under its original name. V settles
+The pool must return the grant owner under its original name. Lorenz settles
 its final balance.
 On a pool command, `--allow Calls=5` permits up to five calls and
 excludes every unlisted name. Use `--allow -` to forbid all grants.
 Omitting the option accepts the amounts specified by the pool.
 See [caller allowances](Quotas.md#who-chooses-the-grant).
 
-| Command after `v` | Question |
+| Command after `lorenz` | Question |
 |---|---|
 | `check FILE` | What unconditional budget covers every branch? Does the declared header also hold? |
 | `check FILE S C F` | Does the unconditional estimate fit these limits? |
@@ -84,7 +84,7 @@ the declared one and computes the whole draw independently. `require`,
 `explore` and `compare` answer their own queries even when the header
 fails. `price` inspects library definitions independently of the pool. A leading `draw D;` inside a budgeted pool selects a smaller
 step allowance. A zero-slot field and imports immediately inside the
-opening brace are accepted for compatibility with earlier V pools.
+opening brace are accepted for compatibility with earlier Lorenz pools.
 
 For `verify` or `require`, append one comma-separated list to require
 a prefix of the first array dropped. On `verify`, `require` or `portable`,
@@ -99,10 +99,10 @@ either command checks admission only. The same spending option on
 `portable` requires these bounds for every conforming procedure provider.
 
 ```sh
-"$v" explore examples/ingest.v 7
-"$v" require examples/ingest.v 56 2
-"$v" require examples/ingest.v 56 2 --drops 99 - 11,23,31
-"$v" require examples/ingest.v 50 2
+"$lorenz" explore examples/ingest.lor 7
+"$lorenz" require examples/ingest.lor 56 2
+"$lorenz" require examples/ingest.lor 56 2 --drops 99 - 11,23,31
+"$lorenz" require examples/ingest.lor 50 2
 ```
 
 | Cells | Minimum draw | Delivered sample 31 | Pending IDs |
@@ -118,13 +118,13 @@ run covers the entire remaining range. If 4,096 jumps or the [work allowance](Pr
 the tail, the answer is inconclusive. A completed table can also show
 that no amount of storage guarantees a particular goal.
 
-[Profile.funding_iff](../V/Profile.lean) proves the exact minimum uniform
+[Profile.funding_iff](../Lorenz/Profile.lean) proves the exact minimum uniform
 draw and frame count, including the case where storage is insufficient.
-[Profile.least_storage](../V/Require.lean) proves both directions of the
-threshold test. [Profile.same_outputs and changed_outputs](../V/Profile.lean)
+[Profile.least_storage](../Lorenz/Require.lean) proves both directions of the
+threshold test. [Profile.same_outputs and changed_outputs](../Lorenz/Profile.lean)
 cover comparisons and counterexamples. `compare` requires that each side
 has enough cells throughout. It reports the two minimum budgets separately.
-The [header theorem](../V/Claims.lean) includes completion, delivery, return
+The [header theorem](../Lorenz/Claims.lean) includes completion, delivery, return
 of all cells and frames, and the final step balance.
 
 ## Writing a pool or a procedure
@@ -194,13 +194,13 @@ its export list. The defining module alone can use `seal log as Ticket;`
 and `open log;`. The representation may itself contain products or choices.
 Sealing preserves physical storage, pending credits and potential. A
 replacement must currently use the same named representation. The
-[ticket library](../examples/lib/ticket.vlib) and [its client](../examples/ticket.v)
+[ticket library](../examples/lib/ticket.lorlib) and [its client](../examples/ticket.lor)
 show how to transfer the obligation without exposing a fill operation.
-[Prepare](../examples/prepare.v) uses a computed request, reads the granted
+[Prepare](../examples/prepare.lor) uses a computed request, reads the granted
 width inside the library, cancels the ticket and reuses the spare space.
 Its contract proves that either exit preserves all initialized words.
 On success it recovers at least the requested width and at least the old
-spare capacity. The [booking provider](../examples/lib/booking.vlib)
+spare capacity. The [booking provider](../examples/lib/booking.lorlib)
 publishes the width, initialized prefix, prefix length and pre-fill spare
 on its sealed ticket.
 
@@ -219,7 +219,7 @@ Use `interface` on a library to inspect its public contracts. See the
 [portable pricing worksheet](Portable.md) for a worked example. Inference
 uses the public ceiling at every nested procedure call. A procedure
 may also publish a checked ceiling after its signature, as in
-[record.vlib](../examples/lib/record.vlib).
+[record.lorlib](../examples/lib/record.lorlib).
 
 ```v
 budget steps s + 10 cells 2*s + 3 frames 2 growth 1
@@ -233,7 +233,7 @@ extra demand above entry. Growth bounds the increase in logical size.
 Use a polynomial in `n` and `bits(n)` after `steps s +`. The other three
 ceilings are nonnegative integers. `price` prints the published ceiling
 and, for small enough bodies, a second estimate for the linked code. See
-[Procedure.billed and replaces_sound](../V/Provider.lean).
+[Procedure.billed and replaces_sound](../Lorenz/Provider.lean).
 
 The named frontend accepts 128 live fields, 64 fields per signature list,
 32 nested block levels and 512 commands per block. A counted loop, visit

@@ -25,11 +25,11 @@ pool {
 From the repository root, try these after `lake build`.
 
 ```sh
-.lake/build/bin/v price examples/codec.v encode 4
-.lake/build/bin/v trace examples/selection-sort.v 1000000 4096 5
-.lake/build/bin/v trace examples/distance.v 1000000 4096 5
-.lake/build/bin/v trace examples/heap.v 1000000 4096 5
-.lake/build/bin/v trace examples/forest.v 1000000 4096 5
+.lake/build/bin/lorenz price examples/codec.lor encode 4
+.lake/build/bin/lorenz trace examples/selection-sort.lor 1000000 4096 5
+.lake/build/bin/lorenz trace examples/distance.lor 1000000 4096 5
+.lake/build/bin/lorenz trace examples/heap.lor 1000000 4096 5
+.lake/build/bin/lorenz trace examples/forest.lor 1000000 4096 5
 ```
 
 ## Writing a kernel
@@ -96,7 +96,7 @@ are fewer than four samples, unused sentinel words remain in the target.
 
 ### Disjoint sets
 
-`examples/forest.v` runs five kernels over one fixed array. A root stores
+`examples/forest.lor` runs five kernels over one fixed array. A root stores
 the high bit plus its component size minus one. Other words are parent
 indices. The example links eight singleton vertices by size, compresses
 the path from 7 to 0 and checks connectivity before and after a merge.
@@ -127,12 +127,12 @@ body prices, before argument evaluation and the pool's dispatch and frame.
 
 | Example | Kernel | Inferred body steps |
 | --- | --- | --- |
-| `codec.v` | `encode` | `9*n + 1` |
-| `codec.v` | `decode` | `7*n + 1` |
-| `selection-sort.v` | `selectionSort` | `(28*n + 15)*n + 11` |
-| `distance.v` | `editDistance` | `6*n + 10*n + (29*n + 30)*n + 47` |
-| `heap.v` | `leaf_path_sum` | `13*bits(n) + 7` |
-| `forest.v` | `forest_find` | `28*bits(n) + 17` |
+| `codec.lor` | `encode` | `9*n + 1` |
+| `codec.lor` | `decode` | `7*n + 1` |
+| `selection-sort.lor` | `selectionSort` | `(28*n + 15)*n + 11` |
+| `distance.lor` | `editDistance` | `6*n + 10*n + (29*n + 30)*n + 47` |
+| `heap.lor` | `leaf_path_sum` | `13*bits(n) + 7` |
+| `forest.lor` | `forest_find` | `28*bits(n) + 17` |
 
 Concrete execution pays the selected path. The core loop uses the common
 maximum length for scans, its bit length for walks and a literal count
@@ -196,7 +196,7 @@ scope exit. For a zero position it requires evidence of a nonempty input.
 A `Loan.Func` requires this certificate even when constructed directly
 in Lean. A raw `Loan.Block` can still be built and interpreted without
 it. The theorems concern the elaborated program. The algorithm outputs of the
-source examples are tested. The separate `V.Codec` model has a proved
+source examples are tested. The separate `Lorenz.Codec` model has a proved
 round trip. The source codec is checked against that model on small arrays.
 
 ```sh
@@ -217,7 +217,7 @@ insufficient price declarations.
 `examples/library` in the archived checker with at least one top-level mutable array function.
 It also isolates each function with its local or directly imported helpers,
 leaving unrelated ownership and pool declarations out. Both passes use
-`v check`. This study measures elaboration only.
+`lorenz check`. This study measures elaboration only.
 
 Of 44 mixed libraries, 17 pass unchanged. The corpus contains 106 mutable
 array functions. Calls that resize storage account for 23 and stream or

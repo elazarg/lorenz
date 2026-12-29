@@ -70,7 +70,7 @@ def replacement(root):
             arms = ["set x = 7;", "for v in a { set v = x; }"]
             if swap:
                 arms.reverse()
-            path = root / f"k_{int(more)}_{int(swap)}.vlib"
+            path = root / f"k_{int(more)}_{int(swap)}.lorlib"
             path.write_text(f"""export k;
 fn k(mut array a, word w) steps infer {{
   let x = w;
@@ -89,8 +89,8 @@ fn k(mut array a, word w) steps infer {{
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
-        ceilings(root / "price.v")
-        syntax(root / "syntax.v")
-        addresses(root / "addresses.v")
+        ceilings(root / "price.lor")
+        syntax(root / "syntax.lor")
+        addresses(root / "addresses.lor")
         replacement(root)
     print("Checked bounded comparisons, traversal grammar, array addresses and branch-order independence")

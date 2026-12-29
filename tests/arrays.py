@@ -1,4 +1,4 @@
-"""Compare legacy and current V loan clients with independent word-array models."""
+"""Compare legacy and current Lorenz loan clients with independent word-array models."""
 
 import json
 from pathlib import Path
@@ -23,18 +23,18 @@ def drops(trace):
 
 class Clients:
     def __init__(self, options, directory):
-        self.old, self.new = options.v1.resolve(), options.v.resolve()
+        self.old, self.new = options.v1.resolve(), options.lorenz.resolve()
         self.directory = directory
         self.count = 0
-        # Let V resolve the shipped modules, including any relative imports.
+        # Let Lorenz resolve the shipped modules, including any relative imports.
         shutil.copytree(HERE / "lib", directory / "lib")
-        shutil.copyfile(HERE / "examples/lib/segmented-delta.vlib",
-                        directory / "lib/segmented-delta.vlib")
+        shutil.copyfile(HERE / "examples/lib/segmented-delta.lorlib",
+                        directory / "lib/segmented-delta.lorlib")
         for name in ["codec", "selection-sort", "distance", "heap", "descent", "segmented-delta"]:
             shutil.copyfile(options.library / f"{name}.vlib", directory / f"{name}.vlib")
 
     def compare(self, library, legacy, current, expected, *, returns=False):
-        # A legacy pool reports word results on the call line. V writes them
+        # A legacy pool reports word results on the call line. Lorenz writes them
         # into a dedicated first drop so the test observes the same values.
         steps, cells, frames = BUDGET
         source = f'''pool steps {steps} cells {cells} slots 0 frames {frames} {{
@@ -43,7 +43,7 @@ class Clients:
   {legacy}
 }}'''
         (self.directory / "old.v").write_text(source)
-        (self.directory / "new.v").write_text(f'use "lib/{library}.vlib";\npool {{ {current} }}')
+        (self.directory / "new.v").write_text(f'use "lib/{library}.lorlib";\npool {{ {current} }}')
         original = execute(self.old, self.directory, "trace", "old.v")
         prior = drops(original)
         if returns:
@@ -129,7 +129,7 @@ def segmented(clients, words, resets):
 
 
 def invalid(clients):
-    codec = (HERE / "lib/codec.vlib").read_text()
+    codec = (HERE / "lib/codec.lorlib").read_text()
     clients.reject(codec.replace("9*n + 1", "9*n"), "n=0")
     for source, diagnostic in [
         ("if index i = 0 in a { store b[i] 0; }", "read-only"),
@@ -170,7 +170,7 @@ def main():
             row = [rng.getrandbits(32) for _ in range(len(pattern) + i % 4)]
             distance(clients, text, pattern, row, i % 2)
         invalid(clients)
-        print(f"Matched {clients.count} array pools with legacy V and Python, rejected 10 invalid sources "
+        print(f"Matched {clients.count} array pools with legacy Lorenz and Python, rejected 10 invalid sources "
               f"(seed {args.seed}).")
 
 

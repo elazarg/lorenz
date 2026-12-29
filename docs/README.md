@@ -1,7 +1,5 @@
 # Documentation
 
-Lorenz was called V until December 2026. These guides still use that name.
-
 New here? Read the [project README](../README.md), then follow the
 [tour](Tour.md) with a built checker.
 
@@ -46,11 +44,11 @@ New here? Read the [project README](../README.md), then follow the
 | --- | --- |
 | [Model](Model.md) | Ownership, demand and what survives replacement |
 | [Verification](Verification.md) | The theorem and premises behind each command |
-| [Lean](Lean.md) | Proving laws about V libraries in Lean |
-| [Refinement](Refinement.md) | From a V source file to an exact functional proof |
+| [Lean](Lean.md) | Proving laws about Lorenz libraries in Lean |
+| [Refinement](Refinement.md) | From a Lorenz source file to an exact functional proof |
 | [Goal](Goal.md) | The research question and the commitments for 0.1 |
 | [Rattle](Rattle.md) | Comparison with Anthropic's Rattle |
 | [Blood](../experiments/compiler/BLOOD.md) | How to check replacement implementations and backend decisions |
 | [Compiler study](../experiments/compiler/REPORT.md) | Measured instruction costs, counterexamples and [checker limits](../experiments/compiler/LIMITS.md) |
 | [Quota study](../experiments/quotas/REPORT.md) | Experiments, failed predictions and a [language survey](../experiments/quotas/SURVEY.md) |
-| Author trials | [Observatory](../trials/01-observatory/REPORT.md), [label press](../trials/02-handoff/REPORT.md), [sampler](../trials/03-sampler/README.md) |
+| Author trials | [Observatory](../trials/01-observatory/REPORT.md), [label press](../trials/02-handoff/REPORT.md), [sampler](../trials/03-sampler/README.md) (run it from the tag `pre-lorenz`) |

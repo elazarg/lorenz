@@ -1,6 +1,6 @@
-import V.Public
+import Lorenz.Public
 
-open V.Modules
+open Lorenz.Modules
 open System (FilePath)
 
 private def load (path : FilePath) : IO Library := do
@@ -114,7 +114,7 @@ private def checkPrice (path key : String) (n : Nat) (expected formula : String)
 
 def main : IO Unit := do
   IO.FS.withTempDir fixture
-  checkPrice "examples/words.v" "score" 100 "word score steps=130 result<=15" "word pairScore steps=264"
-  checkPrice "examples/codec.v" "encode" 4 "loan encode n=4 steps=37" "loan encode steps=9*n + 1"
-  checkPrice "examples/gather.v" "gather" 3 "stream gather n=3 pass_steps=29 width=3" "width=n"
+  checkPrice "examples/words.lor" "score" 100 "word score steps=130 result<=15" "word pairScore steps=264"
+  checkPrice "examples/codec.lor" "encode" 4 "loan encode n=4 steps=37" "loan encode steps=9*n + 1"
+  checkPrice "examples/gather.lor" "gather" 3 "stream gather n=3 pass_steps=29 width=3" "width=n"
   IO.println "module tests passed"

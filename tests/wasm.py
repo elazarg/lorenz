@@ -1,4 +1,4 @@
-"""Exercise V's compiler, its independent checker, and an external engine.
+"""Exercise Lorenz's compiler, its independent checker, and an external engine.
 
 Run from the repository root. --all covers every shipped pool, including
 each funded interval boundary and its neighboring source budgets.
@@ -13,16 +13,16 @@ import subprocess
 import sys
 import tempfile
 
-V = Path(".lake/build/bin/v")
+LORENZ = Path(".lake/build/bin/lorenz")
 NODE = shutil.which("node")
 WABT = shutil.which("wasm-validate")
 MAX = (1 << 32) - 1
-SAMPLE = Path("examples/ingest.v")
+SAMPLE = Path("examples/ingest.lor")
 COSTS = ("ops", "bytes", "stack", "control", "locals", "pages")
 
 
 def call(*args, error=None):
-    p = subprocess.run([V, *map(str, args)], capture_output=True, text=True, timeout=30)
+    p = subprocess.run([LORENZ, *map(str, args)], capture_output=True, text=True, timeout=30)
     if error is None:
         assert p.returncode == 0 and not p.stderr, (args, p.stderr[:500])
         return p.stdout.strip()
@@ -82,7 +82,7 @@ def boundaries(src):
 
 
 def reference(src, args):
-    p = subprocess.run([V, "trace", src, *map(str, args)], capture_output=True,
+    p = subprocess.run([LORENZ, "trace", src, *map(str, args)], capture_output=True,
                        text=True, timeout=30)
     if p.returncode:
         assert p.returncode == 1 and "inconclusive" not in p.stderr
@@ -105,7 +105,7 @@ def check_run(src, module, points=None):
 
 def changes(root):
     # Zero versus positive needs no explicit comparison to one.
-    single = root / "one.v"
+    single = root / "one.lor"
     single.write_text("pool { word x = 3; drop x; }")
     unit = root / "one.wasm"
     assert compile_pool(single, unit)["ops"] <= 8
@@ -146,11 +146,11 @@ def changes(root):
     call("target", SAMPLE, "--stack", "-2", error="nonnegative")
     empty = root / "absent.wasm"
     call("compile", SAMPLE, empty, "--ops", 0, error="no validated candidate fits")
-    bad = root / "bad.v"
+    bad = root / "bad.lor"
     bad.write_text(SAMPLE.read_text().replace("pool steps 56", "pool steps 50"))
     call("compile", bad, empty, error="at 9 cells")
     assert not empty.exists()
-    source = Path("examples/stock/receipts.v")
+    source = Path("examples/stock/receipts.lor")
     call("compile", source, empty, "--allow", "Boards=2,Chips=4,Calls=2", error="requests 3")
     assert not empty.exists()
     compile_pool(source, empty, "--allow", "Boards=3,Chips=5,Calls=4")
@@ -188,20 +188,20 @@ def compile_word(src, dst, name, *opts):
 
 
 def words(root):
-    fields = Path("examples/compiler/fields.vlib")
-    digits = Path("examples/words.v")
-    raw = root / "raw.vlib"
+    fields = Path("examples/compiler/fields.lorlib")
+    digits = Path("examples/words.lor")
+    raw = root / "raw.lorlib"
     raw.write_text(fields.read_text().replace("ensures result <= 15", "")
                    .replace("ensures result <= 16", ""))
     assert "proof result<=15 prior=4294967295" in call("price", fields, "lane", 0)
-    assert "v_steps<=12 " in call("target", raw, "--word", "lane", "--result", 15)
+    assert "lorenz_steps<=12 " in call("target", raw, "--word", "lane", "--result", 15)
     call("target", raw, "--word", "lane", "--result", 15, "--baseline", error="result<=19")
     call("target", raw, "--word", "lane", "--result", 14, error="insufficient")
     call("target", raw, "--result", 14, error="requires --word")
     call("target", raw, "--word", "lane", "--allow", "-", error="requires a pool")
     call("target", raw, "--word", "absent", error="unknown word helper")
     call("target", raw, "--word", "lane", "--word", "lane", error="duplicate")
-    bad = root / "bad.vlib"
+    bad = root / "bad.lorlib"
     bad.write_text(fields.read_text().replace("result <= 15", "result <= 14"))
     call("check", bad, error="15 exceeds 14")
     bad.write_text(fields.read_text().replace("ensures result <= 15", ""))
@@ -257,10 +257,10 @@ def main():
     extended = "--all" in sys.argv
     if extended or "--require-engine" in sys.argv:
         assert NODE and WABT, "the full experiment needs Node and wasm-validate"
-    paths = sorted(Path("examples").rglob("*.v")) if extended else [
+    paths = sorted(Path("examples").rglob("*.lor")) if extended else [
         Path("examples") / name for name in
-        ["booking.v", "ingest.v", "ingest-structural.v", "median.v", "words.v",
-         "quotas/retry.v", "quotas/pair.v", "stock/receipts.v"]]
+        ["booking.lor", "ingest.lor", "ingest-structural.lor", "median.lor", "words.lor",
+         "quotas/retry.lor", "quotas/pair.lor", "stock/receipts.lor"]]
     with tempfile.TemporaryDirectory() as name:
         work = Path(name)
         count = changes(work)

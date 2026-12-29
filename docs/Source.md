@@ -1,4 +1,4 @@
-# Structural V programs
+# Structural Lorenz programs
 
 For named procedures, imports and expressions, see [named programs](Pool.md).
 
@@ -6,14 +6,14 @@ Run these commands from the repository root.
 
 ```sh
 lake build
-.lake/build/bin/v check examples/saved.v
-.lake/build/bin/v run examples/saved.v 9 4 1
-.lake/build/bin/v run examples/saved.v 7 2 1
+.lake/build/bin/lorenz check examples/saved.lor
+.lake/build/bin/lorenz run examples/saved.lor 9 4 1
+.lake/build/bin/lorenz run examples/saved.lor 7 2 1
 ```
 
 The three arguments to `run` are available steps, total cells and call frames.
 The program below carries a saved word alongside a reservation. It has the same
-shape as [the example](../examples/saved.v).
+shape as [the example](../examples/saved.lor).
 
 ```text
 fn commit(((pending | buffer), saved)) {
@@ -44,34 +44,34 @@ chosen budget would always take the other arm.
 
 ## Choosing a check
 
-- `v check FILE [STEPS CELLS FRAMES]` infers a sufficient budget over both arms
+- `lorenz check FILE [STEPS CELLS FRAMES]` infers a sufficient budget over both arms
   of every match. Supply all three numbers to test a proposed budget.
-- `v verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]` checks that every
+- `lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]` checks that every
   pool at or above the given minimum funds the whole program. With a prefix
   such as `41,52` the first dropped buffer must begin with those words.
   Use `-` to require a drop with any contents. Omitting the prefix checks
   funding alone.
-- `v run FILE STEPS CELLS FRAMES` follows the execution selected by that budget.
+- `lorenz run FILE STEPS CELLS FRAMES` follows the execution selected by that budget.
   A charged refusal is a normal outcome. Insufficient funding for a mandatory
   operation rejects the run. The CLI reports the total requirement
   when available. A helper can fail earlier on its remaining allowance.
-- `v trace FILE STEPS CELLS FRAMES` also lists the reservations, their
+- `lorenz trace FILE STEPS CELLS FRAMES` also lists the reservations, their
   shortfalls and the data in every buffer at drop. The trace is shown only
   after the whole program has been admitted.
 
 | Example | Sufficient steps, cells, frames | Concrete steps, cells, frames | Work |
 |---|---|---|---|
-| [Saved word](../examples/saved.v) | 9, 4, 1 | 7, 2, 1 | 7 |
-| [A thousand pushes](../examples/grow.v) | 4,002, 3,001, 0 | 2,036, 1,537, 0 | 2,036 |
-| [Reservation with retry](../examples/retry.v) | 46, 34, 1 | 19, 4, 1 | 16 |
-| [Ticket booking](../examples/booking.v) | 52, 17, 3 | 34, 4, 3 | 34 |
-| [Direct sample log](../examples/sample-log-direct.v) | 37, 21, 2 | 26, 9, 2 | 26 |
-| [Buffered sample log](../examples/sample-log-buffered.v) | 45, 22, 2 | 33, 7, 2 | 33 |
+| [Saved word](../examples/saved.lor) | 9, 4, 1 | 7, 2, 1 | 7 |
+| [A thousand pushes](../examples/grow.lor) | 4,002, 3,001, 0 | 2,036, 1,537, 0 | 2,036 |
+| [Reservation with retry](../examples/retry.lor) | 46, 34, 1 | 19, 4, 1 | 16 |
+| [Ticket booking](../examples/booking.lor) | 52, 17, 3 | 34, 4, 3 | 34 |
+| [Direct sample log](../examples/sample-log-direct.lor) | 37, 21, 2 | 26, 9, 2 | 26 |
+| [Buffered sample log](../examples/sample-log-buffered.lor) | 45, 22, 2 | 33, 7, 2 | 33 |
 
 A smaller budget can fund a particular path. A grant can also exceed the work
 because a request has to be funded before a refund becomes available. The
 uniform checker can lose precision when it combines the largest costs on
-separate paths. The tighter booking proof in [Booking.lean](../V/Booking.lean)
+separate paths. The tighter booking proof in [Booking.lean](../Lorenz/Booking.lean)
 uses the spare capacity after releasing a ticket. For repeated pushes, the
 checker charges at most four steps and three cells per push, plus setup and
 cleanup. Its potential argument pays for copying at a later resize.
@@ -81,12 +81,12 @@ version appends four words immediately. Holding one extra cell in the buffered
 version forces a retry with a single word. Ten cells suffice for appending all
 four in either implementation. The tests compare the command-line costs with
 the Lean example at each boundary. The independent proof of delivered data
-applies to the [Lean programs](../V/SampleLog.lean).
+applies to the [Lean programs](../Lorenz/SampleLog.lean).
 
 ## Verifying a range of budgets
 
 ```sh
-.lake/build/bin/v verify examples/sample-log-buffered.v 33 7 2 41,52
+.lake/build/bin/lorenz verify examples/sample-log-buffered.lor 33 7 2 41,52
 ```
 
 ```text
@@ -102,7 +102,7 @@ output words and the sequence of events are fixed from there on.
 With several refusals, `verify` uses the smallest shortfall to decide
 where to check again. A definite failure names the smallest violating
 pool. If 4,096 jumps still leave a refusal, the checker reports an
-inconclusive result. The [proof](../V/Verify.lean) covers all larger pools
+inconclusive result. The [proof](../Lorenz/Verify.lean) covers all larger pools
 whenever the command succeeds, regardless of how many jumps it took.
 
 ## How to read the source
@@ -157,7 +157,7 @@ language's matches and wrappers.
 
 The structural syntax describes closed storage programs with literal
 values and widths. Both frontends use the same typed storage core. `Source.check` parses
-and elaborates into a typed block. [Source.check_sound](../V/Source.lean) starts at successful
+and elaborates into a typed block. [Source.check_sound](../Lorenz/Source.lean) starts at successful
 elaboration. It proves that funding the static quote admits every gate in the
 concrete execution, restores all cells and frames and accounts for all steps.
 The parser has no separate source-semantics proof.
@@ -168,7 +168,7 @@ and 256 nodes per context type. Per function it counts at most 2,048 expanded
 operations and 4,096 requested words across pushes and reservations. It
 counts calls by body size and includes both arms. Each loop counts its body
 and one control operation per visit, with at least one body counted for
-checking. These are implementation limits. They do not change V charges.
+checking. These are implementation limits. They do not change Lorenz charges.
 
 Run `python3 -B tests/source.py` after building to replay both sides of the
 budget boundaries, incorrect ownership and source size limits.

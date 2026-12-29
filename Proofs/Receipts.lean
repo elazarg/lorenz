@@ -1,20 +1,20 @@
-import V.Proof.Client
+import Lorenz.Proof.Client
 import Proofs.Stock
 import Proofs.Worker
 
 /-!
 # A client of two independently priced libraries
 
-Check the exact V texts. The independent expected header fixes the
+Check the exact Lorenz texts. The independent expected header fixes the
 claim even if a later edit to the pool weakens its own declaration.
 -/
-namespace V.Library.Receipts
+namespace Lorenz.Library.Receipts
 open Named Store
 
 def source : Source :=
-  ⟨"receipts.v", [("stock.vlib", Stock.source),
-    ("../quotas/worker.vlib", Worker.source),
-    ("receipts.v", include_str "../examples/stock/receipts.v")]⟩
+  ⟨"receipts.lor", [("stock.lorlib", Stock.source),
+    ("../quotas/worker.lorlib", Worker.source),
+    ("receipts.lor", include_str "../examples/stock/receipts.lor")]⟩
 
 def permitted : Spending := [("Boards",3), ("Chips",5), ("Calls",4)]
 
@@ -39,4 +39,4 @@ theorem minimum {x : source.Client} (cert : Source.Guarantees x permitted expect
   have ok : source.checkMinimum tighter (some 8) = true := by decide +kernel
   simpa using Source.minimum_iff cert.loaded ok n
 
-end V.Library.Receipts
+end Lorenz.Library.Receipts

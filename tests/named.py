@@ -6,15 +6,15 @@ from tempfile import TemporaryDirectory
 from source import ROOT, expect, invoke
 
 EX = ROOT / "examples"
-REC = EX / "lib/record.vlib"
-FAST = EX / "lib/record-compact.vlib"
-CLIENT = EX / "telemetry.v"
+REC = EX / "lib/record.lorlib"
+FAST = EX / "lib/record-compact.lorlib"
+CLIENT = EX / "telemetry.lor"
 
 
 def programs():
     # Exercise both inferred budgets. The linked header can be tighter
     # than a portable quote, so supply ample limits to inspect that quote.
-    for path in sorted(EX.rglob("*.v")):
+    for path in sorted(EX.rglob("*.lor")):
         for mode, args in (("check", ()), ("portable", (10**15, 10**15, 10**6))):
             estimate = invoke(mode, path, *args)
             budget = re.search(r"steps<=(\d+) cells<=(\d+) frames<=(\d+)", estimate)
@@ -23,25 +23,25 @@ def programs():
                 invoke(mode, path, *budget.groups())
             invoke("run", path, *budget.groups())
 
-    words = invoke("trace", EX / "words.v", 143, 5, 0)
+    words = invoke("trace", EX / "words.lor", 143, 5, 0)
     expect("words=[13,15]", words)
     expect("grant=143", words)
-    expect("steps=73", invoke("price", EX / "codec.v", "encode", 8))
-    frame = EX / "framing.v"
+    expect("steps=73", invoke("price", EX / "codec.lor", "encode", 8))
+    frame = EX / "framing.lor"
     outputs = ("--drops", "42,0,0,7,0,1", "42,0,7,3")
     expect("stable_from=13", invoke("verify", frame, 101, 13, 1, *outputs))
     expect("observed drops=[[],[42,0,7,99]]", invoke("verify", frame, 101, 12, 1, *outputs, reject=True))
     expect("expected drops=", invoke("verify", frame, 101, 13, 1, *outputs[:2], reject=True))
-    expect("verified", invoke("verify", EX / "journal.v", 109, 13, 3, "--drops",
+    expect("verified", invoke("verify", EX / "journal.lor", 109, 13, 3, "--drops",
                               "0,5,4294967295", "0,4294967291,4294967292"))
-    transfer = EX / "transfer.v"
+    transfer = EX / "transfer.lor"
     expect("stable_from=9", invoke("verify", transfer, 25, 6, 2, "41,52"))
     for cells, grant in [(5, 20), (6, 23), (9, 25)]:
         expect(f"minimum draw={grant}", invoke("funding", transfer, cells))
 
 
 def scopes(folder):
-    path = folder / "scope.v"
+    path = folder / "scope.lor"
     path.write_text("""pool steps 100 cells 16 frames 0 delivers ([14,16,8], [7,8]) {
         array a; push a 7; push a 8; array b;
         for x in a upto 5 { push b x+x; }
@@ -80,7 +80,7 @@ def replacement(folder):
     expect("not an import", invoke("relink", CLIENT, FAST, REC, reject=True))
     expect("client itself", invoke("relink", CLIENT, CLIENT, REC, reject=True))
 
-    bad = folder / "no-op.vlib"
+    bad = folder / "no-op.lorlib"
     bad.write_text("proc record(array dst, saved misses, word sample) {}")
     expect("1 procedure", invoke("check", bad, "--against", REC))
     expect("observed drops=[[4,0,8,15],[],[0,0]]", invoke("relink", CLIENT, REC, bad, reject=True))
@@ -90,7 +90,7 @@ def replacement(folder):
     for name in ["a", "b"]:
         (folder / name).write_text('use "base"; export record;')
     client = folder / "client"
-    client.write_text(original.decode().replace('use "lib/record.vlib";', 'use "a"; use "b";'))
+    client.write_text(original.decode().replace('use "lib/record.lorlib";', 'use "a"; use "b";'))
     expect("verified", invoke("relink", client, folder / "base", FAST))
     client.write_text('use "base"; pool {call store();}')
     expect("unknown array function", invoke("check", client, reject=True))
@@ -118,9 +118,9 @@ def contracts(folder):
 
 
 def tickets(folder):
-    ticket = EX / "lib/ticket.vlib"
+    ticket = EX / "lib/ticket.lorlib"
     expect("linear Ticket", invoke("check", ticket))
-    expect("stable_from=7", invoke("verify", EX / "ticket.v", 18, 5, 2, "41,52"))
+    expect("stable_from=7", invoke("verify", EX / "ticket.lor", 18, 5, 2, "41,52"))
     (folder / "order").write_text(ticket.read_text())
     path = folder / "client"
     for src, reason in [

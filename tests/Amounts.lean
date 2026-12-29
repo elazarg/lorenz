@@ -1,8 +1,8 @@
-import V.Post
-import V.Post.Compare
-import V.Resource
+import Lorenz.Post
+import Lorenz.Post.Compare
+import Lorenz.Resource
 
-open V V.Fact
+open Lorenz Lorenz.Fact
 
 -- At a given path, both the floor and the net change matter.
 example (p : Path) (a b c d : Nat) :

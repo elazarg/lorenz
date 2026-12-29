@@ -4,7 +4,7 @@ A client gives a worker two call credits and a log. The worker can
 accept both messages, only the first, or neither. What should the
 client be able to prove before seeing the worker's code?
 
-The [two-message example](../examples/quotas/pair.v) separates four
+The [two-message example](../examples/quotas/pair.lor) separates four
 questions. Who owns the credits? How much room does the computation
 need? What does one payment buy? Which claims survive replacement?
 Here are the rules behind the answers. The notation below abbreviates
@@ -13,9 +13,9 @@ the detailed proof boundaries.
 
 ## Who owns a value?
 
-Write `p ∶ A → B` for a [typed command](../V/Core.lean) with input
+Write `p ∶ A → B` for a [typed command](../Lorenz/Core.lean) with input
 layout `A` and output layout `B`. The compiler also supplies a
-[shape proof](../V/Interface.lean) connecting the accounts of those
+[shape proof](../Lorenz/Interface.lean) connecting the accounts of those
 layouts to each primitive. A source context becomes a product of its
 live values. A sum carries exactly one alternative.
 
@@ -44,7 +44,7 @@ type and returns one with their combined balance. A zero balance
 still has an owner. Pure edits preserve both the sum and the number
 of owners per name.
 
-The [local conservation theorem](../V/Accounts.lean) for the event
+The [local conservation theorem](../Lorenz/Accounts.lean) for the event
 history `T` of a call from `x` to `y` is
 
 ```text
@@ -55,7 +55,7 @@ If `x` contains only two units of `t`, the provider and all its
 callees together can spend at most two. This bound would be false
 with a second source of units in `x`. Only the pool boundary can issue
 grants or settle a return. At this boundary the equality becomes
-`grantₜ = spentₜ + returnedₜ`. [Replay](../V/QuotaDemand.lean)
+`grantₜ = spentₜ + returnedₜ`. [Replay](../Lorenz/QuotaDemand.lean)
 checks the order as well. A history that spends an unissued unit and
 receives a grant later can balance at the end but fail at a prefix.
 
@@ -71,7 +71,7 @@ x then y  = (max(p, d+q), d+e)
 x join y  = (max(p, q),   max(d, e))
 ```
 
-These [operations](../V/Resource.lean) are monotone in both fields.
+These [operations](../Lorenz/Resource.lean) are monotone in both fields.
 Sequential composition is associative. The identity on valid pairs
 `d ≤ p` is `(0,0)`. To see why the maximum is necessary, an initial
 balance `r` must satisfy both `r ≥ p` and `r−d ≥ q`. A grant of five
@@ -89,14 +89,14 @@ There is one catch. Free storage affects control flow. Run `p` on
 input `x` with `s` free cells to obtain a value and a usage record.
 When composing, run the next command with the remaining free cells.
 The reference interpreter can compute a hypothetical demand even
-when the caller lacks the peak. [Admission](../V/Admission.lean)
+when the caller lacks the peak. [Admission](../Lorenz/Admission.lean)
 requires every peak to fit. This explains how a larger storage grant
 can select a more expensive path. Price composition on a fixed path
 does not imply monotone behavior across paths.
 
 ## What did the caller get?
 
-The [paired provider](../examples/quotas/pair.vlib) advertises a
+The [paired provider](../examples/quotas/pair.lorlib) advertises a
 result of type `Worker | (Worker | Worker)`. Let `k` be its actual
 payment, `c` the initial credit, `r` the initial spare positions,
 `L` the original log and `x,y` the two arguments. Its
@@ -121,7 +121,7 @@ a successful resize can deliver the second word too.
 Let `P[E]` be a client linked with conforming providers `E`. A
 portable result quantifies over all such environments. A linked
 goal selects one. Write `H(P,g,s)` for [admission plus the required
-observations](../V/Verify.lean) at storage size `s`, with step and
+observations](../Lorenz/Verify.lean) at storage size `s`, with step and
 frame limits included in `g`.
 
 ```text
@@ -150,22 +150,22 @@ block are independent facts. For example, if `data = [17]ᵏ` for some
 [output check](Verification.md#portable-releases) can use both facts
 even when the loop count is much greater than `k`.
 
-A [complete storage profile](../V/Profile.lean)
+A [complete storage profile](../Lorenz/Profile.lean)
 can prove a least threshold or establish that none works. Exhausting
 a checker limit yields an inconclusive result.
 
 Try the three views of the same client after `lake build`.
 
 ```sh
-v=.lake/build/bin/v
-"$v" portable examples/quotas/pair.v --allow Calls=2 --suffix 17,23 --spends Calls=2
-"$v" explore examples/quotas/pair.v 0
-"$v" require examples/quotas/pair.v 46 2 --drops 17,23 --spends Calls=2
+lorenz=.lake/build/bin/lorenz
+"$lorenz" portable examples/quotas/pair.lor --allow Calls=2 --suffix 17,23 --spends Calls=2
+"$lorenz" explore examples/quotas/pair.lor 0
+"$lorenz" require examples/quotas/pair.lor 46 2 --drops 17,23 --spends Calls=2
 ```
 
 The public price is 53 steps, 16 cells and two frames. The linked
 minimum at 46 steps and two frames is five cells. The
 [study](../experiments/quotas/REPORT.md#what-did-a-payment-buy)
 tests which clauses matter by weakening them one at a time. All
-quantities here are abstract V resources. The model has no host clock,
+quantities here are abstract Lorenz resources. The model has no host clock,
 external payment service or concurrent scheduler.

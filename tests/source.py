@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / ".lake/build/bin/v"
+CLI = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / ".lake/build/bin/lorenz"
 
 
 def invoke(*args, reject=False):
@@ -66,25 +66,25 @@ def run(path, cells, grant, work, peak, frames):
 
 
 def examples():
-    grow = ROOT / "examples/grow.v"
+    grow = ROOT / "examples/grow.lor"
     quote(grow, 4002, 3001, 0)
     run(grow, 1537, 2036, 2036, 1537, 0)
     invoke("run", grow, 4002, 1536, 0, reject=True)
 
-    booking = ROOT / "examples/booking.v"
+    booking = ROOT / "examples/booking.lor"
     quote(booking, 52, 17, 3)
     run(booking, 4, 34, 34, 4, 3)
     run(booking, 8, 43, 43, 8, 3)
     invoke("run", booking, 64, 2, 3, reject=True)
 
-    retry = ROOT / "examples/retry.v"
+    retry = ROOT / "examples/retry.lor"
     quote(retry, 46, 34, 1)
     run(retry, 2, 16, 14, 2, 1)
     run(retry, 4, 19, 16, 4, 1)
     run(retry, 7, 23, 17, 7, 1)
     run(retry, 16, 24, 24, 16, 1)
 
-    saved = ROOT / "examples/saved.v"
+    saved = ROOT / "examples/saved.lor"
     quote(saved, 9, 4, 1)
     run(saved, 2, 7, 7, 2, 1)
     run(saved, 4, 9, 9, 4, 1)
@@ -92,8 +92,8 @@ def examples():
 
 def sample_log():
     # Same submitted program and pool. Only the two width-specialized calls differ.
-    direct = ROOT / "examples/sample-log-direct.v"
-    buffered = ROOT / "examples/sample-log-buffered.v"
+    direct = ROOT / "examples/sample-log-direct.lor"
+    buffered = ROOT / "examples/sample-log-buffered.lor"
     if direct.read_text().split("fn submit", 1)[1] != buffered.read_text().split("fn submit", 1)[1]:
         raise AssertionError("sample-log clients should be identical")
     quote(direct, 37, 21, 2)
@@ -188,7 +188,7 @@ if __name__ == "__main__":
     examples()
     sample_log()
     with TemporaryDirectory() as directory:
-        program = Path(directory) / "test.v"
+        program = Path(directory) / "test.lor"
         fixtures(program)
         failures(program)
     print("Source ownership, static admission and concrete gate checks passed.")

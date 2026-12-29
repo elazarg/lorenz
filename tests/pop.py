@@ -38,7 +38,7 @@ def stack(path):
 
 
 def queue(directory):
-    path = EXAMPLES / "queue.v"
+    path = EXAMPLES / "queue.lor"
     csv = "0,2,2,7,8,9"
     quote(path, 2116, 44, 2)
     run(path, 14, 535, 534, 14, 2)
@@ -56,10 +56,10 @@ def queue(directory):
         assert log.count("refused") == (0 if n == 6 else 8-n), log
 
     (directory / "lib").mkdir()
-    shutil.copy(EXAMPLES / "lib/median-heaps.vlib", directory / "lib")
+    shutil.copy(EXAMPLES / "lib/median-heaps.lorlib", directory / "lib")
     source = path.read_text().split("pool {", 1)[0]
     rng = random.Random(107)
-    client = directory / "queue.v"
+    client = directory / "queue.lor"
     # Interleave insertion with empty and nonempty removal. Compare all
     # extracted deadlines and every remaining member with Python's heap.
     for i in range(16):
@@ -100,7 +100,7 @@ def invalid(path):
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        stack(directory / "stack.v")
+        stack(directory / "stack.lor")
         queue(directory)
-        invalid(directory / "bad.v")
+        invalid(directory / "bad.lor")
     print("Stack pop, priority queue and lexical ownership tests passed.")

@@ -1,7 +1,7 @@
 # Where a check stops
 
 Run `python3 -B tests/wasm_limits.py` from the repository root after
-`lake build v`. The [fixtures](../../tests/wasm_limits.py) generate their
+`lake build lorenz`. The [fixtures](../../tests/wasm_limits.py) generate their
 own small modules and source texts. If installed, WABT also validates
 successful word modules, and Node runs the reservation and quota cases.
 

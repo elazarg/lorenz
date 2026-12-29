@@ -1,5 +1,0 @@
-export process;
-
-// A control for process.vlib. Satisfies the public price but never pays.
-proc process(quota(Calls) q)
-    budget steps s + 5 cells 2 * s + 1 frames 1 growth 0 {}

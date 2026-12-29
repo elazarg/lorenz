@@ -1,8 +1,8 @@
 # Predict a portable pool budget by hand
 
-Use `v interface LIBRARY --resources` for prices and storage ranges.
+Use `lorenz interface LIBRARY --resources` for prices and storage ranges.
 This worksheet covers a pool built from named procedure calls and basic
-owner operations. It predicts the estimate from `v portable`. For a
+owner operations. It predicts the estimate from `lorenz portable`. For a
 particular execution use the [gate prices](Prices.md) and the chosen
 provider's behavior.
 
@@ -85,9 +85,9 @@ can run a thousand times with two cells above the starting count.
 
 ## Check a calculation
 
-In [the stack example](../examples/stack.v), three pushes and one unit
+In [the stack example](../examples/stack.lor), three pushes and one unit
 of procedure growth give `n = 4`. The three procedures in
-`v interface examples/lib/stack-replace.vlib` contribute 1, 17 and 1
+`lorenz interface examples/lib/stack-replace.lorlib` contribute 1, 17 and 1
 steps, plus one step for the argument 31. They add three cells in total.
 The two array creations cost two steps. The initialized saved word costs
 two. Pushes cost fifteen and drops cost three. Thus the step bound is
@@ -95,7 +95,7 @@ two. Pushes cost fifteen and drops cost three. Thus the step bound is
 then reaches 14 after the final push. The deepest call needs two frames.
 
 ```sh
-.lake/build/bin/v portable examples/stack.v 42 14 2
+.lake/build/bin/lorenz portable examples/stack.lor 42 14 2
 ```
 
 The linked implementation also verifies the pool's delivery promise at
@@ -105,8 +105,8 @@ any conforming procedure implementations and guarantees admission.
 
 ## Price a batch
 
-The [batch](../examples/quotas/lease.v) holds one slot across 4,096
-calls. The [provider](../examples/quotas/exact.vlib) promises at most
+The [batch](../examples/quotas/lease.lor) holds one slot across 4,096
+calls. The [provider](../examples/quotas/exact.lorlib) promises at most
 five steps, one cell and one frame at size zero. The two quota grants
 and their returns cost four steps together. Splitting a slot and
 merging it back cost four more. Each visit needs a step for the loop
@@ -119,23 +119,23 @@ all visits share one temporary cell and the single frame. None of the
 one unit of `Calls` until the ninth call consumes the last unit.
 
 ```sh
-.lake/build/bin/v portable examples/quotas/lease.v 24584 4 1 --spends Calls=9,Slots=0
+.lake/build/bin/lorenz portable examples/quotas/lease.lor 24584 4 1 --spends Calls=9,Slots=0
 ```
 
 ## Price a production line
 
-The [pool](../examples/stock/line.v) starts with three boards and five
+The [pool](../examples/stock/line.lor) starts with three boards and five
 chips. Each kit needs one board and two chips. It attempts four kits
 and records a one for each success and a zero for each refusal, followed
 by the returned stock. Read the interface before choosing an implementation.
 
 ```sh
-v=.lake/build/bin/v
+lorenz=.lake/build/bin/lorenz
 p=examples/stock
-"$v" interface "$p/stock.vlib" --resources
-"$v" portable "$p/line.v" --spends Boards=2,Chips=4
-"$v" require "$p/line.v" 67 1 --drops 1,1,0,0,1,1 --spends Boards=2,Chips=4
-"$v" relink "$p/line.v" "$p/stock.vlib" "$p/chips-first.vlib"
+"$lorenz" interface "$p/stock.lorlib" --resources
+"$lorenz" portable "$p/line.lor" --spends Boards=2,Chips=4
+"$lorenz" require "$p/line.lor" 67 1 --drops 1,1,0,0,1,1 --spends Boards=2,Chips=4
+"$lorenz" relink "$p/line.lor" "$p/stock.lorlib" "$p/chips-first.lorlib"
 ```
 
 The line `resources fixed=2 arrays=no quotas=[Boards,Chips]` tells us
@@ -169,8 +169,8 @@ is therefore two boards and four chips under **every conforming
 procedure replacement**. The concrete check additionally verifies
 the record `[1,1,0,0,1,1]`.
 
-At 15 cells the [boards-first provider](../examples/stock/stock.vlib)
-takes 67 steps. The [chips-first provider](../examples/stock/chips-first.vlib)
+At 15 cells the [boards-first provider](../examples/stock/stock.lorlib)
+takes 67 steps. The [chips-first provider](../examples/stock/chips-first.lorlib)
 takes 59. A refusal after setting aside a board costs seven steps
 including dispatch, compared with three for an immediate shortage.
 The two refusals save eight steps together. Both versions need the same
@@ -178,8 +178,8 @@ peak while the array grows from four to eight words.
 
 ## Send one receipt per kit
 
-The [second client](../examples/stock/receipts.v) uses the same stock
-and a [resumable worker](../examples/quotas/worker.vlib). On each
+The [second client](../examples/stock/receipts.lor) uses the same stock
+and a [resumable worker](../examples/quotas/worker.lorlib). On each
 successful assembly it asks the worker to append 17 to the receipt log.
 A refusal keeps the kit. With four credits the only obstacle to a send
 is space. How much space should we prepare?
@@ -209,11 +209,11 @@ needs 85 steps and eight cells, and returns one of each part and two
 unused call credits.
 
 ```sh
-v=.lake/build/bin/v
-"$v" interface examples/quotas/worker.vlib --resources
-"$v" portable examples/stock/receipts.v --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
-"$v" require examples/stock/receipts.v 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
-"$v" funding examples/stock/receipts.v 8
+lorenz=.lake/build/bin/lorenz
+"$lorenz" interface examples/quotas/worker.lorlib --resources
+"$lorenz" portable examples/stock/receipts.lor --suffix 17,17 --spends Boards=2,Chips=4,Calls=2
+"$lorenz" require examples/stock/receipts.lor 85 1 --drops 17,17 --spends Boards=2,Chips=4,Calls=2
+"$lorenz" funding examples/stock/receipts.lor 8
 ```
 
 With no preparation the price drops to 100 steps and 19 cells, but

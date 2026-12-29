@@ -82,8 +82,8 @@ def contract(claim, body):
 
 
 def formulas(root):
-    old = root / "old.vlib"
-    new = root / "new.vlib"
+    old = root / "old.lorlib"
+    new = root / "new.lorlib"
     for first, other in [
         ("x == y", "y == x"), ("x != y", "y != x"), ("x == 0", "0 == x"),
         ("min(x,15)", "min(15,x)"), ("max(x,y)", "max(y,x)"),
@@ -124,8 +124,8 @@ def ranges(path):
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        loops(directory / "repeat.v")
-        preflight(directory / "metered.v")
+        loops(directory / "repeat.lor")
+        preflight(directory / "metered.lor")
         formulas(directory)
-        ranges(directory / "ranges.vlib")
+        ranges(directory / "ranges.lorlib")
     print("Checked early scalar exits, metered arguments, exact results and word ranges")

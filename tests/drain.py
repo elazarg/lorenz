@@ -6,14 +6,14 @@ from tempfile import TemporaryDirectory
 from source import ROOT, expect, expanded, invoke
 
 
-DRAIN = ROOT / "examples/lib/drain.vlib"
-CLIENT = (ROOT / "examples/lib/drain-two.vlib").read_text()
+DRAIN = ROOT / "examples/lib/drain.lorlib"
+CLIENT = (ROOT / "examples/lib/drain-two.lorlib").read_text()
 
 
 def contracts(root):
-    client = root / "two.vlib"
+    client = root / "two.lorlib"
     client.write_text(CLIENT)
-    provider = root / "drain.vlib"
+    provider = root / "drain.lorlib"
     original = expanded(DRAIN, provider)
     interface = invoke("check", client)
     expect("ensures seen.left when job.length >= 2", interface)
@@ -79,9 +79,9 @@ def contracts(root):
 
 
 def check_words(root, data, reject=False):
-    client = root / "run.v"
+    client = root / "run.lor"
     pushes = "".join(f"push data {x}; " for x in data)
-    client.write_text(f"""use "two.vlib";
+    client.write_text(f"""use "two.lorlib";
 pool {{
   array data; {pushes}
   array seen; push seen 7;
@@ -102,17 +102,17 @@ def results(root):
         check_words(root, data)
 
     # Returning zeros still preserves the protocol and every length promise.
-    provider = root / "drain.vlib"
+    provider = root / "drain.lorlib"
     provider.write_text(DRAIN.read_text().replace("word value = item;", "word value = 0;"))
     invoke("check", provider, "--against", DRAIN)
-    invoke("check", root / "two.vlib")
+    invoke("check", root / "two.lorlib")
     expect("observed drops=[[1],[7,0,0],[8]]", check_words(root, [8, 3, 9], reject=True))
 
 
 def stalled_encoder():
-    original = ROOT / "examples/lib/segmented-delta.vlib"
-    stalled = ROOT / "examples/lib/stalled-encoder.vlib"
-    client = ROOT / "examples/segmented-delta.v"
+    original = ROOT / "examples/lib/segmented-delta.lorlib"
+    stalled = ROOT / "examples/lib/stalled-encoder.lorlib"
+    client = ROOT / "examples/segmented-delta.lor"
     invoke("check", stalled, "--against", original)
     expect("drops=[[4294967294,5,17,4]]", invoke("check", client))
     expect("observed drops=[[4294967294,3,17,21]]",

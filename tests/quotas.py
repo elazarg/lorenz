@@ -230,9 +230,9 @@ class WorkerModel:
 
 
 def pairs(tmp):
-    for name in ("worker.vlib", "pair.vlib"):
+    for name in ("worker.lorlib", "pair.lorlib"):
         (tmp / name).write_text((EX / name).read_text())
-    client = EX / "pair.v"
+    client = EX / "pair.lor"
     invoke("check", client)
     expect("portable suffix=[[17,23]] proved",
            invoke("portable", client, "--suffix", "17,23", "--spends", "Calls=2", "--allow", "Calls=2"))
@@ -290,9 +290,9 @@ def pairs(tmp):
 
 
 def workers(tmp):
-    (tmp / "worker.vlib").write_text((EX / "worker.vlib").read_text())
-    path = tmp / "job.v"
-    template = (EX / "retry.v").read_text()
+    (tmp / "worker.lorlib").write_text((EX / "worker.lorlib").read_text())
+    path = tmp / "job.lor"
+    template = (EX / "retry.lor").read_text()
     # Remove the fixed promise when varying the grants.
     template = template[:template.index("pool ")] + "pool " + template[template.index("with ("):]
     accepted = denied = 0
@@ -367,14 +367,14 @@ def reject_ownership(path):
 
 
 def contracts(tmp):
-    baseline = tmp / "original.vlib"
-    other = tmp / "other.vlib"
+    baseline = tmp / "original.lorlib"
+    other = tmp / "other.lorlib"
     baseline.write_text("proc worker(saved balance) { set balance = balance; }")
     other.write_text("proc worker(saved balance) { set balance = 100; }")
     # Owning the cell does not constrain changes to a saved word.
     invoke("check", other, "--against", baseline)
-    client = tmp / "saved.v"
-    client.write_text("""use "other.vlib";
+    client = tmp / "saved.lor"
+    client.write_text("""use "other.lorlib";
         pool {
           word balance = 2;
           call worker(balance);
@@ -436,8 +436,8 @@ def contracts(tmp):
 
 def balance_words(tmp):
     """Natural transfers and the one word used to request a share."""
-    direct, client = tmp / "take.v", tmp / "exhaust.v"
-    library = tmp / "empty.vlib"
+    direct, client = tmp / "take.lor", tmp / "exhaust.lor"
+    library = tmp / "empty.lorlib"
     header = "export empty; proc empty(quota(A) q) ensures q.balance == 0"
     take = "if split q q.balance as part { spend part; } else {}"
     # A standalone implementation must even handle a natural input of 2^32.
@@ -451,7 +451,7 @@ def balance_words(tmp):
     for grant in [0, 1, (1 << 31) - 1, 1 << 31, MAX - 1, MAX]:
         start = f"pool with (quota(A) q = {grant})"
         direct.write_text(start + " { " + take + " }")
-        client.write_text('use "empty.vlib"; ' + start + " { call empty(q); }")
+        client.write_text('use "empty.lorlib"; ' + start + " { call empty(q); }")
         for file in [direct, client]:
             invoke("portable", file, "--allow", f"A={grant}", "--spends", f"A={grant}")
         expect("same drops and spending", invoke("compare", direct, client, 2))
@@ -485,8 +485,8 @@ def balance_words(tmp):
 
 
 def spending(tmp):
-    p = tmp / "pool.v"
-    q = tmp / "second.v"
+    p = tmp / "pool.lor"
+    q = tmp / "second.lor"
     p.write_text("""pool with (quota(Calls) q = 3) {
       repeat 4 { if split q 1 as fee { spend fee; } else {} }
     }""")
@@ -548,30 +548,30 @@ def spending(tmp):
 
 
 def examples(tmp):
-    divide = EX / "divide.v"
+    divide = EX / "divide.lor"
     expect("verified steps=26 cells>=6 frames=1", invoke("check", divide))
     expect("quota Calls peak=4 net=1 returned=3\nquota Bytes peak=10 net=0 returned=10",
            invoke("funding", divide))
     expect("quota Bytes split 12 -> refused (short by 2)", invoke("trace", divide))
     invoke("verify", divide, 26, 6, 1, "10", "--spends", "Bytes=0,Calls=1")
-    delegate = EX / "delegate.v"
-    process, idle = EX / "process.vlib", EX / "idle.vlib"
+    delegate = EX / "delegate.lor"
+    process, idle = EX / "process.lorlib", EX / "idle.lorlib"
     expect("steps<=11 cells<=3 frames<=1", invoke("portable", delegate))
     expect("quota Calls peak=5 net=1 returned=4", invoke("funding", delegate, "--allow", "Calls=9"))
     invoke("check", idle, "--against", process)
     invoke("relink", delegate, process, process)
     expect("expected spends=[Calls=1], observed spends=[Calls=0]",
            invoke("relink", delegate, process, idle, reject=True))
-    (tmp / "idle.vlib").write_text(idle.read_text())
-    control = tmp / "idle.v"
-    control.write_text(delegate.read_text().replace("process.vlib", "idle.vlib")
+    (tmp / "idle.lorlib").write_text(idle.read_text())
+    control = tmp / "idle.lor"
+    control.write_text(delegate.read_text().replace("process.lorlib", "idle.lorlib")
                        .replace(" spends (Calls = 1)", ""))
     invoke("verify", control, 11, 3, 1, "--drops")
     expect("left drops=[] spends=[Calls=1] right drops=[] spends=[Calls=0]",
            invoke("compare", delegate, control, 3, reject=True))
 
-    retry = EX / "retry.v"
-    next_call = invoke("next", EX / "worker.vlib", "Worker", 1)
+    retry = EX / "retry.lor"
+    next_call = invoke("next", EX / "worker.lorlib", "Worker", 1)
     expect("steps<=12 cells<=6 frames<=1 output_size<=2", next_call)
     expect("cancel stop(Worker job) returns (quota(Calls) unused, array out)", next_call)
     expect("steps<=57 cells<=16 frames<=1", invoke("check", retry))
@@ -596,10 +596,10 @@ def examples(tmp):
 
 def allowances(tmp):
     """A caller can cap access even when the pool's own promise still holds."""
-    process, idle = EX / "process.vlib", EX / "idle.vlib"
-    base = EX / "delegate.v"
-    six = tmp / "six.v"
-    (tmp / "process.vlib").write_text(process.read_text())
+    process, idle = EX / "process.lorlib", EX / "idle.lorlib"
+    base = EX / "delegate.lor"
+    six = tmp / "six.lor"
+    (tmp / "process.lorlib").write_text(process.read_text())
     six.write_text(base.read_text().replace("budget = 5", "budget = 6"))
     invoke("check", six)
     expect("same drops and spending", invoke("compare", base, six, 3))
@@ -620,10 +620,10 @@ def allowances(tmp):
            invoke("relink", base, process, idle, "--allow", "Calls=5", reject=True))
     invoke("verify", base, "--allow", "Calls=5", 11, 3, 1, "--spends", "Calls=1", "--drops")
     invoke("require", base, 11, 1, "--spends", "Calls=1", "--allow", "Calls=5")
-    invoke("portable", EX / "exact.v", "--spends", "Calls=1", "--allow", "Calls=5")
+    invoke("portable", EX / "exact.lor", "--spends", "Calls=1", "--allow", "Calls=5")
     for opt in ["-", "calls=5", "Other=5"]:
         expect("absent from the caller's allowance", invoke("trace", base, "--allow", opt, reject=True))
-    none = tmp / "nothing.v"
+    none = tmp / "nothing.lor"
     none.write_text("pool {}")
     invoke("trace", none, 0, 0, 0, "--allow", "-")
     none.write_text("pool with (quota(A) a = 0) {}")
@@ -642,47 +642,47 @@ def allowances(tmp):
 
 
 def portable(tmp):
-    base = EX / "delegate.v"
-    exact = EX / "exact.v"
+    base = EX / "delegate.lor"
+    exact = EX / "exact.lor"
     result = invoke("portable", exact, "--spends", "Calls=1")
     expect("portable spending=[Calls=1]", result)
     expect("header spending proved", result)
     hint = "header spending unproved (require with --spends Calls=1)"
     expect(hint, invoke("portable", base))
     expect(hint, invoke("portable", base, "--spends", "Calls=0..2"))
-    missing = tmp / "ungiven.v"
+    missing = tmp / "ungiven.lor"
     missing.write_text("pool steps 0 cells 0 frames 0 spends (NoneGiven = 0) {}")
     expect("header spending unproved (require with --spends NoneGiven=0)", invoke("portable", missing))
     invoke("portable", missing, "--spends", "NoneGiven=0", reject=True)
     expect("does not preserve ensures",
-           invoke("check", EX / "idle.vlib", "--against", EX / "exact.vlib", reject=True))
+           invoke("check", EX / "idle.lorlib", "--against", EX / "exact.lorlib", reject=True))
     expect("cannot prove spends=[Calls=1]",
            invoke("portable", base, "--spends", "Calls=1", reject=True))
     expect("portable spending=[Calls=1,Bytes=0]",
-           invoke("portable", EX / "divide.v", 30, 11, 1, "--spends", "Bytes=0,Calls=1"))
+           invoke("portable", EX / "divide.lor", 30, 11, 1, "--spends", "Bytes=0,Calls=1"))
     expect("portable spending=[Calls=0..2,Slots=0]",
-           invoke("portable", EX / "retry.v", 59, 20, 1, "--spends", "Slots=0"))
+           invoke("portable", EX / "retry.lor", 59, 20, 1, "--spends", "Slots=0"))
 
-    (tmp / "process.vlib").write_text((EX / "process.vlib").read_text())
-    provider = tmp / "choice.vlib"
-    client = tmp / "choice.v"
-    client.write_text(base.read_text().replace("process.vlib", "choice.vlib"))
+    (tmp / "process.lorlib").write_text((EX / "process.lorlib").read_text())
+    provider = tmp / "choice.lorlib"
+    client = tmp / "choice.lor"
+    client.write_text(base.read_text().replace("process.lorlib", "choice.lorlib"))
     # These three providers have different private debits and one shared price.
-    weak = (tmp / "process.vlib").read_text()
-    for source, paid in [((EX / "idle.vlib").read_text(), 0), (weak, 1),
+    weak = (tmp / "process.lorlib").read_text()
+    for source, paid in [((EX / "idle.lorlib").read_text(), 0), (weak, 1),
                          (weak.replace("q 1 as", "q 2 as"), 2)]:
         provider.write_text(source)
-        invoke("check", provider, "--against", tmp / "process.vlib")
+        invoke("check", provider, "--against", tmp / "process.lorlib")
         expect("portable spending=[Calls=0..2]", invoke("portable", client))
         invoke("verify", client, 11, 3, 1, "--spends", f"Calls={paid}")
-    strong = (EX / "exact.vlib").read_text()
+    strong = (EX / "exact.lorlib").read_text()
     for direction, interval in [(">=", "0..1"), ("<=", "1..2")]:
         provider.write_text(strong.replace("==", direction))
         expect(f"portable spending=[Calls={interval}]", invoke("portable", client))
 
     # A weaker price contract can be strengthened without changing the client.
     provider.write_text(strong)
-    invoke("relink", base, EX / "process.vlib", provider)
+    invoke("relink", base, EX / "process.lorlib", provider)
     invoke("portable", client, "--spends", "Calls=1")
     invoke("portable", client, "--spends", "Missing=0", reject=True)
     client.write_text("""pool with (quota(Calls) q = 5, quota(Pages) r = 8) {
@@ -707,7 +707,7 @@ def portable(tmp):
 
 def compare_reports(tmp):
     """Vary order, subdivision and unused funds without changing the result."""
-    base, other = tmp / "left.v", tmp / "right.v"
+    base, other = tmp / "left.lor", tmp / "right.lor"
     names = ["Z", "Z0", "A", "a"]
     totals = dict(zip(names, [0, 4, 2, 3]))
 
@@ -734,7 +734,7 @@ def compare_reports(tmp):
 
 
 def spending_ranges(tmp):
-    retry = EX / "retry.v"
+    retry = EX / "retry.lor"
     bounds = "Calls=1..2,Slots=0"
     expect("minimum cells=8 ", invoke("require", retry, 47, 1, "--spends", bounds))
     invoke("verify", retry, 47, 8, 1, "99", "--spends", bounds, "--allow", "Calls=5,Slots=1")
@@ -752,10 +752,10 @@ def spending_ranges(tmp):
             result = invoke("require", retry, 47, 1, "--spends", claim, reject=not possible)
             expect(f"minimum cells={8 if lo <= 1 else 9} " if possible else "no sufficient minimum", result)
 
-    delegate = EX / "delegate.v"
-    process, idle = EX / "process.vlib", EX / "idle.vlib"
+    delegate = EX / "delegate.lor"
+    process, idle = EX / "process.lorlib", EX / "idle.lorlib"
     (tmp / process.name).write_text(process.read_text())
-    p = tmp / "range.v"
+    p = tmp / "range.lor"
     for text in ["0..1", "0..0xffffffff", "1 .. 1", "1..2"]:
         p.write_text(delegate.read_text().replace("Calls = 1", f"Calls = {text}"))
         invoke("check", p)
@@ -774,8 +774,8 @@ def spending_ranges(tmp):
 
 def scoped_requests(tmp):
     """Charge one unit per write, refund on refusal. Check both choices independently."""
-    original = EX / "charge.v"
-    candidate = tmp / "charge.v"
+    original = EX / "charge.lor"
+    candidate = tmp / "charge.lor"
     rows = """no uniform budget for cells>=0
 cells=0..2 need 3 cells
 cells=3..3 draw=54 work=54 peak=3 frames=1 drops=[[]] spends=[Fuel=0]
@@ -845,7 +845,7 @@ cells=9..inf draw=53 work=53 peak=9 frames=1 drops=[[2,1,0]] spends=[Fuel=3]"""
 
 def word_budget(tmp):
     """An expression's shape should not change the cost of constant folding."""
-    client = tmp / "fold.v"
+    client = tmp / "fold.lor"
 
     def balanced(terms):
         if len(terms) == 1:
@@ -876,7 +876,7 @@ def word_budget(tmp):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
-        reject_ownership(Path(folder) / "bad.v")
+        reject_ownership(Path(folder) / "bad.lor")
         contracts(Path(folder))
         balance_words(Path(folder))
         spending(Path(folder))
@@ -889,4 +889,4 @@ if __name__ == "__main__":
         scoped_requests(Path(folder))
         workers(Path(folder))
         pairs(Path(folder))
-        model_cases(Path(folder) / "model.v")
+        model_cases(Path(folder) / "model.lor")

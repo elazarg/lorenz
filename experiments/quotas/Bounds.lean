@@ -1,9 +1,9 @@
-import V.QuotaBounds
+import Lorenz.QuotaBounds
 
 /- Replay the portable estimate based only on exit balances, before
    checking which resources can reach a payment. The Python driver
    compares this control with the ordinary executable on the same files. -/
-open V V.Named V.Store
+open Lorenz Lorenz.Named Lorenz.Store
 
 private def predict (graph : List Modules.SourceFile) : Except String String := do
   let .ok root := Modules.elaborate graph | throw "failed to elaborate generated case"

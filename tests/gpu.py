@@ -4,14 +4,14 @@ from tempfile import TemporaryDirectory
 
 from source import invoke, expect
 
-MAPS = Path("examples/compiler/maps.vlib")
+MAPS = Path("examples/compiler/maps.lorlib")
 PROFILE = Path("examples/compiler/small.profile")
 
 
 def source_tests():
     info = invoke("gpu", MAPS, "triplePlus")
     expect("inputs=1 items=1001 threads=128 groups=8 idle=23", info)
-    expect("read_bytes=4004 write_bytes=4004 v_steps<=6006", info)
+    expect("read_bytes=4004 write_bytes=4004 lorenz_steps<=6006", info)
     expect("pending device vgprs<=4 sgprs<=11", info)
     expect("resident_groups>=4", invoke("gpu", MAPS, "lane"))
     expect("read_bytes=8008", invoke("gpu", MAPS, "shiftWord"))
@@ -20,9 +20,9 @@ def source_tests():
     assert "pending device" not in invoke("interface", MAPS)
 
     with TemporaryDirectory() as name:
-        path = Path(name) / "map.vlib"
+        path = Path(name) / "map.lorlib"
         head = "fn copy(word x) returns word steps infer { return x; }\n"
-        spec = "gpu copy { items 9; threads 8; read_bytes <= 36; write_bytes <= 36; v_steps <= 18; }"
+        spec = "gpu copy { items 9; threads 8; read_bytes <= 36; write_bytes <= 36; lorenz_steps <= 18; }"
         path.write_text(head + spec)
         expect("groups=2 idle=7", invoke("check", path))
         for a, b, msg in [
@@ -34,11 +34,11 @@ def source_tests():
             ("threads 8", "threads 0", "between 1 and 1024"),
             ("read_bytes <= 36", "read_bytes <= 35", "read_bytes=36 exceeds 35"),
             ("write_bytes <= 36", "write_bytes <= 35", "write_bytes=36 exceeds 35"),
-            ("v_steps <= 18", "v_steps <= 17", "v_steps=18 exceeds 17"),
-            ("v_steps <= 18", "resident_groups >= 0", "between 1 and 2"),
-            ("v_steps <= 18", "resident_groups >= 3", "between 1 and 2"),
-            ("v_steps <= 18", "cycles <= 18", "unknown GPU field"),
-            ("v_steps <= 18", "sgprs >= 18", "expected '<='"),
+            ("lorenz_steps <= 18", "lorenz_steps <= 17", "lorenz_steps=18 exceeds 17"),
+            ("lorenz_steps <= 18", "resident_groups >= 0", "between 1 and 2"),
+            ("lorenz_steps <= 18", "resident_groups >= 3", "between 1 and 2"),
+            ("lorenz_steps <= 18", "cycles <= 18", "unknown GPU field"),
+            ("lorenz_steps <= 18", "sgprs >= 18", "expected '<='"),
             ("gpu copy", "gpu bad", "unknown GPU word helper"),
             (spec, spec + " " + spec, "duplicate GPU request"),
         ]:

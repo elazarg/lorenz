@@ -1,13 +1,13 @@
-import V.Wasm.Source
+import Lorenz.Wasm.Source
 
 /-! Kernel check of fixed source texts and fixed bytes. No optimizer,
 filesystem loader or external proof procedure participates. -/
 namespace CompilerProof
-open V V.Named V.Store V.Wasm.Pool
+open Lorenz Lorenz.Named Lorenz.Store Lorenz.Wasm.Pool
 
-def source : V.Named.Source :=
-  ⟨"exact.v", [("exact.vlib", include_str "../examples/quotas/exact.vlib"),
-    ("exact.v", include_str "../examples/quotas/exact.v")]⟩
+def source : Lorenz.Named.Source :=
+  ⟨"exact.lor", [("exact.lorlib", include_str "../examples/quotas/exact.lorlib"),
+    ("exact.lor", include_str "../examples/quotas/exact.lor")]⟩
 
 def caps : Spending := [("Calls", 5)]
 
@@ -33,7 +33,7 @@ theorem binary_ok : source.checkWasm bytes limit = true := by decide +kernel
 
 theorem delivery (cells : Nat) (room : 3 ≤ cells) (fits : cells < top) :
     Delivers bytes limit expected.goal cells :=
-  V.Named.Source.delivers source_ok binary_ok room
+  Lorenz.Named.Source.delivers source_ok binary_ok room
     ⟨show 11 < top by decide, fits, show 1 < top by decide⟩
 
 /-- The named allow-list permits at most five calls. Check how many units
@@ -46,7 +46,7 @@ open Ledger in
 theorem refund (cells : Nat) (room : 3 ≤ cells) (fits : cells < top) :
     ∃ r, run bytes (inputs ⟨11,cells,1⟩) limit = some (some r) ∧
       total spend "Calls" r.trace = 1 ∧ total returned "Calls" r.trace = 4 := by
-  obtain ⟨x,ok,_,v⟩ := V.Named.Source.checkWasm_sound source_ok binary_ok
+  obtain ⟨x,ok,_,v⟩ := Lorenz.Named.Source.checkWasm_sound source_ok binary_ok
   have abi : InABI ⟨11,cells,1⟩ := ⟨show 11 < top by decide,fits,show 1 < top by decide⟩
   obtain ⟨r,out,_⟩ := delivery cells room fits
   have paid := (ok.linked cells room).spends (tag := "Calls") (n := 1) (by simp [expected,Claim.goal])

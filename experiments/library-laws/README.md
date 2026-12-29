@@ -1,6 +1,6 @@
-# Does a V library make a useful Lean object?
+# Does a Lorenz library make a useful Lean object?
 
-**Recommendation** — Keep executable V and its ordinary contract readable
+**Recommendation** — Keep executable Lorenz and its ordinary contract readable
 on their own. Offer an optional Lean interface for data laws and a way to
 inspect the two together. Defer a source-level `refines` declaration until
 it can identify a particular law and make the relevant proof mandatory
@@ -13,9 +13,9 @@ products, sum distribution, dispatch and cleanup. At `65ddf18`, it
 stated what happens on the two results of a reservation. The kernel
 checked that equation against a specialization of the same precondition
 transformer used for client proofs. The file went from 130 to 71 lines.
-The [current proof](../../Proofs/InsertProof.lean) uses `v_cases` to
+The [current proof](../../Proofs/InsertProof.lean) uses `lorenz_cases` to
 derive this equation and takes 59 lines.
-The separate [137-line algorithm and loop proof](../../V/Library/Insert.lean)
+The separate [137-line algorithm and loop proof](../../Lorenz/Library/Insert.lean)
 did not change. The shared logic and tooling grew. The line count measures only
 boilerplate in one provider proof.
 
@@ -47,7 +47,7 @@ reviews, with no held-out task or independent human evaluation.
 
 ## Deriving the cases
 
-[`#v_cases` and `v_cases`](../../V/Proof.lean) use the same kernel-checked
+[`#lorenz_cases` and `lorenz_cases`](../../Lorenz/Proof.lean) use the same kernel-checked
 equation for inspection and proof. Stack push and pop and sorted insertion
 now use this path. When push writes zero, the generated equation changes
 with the code and the proof fails at the application of the law. The
@@ -57,19 +57,19 @@ a private call, arithmetic on refusal, a caller-supplied width and
 cancellation.
 
 A further reviewer tried the tools on `takeLast` from
-[`drain.vlib`](../../examples/lib/drain.vlib). They proved that a
+[`drain.lorlib`](../../examples/lib/drain.lorlib). They proved that a
 successful call returns the last word and preserves the prefix and
 capacity. They then encountered an unsupported `match` in the segmented
 encoder's `finish`. The reducer now handles a sum-valued input by moving
 the continuation through the match. The reviewer's proof of recovery
-works with `v_cases` and a case split on the input. This remains an
+works with `lorenz_cases` and a case split on the input. This remains an
 exploratory exercise with the guide and other proofs available.
 
 ## From a turn to completion
 
 At `957a749`, the equation for `advance` printed the same `encodeOne`
 application four times. It also repeated the first guard on the path
-where that guard had failed. The [normalizer](../../V/Proof/Normalize.lean)
+where that guard had failed. The [normalizer](../../Lorenz/Proof/Normalize.lean)
 now exposes two word comparisons and binds a single helper result inside
 the guarded branch. This is a change in how Lean presents the logical
 result. The executable still runs the original checks.
@@ -92,7 +92,7 @@ lake env lean examples/ProofCases.lean
 ```
 
 The [script](mutate.py) builds the original proofs, makes temporary copies
-and requires each altered library to pass ordinary V replacement. Each
+and requires each altered library to pass ordinary Lorenz replacement. Each
 existing Lean proof must then fail with the expected diagnostic. Other errors
 also fail the experiment.
 

@@ -1,7 +1,7 @@
-import V.Proof
-import V.Proof.Client
+import Lorenz.Proof
+import Lorenz.Proof.Client
 
-open V V.Named V.Store
+open Lorenz Lorenz.Named Lorenz.Store
 
 def assign := vproc "assign" from
   "proc assign(saved dst, word value) returns (saved dst) { set dst = value; }"
@@ -11,31 +11,31 @@ info: ∀ (dst : Saved) (value : BitVec 32) (free : Nat) (post : assign.api.Outp
   assign.casesOf (dst, value, ()) free post = post ({ value := value }, ())
 -/
 #guard_msgs (whitespace := lax) in
-#v_cases assign
+#lorenz_cases assign
 
 -- The same equation can still be submitted manually.
 example : ∀ (dst : Saved) (value : Word) (free : Nat) (post : assign.api.Output → Prop),
     assign.casesOf (dst, value, ()) free post = post (Saved.mk value, ()) := by
   kernel_rfl
 
-/-- error: expected a V procedure export -/
+/-- error: expected a Lorenz procedure export -/
 #guard_msgs in
-#v_cases assign.provider
+#lorenz_cases assign.provider
 
 -- A clause readback carries a kernel proof, including an empty contract.
-example : assign.api.clauses = [] := v_clauses assign
+example : assign.api.clauses = [] := lorenz_clauses assign
 
 def sameQuota := vproc "same" from
   "proc same(quota(R) q) ensures q.balance == q.balance {}"
 
 example : sameQuota.api.clauses.map Fact.Clause.text =
     ["q.balance >= q.balance", "q.balance <= q.balance"] := by
-  rw [v_clauses sameQuota]
+  rw [lorenz_clauses sameQuota]
   rfl
 
-/-- error: expected a V procedure export -/
+/-- error: expected a Lorenz procedure export -/
 #guard_msgs in
-#check v_clauses assign.provider
+#check lorenz_clauses assign.provider
 
 -- Keep the comparison unsigned, use the outer branch's hypothesis,
 -- and leave the addition in the same 32-bit word type.
@@ -49,7 +49,7 @@ info: ∀ (dst : Saved) (x y : BitVec 32) (free : Nat) (post : bump.api.Output �
   bump.casesOf (dst, x, y, ()) free post = if x < y then post ({ value := x + 1#32 }, ()) else post (dst, ())
 -/
 #guard_msgs (whitespace := lax) in
-#v_cases bump
+#lorenz_cases bump
 
 -- Balance reads are words. Preserve the modular conversion in the proof
 -- equation, including when the amount is exactly the maximum word.
@@ -65,10 +65,10 @@ info: ∀ (q : Quota "R") (free : Nat) (post : partition.api.Output → Prop),
       (q.split (BitVec.toNat (BitVec.ofNat 32 q.balance + 1#32)))
 -/
 #guard_msgs (whitespace := lax) in
-#v_cases partition
+#lorenz_cases partition
 
 example : True := by
-  fail_if_success v_cases
+  fail_if_success lorenz_cases
   trivial
 
 private def library := "export setWord;
@@ -88,15 +88,15 @@ info: ∀ (env : Static.Providers) (dst : Saved) (value : BitVec 32) (free : Nat
     setWord.call env (dst, value, ()) fun setWord => post (setWord.fst.fst, ())
 -/
 #guard_msgs (whitespace := lax) in
-#v_cases copyWord using [setWord]
+#lorenz_cases copyWord using [setWord]
 
-/-- error: missing V export for call to 'setWord' -/
+/-- error: missing Lorenz export for call to 'setWord' -/
 #guard_msgs in
-#v_cases copyWord using [assign]
+#lorenz_cases copyWord using [assign]
 
-/-- error: duplicate V export for call to 'setWord' -/
+/-- error: duplicate Lorenz export for call to 'setWord' -/
 #guard_msgs in
-#v_cases copyWord using [setWord, setWord]
+#lorenz_cases copyWord using [setWord, setWord]
 
 -- Matching the name, fields and price is insufficient. The original
 -- fallback in the generated equation must match the actual dependency.
@@ -111,8 +111,8 @@ example {env : Static.Providers} (ok : setWord.assumes env written) :
     (copyWord.body.linked env).realizes written := by
   refine copyWord.certifyLinked ?_
   rintro ⟨dst,w,⟨⟩⟩ s
-  fail_if_success v_cases using [differentWord]
-  v_cases using [setWord]
+  fail_if_success lorenz_cases using [differentWord]
+  lorenz_cases using [setWord]
   refine setWord.useLaw (law := written) ok ?_
   rintro ⟨_, _⟩ _ _ h
   exact h
@@ -134,7 +134,7 @@ example : invalid [("a", library), ("b", "use \"a\"; proc bad(array x) returns (
   { call setWord(x, 1); }")] := by decide +kernel
 
 namespace Forward
-open V.Static
+open Lorenz.Static
 
 -- A progress law depends on the actual entry balance.
 def base := "proc tryIt(array x) returns ((pending | array) x) { issue x 1; }"
@@ -143,7 +143,7 @@ def source : Named.Source := ⟨"b", [("a", base),
   ("b", "use \"a\"; proc forward(array x) returns ((pending | array) x) { call tryIt(x); }")]⟩
 def forward := vproc "forward" from source
 
-example : forward.api.clauses = [] := v_clauses forward
+example : forward.api.clauses = [] := lorenz_clauses forward
 
 theorem cases : ∀ (env : Providers) (a : Buffer) (s : Nat) (post : forward.api.Output → Prop),
     forward.body.check Eq env (a,()) s post =
@@ -239,7 +239,7 @@ example : repeated.checkPool [] series (.suffix [List.replicate 64 7]) = false :
 end ClientCheck
 
 namespace ProjectionCheck
-open V.Static V.Fact
+open Lorenz.Static Lorenz.Fact
 
 private def periodicLog (n : Nat) : Output :=
   Output.read (.pair (.words (.known (.lit n)) (some ⟨.copies [.lit 7,.lit 9],[.lit 7]⟩))
@@ -257,4 +257,4 @@ example : (Output.read (.pair (.words (.atom (.lit 0) [.lit 8])
 
 end ProjectionCheck
 
-def main : IO Unit := IO.println "V proof commands passed"
+def main : IO Unit := IO.println "Lorenz proof commands passed"

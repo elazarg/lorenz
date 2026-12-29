@@ -1,10 +1,10 @@
-import V.Codec
-import V.Loan
-import V.Project
+import Lorenz.Codec
+import Lorenz.Loan
+import Lorenz.Project
 
 /-! Run from the project root with `lake env lean --run tests/Loan.lean`. -/
 
-open V V.Scalar
+open Lorenz Lorenz.Scalar
 
 namespace LoanTest
 
@@ -25,7 +25,7 @@ def functions (src : String) : IO (List Loan.Func) := do
   throw (IO.userError "parser did not advance")
 
 def exampleFns (base : String) : IO (List Loan.Func) := do
-  let (lib, tail) ← IO.ofExcept (← Modules.read s!"examples/{base}.v")
+  let (lib, tail) ← IO.ofExcept (← Modules.read s!"examples/{base}.lor")
   check (tail.head? == some "pool") "missing example pool"
   return lib.loans
 
@@ -245,7 +245,7 @@ def scope : IO Unit := do
   if let .ok _ := Loan.parse [] [] noResult then throw (IO.userError "accepted missing return")
 
 def contracts : IO Unit := do
-  let codec ← IO.FS.readFile "lib/codec.vlib"
+  let codec ← IO.FS.readFile "lib/codec.lorlib"
   let ts ← IO.ofExcept (lex (codec.replace "9*n + 1" "9*n"))
   let .error reason := Loan.parse [] [] (ts.dropWhile (· != "fn")).tail
     | throw (IO.userError "accepted 9*n on the codec at length zero")

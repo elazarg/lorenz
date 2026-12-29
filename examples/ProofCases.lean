@@ -3,11 +3,11 @@ import Proofs.Encoder
 /-! Inspect the decision and prove what changes on each path.
 Run with `lake env lean examples/ProofCases.lean`. -/
 namespace ProofCases
-open V V.Store V.Named
+open Lorenz Lorenz.Store Lorenz.Named
 
-def record := vproc "record" from include_str "lib/record.vlib"
+def record := vproc "record" from include_str "lib/record.lorlib"
 
-#v_cases record
+#lorenz_cases record
 
 /-- A private helper writes the sample. Only a refusal increments
 the caller's wrapping counter. -/
@@ -24,7 +24,7 @@ def records : record.api.Law := fun (dst, misses, sample, _) free (out, count, _
 theorem recorded : record.api.certifies records record.provider := by
   apply record.certify
   rintro ⟨(b : Buffer), (m : Saved), (v : Word), _⟩ s
-  v_cases
+  lorenz_cases
   apply b.reserve_cases 1 s
   · intro p enough h
     obtain ⟨same, width, _⟩ := Buffer.ready_spec h
@@ -32,19 +32,19 @@ theorem recorded : record.api.certifies records record.provider := by
   · intro small
     simp [records, Records, Nat.not_le.mpr small]
 
-def booking := include_str "lib/booking.vlib"
+def booking := include_str "lib/booking.lorlib"
 def order := vproc "orderSlots" from booking
 def releaseSlots := vproc "releaseSlots" from booking
 
-#v_cases order
-#v_cases releaseSlots
+#lorenz_cases order
+#lorenz_cases releaseSlots
 
 /-- The width ceiling is checked before allocation, even with ample space. -/
 example : order.api.certifies (fun (log, count, _) _ (out, _) =>
     8 < BitVec.toNat count → out = Sum.inr log) order.provider := by
   apply order.certify
   rintro ⟨(b : Buffer), (n : Word), _⟩ s
-  v_cases
+  lorenz_cases
   by_cases h : n.toNat ≤ 8
   · simp [h, Nat.not_lt.mpr h]
   · simp [h]
@@ -55,15 +55,15 @@ example : releaseSlots.api.certifies (fun (ticket, _, _) _ (log, width, _) =>
     releaseSlots.provider := by
   apply releaseSlots.certify
   rintro ⟨(p : Pending), _, _⟩ s
-  v_cases
+  lorenz_cases
   exact ⟨rfl, rfl⟩
 
 end ProofCases
 
 -- The derivations and the induction over funded resumes are in Proofs/Encoder.lean.
-open V V.Store V.Named V.Library.Encoder
+open Lorenz Lorenz.Store Lorenz.Named Lorenz.Library.Encoder
 
-#v_cases finish
-#v_cases advance
+#lorenz_cases finish
+#lorenz_cases advance
 #check resume_cancel
 #check completion

@@ -1,11 +1,11 @@
-import V.Proof
-import V.Ledger
+import Lorenz.Proof
+import Lorenz.Ledger
 
 /-! A payment is committed exactly when a message is delivered. -/
-namespace V.Library.Worker
+namespace Lorenz.Library.Worker
 open Named Static Store
 
-def source := include_str "../examples/quotas/worker.vlib"
+def source := include_str "../examples/quotas/worker.lorlib"
 def send := vproc "send" from source
 
 abbrev Job := Quota "Calls" × Buffer
@@ -22,7 +22,7 @@ def law : send.api.Law := fun ((q,b),v,_) s (out,_) => Outcome q b v s out
 theorem certified : send.api.certifies law send.provider := by
   apply send.certify
   rintro ⟨⟨(q : Quota "Calls"),(b : Buffer)⟩,(v : Word),_⟩ s
-  v_cases
+  lorenz_cases
   cases splitEq : q.split 1 with
   | inl parts =>
     obtain ⟨rest,part⟩ := parts
@@ -88,7 +88,7 @@ private theorem publicLaw (q : Quota "Calls") (b : Buffer) (v : Word)
       ((layout send.api.results).measure.view (result,())))
     (balance : (layout send.api.results).measure.units (result,()) "Calls" + paid = q.balance) :
     PublicOutcome q b v result paid := by
-  rw [v_clauses send] at facts
+  rw [lorenz_clauses send] at facts
   rcases result with ⟨rest,out⟩ | ⟨rest,out⟩ <;>
     change rest.balance + 0 + 0 + paid = q.balance at balance
   · change Satisfies _ (.pair (observeJob q b) (.pair (.atom v.toNat) (.atom 0)))
@@ -139,4 +139,4 @@ theorem send_payment (q : Quota "Calls") (b : Buffer) (v : Word) (s : Nat) :
       if 1 ≤ q.balance ∧ b.required 1 ≤ s - 1 then 1 else 0 :=
   payment (send.body.selected .original) original q b v s
 
-end V.Library.Worker
+end Lorenz.Library.Worker

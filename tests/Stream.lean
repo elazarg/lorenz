@@ -1,7 +1,7 @@
-import V.Stream
-import V.Project
+import Lorenz.Stream
+import Lorenz.Project
 
-open V
+open Lorenz
 open Scalar (Word)
 open Stream
 
@@ -11,7 +11,7 @@ private def readStream (source : String) (helpers : List Scalar.Helper := []) :
   Stream.parse helpers rest
 
 private def exampleFile (name : String) : IO Func := do
-  let (lib, tail) ← IO.ofExcept (← Modules.read s!"examples/{name}.v")
+  let (lib, tail) ← IO.ofExcept (← Modules.read s!"examples/{name}.lor")
   let [f] := lib.streams | throw (IO.userError s!"expected one stream from {name}")
   unless tail.head? == some "pool" do throw (IO.userError "pool not preserved")
   return f

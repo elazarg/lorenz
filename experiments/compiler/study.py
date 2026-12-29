@@ -14,9 +14,9 @@ import tempfile
 from machine import Machine, MASK
 
 sys.path.insert(0, str(Path("tests").resolve()))
-import wasm  # reuse the CLI driver, boundary sampler and V reference
+import wasm  # reuse the CLI driver, boundary sampler and Lorenz reference
 
-FIELDS = Path("examples/compiler/fields.vlib")
+FIELDS = Path("examples/compiler/fields.lorlib")
 DYNAMIC = ("ops", "stack", "control")
 MODES = {"baseline": ("--baseline",), "default": ()}
 
@@ -59,7 +59,7 @@ def measure(kind, name, mode, path, bill, cases, expected):
 
 
 def pools(root, old):
-    for src in sorted(Path("examples").rglob("*.v")):
+    for src in sorted(Path("examples").rglob("*.lor")):
         points = set(wasm.boundaries(src))
         modes = MODES.copy()
         if src == wasm.SAMPLE:
@@ -88,7 +88,7 @@ def helpers(root):
     def score(n):
         return min(15, sum(map(int, str(n))))
 
-    digits = Path("examples/words.v")
+    digits = Path("examples/words.lor")
     yield FIELDS, "lane", 1, lambda x: x & 15
     yield FIELDS, "laneNumber", 1, lambda x: (x & 15) + 1
     yield FIELDS, "shiftWindow", 2, lambda x, n: x >> (n & 31)
@@ -109,7 +109,7 @@ def helpers(root):
         "distance": ("max(x, y) - min(x, y)", lambda x, y: abs(x - y)),
         "toggle": ("(x ^ y) & (x | y)", lambda x, y: x ^ y),
     }
-    src = root / "operators.vlib"
+    src = root / "operators.lorlib"
     src.write_text("".join(f"fn {name}(word x, word y) returns word steps infer "
                            f"{{ return {expr}; }}\n" for name, (expr, _) in tests.items()))
     for name, (_, oracle) in tests.items():
@@ -140,9 +140,9 @@ def rebind(root):
     # order, so an old binary is no longer evidence for the new provider.
     batch = root / "batch"
     shutil.copytree("examples/batch", batch)
-    original = batch / "records-first.vlib"
-    replacement = batch / "offsets-first.vlib"
-    src = batch / "publish.v"
+    original = batch / "records-first.lorlib"
+    replacement = batch / "offsets-first.lorlib"
+    src = batch / "publish.lor"
     wasm.call("relink", src, original, replacement)
     a = root / "records.wasm"
     b = root / "offsets.wasm"
@@ -185,7 +185,7 @@ DEAD = r"""
 
 
 def conditional(root):
-    src = root / "single.v"
+    src = root / "single.lor"
     src.write_text("pool { word x = 3; drop x; }")
     cases = list(product((0, 2, 3, MASK), (0, 1, MASK), (0, MASK)))
     expected = [wasm.reference(src, args) for args in cases]
@@ -216,16 +216,16 @@ def conditional(root):
     hidden = assemble("refund", DEAD.replace(r"\01\00\00\00\00", r"\01\01\00\00\00"))
     wasm.call("certify", src, hidden, error="wrong admission, usage or events")
     wrong_type = assemble("type", DEAD.replace("i32 i32 i32)", "i32 i32 i64)"))
-    wasm.call("certify", src, wrong_type, error="invalid V WebAssembly")
+    wasm.call("certify", src, wrong_type, error="invalid Lorenz WebAssembly")
 
 
 def reorder(root):
     # Hold all gates, amounts and final budgets fixed. Only the order of
     # the two split/spend pairs changes.
-    impl = root / "fees.vlib"
-    alt = root / "alternate.vlib"
-    src = root / "client.v"
-    src.write_text("""use "fees.vlib";
+    impl = root / "fees.lorlib"
+    alt = root / "alternate.lorlib"
+    src = root / "client.lor"
+    src.write_text("""use "fees.lorlib";
 pool steps 11 cells 2 frames 1 spends (Tokens = 3) with (quota(Tokens) q = 5) {
   call collect(q);
 }""")
@@ -248,7 +248,7 @@ pool steps 11 cells 2 frames 1 spends (Tokens = 3) with (quota(Tokens) q = 5) {
 
 def stress(root):
     # 34 storage intervals force the fallback beyond the small tree search.
-    src = root / "thresholds.v"
+    src = root / "thresholds.lor"
     jobs = [f"array a; reserve a {n} {{ fill a 1; }} else {{}} drop a;" for n in range(1, 33)]
     src.write_text("pool {\n" + "\n".join(jobs) + "\n}")
     cases = wasm.boundaries(src)
@@ -258,7 +258,7 @@ def stress(root):
         bill = wasm.compile_pool(src, path, *opts)
         yield measure("stress", "thresholds", mode, path, bill, cases, expected)
 
-    # Reuse the nested call pattern from tests/project_review.py. The V
+    # Reuse the nested call pattern from tests/project_review.py. The Lorenz
     # pool has no declared budget. An exhausted checker must still stop.
     chain = [f"proc f{i+1}(array a) {{ call f{i}(a); call f{i}(a); }}" for i in range(16)]
     src.write_text("proc f0(array a) { push a 1; }\n" + "\n".join(chain) +
@@ -273,7 +273,7 @@ def controls(root, old):
         prior = subprocess.run([old, "check", FIELDS], text=True, capture_output=True, timeout=30)
         assert prior.returncode == 1 and "4294967295 exceeds 15" in prior.stderr
     assert "WebAssembly proof result<=15" in wasm.call("price", FIELDS, "lane", 0)
-    negative = root / "false.vlib"
+    negative = root / "false.lorlib"
     negative.write_text(FIELDS.read_text().replace("result <= 15", "result <= 14"))
     wasm.call("check", negative, error="15 exceeds 14")
     best = wasm.price(wasm.call("target", wasm.SAMPLE))
@@ -282,7 +282,7 @@ def controls(root, old):
               "--control", shallow["control"] - 1,
               error="no validated candidate fits")
     wasm.call("target", wasm.SAMPLE, "--ops", best["ops"] - 1, error="no validated candidate fits")
-    wasm.call("target", "examples/stock/receipts.v", "--allow", "-", error="quota")
+    wasm.call("target", "examples/stock/receipts.lor", "--allow", "-", error="quota")
 
 
 def compare(label, pairs):

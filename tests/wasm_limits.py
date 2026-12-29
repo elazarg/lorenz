@@ -1,4 +1,4 @@
-"""Boundary tests for the word and pool compilers. Run after lake build v."""
+"""Boundary tests for the word and pool compilers. Run after lake build lorenz."""
 
 from pathlib import Path
 import subprocess
@@ -45,7 +45,7 @@ def kernel(code, *, arity=1, stores=0, end=RETURN, image=None):
 
 
 def word(root, source, module, error=None, *, arity=1):
-    src = root / "word.vlib"
+    src = root / "word.lorlib"
     params = ", ".join(["word x", *(f"word x{i}" for i in range(1, arity))])
     src.write_text(f"fn test({params}) returns word steps infer {{ return {source}; }}")
     path = root / "test.wasm"
@@ -153,7 +153,7 @@ def reconstruction(root):
 
 
 def receipts(root):
-    src = root / "empty.v"
+    src = root / "empty.lor"
     src.write_text("pool {}")
     out = root / "empty.wasm"
 
@@ -170,7 +170,7 @@ def receipts(root):
 
 
 def staging(root):
-    src = root / "staged.vlib"
+    src = root / "staged.lorlib"
     count = "9" * 20
     staged = f"""
 fn echo(word x) returns word steps infer {{ repeat {count} {{ break; }} return x; }}
@@ -211,7 +211,7 @@ comptime out = inc(0);
 
 
 def refusals(root):
-    src = root / "reserve.v"
+    src = root / "reserve.lor"
     staged = """
 comptime width = 1 << 12;
 pool { array a; reserve a @width { cancel a; } else {} drop a; }
@@ -243,7 +243,7 @@ pool with (quota(Work) q = 0) {
 
 
 def files(root):
-    src = root / "boundary.v"
+    src = root / "boundary.lor"
     text = b"pool {} //"
     src.write_bytes(text.ljust(65536, b"x"))
     call("target", src)

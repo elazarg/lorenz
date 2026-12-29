@@ -1,9 +1,9 @@
-import V.Gpu.Elf
+import Lorenz.Gpu.Elf
 
 /-! Metadata controls run without LLVM. Passing one or more generated
 HSACO files exercises both ELF views, symbol tables and descriptor. -/
 namespace GpuElfTests
-open V.Gpu
+open Lorenz.Gpu
 
 private def byte (n : Nat) := ByteArray.mk #[n.toUInt8]
 private def str (s : String) := byte (0xa0+s.utf8ByteSize) ++ s.toUTF8

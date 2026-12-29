@@ -1,9 +1,9 @@
-import V.Replace
+import Lorenz.Replace
 
-open V.Modules
+open Lorenz.Modules
 
 private def lib (src : String) : IO Library := do
-  let ts ← IO.ofExcept (V.Scalar.lex src)
+  let ts ← IO.ofExcept (Lorenz.Scalar.lex src)
   let (fns, []) ← IO.ofExcept (parse {} ts) | throw (IO.userError "expected library")
   return fns
 
@@ -67,7 +67,7 @@ def main : IO Unit := do
   unless Replacement.formulaFits (.worst (.affine 4 0) (.affine 0 50))
       (.worst (.affine 5 0) (.affine 0 60)) do throw (IO.userError "aligned maxima failed")
   -- n+n² ≤ 2n² needs a finite prefix and a shifted polynomial comparison.
-  let square := V.Stream.Formula.visits 1 (.affine 1 0)
+  let square := Lorenz.Stream.Formula.visits 1 (.affine 1 0)
   unless Replacement.formulaFits (.add (.affine 1 0) square) (.visits 2 (.affine 1 0)) do
     throw (IO.userError "polynomial comparison failed")
   let saturate := "fn sat(word x) returns word steps infer

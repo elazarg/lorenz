@@ -9,14 +9,14 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from schedules import ROOT, V, MAX, interval
+from schedules import ROOT, LORENZ, MAX, interval
 
 STOCK = ROOT / "examples/stock"
-WORKER = ROOT / "examples/quotas/worker.vlib"
+WORKER = ROOT / "examples/quotas/worker.lorlib"
 
 
 def run(*args):
-    return subprocess.check_output([V, *map(str, args)], text=True, timeout=20)
+    return subprocess.check_output([LORENZ, *map(str, args)], text=True, timeout=20)
 
 
 @dataclass(frozen=True)
@@ -110,11 +110,11 @@ def boundaries():
 
 
 def study(folder, inputs, linked):
-    original = (STOCK / "receipts.v").read_text().replace("../quotas/worker.vlib", "worker.vlib")
+    original = (STOCK / "receipts.lor").read_text().replace("../quotas/worker.lorlib", "worker.lorlib")
     template = original[:original.index("pool ")] + "pool " + original[original.index("with ("):]
-    stock, worker, path = (folder / s for s in ("stock.vlib", "worker.vlib", "client.v"))
+    stock, worker, path = (folder / s for s in ("stock.lorlib", "worker.lorlib", "client.lor"))
     counts, missed = Counter(), []
-    for source, (a, b) in product(("stock.vlib", "chips-first.vlib"), ((1, 2), (3, 7))):
+    for source, (a, b) in product(("stock.lorlib", "chips-first.lorlib"), ((1, 2), (3, 7))):
         stock.write_text(tariffs((STOCK / source).read_text(), a, b))
         worker.write_text(WORKER.read_text())
         bills = listings(stock, worker)
@@ -141,7 +141,7 @@ def study(folder, inputs, linked):
                 words = ",".join(["17"] * k) or "-"
                 run("verify", path, steps, cells, frames, "--spends", paid, "--drops", words)
                 counts["linked"] += 1
-                check = subprocess.run([V, "portable", path, "--suffix", words],
+                check = subprocess.run([LORENZ, "portable", path, "--suffix", words],
                                        text=True, capture_output=True, timeout=20)
                 assert check.returncode == 0 or (check.returncode == 1 and not check.stdout and
                                                  "cannot prove suffix=" in check.stderr), check

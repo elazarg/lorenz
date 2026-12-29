@@ -1,17 +1,17 @@
-import V.Proof
-import V.Ledger
+import Lorenz.Proof
+import Lorenz.Ledger
 
 /-!
 # All-or-nothing assembly
 
-The proof uses only the exported V clauses and generic conservation.
+The proof uses only the exported Lorenz clauses and generic conservation.
 It applies to every conforming provider, including different orders of
 acquiring the two parts. The source object supplies the actual signature.
 -/
-namespace V.Library.Stock
+namespace Lorenz.Library.Stock
 open Named Static Store Fact
 
-def source := include_str "../examples/stock/stock.vlib"
+def source := include_str "../examples/stock/stock.lorlib"
 def assemble := vproc "assemble" from source
 abbrev Inventory := Quota "Boards" × Quota "Chips"
 
@@ -28,7 +28,7 @@ private theorem fromClauses (b c : Nat) (result : Sum Inventory Inventory) (paid
     (boards : (layout assemble.api.results).measure.units (result,()) "Boards" + paidB = b)
     (chips : (layout assemble.api.results).measure.units (result,()) "Chips" + paidC = c) :
     Outcome b c result paidB paidC := by
-  rw [v_clauses assemble] at facts
+  rw [lorenz_clauses assemble] at facts
   rcases result with ⟨⟨i⟩,⟨j⟩⟩ | ⟨⟨i⟩,⟨j⟩⟩ <;>
     change i + 0 + 0 + paidB = b at boards <;>
     change 0 + j + 0 + paidC = c at chips
@@ -57,4 +57,4 @@ theorem atomic (f : assemble.api.Implementation) (b c s : Nat) :
   rw [Nat.zero_add] at chips
   exact fromClauses b c _ _ _ facts (f.conserves x s "Boards") chips
 
-end V.Library.Stock
+end Lorenz.Library.Stock

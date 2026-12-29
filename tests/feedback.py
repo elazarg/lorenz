@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 from wasm import call, price
 
 EXAMPLES = Path("examples/compiler")
-AFFINE = EXAMPLES / "affine.vlib"
-ADOPTED = EXAMPLES / "feedback.vlib"
+AFFINE = EXAMPLES / "affine.lorlib"
+ADOPTED = EXAMPLES / "feedback.lorlib"
 
 # LLVM 21 output for cancelScale. The code returns seven, ignoring x.
 FOLD = bytes.fromhex("0061736d01000000 01060160017f017f 03020100 0707010372756e0000 "
@@ -20,14 +20,14 @@ def suggested(report):
 def feedback(root):
     image = root / "fold.wasm"
     image.write_bytes(FOLD)
-    source = root / "source.vlib"
-    replacement = root / "replacement.vlib"
+    source = root / "source.lorlib"
+    replacement = root / "replacement.lorlib"
     args = ["--word", "cancelScale"]
     advice = suggested(call("certify", AFFINE, image, *args, "--suggest"))
     assert advice == "ensures result == 7\nensures result <= 7"
     assert suggested(call("target", AFFINE, *args, "--candidate", image, "--suggest")) == advice
     call("target", AFFINE, *args, "--suggest", "--suggest", error="duplicate")
-    call("target", "examples/ingest.v", "--suggest", error="requires --word")
+    call("target", "examples/ingest.lor", "--suggest", error="requires --word")
     call("certify", AFFINE, image, "--word", "scaleEight", "--suggest", error="cannot prove")
     image.unlink()
 

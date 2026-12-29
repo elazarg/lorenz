@@ -1,4 +1,4 @@
-# What would make V useful?
+# What would make Lorenz useful?
 
 Can an unfamiliar author predict a budget from public contracts, then
 keep the same client when a provider changes? A reviewer should be able
@@ -35,7 +35,7 @@ inspect the entire release history.
    independent models and [audit the proof dependencies](Verification.md).
    State exactly what is trusted between source text and checked terms.
 
-The current target is checked library code. A V step carries no claim
+The current target is checked library code. A Lorenz step carries no claim
 about elapsed time on a machine. The `pre-greenfield` snapshot preserves
 the original trials, pipes, terminals, task slots and hardware studies.
 See the [migration notes](Tour.md#earlier-programs) for the comparison.
@@ -55,6 +55,6 @@ for that test. It has no participant result yet.
 
 ## From a public bill to an executable
 
-[Comparing V with Anthropic’s Rattle](Rattle.md) separates the space
+[Comparing Lorenz with Anthropic’s Rattle](Rattle.md) separates the space
 needed for a result from the resources needed to run the program. It
-proposes a compilation experiment using V’s ingest client.
+proposes a compilation experiment using Lorenz’s ingest client.

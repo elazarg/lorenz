@@ -27,7 +27,7 @@ jobs:
         run: |
           lake build
           git rev-parse HEAD
-          sha256sum .lake/build/bin/v
+          sha256sum .lake/build/bin/lorenz
       - name: Check proofs, examples, libraries and provider substitutions
         run: lake test
       - name: Execute compiled pools on WebAssembly across storage boundaries
@@ -38,7 +38,7 @@ jobs:
         working-directory: trials/01-observatory
         run: |
           sha256sum -c design/TASK.sha256
-          python3 -B score/replay.py ../../.lake/build/bin/v
+          python3 -B score/replay.py ../../.lake/build/bin/lorenz
       - name: Compare against the archived checker and Python models
         timeout-minutes: 15
         run: bash tests/compare_legacy.sh

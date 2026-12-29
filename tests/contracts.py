@@ -21,7 +21,7 @@ def log_guarantee():
             scratch = "[]" if count == 4 else "[9]"
             result = invoke("demo", "log", provider, n, sufficient)
             expect(f"first={words} second={scratch}", result)
-            file = ROOT / f"examples/sample-log-{provider}.v"
+            file = ROOT / f"examples/sample-log-{provider}.lor"
             trace = invoke("trace", file, sufficient, n, 2)
             drops = re.findall(r"^drop .*? words=(.*)$", trace, flags=re.MULTILINE)
             if drops != [words, scratch]:
@@ -48,8 +48,8 @@ def ingest():
 
 def behavior(path):
     # A concrete price equality cannot establish equality of the delivered data.
-    source = (ROOT / "examples/sample-log-direct.v").read_text()
-    baseline = ROOT / "examples/sample-log-direct.v"
+    source = (ROOT / "examples/sample-log-direct.lor").read_text()
+    baseline = ROOT / "examples/sample-log-direct.lor"
     path.write_text(source.replace("fill 52;", "fill 0;"))
     if invoke("check", path) != invoke("check", baseline):
         raise AssertionError("changing a literal unexpectedly changed the static quote")
@@ -65,13 +65,13 @@ def behavior(path):
 
 def verify(path):
     for provider, stable in (("direct", 9), ("buffered", 10)):
-        file = ROOT / f"examples/sample-log-{provider}.v"
+        file = ROOT / f"examples/sample-log-{provider}.lor"
         result = invoke("verify", file, 33, 7, 2, "41,52")
         expect(f"cells>=7 frames=2 stable_from={stable} first_prefix=[41,52]", result)
         expect("stable_from=10", invoke("verify", file, 30, 10, 2, "41,52,52,52,52"))
         expect("frame", invoke("verify", file, 33, 7, 1, reject=True))
 
-    file = ROOT / "examples/sample-log-buffered.v"
+    file = ROOT / "examples/sample-log-buffered.lor"
     expect("at 6 cells, expected", invoke("verify", file, 33, 6, 2, "41,52", reject=True))
     # The endpoints fit. A successful retry in the middle costs more.
     for n in (5, 6, 10):
@@ -98,6 +98,6 @@ if __name__ == "__main__":
     ingest()
     codec()
     with TemporaryDirectory() as directory:
-        behavior(Path(directory) / "wrong.v")
-        verify(Path(directory) / "verify.v")
+        behavior(Path(directory) / "wrong.lor")
+        verify(Path(directory) / "verify.lor")
     print("Public contracts, trace data, universal checks and funding boundaries passed.")

@@ -1,4 +1,7 @@
-# V shares its extension with Verilog, Rocq and vlang. Borrow the vlang
-# highlighter and leave the files out of GitHub's language statistics.
-*.v    linguist-language=V linguist-detectable=false
-*.vlib linguist-language=V linguist-detectable=false
+# GitHub does not know Lorenz. Borrow the vlang highlighter, whose comments and
+# literals match, and leave the files out of the language statistics. The frozen
+# trials keep the extensions from when the project was called V.
+*.lor    linguist-language=V linguist-detectable=false
+*.lorlib linguist-language=V linguist-detectable=false
+*.v      linguist-language=V linguist-detectable=false
+*.vlib   linguist-language=V linguist-detectable=false

@@ -10,8 +10,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import gpu
 
-V = Path(".lake/build/bin/v")
-MAPS = Path("examples/compiler/maps.vlib")
+LORENZ = Path(".lake/build/bin/lorenz")
+MAPS = Path("examples/compiler/maps.lorlib")
 PROFILE = Path("examples/compiler/small.profile")
 
 
@@ -30,7 +30,7 @@ def invoke(fn, out, *flags, source=MAPS, error=None, status=1):
     assert p.returncode == 0 and not p.stderr, (cmd, p.stderr)
     assert out.read_bytes().startswith(b"\x7fELF")
     profile = ["--profile", flags[flags.index("--profile") + 1]] if "--profile" in flags else []
-    receipt = subprocess.check_output([V, "gpu", source, fn, "--certify", out, *profile],
+    receipt = subprocess.check_output([LORENZ, "gpu", source, fn, "--certify", out, *profile],
                                       text=True, timeout=30)
     assert receipt.startswith("certified") and p.stdout.endswith(receipt)
     return p.stdout
@@ -43,7 +43,7 @@ def change_instruction(path, fn, old, new):
     assert image.count(src) == 1
     changed = path.with_suffix(".changed.hsaco")
     changed.write_bytes(image.replace(src, dst))
-    args = [V, "gpu", MAPS, fn]
+    args = [LORENZ, "gpu", MAPS, fn]
     ok = subprocess.check_output([*args, "--inspect", changed], text=True, timeout=30)
     assert "instructions unchecked" in ok
     rv = subprocess.run([*args, "--certify", changed], capture_output=True, timeout=30)
@@ -54,8 +54,8 @@ def search(root):
     dst, missing = root / "triple.hsaco", root / "missing.hsaco"
     text = invoke("triplePlus", dst)
     assert "O1 rejected" in text and "vgprs=5 exceeds 4" in text
-    assert "selected O2 by code_bytes" in text and "v_steps<=6006" in text
-    command = [V, "gpu", MAPS, "triplePlus"]
+    assert "selected O2 by code_bytes" in text and "lorenz_steps<=6006" in text
+    command = [LORENZ, "gpu", MAPS, "triplePlus"]
     suggestion = subprocess.check_output([*command, "--certify", dst, "--suggest"], text=True)
     assert suggestion.endswith("ensures result == ((x * 3) + 7)\n")
     denied = subprocess.run([*command, "--inspect", dst, "--suggest"], text=True, capture_output=True)
@@ -74,10 +74,10 @@ def search(root):
 
     # Relax a single cap. The remaining contract now admits two distinct
     # resource tradeoffs for the same source and launch.
-    local = root / "maps.vlib"
+    local = root / "maps.lorlib"
     local.write_text(MAPS.read_text().replace("sgprs <= 11;\n  code_bytes <= 140;",
                                                "sgprs <= 12;\n  code_bytes <= 140;"))
-    (root / "fields.vlib").write_bytes((MAPS.parent / "fields.vlib").read_bytes())
+    (root / "fields.lorlib").write_bytes((MAPS.parent / "fields.lorlib").read_bytes())
     a, b = root / "registers.hsaco", root / "size.hsaco"
     small = invoke("shiftWord", b, "--min", "code_bytes", source=local)
     few = invoke("shiftWord", a, "--min", "sgprs", source=local)
@@ -95,7 +95,7 @@ def allocation(root):
     assert "profile resident_groups=4" in won and "vgpr_slots=1024" in won
 
     # A different map can fit the very same ABI and budget.
-    args = [V, "gpu", MAPS, "triplePlus"]
+    args = [LORENZ, "gpu", MAPS, "triplePlus"]
     ok = subprocess.check_output([*args, "--inspect", lane], text=True, timeout=30)
     assert "instructions unchecked" in ok
     bad = subprocess.run([*args, "--certify", lane], capture_output=True, timeout=30)
@@ -104,10 +104,10 @@ def allocation(root):
 
 def fail_closed(root):
     dest = root / "unverified.hsaco"
-    src = root / "source.vlib"
+    src = root / "source.lorlib"
     src.write_text("fn calc(word x) returns word steps infer { return x * 3 + 7; }\n"
                    "gpu calc { items 1001; threads 128; }")
-    args = SimpleNamespace(v=V, source=src, name="calc", output=dest,
+    args = SimpleNamespace(lorenz=LORENZ, source=src, name="calc", output=dest,
                            mode=["O2"], min="vgprs", profile=None)
     check = gpu.check
 
@@ -146,7 +146,7 @@ def coverage(root):
         "min(x,y)", "max(x,y)", "x < y", "(x * 3 + 7) ^ (y & 31)", "x / 8", "x % 16",
         "(x & 3) | (x & 12)", "x + 2147483643",
     ]
-    src = root / "survey.vlib"
+    src = root / "survey.lorlib"
     helpers = []
     for i, expr in enumerate(terms):
         args = "word x, word y" if "y" in expr else "word x"
@@ -161,7 +161,7 @@ def coverage(root):
             for mode in ["O1", "O2"]:
                 obj = root / f"{key}-{items}-{mode}.hsaco"
                 gpu.amdgpu.build(word.wasm, items, 128, obj, mode=mode)
-                p = subprocess.run([V, "gpu", src, key, "--certify", obj], text=True,
+                p = subprocess.run([LORENZ, "gpu", src, key, "--certify", obj], text=True,
                                    capture_output=True, timeout=30)
                 assert p.returncode in (0, 1), (expr, mode, p.stderr)
                 if not p.returncode:

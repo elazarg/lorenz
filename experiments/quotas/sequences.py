@@ -8,14 +8,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
-V = ROOT / ".lake/build/bin/v"
+LORENZ = ROOT / ".lake/build/bin/lorenz"
 MAX = (1 << 32) - 1
 TERMS = ("x", "y", "0", str(MAX))
 SEED = 291229
 
 
 def invoke(*args, reject=None):
-    p = subprocess.run([V, *map(str, args)], capture_output=True, text=True, timeout=20)
+    p = subprocess.run([LORENZ, *map(str, args)], capture_output=True, text=True, timeout=20)
     if reject is None:
         assert p.returncode == 0, (args, p.stdout, p.stderr)
         return p.stdout
@@ -61,7 +61,7 @@ def predict(actions):
 
 
 def source(body, stacks):
-    text = 'use "add.vlib"; proc edit(array a, array b, word x, word y)\n'
+    text = 'use "add.lorlib"; proc edit(array a, array b, word x, word y)\n'
     for name, words in stacks.items():
         text += f"  ensures {name}.contents == {name}.contents ++ [{','.join(words)}]\n"
         text += f"  ensures {name}.length == {name}.length + {len(words)}\n"
@@ -69,12 +69,12 @@ def source(body, stacks):
 
 
 def varied(folder):
-    (folder / "add.vlib").write_text("""
+    (folder / "add.lorlib").write_text("""
         proc add(array dst, word value) ensures dst.contents == dst.contents ++ [value] {
           push dst value;
         }
     """)
-    provider, client = folder / "edit.vlib", folder / "client.v"
+    provider, client = folder / "edit.lorlib", folder / "client.lor"
     counts = Counter()
     for group, actions in cases():
         body, stacks = predict(actions)
@@ -84,7 +84,7 @@ def varied(folder):
         # Give all four symbolic words distinct values and use nonempty prefixes.
         values = dict(zip(TERMS, [17, 23, 0, MAX]))
         client.write_text("""
-          use "edit.vlib";
+          use "edit.lorlib";
           pool { array a; array b; push a 2; push b 3; call edit(a,b,17,23); drop a; drop b; }
         """)
         arrays = [",".join(map(str, [initial, *(values[t] for t in stacks[name])]))
@@ -109,7 +109,7 @@ def varied(folder):
 
 
 def lengths(folder):
-    path = folder / "fill.vlib"
+    path = folder / "fill.lorlib"
     for n in [0, 1, 2, 3, 4, 8, 16, 31, 32, 33, 63, 64, 65, 4096]:
         # A precondition that forces successful reservation is unnecessary.
         # Each promise applies on just the named tag.
@@ -146,7 +146,7 @@ def lengths(folder):
 
 def frames(folder):
     """Charge one tick per sample frame, independently of its width."""
-    proc, client = folder / "frame.vlib", folder / "signal.v"
+    proc, client = folder / "frame.lorlib", folder / "signal.lor"
     counts = Counter()
     for width in [1, 2, 3, 4, 8, 16, 31, 32, 63, 64]:
         terms = ["x", "y"] + [str(i) for i in range(2, width)]
@@ -183,7 +183,7 @@ def frames(folder):
             words = samples*n + tail
             end = " ".join(f"push out {x};" for x in tail)
             client.write_text(f"""
-                use "frame.vlib";
+                use "frame.lorlib";
                 pool with (quota(Ticks) ticks = {n}) {{
                   array out;
                   repeat {n} {{

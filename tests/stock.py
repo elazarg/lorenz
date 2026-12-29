@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 from source import ROOT, expect, invoke
 
 EX = ROOT / "examples/stock"
-BOARDS, CHIPS = EX / "stock.vlib", EX / "chips-first.vlib"
-CLIENT = EX / "line.v"
+BOARDS, CHIPS = EX / "stock.lorlib", EX / "chips-first.lorlib"
+CLIENT = EX / "line.lor"
 GUARD = "stock.boards >= 1 && stock.chips >= 2"
 
 
@@ -17,14 +17,14 @@ def inventories(tmp):
         (tmp / src.name).write_text(src.read_text())
     template = CLIENT.read_text()
     template = template[:template.index("pool ")] + "pool " + template[template.index("with ("):]
-    path = tmp / "client.v"
+    path = tmp / "client.lor"
     count = 0
     for boards, chips in product(range(6), range(10)):
         kits = min(4, boards, chips // 2)
         paid = f"Boards={kits},Chips={2*kits}"
         words = [1] * kits + [0] * (4 - kits) + [boards - kits, chips - 2*kits]
         for src in [BOARDS, CHIPS]:
-            path.write_text(template.replace("stock.vlib", src.name)
+            path.write_text(template.replace("stock.lorlib", src.name)
                             .replace("boards = 3", f"boards = {boards}")
                             .replace("chips = 5", f"chips = {chips}"))
             # Each successful attempt costs nine including dispatch, a
@@ -47,7 +47,7 @@ def substitution(tmp):
     invoke("check", CHIPS, "--against", BOARDS)
     expect("spends=[Boards=2,Chips=4]", invoke("relink", CLIENT, BOARDS, CHIPS))
     (tmp / CHIPS.name).write_text(CHIPS.read_text())
-    other = tmp / "other.v"
+    other = tmp / "other.lor"
     other.write_text(CLIENT.read_text().replace(BOARDS.name, CHIPS.name))
     same = invoke("compare", CLIENT, other, 15)
     expect("same drops and spending", same)
@@ -55,13 +55,13 @@ def substitution(tmp):
     expect("right minimum draw=59", same)
     expect("minimum cells=15 ", invoke("require", CLIENT, 67, 1, "--spends", "Chips=4"))
 
-    wrapper = tmp / "wrapper.vlib"
-    wrapper.write_text(f"""use "contract.vlib";
+    wrapper = tmp / "wrapper.lorlib"
+    wrapper.write_text(f"""use "contract.lorlib";
     proc forward(Stock stock) returns ((Stock | Stock) stock)
         ensures stock.left when {GUARD} {{
       call assemble(stock);
     }}""")
-    provider = tmp / "contract.vlib"
+    provider = tmp / "contract.lorlib"
     src = BOARDS.read_text()
     provider.write_text(src)
     invoke("check", wrapper)
@@ -91,8 +91,8 @@ def substitution(tmp):
 
 
 def receipts(tmp):
-    client = EX / "receipts.v"
-    worker = EX.parent / "quotas/worker.vlib"
+    client = EX / "receipts.lor"
+    worker = EX.parent / "quotas/worker.lorlib"
     paid = "Boards=2,Chips=4,Calls=2"
     expect("header spending proved", invoke("portable", client, 120, 25, 1, "--spends", paid))
     expect("portable suffix=[[17,17]] proved",
@@ -106,7 +106,7 @@ def receipts(tmp):
     # returned owner. Remove precisely this clause to repeat the weak control.
     append = "ensures job.left.sent == job.sent ++ [message]"
     original = worker.read_text()
-    zero = tmp / "zero.vlib"
+    zero = tmp / "zero.lorlib"
     altered = original.replace("fill out message;", "fill out 0;")
     zero.write_text(altered)
     expect(f"cannot prove {append}", invoke("check", zero, reject=True))
@@ -114,7 +114,7 @@ def receipts(tmp):
     invoke("check", zero)
     expect(f"does not preserve {append}", invoke("check", zero, "--against", worker, reject=True))
 
-    src = client.read_text().replace("../quotas/worker.vlib", "worker.vlib")
+    src = client.read_text().replace("../quotas/worker.lorlib", "worker.lorlib")
     path = tmp / client.name
     path.write_text(src)
     (tmp / BOARDS.name).write_text(BOARDS.read_text())
@@ -136,7 +136,7 @@ def receipts(tmp):
     entry = "    ensures job.credit == allowance.balance"
     bill = "    budget steps s + 3 cells 2 * s + 1 frames 1 growth 0"
     other.write_text(original.replace(entry, bill + "\n" + entry))
-    noise = tmp / "noise.vlib"
+    noise = tmp / "noise.lorlib"
     noise.write_text(other.read_text().replace("pack allowance out as job;",
                      "array spare; drop spare; pack allowance out as job;"))
     assert invoke("interface", other) == invoke("interface", noise)
@@ -146,7 +146,7 @@ def receipts(tmp):
     invoke("check", path)
     expect("observed drops=[[],[17,17]]", invoke("relink", path, other, noise, reject=True))
     for provider in [other, noise]:
-        path.write_text(path.read_text().replace("worker.vlib", provider.name))
+        path.write_text(path.read_text().replace("worker.lorlib", provider.name))
         invoke("portable", path, "--spends", paid, "--suffix", "17,17")
         expect("known suffix=[[17,17]]", invoke("portable", path, "--drops", "17,17", reject=True))
         invoke("verify", path, 122, 26, 1, "--suffix", "17,17", "--spends", paid)
@@ -195,11 +195,11 @@ def receipts(tmp):
 
 def long_receipts(tmp):
     """Uncertainty about the worker can start at the first or last attempt."""
-    source = (EX / "receipts.v").read_text().replace("../quotas/worker.vlib", "worker.vlib")
+    source = (EX / "receipts.lor").read_text().replace("../quotas/worker.lorlib", "worker.lorlib")
     template = source[:source.index("pool ")] + "pool " + source[source.index("with ("):]
     (tmp / BOARDS.name).write_text(BOARDS.read_text())
-    (tmp / "worker.vlib").write_text((EX.parent / "quotas/worker.vlib").read_text())
-    path = tmp / "long.v"
+    (tmp / "worker.lorlib").write_text((EX.parent / "quotas/worker.lorlib").read_text())
+    path = tmp / "long.lor"
     for n, p, boards, chips in [(64, 0, 10000, 10000), (200, 100, 10000, 10000),
                                  (256, 0, 3, 5), (400, 398, 10000, 10000),
                                  (512, 511, 10000, 10000), (1000, 250, 600, 791)]:

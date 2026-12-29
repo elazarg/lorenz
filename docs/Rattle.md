@@ -50,14 +50,14 @@ point where it can return a result.
 
 ### The Lorenz ingest client
 
-The [client](../examples/ingest.v) tries to append sample 31. If storage
+The [client](../examples/ingest.lor) tries to append sample 31. If storage
 is refused, it keeps packet 42 pending, drops a decoding buffer and retries.
 Run these commands from the repository root after `lake build`.
 
 ```sh
-v=.lake/build/bin/v
-"$v" explore examples/ingest.v 7
-"$v" require examples/ingest.v 56 2 --drops 99 - 11,23,31
+lorenz=.lake/build/bin/lorenz
+"$lorenz" explore examples/ingest.lor 7
+"$lorenz" require examples/ingest.lor 56 2 --drops 99 - 11,23,31
 ```
 
 | Cells | Minimum step draw at two frames | Outcome |
@@ -105,8 +105,8 @@ steps, cells and frames remain inputs supplied at runtime.
 
 ```sh
 out=$(mktemp -d)
-"$v" compile examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
-"$v" certify examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
+"$lorenz" compile examples/ingest.lor "$out/ingest.wasm" --ops 18 --stack 2
+"$lorenz" certify examples/ingest.lor "$out/ingest.wasm" --ops 18 --stack 2
 node tools/run.mjs "$out/ingest.wasm" 56 9 2
 ```
 

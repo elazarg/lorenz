@@ -1,8 +1,8 @@
 # Computing a value at compile time
 
 A `comptime` declaration evaluates a [word expression](Scalar.md) once
-while V elaborates its file. Write `@name` to use the result as a literal.
-For instance, the [tile example](../examples/compiler/staged.vlib) calls
+while Lorenz elaborates its file. Write `@name` to use the result as a literal.
+For instance, the [tile example](../examples/compiler/staged.lorlib) calls
 a helper with a loop and an early exit.
 
 ```v
@@ -28,10 +28,10 @@ fn lane(word tile) returns word steps at_most 4
 Run the example after `lake build`.
 
 ```sh
-v=.lake/build/bin/v
-"$v" comptime examples/compiler/staged.vlib
-"$v" interface examples/compiler/staged.vlib
-"$v" target examples/compiler/staged.vlib --word lane
+lorenz=.lake/build/bin/lorenz
+"$lorenz" comptime examples/compiler/staged.lorlib
+"$lorenz" interface examples/compiler/staged.lorlib
+"$lorenz" target examples/compiler/staged.lorlib --word lane
 python3 -B tests/comptime.py
 ```
 
@@ -46,9 +46,9 @@ assert passed steps=5
 comptime steps=86 limit=65536
 ```
 
-The runtime function pays four V steps, exactly as if its source used
+The runtime function pays four Lorenz steps, exactly as if its source used
 the literal 127. The [tests](../tests/comptime.py) compare public
-interfaces, V prices and complete WebAssembly binaries for both spellings.
+interfaces, Lorenz prices and complete WebAssembly binaries for both spellings.
 
 ## Scope and checking
 
@@ -72,19 +72,19 @@ interfaces, V prices and complete WebAssembly binaries for both spellings.
   rejects the file.
 * Staging uses the linked implementations. Replacing an imported helper
   triggers fresh evaluation. If a computed value changes the pool's
-  expanded tokens, `v relink` rejects the change even if the helper
+  expanded tokens, `lorenz relink` rejects the change even if the helper
   still conforms to its public price. A library can publish an exact
   result formula when callers need the same value across replacements.
 
 ## Evidence and limits
 
-The [evaluator](../V/Comptime.lean) calls `Expr.runWithin` with the
-remaining file allowance. That allowance is 65,536 V word steps shared
+The [evaluator](../Lorenz/Comptime.lean) calls `Expr.runWithin` with the
+remaining file allowance. That allowance is 65,536 Lorenz word steps shared
 by all declarations and assertions in the file. A statically expensive
 loop can succeed on a cheap early exit. Exhaustion produces an
 inconclusive diagnostic and no generated value. Each imported file
-has its own allowance. `v comptime` reports the requested file only.
-It examines declarations, leaving pool admission to `v check`.
+has its own allowance. `lorenz comptime` reports the requested file only.
+It examines declarations, leaving pool admission to `lorenz check`.
 
 A stage records the expression and a proof of its exact result and
 debit for every environment. `Stage.literal` establishes equality

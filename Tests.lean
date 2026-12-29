@@ -1,7 +1,7 @@
-import V
-import V.Demo
+import Lorenz
+import Lorenz.Demo
 
-open V
+open Lorenz
 
 -- A checked index needs a live bound even for a hand-built loan.
 example : (Loan.Block.seq (.act (.assign "i" (.lit 10)))

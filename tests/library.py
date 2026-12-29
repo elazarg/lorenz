@@ -1,4 +1,4 @@
-"""Check the shipped V libraries together, including their public prices and data."""
+"""Check the shipped Lorenz libraries together, including their public prices and data."""
 
 from pathlib import Path
 import re
@@ -30,8 +30,8 @@ PRICES = {
 def interfaces(root):
     # Public views must distinguish incompatible declarations without
     # describing the representation of an exported owner.
-    src = root / "api.vlib"
-    ref = root / "ref.vlib"
+    src = root / "api.lorlib"
+    ref = root / "ref.lorlib"
     ref.write_text("proc inspect(array a) {}")
     src.write_text("proc inspect(saved a) {}")
     for command in ("check", "interface"):
@@ -56,21 +56,21 @@ def interfaces(root):
                 "proc take(Box b) returns ((Box | Box) b)", "ensures b.left.count <= b.count"):
         expect(row, api)
     assert all(part not in api for part in ("secret", "saved", "second.length"))
-    ref.write_text('use "api.vlib";')
+    ref.write_text('use "api.lorlib";')
     assert invoke("interface", ref) == api
-    drain = invoke("interface", ROOT / "examples/lib/drain.vlib")
+    drain = invoke("interface", ROOT / "examples/lib/drain.lorlib")
     expect("linear Drain measure remaining resume takeLast cancel stop", drain)
     expect("proc takeLast(Drain job) returns (((saved, Drain) | array) job)", drain)
     expect("ensures job.left when job.remaining >= 1", drain)
-    ref.write_text('use "api.vlib"; pool {}')
+    ref.write_text('use "api.lorlib"; pool {}')
     expect("expected a library", invoke("interface", ref, reject=True))
 
 
 def check_prices(library):
     # Import everything into a single namespace, catching ambiguous exports.
-    modules = sorted(path.stem for path in (ROOT / "lib").glob("*.vlib"))
+    modules = sorted(path.stem for path in (ROOT / "lib").glob("*.lorlib"))
     assert modules == sorted(PRICES), modules
-    library.write_text("".join(f'use "lib/{name}.vlib";\n' for name in modules))
+    library.write_text("".join(f'use "lib/{name}.lorlib";\n' for name in modules))
     names = {line.split()[1] for line in invoke("check", library).splitlines()
              if line.startswith(("loan ", "stream ", "proc "))}
     assert names == set().union(*PRICES.values()), names
@@ -89,7 +89,7 @@ def check_prices(library):
 
 
 def client(path, body, *drops):
-    path.write_text('use "all.vlib";\npool {\n' + body + '\n}\n')
+    path.write_text('use "all.lorlib";\npool {\n' + body + '\n}\n')
     estimate = invoke("check", path)
     budget = re.search(r"steps<=(\d+) cells<=(\d+) frames<=(\d+)", estimate)
     assert budget, estimate
@@ -183,9 +183,9 @@ if __name__ == "__main__":
         root = Path(folder)
         (root / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
         interfaces(root)
-        check_prices(root / "all.vlib")
-        programs(root / "client.v")
-        demo = root / "find.v"
+        check_prices(root / "all.lorlib")
+        programs(root / "client.lor")
+        demo = root / "find.lor"
         demo.write_text((ROOT / "lib/README.md").read_text().split("```v\n")[1].split("```")[0])
         expect("verified", invoke("verify", demo, 189, 8, 1, "--drops", "1,7,7", "1"))
     print("Library imports, prices and complete drop histories passed.")

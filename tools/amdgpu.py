@@ -1,4 +1,4 @@
-"""Generate one gfx90a code object from checked V word code.
+"""Generate one gfx90a code object from checked Lorenz word code.
 
 Use this as an offline backend. It neither opens a device nor submits a
 kernel. Resource declarations describe the linked object returned to the

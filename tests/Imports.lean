@@ -1,8 +1,8 @@
-import V.Portable
-import V.Next
-import V.QuotaNames
+import Lorenz.Portable
+import Lorenz.Next
+import Lorenz.QuotaNames
 
-open V V.Named V.Store V.Static
+open Lorenz Lorenz.Named Lorenz.Store Lorenz.Static
 
 -- Reassociation of a hypothetical unfunded computation is unsafe.
 -- If the first allocation fails, saturating its remainder at zero
@@ -156,12 +156,12 @@ private def sources (path : String) (src : Option String := none) : IO (List Mod
 
 private def exerciseLink : IO Unit := do
   let provider (n : Nat) := "proc put(array a) { push a " ++ toString n ++ "; }"
-  let .ok base := Modules.elaborate (← sources "base.vlib" (some (provider 7)))
+  let .ok base := Modules.elaborate (← sources "base.lorlib" (some (provider 7)))
     | throw (IO.userError "cannot elaborate base")
-  let .ok next := Modules.elaborate (← sources "next.vlib" (some (provider 42)))
+  let .ok next := Modules.elaborate (← sources "next.lorlib" (some (provider 42)))
     | throw (IO.userError "cannot elaborate next")
   unless conforms next.procs base.procs do throw (IO.userError "incompatible prices")
-  let .ok root := Modules.elaborate (← sources "client.v" (some (provider 7 ++ "
+  let .ok root := Modules.elaborate (← sources "client.lor" (some (provider 7 ++ "
     proc middle(array a) { call put(a); }
     pool { array a; call middle(a); drop a; }")))
     | throw (IO.userError "cannot elaborate root")
@@ -176,12 +176,12 @@ private def exerciseLink : IO Unit := do
     unless (drops q b.cells).map (·.data) == [[want]] do
       throw (IO.userError "missing transitive substitution")
 
-  let .ok old := Modules.elaborate (← sources "examples/batch/offsets-first.vlib")
+  let .ok old := Modules.elaborate (← sources "examples/batch/offsets-first.lorlib")
     | throw (IO.userError "cannot elaborate old")
-  let .ok swapped := Modules.elaborate (← sources "examples/batch/records-first.vlib")
+  let .ok swapped := Modules.elaborate (← sources "examples/batch/records-first.lorlib")
     | throw (IO.userError "cannot elaborate swapped")
   unless conforms swapped.procs old.procs do throw (IO.userError "incompatible batch prices")
-  let .ok batch := Modules.elaborate (← sources "examples/batch/retry.v")
+  let .ok batch := Modules.elaborate (← sources "examples/batch/retry.lor")
     | throw (IO.userError "cannot elaborate batch")
   let .ok retry := parsePool batch | throw (IO.userError "bad batch client")
   let body := retry.block
@@ -193,9 +193,9 @@ private def exerciseLink : IO Unit := do
 -- Only the environment changes. The original parsed program and public
 -- flow facts stay fixed, including when the implementation spends zero.
 private def exerciseQuotas : IO Unit := do
-  let .ok root := Modules.elaborate (← sources "examples/quotas/delegate.v")
+  let .ok root := Modules.elaborate (← sources "examples/quotas/delegate.lor")
     | throw (IO.userError "failed to load root")
-  let .ok idle := Modules.elaborate (← sources "examples/quotas/idle.vlib")
+  let .ok idle := Modules.elaborate (← sources "examples/quotas/idle.lorlib")
     | throw (IO.userError "failed to load idle")
   let .ok p := parsePool root
     | throw (IO.userError "failed to load p")
@@ -213,9 +213,9 @@ private def exerciseQuotas : IO Unit := do
       unless (code.admit sem () ⟨11,cells,1⟩).isSome && spending code cells == [("Calls",paid)] &&
           Ledger.total Ledger.returned "Calls" es == 5 - paid do
         throw (IO.userError "wrong linked spending or return")
-  let .ok line := Modules.elaborate (← sources "examples/stock/line.v")
+  let .ok line := Modules.elaborate (← sources "examples/stock/line.lor")
     | throw (IO.userError "failed to load line")
-  let .ok alt := Modules.elaborate (← sources "examples/stock/chips-first.vlib")
+  let .ok alt := Modules.elaborate (← sources "examples/stock/chips-first.lorlib")
     | throw (IO.userError "failed to load alt")
   let .ok client := parsePool line
     | throw (IO.userError "failed to load client")
@@ -233,7 +233,7 @@ private def exerciseQuotas : IO Unit := do
 -- An actual handoff through an exported interface. Supply an arbitrary
 -- provider with an accepted signature, and ask only for the public quote.
 private def exerciseNext : IO Unit := do
-  let .ok lib := Modules.elaborate (← sources "examples/lib/drain.vlib")
+  let .ok lib := Modules.elaborate (← sources "examples/lib/drain.lorlib")
     | throw (IO.userError "cannot load Drain")
   let owner := Kind.sealed "Drain" .buffer
   for action in [Method.resume, Method.cancel] do

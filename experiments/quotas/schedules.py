@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-V = ROOT / ".lake/build/bin/v"
+LORENZ = ROOT / ".lake/build/bin/lorenz"
 MAX = (1 << 32) - 1
 SEED = 251229
 KINDS = ["single", "both", "fallback", "wrap", "write", "pop", "hold"]
@@ -125,7 +125,7 @@ def interval(price, tag):
 
 def profile(case, path, counts):
     """Check the linked sweep through infinity and compute both extreme payments."""
-    text = subprocess.check_output([V, "explore", path, "5"], text=True, timeout=30)
+    text = subprocess.check_output([LORENZ, "explore", path, "5"], text=True, timeout=30)
     header, *rows = text.splitlines()
     assert header.startswith("minimum for cells>=5 "), (case, header)
     starts = list(case.thresholds())
@@ -153,9 +153,9 @@ def profile(case, path, counts):
 def check(case, path, control, counts):
     remaining, words, capacity = case.predict()
     bounds = profile(case, path, counts)
-    price = subprocess.check_output([V, "portable", path], text=True, timeout=10)
+    price = subprocess.check_output([LORENZ, "portable", path], text=True, timeout=10)
     trace = subprocess.check_output(
-        [V, "trace", path, "1000000", str(case.cells), "0"], text=True, timeout=10)
+        [LORENZ, "trace", path, "1000000", str(case.cells), "0"], text=True, timeout=10)
     drops = [line for line in trace.splitlines() if line.startswith("drop ")]
     csv = ",".join(map(str, words))
     assert drops == [f"drop length={len(words)} capacity={capacity} words=[{csv}]"], case
@@ -180,7 +180,7 @@ if __name__ == "__main__":
     results = {kind: Counter() for kind in KINDS}
     with TemporaryDirectory() as folder:
         examples = list(cases())
-        paths = [Path(folder) / f"loop{i}.v" for i in range(len(examples))]
+        paths = [Path(folder) / f"loop{i}.lor" for i in range(len(examples))]
         for case, path in zip(examples, paths):
             path.write_text(case.source())
         probe = subprocess.run(

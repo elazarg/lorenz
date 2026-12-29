@@ -1,9 +1,9 @@
-import V.Gpu.Launch
-import V.Scalar
+import Lorenz.Gpu.Launch
+import Lorenz.Scalar
 
 /-! Allocation arithmetic, launch boundary cases and executable map laws. -/
 namespace GpuModelTests
-open V V.Gpu
+open Lorenz Lorenz.Gpu
 
 -- Each of the five groups needs two waves, even when its second wave
 -- holds only one lane. The final two grid positions are inactive.

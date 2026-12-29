@@ -5,11 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
 
-from schedules import MAX, V, interval
+from schedules import MAX, LORENZ, interval
 
 
 def command(*args, denial=None):
-    result = subprocess.run([V, *map(str, args)], capture_output=True, text=True, timeout=15)
+    result = subprocess.run([LORENZ, *map(str, args)], capture_output=True, text=True, timeout=15)
     if denial:
         assert result.returncode == 1 and denial in result.stderr, (args, result)
         return result.stderr
@@ -42,7 +42,7 @@ def observations(n):
 
 def sweep(folder):
     counts = Counter()
-    lib = folder / "op.vlib"
+    lib = folder / "op.lorlib"
     for n in [1, 2, 3, 4, 5, 8, 10, 16, 32, 50, 64, 100, 128, 200, 256, 400, 512, 700,
               1024, 2000, 2304, 2560]:
         for name, source in observations(n):
@@ -67,17 +67,17 @@ def batch(name, n, a):
 
 
 def contracts(folder, n, a, counts):
-    whole = folder / "whole.vlib"
-    provider = folder / "parts.vlib"
-    wrapper = folder / "wrapper.vlib"
-    client = folder / "use.v"
-    control = folder / "false.vlib"
+    whole = folder / "whole.lorlib"
+    provider = folder / "parts.lorlib"
+    wrapper = folder / "wrapper.lorlib"
+    client = folder / "use.lor"
+    control = folder / "false.lorlib"
     whole.write_text("export pay;\n" + batch("pay", n, a))
     command("check", whole)
     cut = n // 2
     provider.write_text("export firstPart, rest;\n" + batch("firstPart", cut, a)
                         + batch("rest", n - cut, a))
-    wrapper.write_text(f"""use "parts.vlib";
+    wrapper.write_text(f"""use "parts.lorlib";
       export pay;
       proc pay(quota(Credits) c) {price(n, a)} {{
         call firstPart(c);

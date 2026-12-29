@@ -14,13 +14,13 @@ in Lean 4. Closed programs compile to WebAssembly that is checked against the so
   <img alt="Minimum steps for one program by memory size. With 7 or 8 cells it needs 49 steps, with 9 or 10 it needs 56, and from 11 up it needs 46. A 50-step budget fails only at 9 and 10." src="docs/assets/budget-light.svg">
 </picture>
 
-This [40-line program](examples/ingest.v) runs on a 50-step budget with 7 cells
+This [40-line program](examples/ingest.lor) runs on a 50-step budget with 7 cells
 of memory and with 11. **With 9 cells it is rejected.** The extra memory lets a
 retry succeed, and finishing that work costs more steps. Testing the smallest
 and largest sizes would miss it. Lorenz finds every such interval:
 
 ```console
-$ v explore examples/ingest.v 7
+$ lorenz explore examples/ingest.lor 7
 minimum for cells>=7 draw=56 frames=2
 cells=7..8 draw=49 work=49 peak=7 frames=2 drops=[[99],[42],[11,23]]
 cells=9..10 draw=56 work=56 peak=9 frames=2 drops=[[99],[],[11,23,31]]
@@ -38,14 +38,14 @@ and needs neither Lean nor a compiler.
 ```sh
 curl -fL https://github.com/elazarg/lorenz/releases/download/nightly/lorenz-linux-x86_64.tar.gz | tar xz
 cd lorenz-linux-x86_64
-v=./v
-"$v" explore examples/ingest.v 7
-"$v" trace examples/ingest.v 56 9 2     # steps, cells, call frames
+lorenz=./lorenz
+"$lorenz" explore examples/ingest.lor 7
+"$lorenz" trace examples/ingest.lor 56 9 2     # steps, cells, call frames
 ```
 
 On ARM Linux replace `linux-x86_64` with `linux-arm64`. On Apple silicon use
 `macos-arm64` if the [release page](https://github.com/elazarg/lorenz/releases/tag/nightly)
-lists it, or build from source. On Windows use WSL. `"$v" --help` lists every command.
+lists it, or build from source. On Windows use WSL. `"$lorenz" --help` lists every command.
 
 <details>
 <summary>Build from source</summary>
@@ -55,8 +55,8 @@ version. There are no other Lean dependencies.
 
 ```sh
 git clone https://github.com/elazarg/lorenz && cd lorenz
-lake build v            # the checker alone; `lake build` adds the library proofs
-v=.lake/build/bin/v
+lake build lorenz       # the checker alone; `lake build` adds the library proofs
+lorenz=.lake/build/bin/lorenz
 ```
 
 </details>
@@ -81,7 +81,7 @@ only once there is *more* memory. Lorenz rechecks the client's promise at every 
 and names the first one that breaks:
 
 ```console
-$ v relink examples/log/compact.v examples/log/buffered.vlib examples/log/wrong-word.vlib
+$ lorenz relink examples/log/compact.lor examples/log/buffered.lorlib examples/log/wrong-word.lorlib
 relinked client: at 9 cells, expected drops=[[41,52],[]], observed drops=[[41,208],[]]
 ```
 
@@ -106,8 +106,8 @@ in the chart becomes 202 bytes and executes at most 18 WebAssembly instructions.
 
 ```sh
 out=$(mktemp -d)
-"$v" compile examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
-"$v" certify examples/ingest.v "$out/ingest.wasm" --ops 18 --stack 2
+"$lorenz" compile examples/ingest.lor "$out/ingest.wasm" --ops 18 --stack 2
+"$lorenz" certify examples/ingest.lor "$out/ingest.wasm" --ops 18 --stack 2
 node tools/run.mjs "$out/ingest.wasm" 56 9 2
 ```
 
@@ -146,13 +146,11 @@ without reading the implementation.
 
 The evidence is early. In [one pilot](trials/02-handoff/REPORT.md) an AI author
 worked out 108 steps, 33 cells and 2 frames by hand and matched the checker
-exactly on its first attempt. That is one task. A [new exercise](trials/03-sampler/README.md)
-is ready for an author who has not seen it.
+exactly on its first attempt. That is one task.
 
 **Status:** version 0.1, a research prototype. The language is still changing.
-It was called V until December 2026. The command is still `v`, the files still
-end in `.v` and `.vlib`, and the guides still say V. The name honors Edward
-Lorenz, who showed how a small change in starting conditions can flip an outcome.
+The name honors Edward Lorenz, who showed how a small change in starting
+conditions can flip an outcome.
 
 ## License
 

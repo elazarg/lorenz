@@ -3,9 +3,9 @@
 Run from the repository root.
 
 ```sh
-.lake/build/bin/v check examples/graph/kruskal.vlib
-.lake/build/bin/v check examples/graph/kruskal.v
-.lake/build/bin/v trace examples/graph/kruskal.v
+.lake/build/bin/lorenz check examples/graph/kruskal.lorlib
+.lake/build/bin/lorenz check examples/graph/kruskal.lor
+.lake/build/bin/lorenz trace examples/graph/kruskal.lor
 python3 -B tests/graph.py
 ```
 

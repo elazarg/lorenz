@@ -1,77 +1,77 @@
-name = "v"
+name = "lorenz"
 version = "0.1.0"
-defaultTargets = ["V", "v", "Proofs"]
-testDriver = "vTests"
+defaultTargets = ["Lorenz", "lorenz", "Proofs"]
+testDriver = "lorenzTests"
 
 [[lean_lib]]
-name = "V"
+name = "Lorenz"
 
 [[lean_exe]]
-name = "v"
+name = "lorenz"
 root = "Main"
 
 [[lean_exe]]
-name = "vTests"
+name = "lorenzTests"
 root = "Tests"
-needs = ["v", "Proofs"]
+needs = ["lorenz", "Proofs"]
 
 # Source changes invalidate the associated Lean proofs without adding
 # the proof elaborator to the command-line executable.
 [[input_file]]
 name = "insertSource"
-path = "lib/insert.vlib"
+path = "lib/insert.lorlib"
 
 [[input_file]]
 name = "appendControl"
-path = "examples/lib/append-only.vlib"
+path = "examples/lib/append-only.lorlib"
 
 [[input_file]]
 name = "stackSource"
-path = "lib/stack.vlib"
+path = "lib/stack.lorlib"
 
 [[input_file]]
 name = "mergeSource"
-path = "lib/merge.vlib"
+path = "lib/merge.lorlib"
 
 [[input_file]]
 name = "encoderSource"
-path = "examples/lib/segmented-delta.vlib"
+path = "examples/lib/segmented-delta.lorlib"
 
 [[input_file]]
 name = "stalledControl"
-path = "examples/lib/stalled-encoder.vlib"
+path = "examples/lib/stalled-encoder.lorlib"
 
 [[input_file]]
 name = "drainSource"
-path = "examples/lib/drain.vlib"
+path = "examples/lib/drain.lorlib"
 
 [[input_file]]
 name = "duetSource"
-path = "examples/lib/duet.vlib"
+path = "examples/lib/duet.lorlib"
 
 [[input_file]]
 name = "primedSource"
-path = "examples/lib/primed.vlib"
+path = "examples/lib/primed.lorlib"
 
 [[input_file]]
 name = "workerSource"
-path = "examples/quotas/worker.vlib"
+path = "examples/quotas/worker.lorlib"
 
 [[input_file]]
 name = "pairSource"
-path = "examples/quotas/pair.vlib"
+path = "examples/quotas/pair.lorlib"
 
 [[input_file]]
 name = "pairClient"
-path = "examples/quotas/pair.v"
+path = "examples/quotas/pair.lor"
 
 [[input_file]]
 name = "stockSource"
-path = "examples/stock/stock.vlib"
+path = "examples/stock/stock.lorlib"
 
 [[input_file]]
 name = "receiptSource"
-path = "examples/stock/receipts.v"
+path = "examples/stock/receipts.lor"
 
 [[lean_lib]]
 name = "Proofs"

@@ -1,4 +1,4 @@
-"""Replay legacy V examples against the current checker. See tests/compare_legacy.sh."""
+"""Replay legacy Lorenz examples against the current checker. See tests/compare_legacy.sh."""
 
 import argparse
 import json
@@ -40,7 +40,7 @@ def compare(binary, directory, expected, *args):
         output.strip(),
     )
     if not match:
-        raise SystemExit(f"Malformed V output for {args!r}")
+        raise SystemExit(f"Malformed Lorenz output for {args!r}")
     actual = (*map(int, match.groups()[:4]), json.loads(match[5]), json.loads(match[6]))
     if actual != expected:
         raise SystemExit(f"Mismatch for {args!r}\nlegacy {expected!r}\ncurrent {actual!r}")
@@ -124,7 +124,7 @@ def release_early(directory):
 def comparison_parser(description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--v1", type=Path, required=True, help="legacy checker executable")
-    parser.add_argument("--v", type=Path, default=HERE / ".lake/build/bin/v")
+    parser.add_argument("--lorenz", type=Path, default=HERE / ".lake/build/bin/lorenz")
     parser.add_argument("--library", type=Path, required=True, help="legacy examples/library directory")
     return parser
 
@@ -136,7 +136,7 @@ def main():
     args = parser.parse_args()
     if args.cases < 0:
         parser.error("--cases must be nonnegative")
-    old, new = args.v1.resolve(), args.v.resolve()
+    old, new = args.v1.resolve(), args.lorenz.resolve()
     with tempfile.TemporaryDirectory() as folder:
         d = Path(folder)
         for name in ("codec.vlib", "booking.v", "prepare.vlib", "booking.vlib",

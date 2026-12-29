@@ -1,11 +1,11 @@
-import V.Proof
-import V.Stream.Merge
+import Lorenz.Proof
+import Lorenz.Stream.Merge
 
 /-! Exact output of the exported two-reader stream, for a single pass. -/
-namespace V.Library.Merge
-open Named V.Stream Scalar
+namespace Lorenz.Library.Merge
+open Named Lorenz.Stream Scalar
 
-def source := include_str "../lib/merge.vlib"
+def source := include_str "../lib/merge.lorlib"
 def stream : StreamExport source ⟨"mergeSorted", 2, 0, false⟩ where
   found := by decide +kernel
   matchesSig := by decide +kernel
@@ -44,4 +44,4 @@ theorem sorted {xs ys : List Word} (left : xs.Pairwise (· ≤ ·)) (right : ys.
   rw [exact_output]
   simpa [before] using List.pairwise_merge trans total xs ys (by simpa [before]) (by simpa [before])
 
-end V.Library.Merge
+end Lorenz.Library.Merge

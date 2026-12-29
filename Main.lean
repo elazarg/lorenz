@@ -1,46 +1,46 @@
-import V
-import V.Demo
-import V.Wasm.Command
-import V.Wasm.Source
-import V.Gpu.Command
+import Lorenz
+import Lorenz.Demo
+import Lorenz.Wasm.Command
+import Lorenz.Wasm.Source
+import Lorenz.Gpu.Command
 
-open V
+open Lorenz
 
 private def usage : String := String.intercalate "\n" [
-  "v check FILE [STEPS CELLS FRAMES]    infer a sufficient budget across all branches",
-  "v interface LIBRARY [--resources]    show public signatures, prices and guarantees",
-  "                                      optionally include storage and quota names of sealed types",
-  "v check FILE --against LIBRARY       check signatures, prices and declared facts",
-  "v portable FILE [STEPS CELLS FRAMES] cover all conforming procedure providers",
-  "v relink CLIENT OLD NEW              check a replacement and replay client promises",
-  "v comptime FILE                     show staged values and interpreter steps",
-  "v next FILE HANDLE N                 quote resume and cancel at handle size N",
-  "v price FILE FN N                    quote a library function at length N",
-  "v require FILE STEPS FRAMES [FIRST_PREFIX_CSV | --drops CSV ...]",
-  "                                      find the least sufficient storage",
-  "v explore FILE MIN_CELLS             find exact funding across all larger pools",
-  "v compare LEFT RIGHT MIN_CELLS       compare drops and spending across those pools",
-  "v funding FILE [CELLS]               compute draw and per-quota peak and net",
-  "v run FILE [STEPS CELLS FRAMES]      check each gate on one concrete path",
-  "v trace FILE [STEPS CELLS FRAMES]    show reservations, quota transfers and drops",
-  "v verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
-  "v verify FILE STEPS MIN_CELLS FRAMES --drops [CSV ...]",
-  "                                      check every drop in every larger pool",
+  "lorenz check FILE [STEPS CELLS FRAMES]     infer a sufficient budget across all branches",
+  "lorenz interface LIBRARY [--resources]     show public signatures, prices and guarantees",
+  "                                           optionally include storage and quota names of sealed types",
+  "lorenz check FILE --against LIBRARY        check signatures, prices and declared facts",
+  "lorenz portable FILE [STEPS CELLS FRAMES]  cover all conforming procedure providers",
+  "lorenz relink CLIENT OLD NEW               check a replacement and replay client promises",
+  "lorenz comptime FILE                       show staged values and interpreter steps",
+  "lorenz next FILE HANDLE N                  quote resume and cancel at handle size N",
+  "lorenz price FILE FN N                     quote a library function at length N",
+  "lorenz require FILE STEPS FRAMES [FIRST_PREFIX_CSV | --drops CSV ...]",
+  "                                           find the least sufficient storage",
+  "lorenz explore FILE MIN_CELLS              find exact funding across all larger pools",
+  "lorenz compare LEFT RIGHT MIN_CELLS        compare drops and spending across those pools",
+  "lorenz funding FILE [CELLS]                compute draw and per-quota peak and net",
+  "lorenz run FILE [STEPS CELLS FRAMES]       check each gate on one concrete path",
+  "lorenz trace FILE [STEPS CELLS FRAMES]     show reservations, quota transfers and drops",
+  "lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
+  "lorenz verify FILE STEPS MIN_CELLS FRAMES --drops [CSV ...]",
+  "                                           check every drop in every larger pool",
   "Use --drops [CSV ...] or --suffix CSV ... on portable, verify and require.",
   "A suffix matches whole releases in order, allowing earlier private drops.",
   "Add --spends TAG=N,TAG=LOW..HIGH to verify, require or portable for spending bounds.",
   "Portable reports header spending separately. Use --spends to require a proof.",
   "Add --allow TAG=N,TAG=N to a pool command to cap grants. Use --allow - for none.",
-  "v gpu FILE FN [--inspect|--certify IMAGE.hsaco [--profile FILE]]  check a GPU map budget",
-  "v target FILE [OPTIONS]              compare validated WebAssembly budgets",
-  "v compile FILE NEW.wasm [OPTIONS]    write a checked standalone WebAssembly module",
-  "v certify FILE MODULE.wasm [CAPS]    check bytes independently against the source",
+  "lorenz gpu FILE FN [--inspect|--certify IMAGE.hsaco [--profile FILE]]  check a GPU map budget",
+  "lorenz target FILE [OPTIONS]               compare validated WebAssembly budgets",
+  "lorenz compile FILE NEW.wasm [OPTIONS]     write a checked standalone WebAssembly module",
+  "lorenz certify FILE MODULE.wasm [CAPS]     check bytes independently against the source",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
   "Use --word FN for a visible word helper and --result N for a result ceiling.",
   "Add --suggest to --word or gpu --certify to recover checked source clauses.",
-  "v demo --help                       list the reference demonstrations",
+  "lorenz demo --help                         list the reference demonstrations",
   "Use '-' for an empty CSV. Supply decimal 32-bit words, up to 4096 per array.",
   "Proofs, assumptions and limits for these commands are in docs/Verification.md."]
 
@@ -588,8 +588,8 @@ def main (args : List String) : IO UInt32 := do
   | .ok msg => IO.println msg; return 0
   | .error msg =>
     if msg.endsWith usage && !args.isEmpty then
-      let key := "v " ++ args.headD "" ++ " "
-      let hint := ((usage.splitOn "\n").find? (·.startsWith key)).getD "see v --help"
+      let key := "lorenz " ++ args.headD "" ++ " "
+      let hint := ((usage.splitOn "\n").find? (·.startsWith key)).getD "see lorenz --help"
       IO.eprintln ((msg.dropEnd usage.length).toString ++ hint)
     else IO.eprintln msg
     return 1

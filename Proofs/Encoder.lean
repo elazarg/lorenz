@@ -1,12 +1,12 @@
-import V.Proof
+import Lorenz.Proof
 
 /-! A countdown for the segmented encoder, with a fresh quote for each
 turn. The law concerns progress and storage, independently of the words
 written by the encoder's in-place helper. -/
-namespace V.Library.Encoder
+namespace Lorenz.Library.Encoder
 open Named Static Store
 
-def source := include_str "../examples/lib/segmented-delta.vlib"
+def source := include_str "../examples/lib/segmented-delta.lorlib"
 abbrev handle := Kind.sealed "Encoder" (.sum (.pair .buffer (.pair .saved .saved)) .buffer)
 abbrev Job := Sum (Buffer × Saved × Saved) Buffer
 
@@ -29,7 +29,7 @@ def current : Job → Buffer := Sum.elim Prod.fst id
 def extent (b : Buffer) := (b.data.length, b.cap)
 
 /-- An active cursor needs at least one turn to signal completion, even
-on an empty buffer. In V the length used by the guard is a word. -/
+on an empty buffer. In Lorenz the length used by the guard is a word. -/
 def turns : Job → Nat :=
   Sum.elim (fun state =>
     max 1 ((BitVec.ofNat 32 state.1.data.length).toNat - state.2.1.value.toNat)) (fun _ => 0)
@@ -40,7 +40,7 @@ def starts : start.api.Law := fun input _ out => out.1 = initial input.1
 theorem started : start.api.certifies starts start.provider := by
   apply start.certify
   rintro ⟨(b : Buffer), _⟩ s
-  v_cases
+  lorenz_cases
   rfl
 
 def recovers : finish.api.Law := fun (job, _) _ (out, _) => out = current job
@@ -48,7 +48,7 @@ def recovers : finish.api.Law := fun (job, _) _ (out, _) => out = current job
 theorem recovered : finish.api.certifies recovers finish.provider := by
   apply finish.certify
   rintro ⟨(job : Job), _⟩ s
-  v_cases
+  lorenz_cases
   cases job <;> rfl
 
 def Step (job next : Job) : Prop :=
@@ -63,7 +63,7 @@ theorem extent_edit (f : Loan.Func) (b : Buffer) (readers : List (List Word)) (a
 theorem certified : advance.api.certifies progress advance.provider := by
   apply advance.certify
   rintro ⟨(job : Job), (reset : Word), _⟩ s
-  v_cases
+  lorenz_cases
   cases job
   · rename_i state
     simp only [Sum.elim_inl, progress, Step]
@@ -119,7 +119,7 @@ theorem countdown {p : Procedure} (ok : advance.api.accepts p = true)
 theorem complete_iff (job : Job) : (∃ b, job = .inr b) ↔ turns job = 0 := by
   cases job <;> simp [turns]
 
-/-- The input length in the V test is reduced modulo 2^32. A zero
+/-- The input length in the Lorenz test is reduced modulo 2^32. A zero
 length still needs one resume to leave the active branch. -/
 theorem completion {p : Procedure} (ok : advance.api.accepts p = true)
     (cert : advance.api.certifies progress p) (b : Buffer) (s : Nat)
@@ -135,4 +135,4 @@ theorem completion {p : Procedure} (ok : advance.api.accepts p = true)
   rw [complete_iff, count, Nat.sub_eq_zero_iff_le]
   rfl
 
-end V.Library.Encoder
+end Lorenz.Library.Encoder

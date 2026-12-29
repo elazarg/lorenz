@@ -1,7 +1,7 @@
 """Search offline LLVM AMDGPU proposals under a Lorenz map contract.
 
-Only 'v gpu --certify' can admit an image. LLVM's metadata, source-level
-checks and 'v gpu --inspect' are individually insufficient.
+Only 'lorenz gpu --certify' can admit an image. LLVM's metadata, source-level
+checks and 'lorenz gpu --inspect' are individually insufficient.
 """
 import argparse
 from dataclasses import dataclass
@@ -37,7 +37,7 @@ class Candidate:
 
 
 def check(args, *flags):
-    cmd = [args.v, "gpu", args.source, args.name, *flags]
+    cmd = [args.lorenz, "gpu", args.source, args.name, *flags]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     except subprocess.TimeoutExpired as e:
@@ -81,7 +81,7 @@ def solve(args):
         raise ValueError(f"output '{args.output}' exists, choose a new file")
     request = check(args)
     arity, items, threads = shape(request, args.name)
-    word = llvm_word.lower_word(args.source, args.name, v=args.v)
+    word = llvm_word.lower_word(args.source, args.name, lorenz=args.lorenz)
     if arity != word.arity:
         raise ValueError("the Lorenz map and the word function have different arities")
     trials, valid = [], []
@@ -122,7 +122,7 @@ def main():
     p.add_argument("--min", choices=COSTS, default=COSTS[0], help="rank certified candidates")
     p.add_argument("--mode", action="append", choices=amdgpu.MODES,
                    help="try this LLVM level, repeat to compare (default O1, O2, O3)")
-    p.add_argument("--v", default=llvm_word.V, help="Lorenz executable")
+    p.add_argument("--lorenz", default=llvm_word.LORENZ, help="Lorenz executable")
     try:
         print(solve(p.parse_args()))
         return 0

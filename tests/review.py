@@ -70,20 +70,20 @@ def diagnostics(p):
         expect(f"{p}:7:", invoke("check", p, reject=True))
     p.write_text("pool { }")
     bad = invoke("run", p, reject=True)
-    expect("v run FILE", bad)
+    expect("lorenz run FILE", bad)
     if len(bad.splitlines()) > 1:
         raise AssertionError(bad)
 
 
 def linked(folder, client):
     # Extra exports may collide in the importing module even at a lower price.
-    base = folder / "base.vlib"
-    mid = folder / "mid.vlib"
-    new = folder / "new.vlib"
+    base = folder / "base.lorlib"
+    mid = folder / "mid.lorlib"
+    new = folder / "new.lorlib"
     base.write_text("fn bump(word x) returns word steps infer { return x + 1; }")
-    mid.write_text('use "base.vlib"; export twice;\n'
+    mid.write_text('use "base.lorlib"; export twice;\n'
                    'fn twice(word x) returns word steps infer { return bump(bump(x)); }')
-    client.write_text('use "mid.vlib"; pool steps 100 cells 2 frames 1 delivers ([3]) '
+    client.write_text('use "mid.lorlib"; pool steps 100 cells 2 frames 1 delivers ([3]) '
                       '{ array a; push a twice(1); drop a; }')
     new.write_text(base.read_text() + "\nfn twice(word x) returns word steps infer { return 0; }")
     invoke("check", client)
@@ -93,7 +93,7 @@ def linked(folder, client):
     expect("duplicate function 'twice'", invoke("check", client, reject=True))
 
     # Upper bounds alone cannot promise a lower price on a particular path.
-    ref = folder / "buffered.vlib"
+    ref = folder / "buffered.lorlib"
     ref.write_text("""export appendSamples;
     proc appendSamples(array log, word count, word sample) returns ((array | array) log) {
       reserve log count upto 4 { fill log sample; set count = 1; }
@@ -103,8 +103,8 @@ def linked(folder, client):
     new.write_text(ref.read_text().replace("count = 1;", "count = ((count + 1) * 0) + 1;")
                    .replace("(count + 1 + 1 + 1 + 1 + 1 + 1) * 0", "0"))
     log = ROOT / "examples/log"
-    (folder / "submit.vlib").write_text((log / "submit.vlib").read_text())
-    client.write_text((log / "client.v").read_text().replace("steps 34", "steps 31"))
+    (folder / "submit.lorlib").write_text((log / "submit.lorlib").read_text())
+    client.write_text((log / "client.lor").read_text().replace("steps 34", "steps 31"))
     invoke("check", client)
     expect("checked by relink", invoke("check", new, "--against", ref))
     expect("need 37 steps, only 31", invoke("relink", client, ref, new, reject=True))
@@ -135,7 +135,7 @@ def shared(p):
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:
         folder = Path(temp)
-        file = folder / "case.v"
+        file = folder / "case.lor"
         bounds(file)
         diagnostics(file)
         linked(folder, file)

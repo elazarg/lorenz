@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from source import ROOT, expect, invoke, quote, run
 
 GRAPH = ROOT / "examples/graph"
-CLIENT = GRAPH / "kruskal.v"
+CLIENT = GRAPH / "kruskal.lor"
 TAG = 1 << 31
 MAX = (1 << 32) - 1
 
@@ -112,7 +112,7 @@ def client(n, edges, initial, retry):
           call record(graph, decisions, 0, 1, {MAX});
           call finishGraph(graph, report);
           match graph {{ left {{}} right {{ {short} }} }}"""
-    return f'''use "kruskal.vlib";
+    return f'''use "kruskal.lorlib";
     pool {{
       array tree;
       repeat {n} {{ push tree 99; }}
@@ -152,8 +152,8 @@ def main():
     example()
     count = 0
     with TemporaryDirectory() as tmp:
-        shutil.copy(GRAPH / "kruskal.vlib", tmp)
-        path = Path(tmp) / "graph.v"
+        shutil.copy(GRAPH / "kruskal.lorlib", tmp)
+        path = Path(tmp) / "graph.lor"
         for n, edges, initial, retry in cases():
             path.write_text(client(n, edges, initial, retry))
             report, verdicts, tree = trace(path, 1_000_000, 4096, 5)

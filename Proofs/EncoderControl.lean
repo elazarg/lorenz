@@ -1,11 +1,11 @@
 import Proofs.Encoder
 
-/-! The ordinary V contract permits a provider which returns the
+/-! The ordinary Lorenz contract permits a provider which returns the
 unchanged handle, including when the cursor has work to do. -/
-namespace V.Library.Encoder.Control
+namespace Lorenz.Library.Encoder.Control
 open Named Store
 
-def source := include_str "../examples/lib/stalled-encoder.vlib"
+def source := include_str "../examples/lib/stalled-encoder.lorlib"
 def stalled := vproc "advance" from source
 
 theorem accepted : advance.api.accepts stalled.provider = true := by decide +kernel
@@ -44,4 +44,4 @@ theorem rejects_stall {p : Procedure} (ok : advance.api.accepts p = true)
 theorem rejected : ¬advance.api.certifies progress stalled.provider :=
   rejects_stall accepted unchanged
 
-end V.Library.Encoder.Control
+end Lorenz.Library.Encoder.Control

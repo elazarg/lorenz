@@ -1,11 +1,11 @@
-import V.Proof
+import Lorenz.Proof
 
 /-! A drain yields words from the end of its sequence. Cancelling
 recovers exactly the remaining prefix. -/
-namespace V.Library.Drain
+namespace Lorenz.Library.Drain
 open Named Static Store
 
-def source := include_str "../examples/lib/drain.vlib"
+def source := include_str "../examples/lib/drain.lorlib"
 abbrev handle := Kind.sealed "Drain" .buffer
 abbrev Handle := Buffer
 
@@ -39,13 +39,13 @@ def stopLaw (read : Handle → List Word) : stop.api.Law :=
 theorem started : start.api.certifies (startLaw Buffer.data) start.provider := by
   apply start.certify
   rintro ⟨(b : Buffer), _⟩ s
-  v_cases
+  lorenz_cases
   rfl
 
 theorem taken : takeLast.api.certifies (takeLaw Buffer.data) takeLast.provider := by
   apply takeLast.certify
   rintro ⟨(b : Buffer), _⟩ s
-  v_cases
+  lorenz_cases
   unfold peekLast
   cases h : b.data.getLast? with
   | none => exact ⟨List.getLast?_eq_none_iff.mp h, rfl⟩
@@ -57,7 +57,7 @@ theorem taken : takeLast.api.certifies (takeLaw Buffer.data) takeLast.provider :
 theorem stopped : stop.api.certifies (stopLaw Buffer.data) stop.provider := by
   apply stop.certify
   rintro ⟨(b : Buffer), _⟩ s
-  v_cases
+  lorenz_cases
   rfl
 
-end V.Library.Drain
+end Lorenz.Library.Drain

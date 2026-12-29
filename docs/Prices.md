@@ -1,6 +1,6 @@
 # Expressions and prices
 
-V measures abstract steps, additional live cells and simultaneous call
+Lorenz measures abstract steps, additional live cells and simultaneous call
 frames. The quantities describe one call, including work its helpers do.
 The step **grant** is what must be available to open every gate. The
 **debit** is what the caller has spent by the end. A refusal can require
@@ -8,7 +8,7 @@ a much larger grant than its debit.
 
 ## Word expressions
 
-[One parser](../V/ScalarParse.lean) handles expressions in helpers,
+[One parser](../Lorenz/ScalarParse.lean) handles expressions in helpers,
 fixed-length loans, streams, procedures and named pools. The structural
 frontend instead takes literal operands for individual instructions.
 Each row below binds more tightly than the row above it.
@@ -101,10 +101,10 @@ costs **5 steps** and needs **2 cells**.
 
 [Loan address charges](Loan.md#prices-and-guarantees), [stream scans](Stream.md#reading-prices)
 and [word branches](Scalar.md#reading-the-price) specify the special cases.
-The [store interpreter](../V/Store.lean) and [reservation semantics](../V/Buffer.lean)
+The [store interpreter](../Lorenz/Store.lean) and [reservation semantics](../Lorenz/Buffer.lean)
 determine exact storage transitions. `funding` reports one path. `check`
 also considers branches that a specific pool size might never take.
-The [amortized calculation](../V/Offer.lean) can cover a push with four
+The [amortized calculation](../Lorenz/Offer.lean) can cover a push with four
 steps and three cells by accounting for the potential on the input and
 output. These figures are for the primitive alone.
 
@@ -130,7 +130,7 @@ plus potential. Set `d = 3*g` if the boundary can contain arrays,
 otherwise `d = 0`. A loop that only removes items can reuse storage
 even if its arrays retain their backing blocks.
 
-The [checker](../V/Storage.lean) computes two bills. One uses the ordinary
+The [checker](../Lorenz/Storage.lean) computes two bills. One uses the ordinary
 sequence rule for all visits. The other starts with the fixed reserve,
 then charges a peak of `max(ordinary visit peak, d)` and a net increase
 of `d` per visit. Use the smaller peak of the two bills and the smaller
@@ -142,7 +142,7 @@ conforming providers. See the hand calculations for a
 
 ## Checker limits
 
-- [Evaluation](../V/Evaluate.lean) starts with 6,000,000 work units per
+- [Evaluation](../Lorenz/Evaluate.lean) starts with 6,000,000 work units per
   run or sweep. A primitive or explicit structural tick takes one unit.
   Push, trim and append operations on lists also spend one unit per pair
   of old words (rounded up), plus one per word in a reserved suffix being
@@ -153,7 +153,7 @@ conforming providers. See the hand calculations for a
   remaining draw. Argument expressions for loans and streams are prepaid
   at their declared price. The actual edit charge is then debited once.
   A checker limit can leave a statically funded program inconclusive.
-- [Sweeps](../V/Scan.lean) can advance across 4,096 changes in reservation
+- [Sweeps](../Lorenz/Scan.lean) can advance across 4,096 changes in reservation
   outcomes. A refusal-free prefix can be reused across larger sizes.
   Exhausting a limit leaves the query inconclusive.
 - The linked and portable prices of a named block are each limited to
@@ -163,7 +163,7 @@ conforming providers. See the hand calculations for a
   fail before the comparison.
 - Pools allow 64 [quota grants](Quotas.md) and 64 spending claims.
   The portable analysis shares one symbolic pass across all names.
-  Its [word analysis](../V/WordFlow.lean) visits up to 63 nodes
+  Its [word analysis](../Lorenz/WordFlow.lean) visits up to 63 nodes
   of an expression and skips user helpers. It can inspect just the
   selected arm of a `select` when the test is known. The interpreter
   always evaluates and charges both operands.
@@ -183,11 +183,11 @@ conforming providers. See the hand calculations for a
   its published facts in one unit. An upper-bound proof may also split
   once at a threshold, adding up to two analyses per clause and input
   alternative. Losing precision can leave an exit or amount unproved.
-- A compiled procedure carries a [checked summary](../V/Block.lean).
+- A compiled procedure carries a [checked summary](../Lorenz/Block.lean).
   When a linked core tree exceeds 65,536 nodes counting repeated calls,
   the static checker uses its amortized summary and `price` for a procedure
   reports only the published bound. This avoids expanding shared callees.
 
 These are conservative limits on parts of the compiler. They can prevent
-an answer even when a valid V budget exists. They give no bound on the
+an answer even when a valid Lorenz budget exists. They give no bound on the
 host time or memory consumed by a unit of work.

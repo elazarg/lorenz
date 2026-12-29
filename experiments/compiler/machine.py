@@ -1,8 +1,8 @@
-"""Meter a V module after WABT has decoded and validated it.
+"""Meter a Lorenz module after WABT has decoded and validated it.
 
 This is an experiment on already certified binaries. The input is WABT's
 flat disassembly. The dynamic counter follows instruction addresses, never
-V expressions, cost formulas or compiler annotations. The separate linear
+Lorenz expressions, cost formulas or compiler annotations. The separate linear
 scan also computes the ceiling when either arm of every if is possible.
 """
 

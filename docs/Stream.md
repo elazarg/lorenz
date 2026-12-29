@@ -20,7 +20,7 @@ stream stuffFrame(mut array dst, array payload) returns word steps infer {
 ```
 
 Given `[42, 0, 7]`, the stream emits `[42, 0, 0, 7, 0, 1]` and returns
-`3`. The empty input emits only `[0, 1]`. See `examples/framing.v` for
+`3`. The empty input emits only `[0, 1]`. See `examples/framing.lor` for
 the same declaration using a named state record and a pool call.
 
 ## Writing a stream
@@ -49,10 +49,10 @@ The caller's `upto` still limits the requested output allocation.
 - `for x in a, y in b prefer x <= y as item { emit dst item; }` merges
   by comparing the two heads. Nonzero picks the left. Once a reader is
   exhausted, the other supplies the remaining words. The head names are
-  visible only in the comparison. See `examples/merge.v`.
+  visible only in the comparison. See `examples/merge.lor`.
 - `if index x = i in table { emit dst x; } else { set misses = misses + 1; }`
   binds the word at the zero-based index in the success branch. An invalid
-  index follows the else branch. See `examples/gather.v`.
+  index follows the else branch. See `examples/gather.lor`.
 
 New bindings last until the end of their block. Active bindings cannot be
 shadowed. The parser allows 64 parameters after the destination, 16 block
@@ -86,21 +86,21 @@ and the return account for the remaining 9 steps.
 
 ## What Lean checks
 
-`V/Stream/Model.lean` lowers control to `Prog` with typed stream actions and
-tests. `V/Stream/Sound.lean` proves `Func.bounded` for the actual emitted
+`Lorenz/Stream/Model.lean` lowers control to `Prog` with typed stream actions and
+tests. `Lorenz/Stream/Sound.lean` proves `Func.bounded` for the actual emitted
 list and `Func.work_bounded` for the demand of the selected execution path.
 Both results hold whenever each reader has length at most `n`. The price
 and width are monotone. `Formula.simplify_eval` proves that the simplification
 used for display preserves the numeric value.
 
-These are abstract V charges. The reference pass materializes a Lean list,
+These are abstract Lorenz charges. The reference pass materializes a Lean list,
 and its interpreter uses list lookups for word slots and reader indexing.
 Its host runtime and memory are outside this model. Reservation, refusal
 and the cost of running both passes belong to the caller.
 
 ## Delivery through a pool call
 
-`V/Delivery.lean` checks the result of the full `V.Named.stream` command.
+`Lorenz/Delivery.lean` checks the result of the full `Lorenz.Named.stream` command.
 Let `w` be the actual planned length, `limit` the call's `upto` value and
 `space` the free cells at entry. The call takes its delivery arm exactly
 when all three conditions hold.
@@ -129,6 +129,6 @@ The payload `[42, 0, 7]` itself requires only six.
 Run the stream tests from the repository root with
 
 ```sh
-lake build V.Stream V.Delivery
+lake build Lorenz.Stream Lorenz.Delivery
 lake env lean --run tests/Stream.lean
 ```

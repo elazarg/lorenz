@@ -1,10 +1,10 @@
-import V.Proof
+import Lorenz.Proof
 
 /-! The contract observes only the public sequence and the caller's cell. -/
-namespace V.Library.Stack
+namespace Lorenz.Library.Stack
 open Named Static Store
 
-def source := include_str "../lib/stack.vlib"
+def source := include_str "../lib/stack.lorlib"
 
 def items : PublicSequence source "Stack" "items" .buffer where
   path := [.snd]
@@ -29,7 +29,7 @@ def law : pop.api.Law := fun (s, saved, _) _ (out, item, _) =>
 theorem certified : pop.api.certifies law pop.provider := by
   apply pop.certify
   rintro ⟨(b : Buffer),w,_⟩ s
-  v_cases
+  lorenz_cases
   unfold peekLast
   cases h : b.data.getLast? with
   | none =>
@@ -52,7 +52,7 @@ def pushLaw : push.api.Law := fun (s, value, _) _ (out, _) =>
 theorem push_certified : push.api.certifies pushLaw push.provider := by
   apply push.certify
   rintro ⟨(b : Buffer), (v : Word), _⟩ s
-  v_cases
+  lorenz_cases
   apply b.reserve_cases 1 s
   · intro p _ h
     change (write p (fun _ => v)).data = b.data ++ [v]
@@ -78,4 +78,4 @@ theorem push_pop {start more : Buffer} {v : Word} {saved item : Saved} {s t : Na
   lifo (xs := items.read start) (more := items.read more) (v := v) (saved := saved.value)
     (push.satisfies_of_eq push_certified put) (pop.satisfies_of_eq certified take)
 
-end V.Library.Stack
+end Lorenz.Library.Stack

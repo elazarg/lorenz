@@ -1,4 +1,4 @@
-# Prebuilt checkers, so trying V needs no Lean toolchain.
+# Prebuilt checkers, so trying Lorenz needs no Lean toolchain.
 # Daily and manual runs refresh the `nightly` prerelease.
 # Pushing a tag such as v0.1.0 publishes a release under that name.
 # Each platform uploads its own archive, so a missing runner delays only that one.
@@ -35,7 +35,7 @@ jobs:
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
           else
             gh release create nightly --prerelease --target "$GITHUB_SHA" --title "Nightly build" \
-              --notes 'Unpack an archive and run `./v explore examples/ingest.v 7`. The COMMIT file inside names the exact revision.'
+              --notes 'Unpack an archive and run `./lorenz explore examples/ingest.lor 7`. The COMMIT file inside names the exact revision.'
           fi
 
   build:
@@ -65,7 +65,7 @@ jobs:
       - name: Bundle the checker with its libraries, examples and guides
         run: |
           mkdir -p "$BUNDLE/tools" "$BUNDLE/licenses"
-          cp .lake/build/bin/v "$BUNDLE/"
+          cp .lake/build/bin/lorenz "$BUNDLE/"
           cp -R lib examples docs README.md LICENSE "$BUNDLE/"
           cp tools/run.mjs "$BUNDLE/tools/"
           # The executable statically links the Lean runtime.
@@ -77,11 +77,11 @@ jobs:
           dir=$(mktemp -d)
           tar xzf "$BUNDLE.tar.gz" -C "$dir"
           cd "$dir/$BUNDLE"
-          run() { env -i PATH=/usr/bin:/bin ./v "$@"; }
-          run explore examples/ingest.v 7 | tee out.txt
+          run() { env -i PATH=/usr/bin:/bin ./lorenz "$@"; }
+          run explore examples/ingest.lor 7 | tee out.txt
           grep -q '^cells=9..10 draw=56 ' out.txt
-          run check examples/telemetry.v
-          run compile examples/ingest.v ingest.wasm
+          run check examples/telemetry.lor
+          run compile examples/ingest.lor ingest.wasm
           node tools/run.mjs ingest.wasm 56 9 2
       - name: Upload the archive and its checksum
         env:

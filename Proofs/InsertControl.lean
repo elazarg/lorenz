@@ -1,11 +1,11 @@
 import Proofs.InsertProof
 
-/-! A provider can satisfy the published V clauses, including sequence
+/-! A provider can satisfy the published Lorenz clauses, including sequence
 preservation on refusal, while failing the stronger insertion law. -/
-namespace V.Library.Insert.Control
+namespace Lorenz.Library.Insert.Control
 open Named Store
 
-def source := include_str "../examples/lib/append-only.vlib"
+def source := include_str "../examples/lib/append-only.lorlib"
 
 def appendOnly : Procedure :=
   (embedded source "insort_right").get (by decide +kernel)
@@ -40,4 +40,4 @@ theorem rejected_first (rest : List Procedure) :
   apply rejected
   exact proof.correct api (List.mem_singleton_self _) appendOnly (by simp [accepted])
 
-end V.Library.Insert.Control
+end Lorenz.Library.Insert.Control

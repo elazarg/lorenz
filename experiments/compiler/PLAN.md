@@ -1,6 +1,6 @@
 # Can compilation discharge a checking obligation?
 
-This is a prospective test on the existing V checker. Keep that checker as
+This is a prospective test on the existing Lorenz checker. Keep that checker as
 a comparison. Record mistaken predictions, counterexamples, changes to the
 model and the commands to reproduce them in the report.
 
@@ -8,7 +8,7 @@ model and the commands to reproduce them in the report.
 
 1. A linked closed pool is a function of its opening allowances. We can
    specialize all other state away while preserving admission, the entire
-   V charge and **every admitted event**, including the exact refusal
+   Lorenz charge and **every admitted event**, including the exact refusal
    distances, grant movements and drop capacities. Test ingest at 50 steps
    and two frames. Seven cells should pass, nine fail and eleven pass.
    At 56 steps both nine and eleven deliver. Their histories should differ.
@@ -49,7 +49,7 @@ model and the commands to reproduce them in the report.
 [Rideau and Leroy](https://xavierleroy.org/publi/validation-regalloc.pdf)
 separate the choice of a register assignment from its checked validation.
 [Souper](https://arxiv.org/abs/1711.04422) searches for cheaper equivalent
-computations. V needs a further connection from a successful search back to
+computations. Lorenz needs a further connection from a successful search back to
 the caller's proof. The selected binary target is a small fragment of the
 [WebAssembly core specification](https://www.w3.org/TR/wasm-core-1/).
 The [ingest experiment](../../docs/Rattle.md) supplies the application-level

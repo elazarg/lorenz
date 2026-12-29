@@ -17,7 +17,7 @@ code objects and checks the map body on the host.
 python3 -B tests/amdgpu_backend.py
 ```
 
-To compare the register requirements of the same checked V helper with
+To compare the register requirements of the same checked Lorenz helper with
 two optimization levels, run
 
 ```sh
@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from tools import amdgpu, llvm_word
 
-word = llvm_word.lower_word("examples/compiler/fields.vlib", "shiftWord")
+word = llvm_word.lower_word("examples/compiler/fields.lorlib", "shiftWord")
 with TemporaryDirectory() as directory:
     for mode in ["O1", "O2"]:
         output = Path(directory) / (mode + ".hsaco")
@@ -41,28 +41,28 @@ the function, optimizes and lowers the kernel to machine instructions,
 and links an AMDHSA code object. `report` reads the dynamic symbol table
 and AMDGPU metadata from the linked file using `llvm-readelf-21`.
 Use this diagnostic reader only on local compiler outputs. It gives no
-proof of equivalence to the original V function.
+proof of equivalence to the original Lorenz function.
 
 ## What changed
 
 All rows use 1,001 items and 128 threads per workgroup. Each row compares
-two proposals for the same V operation.
+two proposals for the same Lorenz operation.
 
-| V helper | First proposal | Second proposal | What the limits distinguish |
+| Lorenz helper | First proposal | Second proposal | What the limits distinguish |
 | --- | --- | --- | --- |
 | `triplePlus` in the test | O1, 5 VGPR, 104 bytes | O2, 4 VGPR, 104 bytes | Only O2 fits 4 VGPR |
-| [`shiftWord`](../examples/compiler/fields.vlib) | O1, 11 SGPR, 140 bytes | O2, 12 SGPR, 136 bytes | An 11 SGPR cap favors O1. A 136 byte cap favors O2. |
-| [`pairScore`](../examples/words.v) at O2 | Baseline Wasm, 24 VGPR, 22 SGPR | Default Wasm, 32 VGPR, 16 SGPR | A target with a tight vector register budget can favor the larger Wasm lowering. |
+| [`shiftWord`](../examples/compiler/fields.lorlib) | O1, 11 SGPR, 140 bytes | O2, 12 SGPR, 136 bytes | An 11 SGPR cap favors O1. A 136 byte cap favors O2. |
+| [`pairScore`](../examples/words.lor) at O2 | Baseline Wasm, 24 VGPR, 22 SGPR | Default Wasm, 32 VGPR, 16 SGPR | A target with a tight vector register budget can favor the larger Wasm lowering. |
 
 These choices are observations for this toolchain. A different code
-generator may make different choices. The same V price applies to both
+generator may make different choices. The same Lorenz price applies to both
 proposals in each row. On `pairScore`, optimizing the first target alone
 would discard an interesting GPU candidate before the register allocator
 even runs.
 
 ## Launch obligations
 
-The `run` kernel takes one global array pointer per input, in V parameter
+The `run` kernel takes one global array pointer per input, in Lorenz parameter
 order, then the output pointer. All arrays must be disjoint, aligned to
 four bytes and valid for at least `items` words. The host must satisfy the
 code object's remaining ABI requirements, including any implicit

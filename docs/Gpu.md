@@ -18,7 +18,7 @@ gpu triplePlus {
   threads 128;
   read_bytes <= 4004;
   write_bytes <= 4004;
-  v_steps <= 6006;
+  lorenz_steps <= 6006;
   vgprs <= 4;
   sgprs <= 11;
   code_bytes <= 104;
@@ -32,7 +32,7 @@ applies to the compiled GPU code, so checking the source leaves it open.
 
 ## Compile and recheck
 
-The [example library](../examples/compiler/maps.vlib) computes the group
+The [example library](../examples/compiler/maps.lorlib) computes the group
 width with [`comptime`](Comptime.md) and also forbids spills, fixed shared
 allocation and fixed private storage for `triplePlus`.
 
@@ -42,17 +42,17 @@ with the AMDGPU target, `opt-21`, `llc-21`, `ld.lld-21` and
 an existing image. These commands operate offline.
 
 ```sh
-v=.lake/build/bin/v
-src=examples/compiler/maps.vlib
+lorenz=.lake/build/bin/lorenz
+src=examples/compiler/maps.lorlib
 profile=examples/compiler/small.profile
 out=$(mktemp -d)
-"$v" comptime "$src"
-"$v" gpu "$src" triplePlus
+"$lorenz" comptime "$src"
+"$lorenz" gpu "$src" triplePlus
 python3 -B tools/gpu.py "$src" triplePlus "$out/triple.hsaco"
-"$v" gpu "$src" triplePlus --certify "$out/triple.hsaco"
+"$lorenz" gpu "$src" triplePlus --certify "$out/triple.hsaco"
 python3 -B tools/gpu.py "$src" shiftWord "$out/shift.hsaco" --min sgprs
 python3 -B tools/gpu.py "$src" lane "$out/lane.hsaco" --profile "$profile"
-"$v" gpu "$src" lane --certify "$out/lane.hsaco" --profile "$profile"
+"$lorenz" gpu "$src" lane --certify "$out/lane.hsaco" --profile "$profile"
 ```
 
 The [solver](../tools/gpu.py) starts with a checked Lorenz word module.
@@ -119,7 +119,7 @@ each field occurs at most once.
 | `threads` | Work-items per workgroup, from 1 through 1,024 |
 | `read_bytes <= N` | Logical input size, four bytes per argument per item |
 | `write_bytes <= N` | Logical output size, four bytes per item |
-| `v_steps <= N` | Sum of the Lorenz helper's published step ceilings |
+| `lorenz_steps <= N` | Sum of the Lorenz helper's published step ceilings |
 | `vgprs <= N` | Vector registers per work-item |
 | `sgprs <= N` | Scalar registers per wave |
 | `group_bytes <= N` | Fixed shared bytes per workgroup |
@@ -148,32 +148,32 @@ profile rounds four vector registers to eight per lane and eleven scalar
 registers to sixteen per wave. Each workgroup therefore needs 1,024
 vector slots and 32 scalar slots. With 4,096 vector slots, four groups
 can fit simultaneously. Reducing the capacity to 4,095 leaves room for
-only three groups and rejects `lane`. The [resource model](../V/Gpu/Model.lean)
+only three groups and rejects `lane`. The [resource model](../Lorenz/Gpu/Model.lean)
 proves this maximum for the given profile. The profile makes no
 prediction about hardware scheduling or execution time.
 
 ## What the checks establish
 
-`v gpu FILE FN` checks the request, including the rounded 32-bit grid,
+`lorenz gpu FILE FN` checks the request, including the rounded 32-bit grid,
 logical payload and Lorenz work. `--inspect` decodes the linked object and
 checks its ABI, resource declarations and allocation constraints.
 Different computations can have identical requirements. For example,
 these commands use `lane` as a proposed implementation of `triplePlus`.
 
 ```sh
-"$v" gpu "$src" triplePlus --inspect "$out/lane.hsaco"
-"$v" gpu "$src" triplePlus --certify "$out/lane.hsaco"
+"$lorenz" gpu "$src" triplePlus --inspect "$out/lane.hsaco"
+"$lorenz" gpu "$src" triplePlus --certify "$out/lane.hsaco"
 ```
 
 The first command can accept the declarations. The second must fail
 because the two functions disagree. `--certify` additionally checks the
 recognized instruction sequence against the Lorenz helper using the
-[integer lane model](../V/Gpu/Instruction.lean).
-[`Certificate.step`](../V/Gpu/Validate.lean) relates each lane to the
+[integer lane model](../Lorenz/Gpu/Instruction.lean).
+[`Certificate.step`](../Lorenz/Gpu/Validate.lean) relates each lane to the
 source for arbitrary input words. `address_ok` justifies its active
 array accesses, and `full_trace` accounts for the logical bytes in
 any permutation of the grid.
-[`Certificate.end_to_end`](../V/Gpu/Certified.lean) starts from the
+[`Certificate.end_to_end`](../Lorenz/Gpu/Certified.lean) starts from the
 submitted file. It proves each output slot is written once and bounds
 the sum of the actual source charges for those writes. It also checks
 the machine resource limits and, when provided, the allocation profile.
@@ -207,7 +207,7 @@ Inspection alone cannot produce a formula.
 Coverage is limited to a subset of `gfx90a` code objects and integer
 instructions. For example, the compiler can generate a `quotient`
 kernel using instructions the native checker cannot yet validate. The
-[launch model](../V/Gpu/Launch.lean) uses the requested grid and valid,
+[launch model](../Lorenz/Gpu/Launch.lean) uses the requested grid and valid,
 aligned buffers. The host must supply the correct device, ABI, byte
 image, launch dimensions and disjoint arrays. The correspondence between
 the modeled instructions and physical hardware remains an assumption.

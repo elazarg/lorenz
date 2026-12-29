@@ -1,0 +1,30 @@
+use "worker.lorlib";
+
+// The left exit delivered both messages. The right exit returns
+// a choice between delivering just the first and neither.
+proc sendPair(Worker job, word x, word y) returns ((Worker | (Worker | Worker)) job)
+    ensures job.left when job.credit >= 2 && job.room >= 2
+    ensures job.right when job.credit <= 1
+    ensures !job.right.right when job.credit >= 1 && job.room >= 1
+    ensures job.right.right when job.credit <= 0
+    ensures job.left.room >= job.room - 2
+    ensures job.right.left.room >= job.room - 1
+    ensures job.right.right.room == job.room
+    ensures job.left.sent == job.sent ++ [x,y]
+    ensures job.left.credit == job.credit - 2
+    ensures job.right.left.sent == job.sent ++ [x]
+    ensures job.right.left.credit == job.credit - 1
+    ensures job.right.right.sent == job.sent
+    ensures job.right.right.credit == job.credit {
+  resume(job, x);
+  match job {
+    left {
+      resume(job, y);
+      match job {
+        left { left job (Worker | Worker); }
+        right { left job Worker; right job Worker; }
+      }
+    }
+    right { right job Worker; right job Worker; }
+  }
+}

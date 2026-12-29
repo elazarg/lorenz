@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 380" width="840" height="380" role="img" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-<title>Minimum steps needed by examples/ingest.v at each memory size</title>
+<title>Minimum steps needed by examples/ingest.lor at each memory size</title>
 <rect width="840" height="380" fill="#0d1117"/>
 <text x="20" y="34" fill="#efefef" font-size="20" font-weight="700">More memory can break a program that was within budget</text>
-<text x="20" y="58" fill="#9c9c9c" font-size="14">Exact minimum steps for examples/ingest.v at every memory size, computed by v explore</text>
+<text x="20" y="58" fill="#9c9c9c" font-size="14">Exact minimum steps for examples/ingest.lor at every memory size, computed by lorenz explore</text>
 <line x1="56" y1="318.0" x2="816" y2="318.0" stroke="#2a2f36"/>
 <text x="46.0" y="322.9" text-anchor="end" fill="#9c9c9c" font-size="14" font-weight="400">40</text>
 <line x1="56" y1="259.5" x2="816" y2="259.5" stroke="#2a2f36"/>

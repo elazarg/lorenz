@@ -3,7 +3,7 @@
 Write `use "relative/path";` before declarations. A single optional
 `export` list follows all imports and precedes every declaration,
 including `linear`. It selects the public names across all categories. For example, a library
-named `offset.v` can keep its normalization helper private.
+named `offset.lor` can keep its normalization helper private.
 
 ```v
 export addOffset;
@@ -20,7 +20,7 @@ fn addOffset(word x, word base) returns word steps infer {
 A file in the same directory can use the public helper.
 
 ```v
-use "offset.v";
+use "offset.lor";
 
 pool {
   array out;
@@ -54,9 +54,9 @@ the root file can end in a pool. A pool file cannot specify an export list.
 Run the examples from the repository root after `lake build`.
 
 ```sh
-.lake/build/bin/v price examples/words.v score 0
-.lake/build/bin/v price examples/codec.v encode 4
-.lake/build/bin/v price examples/gather.v gather 3
+.lake/build/bin/lorenz price examples/words.lor score 0
+.lake/build/bin/lorenz price examples/codec.lor encode 4
+.lake/build/bin/lorenz price examples/gather.lor gather 3
 ```
 
 ```text
@@ -65,7 +65,7 @@ loan encode n=4 steps=37
 stream gather n=3 pass_steps=29 width=3
 ```
 
-Use `v interface LIBRARY` to see all public declarations with
+Use `lorenz interface LIBRARY` to see all public declarations with
 parameter and result types, prices, measures, sequences, resumption methods and
 [procedure postconditions](Postconditions.md). This view omits bodies,
 private definitions and the representation of opaque owners. It is
@@ -78,7 +78,7 @@ A stream reports work for one pass and the maximum number of emitted
 words. A pool accounts for call overhead, reservation and any additional
 passes. See [word helpers](Scalar.md) and [streams](Stream.md).
 
-Use `v interface LIBRARY --resources` to include one extra line per
+Use `lorenz interface LIBRARY --resources` to include one extra line per
 public owner type. For example, a sealed type might show
 `resources fixed=1..3 arrays=yes quotas=[A,Z]`. Every value needs
 between one and three cells apart from array backing blocks. Some
@@ -101,8 +101,8 @@ A caller uses the published bound. The provider chooses how to set it.
 | `budget steps P` | Prove the inferred price fits P | P |
 | Stream `budget steps P width W` | Also prove the emission bound fits W | P per pass and W words |
 
-For example, save this library as `before.vlib`. Make a second copy
-called `after.vlib` with `return x + 0;` in the first function.
+For example, save this library as `before.lorlib`. Make a second copy
+called `after.lorlib` with `return x + 0;` in the first function.
 
 ```v
 fn ident(word x) returns word budget steps 20 ensures result == x { return x; }
@@ -110,10 +110,10 @@ fn twice(word x) returns word steps infer { return ident(ident(x)); }
 ```
 
 ```sh
-v=.lake/build/bin/v
-"$v" interface before.vlib
-"$v" price after.vlib ident 0
-"$v" check after.vlib --against before.vlib
+lorenz=.lake/build/bin/lorenz
+"$lorenz" interface before.lorlib
+"$lorenz" price after.lorlib ident 0
+"$lorenz" check after.lorlib --against before.lorlib
 ```
 
 Both versions publish 20 steps for `ident` and 42 for `twice`.
@@ -131,7 +131,7 @@ when combining procedure budgets in a pool.
 
 ## Checking replacement
 
-Run `v check NEW --against OLD` on two declaration-only libraries.
+Run `lorenz check NEW --against OLD` on two declaration-only libraries.
 The reference file must publish at least one name. Neither file can
 contain a pool.
 
@@ -153,7 +153,7 @@ declaring module can seal or open it.
 | Stream | Work for one pass and output width at every length |
 | Procedure | Growth, steps, cells and frames including dispatch |
 
-The checker also compares [procedure clauses](../V/Post/Compare.lean).
+The checker also compares [procedure clauses](../Lorenz/Post/Compare.lean).
 Each old `ensures` needs a matching declaration on the same named
 result path. A replacement can raise a lower bound, reduce an upper
 bound, reorder clauses and add guarantees. Numeric equality requires both
@@ -192,8 +192,8 @@ publish an exact formula that the checker proves equivalent for every
 argument list. Exact word formulas are optional. A general transformation
 of array contents or a specific delivery outcome needs a separate argument.
 
-The theorem `V.Modules.against_sound` covers exported words, loans
-and streams. [`V.Named.conforms_sound`](../V/Provider.lean) covers
+The theorem `Lorenz.Modules.against_sound` covers exported words, loans
+and streams. [`Lorenz.Named.conforms_sound`](../Lorenz/Provider.lean) covers
 procedure signatures, resource bounds and postconditions.
 `Replacement.exact_word` proves preservation of published exact results.
 `Replacement.word_run`, `Replacement.loan_run` and
@@ -211,7 +211,7 @@ checks apply to each method.
 
 ## Portable admission
 
-`v portable FILE` asks whether a pool can run within the declared
+`lorenz portable FILE` asks whether a pool can run within the declared
 budget with **any conforming procedure implementations**. With a bare
 `pool { ... }` it prints a sufficient budget. Supply `S C F` to check
 a specific step, cell and frame budget instead. A successful budget
@@ -219,11 +219,11 @@ covers every cell count at or above its limit. It covers charged
 refusals as well as successful reservations.
 
 ```sh
-v=.lake/build/bin/v
+lorenz=.lake/build/bin/lorenz
 b=examples/batch
-"$v" portable "$b/recover.v"
-"$v" check "$b/recover.v"
-"$v" require "$b/recover.v" 26 4 --drops - 42,42
+"$lorenz" portable "$b/recover.lor"
+"$lorenz" check "$b/recover.lor"
+"$lorenz" require "$b/recover.lor" 26 4 --drops - 42,42
 ```
 
 The portable budget is 48 steps, 26 cells and four frames. The
@@ -236,21 +236,21 @@ dispatch. This applies inside other procedures as well. The compiler
 retains the linked price separately for concrete queries. A wrapper
 must cover the public cost even if the original callee is cheaper.
 A callee may retain its whole advertised cell peak. A frame is always
-returned. The [allowance order](../V/Allowance.lean) preserves bounds
+returned. The [allowance order](../Lorenz/Allowance.lean) preserves bounds
 through sequences, branches, loops and calls. At a `repeat`, the
 [storage rule](Prices.md#storage-across-visits) can charge the range
 of possible fixed costs once and bound the rest using array growth.
 For an isolated procedure, `price` keeps the smaller of the linked and published bounds
 for each resource.
 
-The [typed program](../V/Block.lean) records how to replace a call
+The [typed program](../Lorenz/Block.lean) records how to replace a call
 by signature. A supplied procedure brings its own compiled dependencies.
 An unchanged procedure applies the environment to its nested calls.
-[Parsed.portable_sound](../V/Portable.lean) proves admission of the
+[Parsed.portable_sound](../Lorenz/Portable.lean) proves admission of the
 same parsed pool under every typed provider environment.
-[Procedure.link_obeys](../V/Pool.lean) preserves declared procedure facts.
+[Procedure.link_obeys](../Lorenz/Pool.lean) preserves declared procedure facts.
 
-[`Parsed.substitute`](../V/Portable.lean) requires a specification
+[`Parsed.substitute`](../Lorenz/Portable.lean) requires a specification
 covering **every direct call** in this client, including both arms
 of a branch. Its proof shows each call uses the selected implementation.
 Two environments that supply those same bindings produce identical
@@ -286,7 +286,7 @@ compatible providers with different concrete prices.
 
 ## Relinking a client
 
-`v relink CLIENT OLD NEW` resolves the old provider by canonical path,
+`lorenz relink CLIENT OLD NEW` resolves the old provider by canonical path,
 including through transitive imports. It checks the replacement contract
 and the original program. It uses the replacement's actual exports,
 rebuilds dependent modules and checks the new program against the same
@@ -305,7 +305,7 @@ Replacing a file with itself is allowed. A module present in both loads
 must have the same import paths and tokens. File and depth limits also
 apply to the combined graph.
 
-The [relink certificate](../V/SourceClaims.lean) records the original
+The [relink certificate](../Lorenz/SourceClaims.lean) records the original
 registry, the source substitution, the rebuilt registry and compatibility
 of the provider selected from that rebuilt registry. The client path and pool tokens must match. `Parsed.relink_sound`
 then gives the original header guarantee for both programs at every
@@ -319,7 +319,7 @@ so `relink` rejects it. The [batch providers](../examples/batch/README.md)
 also illustrate how two implementations meeting the same conditional
 promises can differ on a retry after refusal.
 
-For a **Lean** client, [Import.rules](../V/Imports.lean) exposes
+For a **Lean** client, [Import.rules](../Lorenz/Imports.lean) exposes
 the public fields, growth, resource ceiling, receipt validity,
 conservation of owners' resources and declared postconditions.
 [An example](../tests/Imports.lean)

@@ -1,9 +1,9 @@
-# V libraries in Lean
+# Lorenz libraries in Lean
 
-The V file contains the executable algorithm, resource bill and automatic
+The Lorenz file contains the executable algorithm, resource bill and automatic
 guarantees. A companion Lean file can state a stronger law, prove it for
 an export and let clients use it through a contract. The shipped examples
-leave the V grammar and the original library files unchanged.
+leave the Lorenz grammar and the original library files unchanged.
 
 ## Read the claims
 
@@ -15,7 +15,7 @@ lake build Proofs
 lake env lean examples/LibraryLaws.lean
 ```
 
-The report puts V's interface listing beside Lean definitions, theorem
+The report puts Lorenz's interface listing beside Lean definitions, theorem
 types and axiom dependencies. It uses the sources embedded at build time.
 Rebuild after editing a library. The listing is curated. Other declarations
 in those libraries have no implied data guarantee.
@@ -27,15 +27,15 @@ in those libraries have no implied data guarantee.
 | [mergeSorted](../Proofs/Merge.lean) | The output equals Lean's `List.merge` and preserves all multiplicities. | One pass, for arbitrary readers. Two ascending readers give ascending output. The theorem does not cover reserving or extending a destination. |
 | [Encoder](Resumption.md#counting-funded-resumes) | An exact count of funded resumes to internal completion. The current buffer keeps its length and capacity. | A fresh quote per turn, with arbitrary reset words. The encoded contents need a separate proof. |
 | [Duet and primed](#compose-procedure-laws) | A paired yield preserves both prefixes. Completion restores any unmatched word. A caller that pushes two words gets those exact words back. | The selected reader operations must satisfy their extra laws under the same observation. |
-| [assemble](../Proofs/Stock.lean) | Consume one board and two chips exactly when both are available. Otherwise return the original stock and spend zero. | The public V clauses and per-name conservation suffice for every conforming provider. |
+| [assemble](../Proofs/Stock.lean) | Consume one board and two chips exactly when both are available. Otherwise return the original stock and spend zero. | The public Lorenz clauses and per-name conservation suffice for every conforming provider. |
 | [send](../Proofs/Worker.lean) | A success costs one. A refusal spends zero and restores the job. Credit and a spare position force success. | The public clauses also fix the appended word. Progress on a funded resize requires the extra law for this worker. |
 | [Start, send and cancel](../Proofs/Session.lean) | The recovered buffer contains the accepted messages in order after the old contents. Each costs one. Enough credit and room ensure delivery of every message. | Each call may use a different provider and free-cell count. The result concerns the returned data and the concatenated logs of those invocations. |
 | [sendPair](../Proofs/SendPair.lean) | A single call appends exactly the paid prefix of `[x,y]`. | The wrapper's exported clauses suffice even when a replacement implements the operation directly. |
 | [receipts](../Proofs/Receipts.lean) | The complete client spends two boards, four chips and two calls. It receives two 17s. | The budget, payments and final array are portable. The full release history and eight-cell threshold use the selected providers. |
 
-**Replacement needs separate evidence for additional laws.** A V `--against` check preserves
-the published V guarantees. A client that assumes a Lean law also needs
-a proof for the first V-compatible provider the resolver selects.
+**Replacement needs separate evidence for additional laws.** A Lorenz `--against` check preserves
+the published Lorenz guarantees. A client that assumes a Lean law also needs
+a proof for the first Lorenz-compatible provider the resolver selects.
 [Append-only insertion](../Proofs/InsertControl.lean) passes the first
 check and violates the law. The [client proof](../Proofs/InsertClient.lean)
 works with any table certified for that law. Stack and merge have
@@ -44,21 +44,21 @@ argument and result shape, work and output bounds.
 
 ## Write a proof
 
-Import [`V.Proof`](../V/Proof.lean) for the Lean authoring tools. Here
+Import [`Lorenz.Proof`](../Lorenz/Proof.lean) for the Lean authoring tools. Here
 is the beginning of the [insertion proof](../Proofs/InsertProof.lean).
 
 ```lean
-import V.Proof
-open V V.Named V.Store
+import Lorenz.Proof
+open Lorenz Lorenz.Named Lorenz.Store
 
-def source := include_str "../lib/insert.vlib"
+def source := include_str "../lib/insert.lorlib"
 def insert := vproc "insort_right" from source
 
 #check insert.api
 #check insert.provider
 #check insert.casesOf
 #check insert.output
-#v_cases insert
+#lorenz_cases insert
 ```
 
 Paths in `include_str` are relative to the Lean file. The example assumes
@@ -67,7 +67,7 @@ proof target in [lakefile.toml](../lakefile.toml) so changes invalidate
 the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
 
 1. **Choose an interface.** `vproc` infers the fields of the current
-   export. Lean checks the proposed layout against the actual V procedure.
+   export. Lean checks the proposed layout against the actual Lorenz procedure.
    Its bill and clauses come from the current file. To require a particular
    nominal interface, give the `Export` type explicitly as in
    [stack](../Proofs/Stack.lean). `PublicSequence` checks the public
@@ -82,32 +82,32 @@ the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
    so it can be reused for other implementations. In proofs, annotate
    binders such as `(v : Word)` when type-class inference sees only the
    encoded field kind.
-3. **Inspect the cases.** `#v_cases f` prints a checked equation for
-   `f.casesOf` with the parameter names from V. Follow each decision to
+3. **Inspect the cases.** `#lorenz_cases f` prints a checked equation for
+   `f.casesOf` with the parameter names from Lorenz. Follow each decision to
    `post` to see the output passed to the law. This is a provider's view.
    It can show the representation of a sealed owner and private helpers.
    The public interface still comes from `f.api`.
 4. **Prove the law.** Apply `f.certify`, introduce the input tuple and
-   allowance, then run `v_cases` to use the same equation in the goal.
-   [`Buffer.reserve_cases`](../V/Cases.lean) supplies the relevant space
-   inequality in each branch. [`Loan.Each.run`](../V/Loan/Each.lean)
+   allowance, then run `lorenz_cases` to use the same equation in the goal.
+   [`Buffer.reserve_cases`](../Lorenz/Cases.lean) supplies the relevant space
+   inequality in each branch. [`Loan.Each.run`](../Lorenz/Loan/Each.lean)
    handles a full mutable scan once a per-visit invariant is established.
-   [`Stream.Merge.run`](../V/Stream/Merge.lean) handles a two-reader scan
+   [`Stream.Merge.run`](../Lorenz/Stream/Merge.lean) handles a two-reader scan
    emitting the selected head once the preference expression is proved.
    `f.satisfies_of_eq` applies a certified law to a particular result.
 
 ### Read the public clauses
 
-Given an export `f`, the Lean term `v_clauses f` proves an equation
+Given an export `f`, the Lean term `lorenz_clauses f` proves an equation
 between `f.api.clauses` and a literal list of resolved clauses. It
 uses the same source object as `vproc`. Lean checks the equation by
 definitional equality in the kernel. For a conforming implementation
 `impl`, start with `have facts := impl.facts input free`. Then
-`rw [v_clauses f] at facts` exposes the promises, including guard lists
+`rw [lorenz_clauses f] at facts` exposes the promises, including guard lists
 and paths through choices. [Stock.atomic](../Proofs/Stock.lean) and
 [Worker.publicOutcome](../Proofs/Worker.lean) use only these promises
 and conservation. The result applies to every implementation of that
-signature. Use `v_cases` to prove a stronger law about a specific body.
+signature. Use `lorenz_cases` to prove a stronger law about a specific body.
 
 The [two-message proof](../Proofs/SendPair.lean) reads the exported
 clauses of a wrapper. It identifies three outcomes, with two, one or
@@ -125,8 +125,8 @@ independently of the source. This small example declares no array drops
 and spends none of its credit.
 
 ```lean
-import V.Proof.Client
-open V V.Named V.Store
+import Lorenz.Proof.Client
+open Lorenz Lorenz.Named Lorenz.Store
 
 def sample : Source := .single
   "pool steps 2 cells 1 frames 0 delivers () spends (Credit = 0)
@@ -150,7 +150,7 @@ prove impossibility. A false result alone gives no counterexample.
 
 For a [client with two imports](../Proofs/Receipts.lean), list each
 library before the file that uses it. The checked names include the
-literal `../quotas/worker.vlib` in the client's `use` declaration.
+literal `../quotas/worker.lorlib` in the client's `use` declaration.
 `Receipts.certified` checks the portable budget, payments and final
 array alongside the linked header. The optional fourth argument of
 `Source.Guarantees` is the public observation and defaults to `.any`.
@@ -165,14 +165,14 @@ prices. Keep all included files in the proof target's inputs.
 
 Run `lake env lean examples/ProofCases.lean` to inspect the
 [worked proofs](../examples/ProofCases.lean). For
-[`record`](../examples/lib/record.vlib) the two calls to `post` show
+[`record`](../examples/lib/record.lorlib) the two calls to `post` show
 exactly where the counter changes. The proof starts with
 
 ```lean
 theorem recorded : record.api.certifies records record.provider := by
   apply record.certify
   rintro ⟨(b : Buffer), (m : Saved), (v : Word), _⟩ s
-  v_cases
+  lorenz_cases
   apply b.reserve_cases 1 s
 ```
 
@@ -182,8 +182,8 @@ remaining proof uses `Buffer.ready_spec` and ordinary Lean simplification.
 The booking example shows a width check before reservation and reading a
 ticket's width before cancelling it.
 
-For the [encoder](../examples/lib/segmented-delta.vlib), read the active
-payload of `#v_cases advance` as `(buffer, position, previous)`. Its three
+For the [encoder](../examples/lib/segmented-delta.lorlib), read the active
+payload of `#lorenz_cases advance` as `(buffer, position, previous)`. Its three
 projections are `a.fst`, `a.snd.fst` and `a.snd.snd`. A single local
 `result` binds the return word and edited buffer of `encodeOne`. Both
 guards use the original length because every in-place loan preserves it.
@@ -191,12 +191,12 @@ The [proof](../Proofs/Encoder.lean) uses this equation to show how the
 count of remaining turns changes. `finish` recovers the current buffer
 from either an active or completed handle.
 
-The [reducer](../V/Proof/Reduce.lean) proposes an equation by evaluating
+The [reducer](../Lorenz/Proof/Reduce.lean) proposes an equation by evaluating
 the existing transformer on symbolic inputs. Lean's kernel checks the
-equation before display or use. The [normalization rules](../V/Proof/Normalize.lean)
+equation before display or use. The [normalization rules](../Lorenz/Proof/Normalize.lean)
 move a continuation through a match, expose word comparisons, and use
 the branch hypothesis to remove redundant tests. Repeated results can
-share a local name in the equation. This leaves the V bill unchanged.
+share a local name in the equation. This leaves the Lorenz bill unchanged.
 The command and tactic cover closed procedure exports and a subset of
 operations.
 For example, a mutable loan can stay as a call to a named helper whose
@@ -209,7 +209,7 @@ quantified form. Stream proofs use `StreamExport` separately.
 
 The [Drain](../Proofs/Drain.lean), [Duet](../Proofs/Duet.lean) and
 [primed](../Proofs/Primed.lean) proofs follow the imports in the three
-V files from the [paired reader experiment](Resumption.md#pair-two-readers).
+Lorenz files from the [paired reader experiment](Resumption.md#pair-two-readers).
 There are two questions at each procedure boundary. What does this body
 do with its dependencies linked? Which implementation does the next
 caller actually select? The answer to the first question supplies a law
@@ -222,16 +222,16 @@ last. A file in `Proofs/` can inspect the step procedure directly.
 
 ```lean
 import Proofs.Drain
-open V V.Library
+open Lorenz Lorenz.Library
 
 def source : Named.Source :=
-  ⟨"duet.vlib", [("drain.vlib", Drain.source),
-    ("duet.vlib", include_str "../examples/lib/duet.vlib")]⟩
+  ⟨"duet.lorlib", [("drain.lorlib", Drain.source),
+    ("duet.lorlib", include_str "../examples/lib/duet.lorlib")]⟩
 
 def stepPair := vproc "stepPair" from source
 
 set_option maxHeartbeats 4000000 in
-#v_cases stepPair using [Drain.takeLast, Drain.stop]
+#lorenz_cases stepPair using [Drain.takeLast, Drain.stop]
 ```
 
 A quoted `use` path must match a logical name exactly. The embedding
@@ -243,13 +243,13 @@ implementations under those signatures without changing the client proof.
 
 With `using`, the equation stops at direct procedure calls. In the proof
 apply `f.certifyLinked`, introduce the inputs and balance, then run
-`v_cases using [Drain.takeLast, Drain.stop]`. The tactic exposes a
+`lorenz_cases using [Drain.takeLast, Drain.stop]`. The tactic exposes a
 `g.call` obligation. Choose a law, apply `g.useLaw` with evidence for that
 law and prove the continuation for every answer it permits. The names
 suggest which objects to use. Lean checks the entire equation, including
 the selected implementations. Omitting a required export is an error.
 To follow the original bindings into their bodies, start with `f.certify`
-and use plain `v_cases`.
+and use plain `lorenz_cases`.
 
 The reader laws take an observation `read` from a handle to its remaining
 words. On a yield, the old sequence equals the successor's sequence
@@ -285,7 +285,7 @@ a provider from its data law.
 `Primed.linked` uses just the two Duet laws. `Primed.fromDrain` discharges
 both from the Drain laws under the selection conditions above. The result
 contains the exact two words the caller pushed and a successor observing
-both original sequences. The automatic V guarantee fixes the exit and
+both original sequences. The automatic Lorenz guarantee fixes the exit and
 remaining lengths.
 
 ## Why the distinction matters
@@ -294,19 +294,19 @@ remaining lengths.
 Changing `Stack` to a different owner with the same representation can
 leave a theorem on lists true. Adding an unused word argument to a stream
 can leave its list-based evaluator unchanged. Both altered programs are
-valid V. The tests prove that the required typed exports cannot be built
+valid Lorenz. The tests prove that the required typed exports cannot be built
 from them. A stream proof uses vectors whose lengths come from its checked
 signature.
 
-[`Prog.transform`](../V/Contract.lean) shares sequencing, iteration,
+[`Prog.transform`](../Lorenz/Contract.lean) shares sequencing, iteration,
 branching and balance propagation between abstract imports and concrete
-case proofs. [`Store.casesOf`](../V/Cases.lean) specializes the primitive
+case proofs. [`Store.casesOf`](../Lorenz/Cases.lean) specializes the primitive
 rule to expose actual choices. The soundness theorem connects it to
-`Prog.run`. [`Signature.certifies_iff`](../V/Refinement.lean) reuses the
+`Prog.run`. [`Signature.certifies_iff`](../Lorenz/Refinement.lean) reuses the
 ordinary price, ownership and postcondition evidence. None of these
-proofs run when a V program executes.
+proofs run when a Lorenz program executes.
 
-The kernel needs to reduce closed V source. [`stableSort`](../V/Sort.lean)
+The kernel needs to reduce closed Lorenz source. [`stableSort`](../Lorenz/Sort.lean)
 uses explicit length bounds during reduction of the fact checker. Its
 proof of equality with Lean's standard merge sort allows the compiled
 checker to keep the optimized implementation. See the

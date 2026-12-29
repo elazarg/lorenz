@@ -1,0 +1,104 @@
+import Lorenz.Wasm.Certificate
+
+/-!
+# Common search interface
+
+A proposal is only a label and bytes. Only the validator can turn one
+into a deployable artifact. Rank validated bills on their Pareto frontier.
+Intermediate estimates may prune a good plan, so a miss is inconclusive.
+-/
+namespace Lorenz.Wasm
+
+inductive Goal where
+  | ops | bytes | stack | control | locals | pages
+  deriving DecidableEq, Repr
+
+def Goal.name : Goal → String
+  | .ops => "ops"
+  | .bytes => "bytes"
+  | .stack => "stack"
+  | .control => "control"
+  | .locals => "locals"
+  | .pages => "pages"
+
+def goals : List Goal := [.ops,.bytes,.stack,.control,.locals,.pages]
+
+def Bill.value (b : Bill) : Goal → Nat
+  | .ops => b.ops
+  | .bytes => b.bytes
+  | .stack => b.stack
+  | .control => b.control
+  | .locals => b.locals
+  | .pages => b.pages
+
+def Bill.describe (b : Bill) :=
+  String.intercalate " " (goals.map fun g => s!"{g.name}={b.value g}")
+
+def Bill.rank (b : Bill) (g : Goal) : List Nat :=
+  [b.value g,b.ops,b.bytes,b.stack,b.control,b.locals,b.pages]
+
+structure Request where
+  minimize : Goal := .ops
+  limits : List (Goal × Nat) := []
+  baseline : Bool := false
+
+/-- An omitted cap grants exactly the certified amount on that axis. -/
+def Request.limit (r : Request) (b : Bill) : Bill :=
+  let get := fun key => (r.limits.lookup key).getD (b.value key)
+  ⟨⟨get .ops,get .stack,get .control⟩,get .locals,get .pages,get .bytes⟩
+
+structure Proposal where
+  label : String
+  bytes : ByteArray
+
+structure Artifact (spec : Spec) extends Proposal where
+  checked : Certificate spec bytes
+
+def Artifact.bill {spec} (a : Artifact spec) := a.checked.bill
+
+def Artifact.describe {spec} (a : Artifact spec) := s!"{a.label} {a.bill.describe}"
+
+structure Solution (spec : Spec) (req : Request) where
+  best : Artifact spec
+  within : best.bill.Fits (req.limit best.bill)
+  frontier : List (Artifact spec)
+
+theorem Solution.run {spec req} (s : Solution spec req) (env : Env) :
+    ∃ w left, execute s.best.bytes env (req.limit s.best.bill) = some (w,left) ∧
+      spec s.best.checked.target env w := by
+  obtain ⟨w,left,exec,_,_,result⟩ := s.best.checked.run env _ s.within
+  exact ⟨w,left,exec,result⟩
+
+/-- Retain one representative on ties. -/
+def insertBest (dominates : α → α → Bool) (xs : List α) (x : α) : List α :=
+  if xs.any (dominates · x) then xs else x :: xs.filter (!dominates x ·)
+
+private def explainMiss (req : Request) (bills : List String) : String :=
+  let limits := String.intercalate " " (req.limits.map fun (k,v) => s!"{k.name}<={v}")
+  s!"no validated candidate fits {limits}\n" ++ String.intercalate "\n" bills
+
+def solve {spec : Spec} (req : Request) (proposals : List Proposal)
+    (validate : (bytes : ByteArray) → Except String (Certificate spec bytes))
+    (submitted : List Proposal := []) :
+    Except String (Solution spec req) := do
+  let mut frontier : List (Artifact spec) := []
+  -- Explicit submissions must all validate. An invalid file cannot be
+  -- hidden by a successful internally generated candidate.
+  for plan in submitted do
+    let cert ← (validate plan.bytes).mapError (fun e => s!"{plan.label} rejected: {e}")
+    let candidate : Artifact spec := ⟨plan,cert⟩
+    frontier := insertBest (fun a b => decide (a.bill.Fits b.bill)) frontier candidate
+  let mut failure := "empty target search"
+  for plan in proposals do
+    match validate plan.bytes with
+    | .ok cert =>
+      let candidate : Artifact spec := ⟨plan,cert⟩
+      frontier := insertBest (fun a b => decide (a.bill.Fits b.bill)) frontier candidate
+    | .error e => failure := e
+  if frontier.isEmpty then throw failure
+  let ordered := frontier.mergeSort fun x y => !(y.bill.rank req.minimize).lex (x.bill.rank req.minimize)
+  for a in ordered do
+    if h : a.bill.Fits (req.limit a.bill) then return ⟨a,h,ordered⟩
+  throw (explainMiss req (ordered.map Artifact.describe))
+
+end Lorenz.Wasm

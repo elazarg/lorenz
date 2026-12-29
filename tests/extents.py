@@ -105,8 +105,8 @@ def reservations(path):
 
     # The same bounds must follow from a separately imported ticket. Hiding
     # the ceiling leaves a width lower bound, which cannot pay for a fill.
-    provider = path.with_name("ticket.vlib")
-    client = 'use "ticket.vlib"; ' + grow
+    provider = path.with_name("ticket.lorlib")
+    client = 'use "ticket.lorlib"; ' + grow
     commit = "call claim(a, n); match a { left { fill a 9; } right {} }"
     write_proc(provider, claim, issue, base + ceilings)
     promises(path, client, commit, valid, invalid)
@@ -128,7 +128,7 @@ def reservations(path):
 def independent_inputs(path):
     # Cancellation guarantees both the requested width and the old room.
     # Check both after spending one slot, through a separately imported call.
-    provider = path.with_name("space.vlib")
+    provider = path.with_name("space.lorlib")
     first, second = "a.left.spare >= n", "a.left.spare >= a.spare"
     space = "export space; proc space(array a, word n) returns ((array | array) a)"
     body = """
@@ -138,7 +138,7 @@ def independent_inputs(path):
         right { right a array; }
       }
     """
-    client = """use "space.vlib";
+    client = """use "space.lorlib";
     proc spend(array a, word n) returns ((array | array) a)
         ensures a.left.spare >= n - 1
         ensures a.left.spare >= a.spare - 1 {
@@ -158,14 +158,14 @@ def independent_inputs(path):
 
 def independent_products(path):
     bit = "linear Bit = (array | array);"
-    path.with_name("bit.vlib").write_text(bit)
+    path.with_name("bit.lorlib").write_text(bit)
     # Seven choices fit the 128 alternatives. The eighth used to erase
     # the array's facts only when the array was inside the widened product.
     fields = [f"Bit b{i}" for i in range(8)]
     for count in (7, 8):
         bits = ", ".join(fields[:count])
         for params in (f"array a, {bits}", f"{bits}, array a"):
-            write_proc(path, f'use "bit.vlib"; proc keep({params})', "",
+            write_proc(path, f'use "bit.lorlib"; proc keep({params})', "",
                        ["a.length == a.length", "a.spare == a.spare"])
             invoke("check", path)
 
@@ -180,7 +180,7 @@ def independent_products(path):
 
     # Each half of the private product has 16 alternatives and one public
     # observation. Both observations must survive entry and call summaries.
-    provider = path.with_name("book.vlib")
+    provider = path.with_name("book.lorlib")
     book = """
         export Book, keep;
         linear Bit = (array | array);
@@ -192,7 +192,7 @@ def independent_products(path):
     """
     same = ["b.front == b.front", "b.back == b.back"]
     write_proc(provider, book, "", same)
-    client = 'use "book.vlib"; proc forward(Book b)'
+    client = 'use "book.lorlib"; proc forward(Book b)'
     promises(path, client, "call keep(b);", same, ["b.front >= b.back", "b.front <= b.back"])
     write_proc(provider, book, "", same[:1])
     write_proc(path, client, "call keep(b);", ["b.back <= b.back"])
@@ -238,7 +238,7 @@ def borrowed(path):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
-        path = Path(tmp) / "extents.vlib"
+        path = Path(tmp) / "extents.lorlib"
         histories(path)
         reservations(path)
         independent_inputs(path)

@@ -8,7 +8,7 @@ returned job to the next call and concatenate the actual event logs.
 The accepted list records left exits only. No property of the selected
 implementation or the size of its allocation is assumed.
 -/
-namespace V.Library.Worker
+namespace Lorenz.Library.Worker
 open Named Static Store
 
 def start := vproc "start" from source
@@ -102,7 +102,7 @@ private theorem beginFacts (j next : Job) (cost : Nat)
     (facts : Satisfies start.api.clauses (unpacked j) (packed next))
     (balance : next.1.balance + 0 + 0 + cost = j.1.balance + (0 + 0)) :
     next = j ∧ cost = 0 := by
-  rw [v_clauses start] at facts
+  rw [lorenz_clauses start] at facts
   simp [Satisfies,unpacked,packed,bufferSize,Clause.Holds,Guard.Met,Clause.Guarantee,
     Term.eval,Tree.get,locate,Sequence.matchesAt,Sequence.start,evalWords,fitsWords] at facts
   obtain ⟨_,_,_,_,_,_,data⟩ := facts
@@ -112,7 +112,7 @@ private theorem endFacts (j next : Job) (cost : Nat)
     (facts : Satisfies stop.api.clauses (packed j) (unpacked next))
     (balance : next.1.balance + (0 + 0) + cost = j.1.balance + 0 + 0) :
     next = j ∧ cost = 0 := by
-  rw [v_clauses stop] at facts
+  rw [lorenz_clauses stop] at facts
   simp [Satisfies,unpacked,packed,bufferSize,Clause.Holds,Guard.Met,Clause.Guarantee,
     Term.eval,Tree.get,locate,Sequence.matchesAt,Sequence.start,evalWords,fitsWords] at facts
   obtain ⟨_,_,_,_,_,_,data⟩ := facts
@@ -169,4 +169,4 @@ theorem exchange_all (a : start.api.Implementation) (z : stop.api.Implementation
     simpa [Nat.min_eq_right room, Nat.min_eq_right credit] using h.progress)
   simpa [same] using And.intro h.data (And.intro h.paid h.credit)
 
-end V.Library.Worker
+end Lorenz.Library.Worker

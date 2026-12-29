@@ -4,7 +4,7 @@ Run from the repository root after `lake build`:
 
     python3 docs/assets/budget.py
 
-It reads `v explore examples/ingest.v 7` and writes budget-light.svg,
+It reads `lorenz explore examples/ingest.lor 7` and writes budget-light.svg,
 budget-dark.svg and social.svg beside this file.
 """
 import re
@@ -26,7 +26,7 @@ FONT = "Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif"
 
 def explore():
     """Return (first cell, last cell or None, minimum steps) for each interval."""
-    text = subprocess.run([ROOT / ".lake/build/bin/v", "explore", "examples/ingest.v", str(FIRST)],
+    text = subprocess.run([ROOT / ".lake/build/bin/lorenz", "explore", "examples/ingest.lor", str(FIRST)],
                           cwd=ROOT, check=True, capture_output=True, text=True).stdout
     rows = re.findall(r"^cells=(\d+)\.\.(\d+|inf) draw=(\d+)", text, re.M)
     if not rows:
@@ -74,10 +74,10 @@ def plot(rows, c, x0, x1, y0, y1, size):
 def figure(rows, c):
     w, h = 840, 380
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" font-family="{FONT}">
-<title>Minimum steps needed by examples/ingest.v at each memory size</title>
+<title>Minimum steps needed by examples/ingest.lor at each memory size</title>
 <rect width="{w}" height="{h}" fill="{c["surface"]}"/>
 <text x="20" y="34" fill="{c["ink"]}" font-size="20" font-weight="700">More memory can break a program that was within budget</text>
-<text x="20" y="58" fill="{c["soft"]}" font-size="14">Exact minimum steps for examples/ingest.v at every memory size, computed by v explore</text>
+<text x="20" y="58" fill="{c["soft"]}" font-size="14">Exact minimum steps for examples/ingest.lor at every memory size, computed by lorenz explore</text>
 {plot(rows, c, 56, w - 24, 84, 318, 14)}
 <text x="{(56 + w - 24) / 2}" y="368" text-anchor="middle" fill="{c["soft"]}" font-size="14">memory available (cells)</text>
 </svg>
