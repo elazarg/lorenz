@@ -47,7 +47,7 @@ private def focus (k : Kind) (body : Code (.pair .word k) (.pair .word k)) :
 def visit (k : Kind) (n : Nat)
     (body : Code (.pair .word k) (.pair .word k)) :
     Code (.pair .buffer k) (.pair .buffer k) :=
-  .seq (start k) (.seq (.loop n (.seq (.tick 1) (.seq (probe k)
+  .seq (start k) (.seq (Block.counted (t := Walk k) n (.seq (.tick 1) (.seq (probe k)
     (.branch (.seq (focus k body) (eraseWord (Walk k))) .skip)))) (eraseWord (.pair .buffer k)))
 
 def fetch (xs : Fields) (r : Reader xs) :

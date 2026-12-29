@@ -2,9 +2,9 @@
 
 Use `lorenz interface LIBRARY --resources` for prices and storage ranges.
 This worksheet covers a pool built from named procedure calls and basic
-owner operations. It predicts the estimate from `lorenz portable`. For a
-particular execution use the [gate prices](Prices.md) and the chosen
-provider's behavior.
+owner operations. It gives a sufficient budget. The checker can tighten
+it using the sizes proved at individual calls. For a particular execution
+use the [gate prices](Prices.md) and the chosen provider's behavior.
 
 ## Read one procedure price
 
@@ -27,7 +27,7 @@ terms at each call.
 | Contribution | Read from the example |
 | --- | --- |
 | Growth | 1, the additive term in `n=s+1` |
-| Steps | `2*n + 7`, with the same whole-pool `n` for every call |
+| Steps | `2*n + 7`, using an upper bound on input size plus growth |
 | Cells | 3 extra cells, conservatively kept by the caller |
 | Frames | 2 during the call, returned on exit |
 
@@ -39,8 +39,12 @@ handle size. It charges four steps for the test itself.
 
 First add growth along each sequence, take the larger growth across a
 branch and multiply by the visit count for a loop. This gives the
-whole-pool `n`. Then compute the other columns. An expression costs one
-step per literal, read or ordinary operator.
+whole-pool `n`. Using that value for every call is safe. The checker
+also tries [local sizes](Prices.md#sizes-at-a-call) using each procedure's
+declared growth and postconditions. For example, a call with a two-word
+input and growth one can use `n = 3` even if the pool allocates a larger
+array afterward. An expression costs one step per literal, read or ordinary
+operator.
 
 | Operation | Growth | Steps | Change in charged cells |
 | --- | ---: | ---: | ---: |
@@ -75,7 +79,7 @@ statement or prefix. Omit the growth term when the result has no
 arrays. Keep the smaller net and retain the entire peak. This can return
 storage even across a call whose public price allows a large temporary.
 
-For a `repeat` with `N` positive visits, first apply the usual rule for
+For a `repeat` or counted read with `N` positive visits, first apply the usual rule for
 `N` copies of the body. Then calculate a second price using the
 [fixed storage range](Prices.md#storage-across-visits) at the loop
 boundary. Add the widths of the owners' ranges once. Call this sum `r`.

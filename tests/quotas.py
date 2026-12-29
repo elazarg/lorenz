@@ -574,7 +574,7 @@ def examples(tmp):
     next_call = invoke("next", EX / "worker.lorlib", "Worker", 1)
     expect("steps<=12 cells<=6 frames<=1 output_size<=2", next_call)
     expect("cancel stop(Worker job) returns (quota(Calls) unused, array out)", next_call)
-    expect("steps<=57 cells<=16 frames<=1", invoke("check", retry))
+    expect("steps<=56 cells<=16 frames<=1", invoke("check", retry))
     expect("steps<=59 cells<=18 frames<=1", invoke("portable", retry, 59, 18, 1))
     for b in [(58, 18, 1), (59, 17, 1), (59, 18, 0)]:
         invoke("portable", retry, *b, reject=True)

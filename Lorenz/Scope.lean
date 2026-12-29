@@ -98,16 +98,23 @@ proof lets several reader arguments share a bound, even when they alias. -/
 structure Reader (xs : Fields) where
   read : Value xs → List Word
   bound : ∀ v, (read v).length ≤ (layout xs).measure.size v
+  lengthMark : Fact.Mark → Fact.Mark
+  marked : ∀ v root m, Fact.Holds root m ((layout xs).measure.view v) →
+    Fact.Holds root (lengthMark m) (.atom (read v).length)
 
 def reader (name : String) : (xs : Fields) → Except String (Reader xs)
   | [] => .error s!"missing reader '{name}'"
   | (key,k)::xs => do
     if name == key then
       if h : k = .buffer then
-        return (by subst k; exact ⟨fun v => v.1.data, fun _ => Nat.le_add_right _ _⟩)
+        return (by
+          subst k
+          exact ⟨fun v => v.1.data, fun _ => Nat.le_add_right _ _, fun m => m.fst.snd.size,
+            fun _ _ _ h => h.fst.snd.size⟩)
       throw s!"'{name}' is not a buffer"
     let r ← reader name xs
-    return ⟨fun v => r.read v.2, fun v => Nat.le_trans (r.bound v.2) (Nat.le_add_left _ _)⟩
+    return ⟨fun v => r.read v.2, fun v => Nat.le_trans (r.bound v.2) (Nat.le_add_left _ _),
+      fun m => r.lengthMark m.snd, fun v root m h => r.marked v.2 root m.snd h.snd⟩
 
 def inputs (rs : List (Reader xs)) (v : Value xs) := rs.map (fun r => r.read v)
 

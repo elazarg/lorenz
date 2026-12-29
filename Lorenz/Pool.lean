@@ -172,6 +172,21 @@ def Procedure.binding (p : Procedure) (env : Providers) : p.signature.Implementa
   | some impl => impl
   | none => p.implementation env
 
+private def Procedure.localPrice (p : Procedure) :
+    LocalPrice (layout p.params).measure (layout p.body.ys).measure (fun e => (p.binding e).code) where
+  cost mode n ms := match mode with
+    | .linked => p.body.code.localPrice.call.cost .linked n ms
+    | .portable => ⟨p.bill.demand n,p.bill.allowance.plan.atSize (n + p.bill.growth),n + p.bill.growth,
+      LocalPrice.advance (.single (Fact.publish (layout p.body.ys) p.clauses)) 1 ms⟩
+  sound mode env a s n root ms size h := by
+    cases mode
+    · exact p.body.code.localPrice.call.sound .linked env a s n root ms size h
+    let f := p.binding env
+    obtain ⟨direct,growth⟩ := f.isolated n a s size
+    have amortized := (f.priced.paid a s (n + p.bill.growth) (Nat.add_le_add size (Nat.le_refl _))).2
+    exact ⟨direct,amortized,Nat.le_trans growth (Nat.add_le_add size (Nat.le_refl _)),
+      LocalPrice.advance_ok (w := 1) (Fact.Describes.single (Fact.publish_sound _ _ (f.facts a s))) h⟩
+
 /-- Only declared facts and the public price cross a procedure boundary.
 A concrete quote may additionally use the selected code. A portable quote
 covers every implementation at this call site. -/
@@ -195,6 +210,7 @@ def Procedure.invoke (p : Procedure) : Code (layout p.params) (layout p.body.ys)
     original := by
       change Prog.call (p.body.code.link .original) = Prog.call p.body.code.code
       rw [p.body.code.original]
+    localPrice := p.localPrice.cut
     portable := p.bill.allowance
     shaped := fun env => (choose env).shaped
     priced := fun env => (choose env).priced
@@ -587,7 +603,7 @@ def build (ts : Types) (lib : Library) (ps : List Procedure) : Nat → Site → 
         return p
       let ⟨cmd, rest⟩ ← up (((command ts ps lib p.ys).run input).mapError (site.report input))
       let next ← (step ts ps (build ts lib ps depth site) p.ys cmd).mapError (site.report input)
-      p := p.compose next
+      p := p.compose { next with code := Block.cut (a := layout p.ys) (b := layout next.ys) next.code }
       input := rest
       if p.ops > 16384 then throw "block exceeds 16384 local operations"
       if p.growth > 16384 then throw "block exceeds 16384 locally requested slots"

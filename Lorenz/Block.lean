@@ -42,6 +42,35 @@ def join {x : Providers → A} {y : Providers → B} (sx : Calls x) (sy : Calls 
 
 end Calls
 
+/-- The same local price calculation runs on the original binding or
+against abstract procedure interfaces. -/
+inductive PriceMode where
+  | linked
+  | portable
+
+def PriceMode.target : PriceMode → Providers → Providers
+  | .linked, _ => .original
+  | .portable, env => env
+
+structure LocalPrice.Result where
+  direct : Usage
+  amortized : Usage
+  next : Nat
+  marks : List Fact.Mark
+
+def LocalPrice.Described (root : Fact.Tree) (ms : List Fact.Mark) (x : Fact.Tree) : Prop :=
+  ∃ m ∈ ms, Fact.Holds root m x
+
+/-- Both prices cover every execution at the given input size. Keep a
+ceiling on live size and a set of observations for the continuation. -/
+structure LocalPrice (i : Account α) (j : Account β) (link : Providers → Prog Op α β) where
+  cost : PriceMode → Nat → List Fact.Mark → LocalPrice.Result
+  sound : ∀ mode env a s n root ms, i.size a ≤ n → LocalPrice.Described root ms (i.view a) →
+    let r := (link (mode.target env)).run sem a s
+    let q := cost mode n ms
+    r.2.Le q.direct ∧ Covered i j a r q.amortized ∧
+      j.size r.1 ≤ q.next ∧ LocalPrice.Described root q.marks (j.view r.1)
+
 /-- Shared procedure bodies have a compositional summary. Each equality is
 erased after checking, so a second use reuses the first price. `weight` is
 only a heuristic for choosing between two proved bounds. -/
@@ -74,6 +103,7 @@ structure Block (i : Account α) (j : Account β) where
   /-- Cache the authority check to avoid expanding shared callees. -/
   allowed : Authority → Bool
   allowed_ok : ∀ env scope, (link env).allowed scope = allowed scope
+  localPrice : LocalPrice i j link
 
 namespace Block
 

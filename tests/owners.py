@@ -35,7 +35,7 @@ def threshold(path, steps, cells, frames, prefix):
 
 def journal():
     path = EXAMPLES / "journal.lor"
-    quote(path, 145, 21, 3)
+    quote(path, 140, 21, 3)
     threshold(path, 109, 13, 3, f"0,5,{MAX_WORD}")
     run(path, 11, 81, 80, 11, 3)
     run(path, 13, 109, 109, 13, 3)
@@ -54,7 +54,7 @@ def journal():
 
 def paired_booking():
     path = EXAMPLES / "paired-booking.lor"
-    quote(path, 60, 32, 2)
+    quote(path, 57, 32, 2)
     threshold(path, 35, 7, 2, "7,7,7")
     expect("steps<=13 cells<=11 frames<=1", invoke("price", path, "bookPair", 0))
     for cells, grant, work, peak in [(2, 17, 16, 2), (5, 23, 20, 5), (7, 35, 35, 7)]:
@@ -90,7 +90,7 @@ def assert_heaps(dropped, values, initial):
 
 def median(directory):
     path = EXAMPLES / "median.lor"
-    quote(path, 2103, 34, 3)
+    quote(path, 1961, 34, 3)
     run(path, 16, 615, 615, 16, 3)
     run(path, 18, 596, 596, 18, 3)
     values = [8, 2, 17, 5, 11, 7]

@@ -98,7 +98,7 @@ def main():
             print(name, *[{True: "yes", False: "no", None: "-"}[x] for x in row])
     questions = [
         ("check", 28, 28),
-        ("check with the header limits repeated", 12, 28),
+        ("check with the header limits repeated", 12 if args.baseline_only else 13, 28),
         ("portable", 12, 28),
         ("portable with all header observations repeated", 6, 28),
         ("portable --spends at the portable estimate", 11, 13),

@@ -1,14 +1,16 @@
-import Lorenz.AmortizedCheck
+import Lorenz.Pricing
 
 /-!
 # Combining direct and amortized estimates locally
 
-A direct price bounds the actual demand. An amortized price can also spend input potential, and accounts for
-potential retained on output. A local comparison first restores a bound on
-the input potential. Only then can we combine the smaller direct bounds.
+A direct price bounds the actual demand. An amortized price can also spend
+input potential and accounts for potential retained on output. A local
+comparison first restores a bound on the input potential. Only then can
+we combine the smaller direct bounds.
 
-We advance the logical size ceiling in program order. An edit is priced at
-the size reaching it, independently of allocations in its continuation.
+Advance size and proved owner facts in program order. Ordinary calls may
+use the selected body. Portable calls use only the declared observations
+and bill. Unknown argument lengths fall back to the enclosing size.
 -/
 namespace Lorenz
 
@@ -23,213 +25,385 @@ namespace Static
 open Store
 
 namespace LocalPrice
-
-structure Prices where
-  direct : Usage
-  amortized : Usage
-  next : Nat
-
-/-- A potential increase is at most twice the number of added slots.
-The bound applies even when a primitive acts under a product and a
-sibling's account is opaque. The cell measure also includes logical size. -/
-def restore (n : Nat) (u : Usage) : Usage :=
-  ⟨⟨2*n + u.steps.peak, (↑(2*n) : Int) + u.steps.net⟩,
-   ⟨3*n + u.cells.peak, (↑(3*n) : Int) + u.cells.net⟩, u.frames⟩
-
-def choose (n next : Nat) (x y : Usage) : Prices := ⟨x.meet (restore n y), y, next⟩
-
-structure Estimate where
-  growth : Nat
-  cost : Nat → Prices
-
-private def fixed (u : Usage) : Estimate := ⟨0, fun n => ⟨u,u,n⟩⟩
-
-/-- A standalone destruction returns unit. Under a product, the sibling
-can retain all of the input size so the first rule below retains its bound. -/
-private def afterPrimitive (n : Nat) (op : Op α β) : Nat :=
-  match op with
-  | .drop | .publish | .release | .spend _ | .settle _ => 0
-  | _ => n + (primitive op).growth
-
-/-- One traversal computes both estimates at every cut. A loop evaluates
-the body once at its maximum starting size and composes the two prices
-separately before comparing the resulting aggregate bounds. -/
-def infer : {α β : Type} → Prog Op α β → Estimate
-  | _, _, .skip | _, _, .swap | _, _, .unit | _, _, .ununit
-  | _, _, .dist | _, _, .assoc | _, _, .inl | _, _, .inr => fixed .zero
-  | _, _, .tick n => fixed (.tick n)
-  | _, _, .prim op =>
-    let a := primitive op
-    ⟨a.growth, fun n => choose n (afterPrimitive n op) (a.cost n) (price n op)⟩
-  | _, _, .seq x y =>
-    let a := infer x
-    let b := infer y
-    ⟨a.growth + b.growth, fun n =>
-      let l := a.cost n
-      let r := b.cost l.next
-      choose n r.next (l.direct.seq r.direct) (l.amortized.seq r.amortized)⟩
-  | _, _, .first x =>
-    let a := infer x
-    ⟨a.growth, fun n => { a.cost n with next := n + a.growth }⟩
-  | _, _, .branch x y =>
-    let a := infer x
-    let b := infer y
-    ⟨max a.growth b.growth, fun n =>
-      let l := a.cost n
-      let r := b.cost n
-      ⟨l.direct.join r.direct, l.amortized.join r.amortized, max l.next r.next⟩⟩
-  | _, _, .loop visits body =>
-    let a := infer body
-    ⟨visits * a.growth, fun n =>
-      let p := a.cost (n + (visits-1)*a.growth)
-      choose n (n + visits*a.growth) (p.direct.times visits) (p.amortized.times visits)⟩
-  | _, _, .call body =>
-    let a := infer body
-    ⟨a.growth, fun n =>
-      let p := a.cost n
-      ⟨p.direct.invoke, p.amortized.invoke, p.next⟩⟩
+open Fact
 
 variable {α β γ : Type} {i : Account α} {j : Account β} {k : Account γ}
+  {p : Providers → Prog Op α β} {q : Providers → Prog Op β γ}
 
-structure Certified (i : Account α) (j : Account β) (a : α) (r : β × Usage)
-    (growth : Nat) (p : Prices) : Prop where
-  size : j.size r.1 ≤ i.size a + growth
-  potential : j.phi r.1 ≤ i.phi a + 2*growth
-  direct : r.2.Le p.direct
-  amortized : Covered i j a r p.amortized
+/-- Apply an already proved transfer to all the incoming alternatives,
+sharing the ordinary flow budget. Losing an observation is safe. -/
+def advance (f : Analysis) (weight : Nat) (ms : List Mark) : List Mark :=
+  if weight ≤ Analysis.allowance then Analysis.across f weight Analysis.allowance ms else [.unknown]
 
-private theorem combine {a : α} {r : β × Usage} {g n next : Nat} {x y : Usage}
-    (size : i.size a ≤ n) (pot : i.phi a ≤ 2*n) (hg : j.size r.1 ≤ i.size a + g)
-    (hp : j.phi r.1 ≤ i.phi a + 2*g) (h : r.2.Le x) (k : Covered i j a r y) :
-    Certified i j a r g (choose n next x y) := by
-  refine ⟨hg, hp, Usage.le_meet h ?_, k⟩
-  simp only [Covered, Funded] at k
-  simp only [Usage.Le, Demand.Le, restore]
-  exact ⟨by omega, by omega, k.2.2⟩
+theorem advance_ok {root x y : Tree} {ms : List Mark} {f : Analysis} {w : Nat}
+    (ok : ∀ n, Fact.Describes (f n) x y) (h : Described root ms x) :
+    Described root (advance f w ms) y := by
+  obtain ⟨m,mem,h⟩ := h
+  unfold advance
+  split
+  · exact Analysis.across_sound ok w Analysis.allowance mem h
+  · exact ⟨.unknown,List.mem_singleton_self _,trivial⟩
 
-private theorem repeat_bound (step : α → Nat → α × Usage) (upper growth : Nat) (cost : Prices)
-    (per : ∀ a s, i.size a ≤ upper → i.phi a ≤ 2*upper → Certified i i a (step a s) growth cost)
-    (visits : Nat) (a : α) (s : Nat)
-    (sizes : ∀ t, t < visits → i.size a + t*growth ≤ upper)
-    (pots : ∀ t, t < visits → i.phi a + 2*(t*growth) ≤ 2*upper) :
-    Certified i i a (Prog.iter step visits a s) (visits*growth)
-      ⟨cost.direct.times visits, cost.amortized.times visits, upper + growth⟩ := by
-  induction visits generalizing a s with
-  | zero =>
-    rw [Nat.zero_mul]
-    exact ⟨Nat.le_refl _, Nat.le_refl _, .refl _, .refl .., .refl .., .refl _⟩
-  | succ m ih =>
-    have first := per a s (by simpa using sizes 0 (by omega)) (by simpa using pots 0 (by omega))
-    have more := ih (step a s).1 ((step a s).2.cells.remaining s) (by
-      intro t lt
-      have := sizes (t+1) (by omega)
-      rw [Nat.succ_mul t growth] at this
-      have := first.size
-      omega) (by
-      intro t lt
-      have := pots (t+1) (by omega)
-      rw [Nat.succ_mul t growth] at this
-      have := first.potential
-      omega)
-    simp only [Prog.iter, Prog.thenRun, Nat.succ_mul, Usage.times]
-    exact ⟨by dsimp only; have := first.size; have := more.size; omega,
-      by dsimp only; have := first.potential; have := more.potential; omega,
-      Usage.seq_mono first.direct more.direct, first.amortized.seq more.amortized⟩
+/-- Restoring the input potential makes an amortized estimate a
+direct one. Cell accounting also includes the initialized length. -/
+private def restore (n : Nat) (u : Usage) : Usage :=
+  ⟨⟨n + u.steps.peak, (n : Int) + u.steps.net⟩,
+   ⟨2*n + u.cells.peak, (↑(2*n) : Int) + u.cells.net⟩, u.frames⟩
 
-/-- The outgoing ceiling can be smaller than the initial size plus growth.
-It must cover both the remaining length and the remaining potential. -/
-structure Result (i : Account α) (j : Account β) (a : α) (r : β × Usage)
-    (growth : Nat) (p : Prices) : Prop extends Certified i j a r growth p where
-  nextSize : j.size r.1 ≤ p.next
-  nextPhi : j.phi r.1 ≤ 2*p.next
+private theorem better {a : α} {r : β × Usage} {d c : Usage} {n : Nat}
+    (size : i.size a ≤ n) (direct : r.2.Le d) (am : Covered i j a r c) :
+    r.2.Le (d.meet (restore n c)) := by
+  apply Usage.le_meet direct
+  have := i.bounded a
+  simp only [Covered,Funded] at am
+  simp only [Usage.Le,Demand.Le,restore]
+  exact ⟨by omega,by omega,am.2.2⟩
 
-private theorem propagate {a : α} {r : β × Usage} {g n : Nat} {p : Prices}
-    (size : i.size a ≤ n) (pot : i.phi a ≤ 2*n) (c : Certified i j a r g p)
-    (same : p.next = n + g) : Result i j a r g p := by
-  have := c.size
-  have := c.potential
-  exact ⟨c, by omega, by omega⟩
+private def allowance (x : Block i j) : PriceMode → Allowance
+  | .linked => ⟨x.growth,x.plan⟩
+  | .portable => x.portable
 
-theorem sound {p : Prog Op α β} (h : Shape i j p) (a : α) (s n : Nat)
-    (size : i.size a ≤ n) (pot : i.phi a ≤ 2*n) :
-    Result i j a (p.run sem a s) (infer p).growth ((infer p).cost n) := by
-  induction h generalizing s n with
-  | skip | tick | unit | ununit | inl | inr =>
-    apply propagate size pot _ rfl
-    exact ⟨Nat.le_refl _, Nat.le_refl _, .refl _, .refl .., .refl .., .refl _⟩
-  | assoc =>
-    apply propagate size pot _ rfl
-    obtain ⟨⟨a,b⟩,c⟩ := a
-    simp only [infer, fixed, Prog.run, pair, Nat.add_assoc]
-    exact ⟨Nat.le_refl _, Nat.le_refl _, .refl _, .refl .., .refl .., .refl _⟩
-  | swap =>
-    apply propagate size pot _ rfl
-    obtain ⟨a,b⟩ := a
-    simp only [infer, fixed, Prog.run, pair, Nat.add_comm]
-    exact ⟨Nat.le_refl _, Nat.le_refl _, .refl _, .refl .., .refl .., .refl _⟩
-  | dist =>
-    apply propagate size pot _ rfl
-    obtain ⟨x,y⟩ := a
-    cases x <;> exact ⟨Nat.le_refl _, Nat.le_refl _, .refl _, .refl .., .refl .., .refl _⟩
-  | prim op =>
-    have plain := primitive_sound op a s n size
-    have c := combine (next := afterPrimitive n op) size pot plain.1 (primitive_storage op a s).1
-      plain.2 (price_sound op a s n size)
-    cases op
-    case drop | publish | release | spend | settle => exact ⟨c, Nat.le_refl _, Nat.le_refl _⟩
-    all_goals exact propagate size pot c rfl
-  | @seq _ _ _ x y _ _ _ _ _ ih ik =>
-    have l := ih a s n size pot
-    have r := ik (x.run sem a s).1 ((x.run sem a s).2.cells.remaining s) _ l.nextSize l.nextPhi
-    refine ⟨?_, r.nextSize, r.nextPhi⟩
-    simp only [infer, Prog.run, Prog.thenRun]
-    exact combine size pot (by dsimp only; have := l.size; have := r.size; omega)
-      (by dsimp only; have := l.potential; have := r.potential; omega)
-      (Usage.seq_mono l.direct r.direct) (l.amortized.seq r.amortized)
-  | first _ ih =>
-    apply propagate size pot _ rfl
-    simp only [pair] at size pot
-    have l := ih a.1 s n (by omega) (by omega)
-    simp only [Prog.run, infer]
-    exact ⟨by simp only [pair]; have := l.size; omega,
-      by simp only [pair]; have := l.potential; omega,
-      l.direct, l.amortized.first _ _⟩
-  | branch _ _ ih ik =>
+private theorem priced (x : Block i j) (mode : PriceMode) (env : Providers) :
+    PriceBound i j (x.link (mode.target env)) (allowance x mode) := by
+  cases mode with
+  | linked =>
+    simp only [PriceMode.target,allowance,x.original,x.correctGrowth,x.correctOffer]
+    exact .ofShape x.shape
+  | portable => exact x.priced env
+
+def leaf (p : Prog Op α β) (shape : Shape i j p) (f : Flow)
+    (ok : ∀ a s, Fact.Describes f (i.view a) (j.view (p.run sem a s).1)) :
+    LocalPrice i j (fun _ => p) where
+  cost _ n ms :=
+    let upper := n + (infer p).growth
+    let am := p.quote (price upper)
+    ⟨((infer p).cost n).meet (restore n am),am,upper,advance (.single f) 1 ms⟩
+  sound _ _ a s n _ _ size h := by
+    obtain ⟨grow,direct⟩ := shape.sound a s n size
+    have am := shape.covered a s (n + (infer p).growth) (by omega)
+    exact ⟨better size direct am,am,by dsimp; omega,
+      advance_ok (w := 1) (Fact.Describes.single (ok a s)) h⟩
+
+def seq (x : LocalPrice i j p) (y : LocalPrice j k q) :
+    LocalPrice i k (fun e => .seq (p e) (q e)) where
+  cost mode n ms :=
+    let l := x.cost mode n ms
+    let r := y.cost mode l.next l.marks
+    let am := l.amortized.seq r.amortized
+    ⟨(l.direct.seq r.direct).meet (restore n am),am,r.next,r.marks⟩
+  sound mode env a s n root ms size h := by
+    obtain ⟨ld,la,ln,lm⟩ := x.sound mode env a s n root ms size h
+    obtain ⟨rd,ra,rn,rm⟩ := y.sound mode env ((p (mode.target env)).run sem a s).1
+      (((p (mode.target env)).run sem a s).2.cells.remaining s) _ _ _ ln lm
+    exact ⟨better size (Usage.seq_mono ld rd) (la.seq ra),la.seq ra,rn,rm⟩
+
+def first (x : Block i j) :
+    LocalPrice (pair i k) (pair j k) (fun e => .first (x.link e)) where
+  cost mode n ms :=
+    let l := x.localPrice.cost mode n (ms.map Mark.fst)
+    let right := (Mark.shared ms true).snd
+    ⟨l.direct,l.amortized,n + (allowance x mode).growth,l.marks.map fun m => .pair m right⟩
+  sound mode env a s n root ms size h := by
+    obtain ⟨m,mem,hm⟩ := h
+    simp only [pair] at hm size
+    obtain ⟨d,c,_,v,mv,hv⟩ := x.localPrice.sound mode env a.1 s n root (ms.map Mark.fst)
+      (by omega) ⟨m.fst,List.mem_map.mpr ⟨_,mem,rfl⟩,hm.fst⟩
+    have g := ((priced x mode env).paid a.1 s (n + (allowance x mode).growth) (by omega)).1.1
+    refine ⟨d,c.first k a.2,?_,.pair v (Mark.shared ms true).snd,
+      List.mem_map.mpr ⟨v,mv,rfl⟩,hv,(Mark.shared_ok mem hm).snd⟩
+    simp only [Prog.run,pair]
+    omega
+
+private def arm (left : Bool) (ms : List Mark) : List Mark :=
+  ms.filterMap fun m => match m with
+    | .inl u => if left then some u else none
+    | .inr u => if left then none else some u
+    | _ => some .unknown
+
+private theorem arm_ok {left : Bool} {root x : Tree} {ms : List Mark}
+    (h : Described root ms (if left then .inl x else .inr x)) :
+    Described root (arm left ms) x := by
+  obtain ⟨m,mem,hm⟩ := h
+  unfold arm
+  cases left <;> cases m <;> simp only [Bool.false_eq_true,ite_false,ite_true,Holds] at hm <;>
+    try contradiction
+  all_goals first
+    | exact ⟨.unknown,List.mem_filterMap.mpr ⟨_,mem,rfl⟩,trivial⟩
+    | exact ⟨_,List.mem_filterMap.mpr ⟨_,mem,rfl⟩,hm⟩
+
+/-- Price both arms, but an impossible input contributes no exit. -/
+private def exits (before after : List Mark) : List Mark :=
+  if before.isEmpty then [] else after
+
+private theorem mem_exits {root x : Tree} {ms post : List Mark} {m : Mark}
+    (h : Described root ms x) (mem : m ∈ post) : m ∈ exits ms post := by
+  obtain ⟨v,mv,_⟩ := h
+  cases ms <;> simp_all [exits]
+
+def branch {p : Providers → Prog Op α γ} (x : LocalPrice i k p) (y : LocalPrice j k q) :
+    LocalPrice (sum i j) k (fun e => .branch (p e) (q e)) where
+  cost mode n ms :=
+    let left := arm true ms
+    let right := arm false ms
+    let l := x.cost mode n left
+    let r := y.cost mode n right
+    ⟨l.direct.join r.direct,l.amortized.join r.amortized,max l.next r.next,
+      cap (exits left l.marks ++ exits right r.marks)⟩
+  sound mode env a s n root ms size h := by
     cases a with
-    | inl x =>
-      have l := ih x s n size pot
-      simp only [infer, Prog.run, Sum.elim_inl]
-      refine ⟨?_, Nat.le_trans l.nextSize (Nat.le_max_left ..),
-        Nat.le_trans l.nextPhi (Nat.mul_le_mul_left 2 (Nat.le_max_left ..))⟩
-      exact ⟨by have := l.size; simp only [sum, Sum.elim_inl]; omega,
-        by have := l.potential; simp only [sum, Sum.elim_inl]; omega,
-        l.direct.trans (Usage.le_join_left ..), l.amortized.weaken (Usage.le_join_left ..)⟩
-    | inr y =>
-      have r := ik y s n size pot
-      simp only [infer, Prog.run, Sum.elim_inr]
-      refine ⟨?_, Nat.le_trans r.nextSize (Nat.le_max_right ..),
-        Nat.le_trans r.nextPhi (Nat.mul_le_mul_left 2 (Nat.le_max_right ..))⟩
-      exact ⟨by have := r.size; simp only [sum, Sum.elim_inr]; omega,
-        by have := r.potential; simp only [sum, Sum.elim_inr]; omega,
-        r.direct.trans (Usage.le_join_right ..), r.amortized.weaken (Usage.le_join_right ..)⟩
-  | @loop _ body visits _ _ ih =>
-    apply propagate size pot _ rfl
-    let g := (infer body).growth
-    let m := n + (visits-1)*g
-    have loop := repeat_bound _ m g ((infer body).cost m)
-      (fun a s h k => (ih a s m h k).toCertified)
-      visits a s (by
-        intro t ht
-        exact Nat.add_le_add size (Nat.mul_le_mul_right g (by omega))) (by
-        intro t ht
-        have le := Nat.mul_le_mul_right g (show t ≤ visits-1 by omega)
-        unfold m
-        omega)
-    exact combine size pot loop.size loop.potential loop.direct loop.amortized
-  | call _ ih =>
-    have l := ih a s n size pot
-    exact ⟨⟨l.size, l.potential, Usage.invoke_mono l.direct, l.amortized.invoke⟩,
-      l.nextSize, l.nextPhi⟩
+    | inl a =>
+      have input := arm_ok (left := true) (x := i.view a) h
+      obtain ⟨d,c,g,v,mv,hv⟩ := x.sound mode env a s n root _ size input
+      exact ⟨d.trans (Usage.le_join_left ..),c.weaken (Usage.le_join_left ..),
+        Nat.le_trans g (Nat.le_max_left ..),mem_cap (List.mem_append_left _ (mem_exits input mv)) hv⟩
+    | inr b =>
+      have input := arm_ok (left := false) (x := j.view b) h
+      obtain ⟨d,c,g,v,mv,hv⟩ := y.sound mode env b s n root _ size input
+      exact ⟨d.trans (Usage.le_join_right ..),c.weaken (Usage.le_join_right ..),
+        Nat.le_trans g (Nat.le_max_right ..),mem_cap (List.mem_append_right _ (mem_exits input mv)) hv⟩
+
+def call (x : LocalPrice i j p) : LocalPrice i j (fun e => .call (p e)) where
+  cost mode n ms :=
+    let l := x.cost mode n ms
+    ⟨l.direct.invoke,l.amortized.invoke,l.next,l.marks⟩
+  sound mode env a s n root ms size h := by
+    obtain ⟨d,c,g,m⟩ := x.sound mode env a s n root ms size h
+    exact ⟨Usage.invoke_mono d,c.invoke,g,m⟩
+
+/-- Propose facts common to the first and second entries. Check the
+proposal against every successor before pricing the body under it. -/
+private def stable (f : Flow) (ms : List Mark) : Mark :=
+  let start := Mark.shared ms true
+  let m := Mark.shared (start :: f start)
+  if (f m).all (·.entails m) then m else .unknown
+
+private theorem stable_start {root x : Tree} {ms : List Mark} (f : Flow)
+    (h : Described root ms x) : Holds root (stable f ms) x := by
+  obtain ⟨m,mem,h⟩ := h
+  simp only [stable]
+  split
+  · exact Mark.shared_ok List.mem_cons_self (Mark.shared_ok mem h)
+  · trivial
+
+private theorem stable_step {root x y : Tree} {ms : List Mark} {f : Flow}
+    (ok : Fact.Describes f x y) (h : Holds root (stable f ms) x) :
+    Holds root (stable f ms) y := by
+  simp only [stable] at *
+  split
+  · rename_i yes
+    rw [ite_eq_left yes] at h
+    obtain ⟨m,mem,hm⟩ := ok _ _ h
+    exact hm.of_entails (List.all_eq_true.mp yes _ mem)
+  · trivial
+
+/-- Enclose the current entries and all their immediate successors.
+A fixed point ends the analysis early, including for long counts. -/
+private def extend (f : Flow) (m : Mark) : Mark :=
+  .common true m (Mark.shared (f m) true)
+
+private def entries (f : Flow) : Nat → Mark → Mark
+  | 0,m => m
+  | k+1,m =>
+    let next := extend f m
+    if next = m then m else entries f k next
+
+private theorem entries_step (f : Flow) (m : Mark) (k : Nat) :
+    entries f (k+1) m = entries f k (extend f m) := by
+  simp only [entries]
+  split
+  · rename_i eq
+    cases k <;> simp [entries,eq]
+  · rfl
+
+private theorem entries_ok (x : Block i i) (env : Providers) (fuel : Nat) {root : Tree}
+    (k t : Nat) (le : t ≤ k) (a : α) (s : Nat) {m : Mark} (h : Holds root m (i.view a)) :
+    Holds root (entries (x.summarize fuel) k m)
+      (i.view (Prog.iter ((x.link env).run sem) t a s).1) := by
+  induction k generalizing t m a s with
+  | zero =>
+    have : t = 0 := by omega
+    subst t
+    exact h
+  | succ k ih =>
+    rw [entries_step]
+    cases t with
+    | zero => exact ih 0 (Nat.zero_le _) a s (Mark.common_ok (.inl h))
+    | succ t =>
+      obtain ⟨o,mem,valid⟩ := x.covers env fuel a s root m h
+      let r := (x.link env).run sem a s
+      exact ih t (by omega) r.1 (r.2.cells.remaining s)
+        (Mark.common_ok (.inr (Mark.shared_ok mem valid)))
+
+/-- Spend at most the transfer budget. When a full pass over all
+entries is too large, try a checked invariant instead. -/
+private def entryMark (x : Block i i) (visits : Nat) (ms : List Mark) : Mark :=
+  if visits * max 1 x.flowWeight ≤ Analysis.allowance then
+    entries (x.summarize (Analysis.allowance / visits)) (visits-1) (Mark.shared ms true)
+  else stable (x.summarize (Analysis.allowance/2)) ms
+
+private theorem entryMark_ok (x : Block i i) (env : Providers) (visits : Nat)
+    (a : α) (s : Nat) {root : Tree} {ms : List Mark} (h : Described root ms (i.view a))
+    (t : Nat) (lt : t < visits) :
+    Holds root (entryMark x visits ms) (i.view (Prog.iter ((x.link env).run sem) t a s).1) := by
+  unfold entryMark
+  split
+  · obtain ⟨m,mem,h⟩ := h
+    exact entries_ok x env _ _ t (by omega) a s (Mark.shared_ok mem h)
+  · have init := stable_start (x.summarize (Analysis.allowance/2)) h
+    clear h
+    induction t generalizing a s with
+    | zero => exact init
+    | succ t ih =>
+      let r := (x.link env).run sem a s
+      exact ih r.1 (r.2.cells.remaining s) (by omega)
+        (stable_step (x.covers env _ a s) init)
+
+/-- A visit starts at the largest reachable size, under observations
+valid on every visit. A separate loop transfer supplies exit facts. -/
+def loop (x : Block i i) (visits : Nat) :
+    LocalPrice i i (fun e => .loop visits (x.link e)) where
+  cost mode n ms :=
+    let g := (allowance x mode).growth
+    let entry := entryMark x visits ms
+    let step := x.localPrice.cost mode (n + (visits-1) * g) [entry]
+    let flow := Analysis.loop visits x.flowWeight x.summarize
+    let am := step.amortized.times visits
+    ⟨(step.direct.times visits).meet (restore n am),am,n + visits * g,
+      advance flow (1 + visits * x.flowWeight) ms⟩
+  sound mode env a s n root ms size h := by
+    let u := allowance x mode
+    have paid : PriceBound i i (x.link (mode.target env)) u := priced x mode env
+    let upper := n + (visits-1) * u.growth
+    let entry := entryMark x visits ms
+    let step := x.localPrice.cost mode upper [entry]
+    have repeatBound (k : Nat) (b : α) (room : i.size b + k * u.growth ≤ upper + u.growth)
+        (t : Nat) (inv : ∀ j, j < k → Holds root entry
+          (i.view (Prog.iter ((x.link (mode.target env)).run sem) j b t).1)) :
+        let r := Prog.iter ((x.link (mode.target env)).run sem) k b t
+        r.2.Le (step.direct.times k) ∧ Covered i i b r (step.amortized.times k) := by
+      induction k generalizing b t with
+      | zero => exact ⟨.refl _,.refl ..,.refl ..,.refl _⟩
+      | succ k ih =>
+        rw [Nat.succ_mul] at room
+        obtain ⟨d,c,_⟩ := x.localPrice.sound mode env b t upper root [entry] (by omega)
+          ⟨entry,List.mem_singleton_self _,inv 0 (Nat.zero_lt_succ k)⟩
+        have g := (paid.paid b t (upper + u.growth) (by omega)).1.1
+        obtain ⟨d',c'⟩ := ih ((x.link (mode.target env)).run sem b t).1 (by omega)
+          (((x.link (mode.target env)).run sem b t).2.cells.remaining t) (fun j lt => inv (j+1) (by omega))
+        exact ⟨Usage.seq_mono d d',c.seq c'⟩
+    obtain ⟨d,c⟩ := repeatBound visits a (by
+      unfold upper
+      cases visits <;> simp only [Nat.zero_mul,Nat.succ_sub_one,Nat.succ_mul] <;> omega) s
+        (entryMark_ok x (mode.target env) visits a s h)
+    have g := ((paid.times visits).paid a s (n + visits * u.growth)
+      (Nat.add_le_add size (Nat.le_refl _))).1.1
+    exact ⟨better size d c,c,Nat.le_trans g (Nat.add_le_add_right size _),
+      advance_ok (w := 1 + visits * x.flowWeight) (fun fuel => Analysis.loop_sound i.view ((x.link (mode.target env)).run sem)
+        x.summarize (x.covers (mode.target env)) visits x.flowWeight fuel a s) h⟩
+
+/-- A single leaf can use a constant ceiling proved by the owner
+analysis. Unknown lengths always fall back to the enclosing size. -/
+def limit (m : Mark) (n : Nat) : Nat := min n ((Transfer.ceiling m).getD n)
+
+theorem limit_ok {m : Mark} {root : Tree} {k n : Nat}
+    (h : Holds root m (.atom k)) (bound : k ≤ n) : k ≤ limit m n := by
+  refine Nat.le_min.mpr ⟨bound,?_⟩
+  cases eq : Transfer.ceiling m with
+  | none => exact bound
+  | some _ => exact Transfer.ceiling_ok h eq
+
+/-- Reconstruct size from the current owner shape. A pending buffer
+contributes both its old length and its full outstanding width. -/
+def extent : Kind → Mark → Nat → Nat
+  | .unit,_,_ | .word,_,_ | .writer,_,_ | .quota _,_,_ | .saved,_,_ => 0
+  | .buffer,m,n => limit m.snd.size n
+  | .pending,m,n => min n (limit m.snd.snd.size n + limit m.fst n)
+  | .sealed _ k,m,n => extent k m n
+  | .pair k l,m,n => min n (extent k m.fst n + extent l m.snd n)
+  | .sum k l,m,n => match m with
+    | .inl m => extent k m n
+    | .inr m => extent l m n
+    | _ => max (extent k .unknown n) (extent l .unknown n)
+
+theorem extent_ok (k : Kind) (a : k.denote) {root : Tree} {m : Mark} {n : Nat}
+    (h : Holds root m (k.measure.view a)) (size : k.measure.size a ≤ n) :
+    k.measure.size a ≤ extent k m n := by
+  induction k generalizing m with
+  | unit | word | saved | writer | quota => exact Nat.le_refl _
+  | buffer =>
+    change Holds root m (.pair _ (.words _)) at h
+    exact limit_ok h.snd.size size
+  | pending =>
+    change Holds root m (.pair (.atom a.width) (.pair _ (.words _))) at h
+    change a.buf.data.length + a.width ≤ n at size
+    exact Nat.le_min.mpr ⟨size,Nat.add_le_add (limit_ok h.snd.snd.size (by omega))
+      (limit_ok h.fst (by omega))⟩
+  | sealed _ _ ih => exact ih a h size
+  | pair k l x y =>
+    change Holds root m (.pair _ _) at h
+    change k.measure.size a.1 + l.measure.size a.2 ≤ n at size
+    exact Nat.le_min.mpr ⟨size,Nat.add_le_add (x a.1 h.fst (by omega)) (y a.2 h.snd (by omega))⟩
+  | sum k l x y =>
+    cases a with
+    | inl a =>
+      change Holds root m (.inl _) at h
+      cases m <;> try contradiction
+      · exact Nat.le_trans (x a (m := .unknown) trivial size) (Nat.le_max_left ..)
+      · exact x a h size
+    | inr a =>
+      change Holds root m (.inr _) at h
+      cases m <;> try contradiction
+      · exact Nat.le_trans (y a (m := .unknown) trivial size) (Nat.le_max_right ..)
+      · exact y a h size
+
+/-- A typed cut can discard released owners even if fixed-size siblings
+remain live. Potential is bounded by current logical size at both ends. -/
+def cut {a b : Kind} {p : Providers → Prog Op a.denote b.denote}
+    (x : LocalPrice a.measure b.measure p) : LocalPrice a.measure b.measure p where
+  cost mode n ms :=
+    let before := extent a (Mark.shared ms true) n
+    let result := x.cost mode before ms
+    let after := extent b (Mark.shared result.marks true) result.next
+    { result with next := after, direct := result.direct.meet (LocalPrice.restore before result.amortized) }
+  sound mode env v s n root ms size h := by
+    have before := extent_ok a v (Mark.shared_ok (ranges := true) h.choose_spec.1 h.choose_spec.2) size
+    obtain ⟨d,c,g,m⟩ := x.sound mode env v s _ root ms before h
+    exact ⟨better before d c,c,
+      extent_ok b _ (Mark.shared_ok m.choose_spec.1 m.choose_spec.2) g,m⟩
+
+/-- When the primitive operates on a buffer, its charge depends on the
+focused owner. A complete destruction returns a zero-size unit. -/
+def focus : {α β : Type} → (op : Op α β) →
+    LocalPrice (inputSize op) (outputSize op) (fun _ => .prim op) →
+    LocalPrice (inputSize op) (outputSize op) (fun _ => .prim op)
+  | _,_,.drop,x | _,_,.publish,x => cut (a := .buffer) (b := .unit) x
+  | _,_,.release,x => cut (a := .saved) (b := .unit) x
+  | _,_,.settle t,x | _,_,.spend t,x => cut (a := .quota t) (b := .unit) x
+  | _,_,.push _,x => cut (a := .buffer) (b := .buffer) x
+  | _,_,.pushWord,x => cut (a := .pair .buffer .word) (b := .buffer) x
+  | _,_,.reserve _,x => cut (a := .buffer) (b := .sum .pending .buffer) x
+  | _,_,.request _,x => cut (a := .pair .buffer .word) (b := .sum .pending .buffer) x
+  | _,_,_,x => x
+
+/-- The argument price is admissible only after proving that it pays
+for the concrete edit on every input described by the supplied marks. -/
+def edit {a b : Kind} (e : Edit a b) (charge : Nat → Mark → Nat)
+    (ok : ∀ x n root m, a.measure.size x ≤ n → Holds root m (a.measure.view x) →
+      e.actual x ≤ charge n m) :
+    LocalPrice a.measure b.measure (fun _ => .prim (.edit e)) where
+  cost _ n ms :=
+    let u := Usage.tick (charge n (Mark.shared ms true))
+    ⟨u,u,n,advance (.single e.flow) 1 ms⟩
+  sound _ _ x _ n root ms size h := by
+    have work := Usage.tick_mono (ok x n root _ size
+      (Mark.shared_ok (ranges := true) h.choose_spec.1 h.choose_spec.2))
+    have len := congrArg Account.Totals.size (e.same x)
+    have pot := congrArg Account.Totals.phi (e.same x)
+    simp only [Account.totals] at len pot
+    refine ⟨work,?_,len ▸ size,advance_ok (w := 1) (Fact.Describes.single (e.describes x)) h⟩
+    apply Covered.weaken _ work
+    simp only [Prog.run,sem,Covered,len,pot]
+    exact ⟨.refl ..,.refl ..,.refl _⟩
 
 end LocalPrice
 end Static

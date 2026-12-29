@@ -105,12 +105,36 @@ theorem editBuffer_readOnly (f : Loan.Func) (h : f.readOnly = true) (b : Buffer)
   simp only [editBuffer] at *
   congr 1
 
+/-- Every reader is a projection from the same entry context. Aliases
+therefore contribute once to a maximum, even with a pending sibling. -/
+private def readerLimit (n : Nat) (m : Fact.Mark) : List (Reader xs) → Nat
+  | [] => 0
+  | r :: rs => max (LocalPrice.limit (r.lengthMark m) n) (readerLimit n m rs)
+
+private theorem readerLimit_ok (rs : List (Reader xs)) (v : Value xs) {n : Nat}
+    {root : Fact.Tree} {m : Fact.Mark} (size : (layout xs).measure.size v ≤ n)
+    (h : Fact.Holds root m ((layout xs).measure.view v)) :
+    ∀ bs ∈ inputs rs v, bs.length ≤ readerLimit n m rs := by
+  induction rs with
+  | nil => simp [inputs]
+  | cons r rs ih =>
+    intro bs mem
+    rcases List.mem_cons.mp mem with rfl | rest
+    · exact Nat.le_trans (LocalPrice.limit_ok (r.marked v root m h)
+        (Nat.le_trans (r.bound v) size)) (Nat.le_max_left ..)
+    · exact Nat.le_trans (ih _ rest) (Nat.le_max_right ..)
+
+private def pricedEdit {a b : Kind} (e : Edit a b) (charge : Nat → Fact.Mark → Nat)
+    (ok : ∀ x n root m, a.measure.size x ≤ n → Fact.Holds root m (a.measure.view x) →
+      e.actual x ≤ charge n m) : Code a b :=
+  { liftEdit e with localPrice := .edit e charge ok }
+
 def loan (f : Loan.Func) (xs : Fields) (key : String)
     (rs : List (Reader ((key,.buffer)::xs))) (args : Scalar.Args) :
     Code (.pair .buffer (layout xs)) (.pair .word (.pair .buffer (layout xs))) :=
   .seq (prepay (.pair .buffer (layout xs)) args (fun (b,v) =>
       Scalar.put (env xs v) s!"len({key})" (BitVec.ofNat 32 b.data.length)))
-    (.call (liftEdit (a := .pair (.pair .buffer (layout xs)) .writer)
+    (.call (pricedEdit (a := .pair (.pair .buffer (layout xs)) .writer)
     (b := .pair .word (.pair .buffer (layout xs))) {
       apply := fun ((b,v),table) =>
         let r := editBuffer f b (inputs rs (b,v)) (unpack args table)
@@ -149,7 +173,17 @@ def loan (f : Loan.Func) (xs : Fields) (key : String)
         refine Nat.le_trans (f.sound b.data (inputs rs (b,v)) (unpack args table)).1.1
           (f.mono ?_)
         exact max_le _ _ _ (Nat.le_add_right _ _) (inputs_bound rs (b,v))
-    }))
+    } (fun n m => f.cost (max (LocalPrice.limit m.fst.fst.snd.size n) (readerLimit n m.fst rs)))
+    (by
+      rintro ⟨⟨b,v⟩,table⟩ n root m size h
+      change b.data.length + (layout xs).measure.size v + 0 ≤ n at size
+      refine Nat.le_trans (f.sound b.data (inputs rs (b,v)) (unpack args table)).1.1 (f.mono ?_)
+      apply max_le
+      · exact Nat.le_trans (LocalPrice.limit_ok h.fst.fst.snd.size (by omega)) (Nat.le_max_left ..)
+      · intro bs mem
+        exact Nat.le_trans (readerLimit_ok rs (b,v) (n := n)
+          (by change b.data.length + (layout xs).measure.size v ≤ n; omega) h.fst bs mem)
+          (Nat.le_max_right ..))))
 
 abbrev Packet (xs : Fields) := Kind.pair .buffer (layout xs)
 abbrev Ticket (xs : Fields) := Kind.pair .pending (layout xs)
@@ -198,7 +232,7 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
   let always := fixedWidth f rs && decide (f.width 0 ≤ limit ∧ f.width 0 < 2^32)
   .seq (prepay (Packet xs) args (fun (b,v) =>
       Scalar.put (env xs v) s!"len({key})" (BitVec.ofNat 32 b.data.length)))
-    (liftEdit (a := .pair (Packet xs) .writer) (b := .sum (Sized xs) (Packet xs)) {
+    (pricedEdit (a := .pair (Packet xs) .writer) (b := .sum (Sized xs) (Packet xs)) {
     apply := fun ((b,v),table) =>
       let n := (f.run (inputs rs v) (unpack args table)).1.length
       if n ≤ limit ∧ n < 2^32 then .inl ((b,BitVec.ofNat 32 n),v) else .inr (b,v)
@@ -240,13 +274,16 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       rintro ⟨⟨b,v⟩,table⟩
       exact (f.work_bounded _ _ _ (fun bs h => Nat.le_trans (inputs_bound rs v bs h)
         (Nat.le_add_left _ _))).1.1
-  })
+  } (fun n m => f.cost (readerLimit n m.fst.snd rs)) (by
+    rintro ⟨⟨b,v⟩,table⟩ n root m size h
+    change bufferSize.size b + (layout xs).measure.size v + 0 ≤ n at size
+    exact (f.work_bounded _ _ _ (readerLimit_ok rs v (n := n) (by omega) h.fst.snd)).1.1))
 
 def commit (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
     (args : Scalar.Args) : Code (Ticket xs) (.pair .word (Packet xs)) :=
   .seq (prepay (Ticket xs) args (fun (p,v) =>
       Scalar.put (env xs v) s!"len({key})" (BitVec.ofNat 32 p.buf.data.length)))
-    (.seq (liftEdit (a := .pair (Ticket xs) .writer)
+    (.seq (pricedEdit (a := .pair (Ticket xs) .writer)
     (b := .pair .word (.pair (.pair .pending .writer) (layout xs))) {
     apply := fun ((p,v),table) =>
       let r := f.run (inputs rs v) (unpack args table)
@@ -275,7 +312,10 @@ def commit (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs)
       rintro ⟨⟨p,v⟩,table⟩
       exact (f.work_bounded _ _ _ (fun bs h => Nat.le_trans (inputs_bound rs v bs h)
         (Nat.le_add_left _ _))).1.1
-  }) (.second (.first (.prim .write))))
+  } (fun n m => f.cost (readerLimit n m.fst.snd rs)) (by
+    rintro ⟨⟨p,v⟩,table⟩ n root m size h
+    change pendingSize.size p + (layout xs).measure.size v + 0 ≤ n at size
+    exact (f.work_bounded _ _ _ (readerLimit_ok rs v (n := n) (by omega) h.fst.snd)).1.1)) (.second (.first (.prim .write))))
 
 def stream (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
     (args : Scalar.Args) (limit : Nat) :

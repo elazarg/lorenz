@@ -347,9 +347,10 @@ are separate experiments. The checker makes no automatic lifetime changes.
 - [Static admission](../Lorenz/Check.lean) [combines two bounds](../Lorenz/LocalPrice.lean)
   at each sequence and loop. One propagates logical sizes. The other
   [composes potential](../Lorenz/AmortizedCheck.lean) across owners, calls and
-  loops. Each edit uses the size bound at its entry. Releasing the final
-  owner resets that bound to zero. Simultaneously live buffers still
-  share one size bound. A buffer's potential is `max(0, 2*len - cap)`. Pending slots
+  loops. Each edit uses the size bound at its entry. A loan can use
+  [bounds for its actual arguments](Prices.md#sizes-at-a-call). Releasing
+  the last array resets the logical size and potential bounds even with a
+  live quota. A buffer's potential is `max(0, 2*len - cap)`. Pending slots
   contribute to logical length. Prepaid credits held by a ticket are
   accounted for separately in the [conservation proof](../Lorenz/Conservation.lean).
 - [Verify.sweep_correct](../Lorenz/Verify.lean) covers every larger pool on

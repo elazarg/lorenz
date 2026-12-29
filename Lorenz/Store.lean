@@ -48,29 +48,34 @@ structure Account (α : Type) where
   owners : α → String → Nat
   /-- Cells in backing blocks, excluding fixed owner headers. -/
   capacity : α → Nat
+  /-- An owner can retain at most one unit of potential per logical
+  slot. This invariant composes through every product and sum. -/
+  bounded : ∀ x, phi x ≤ size x
 
 def unitSize : Account Unit :=
   ⟨fun _ => 0, fun _ => 0, fun _ => 0, fun _ => 0, fun _ => .atom 0,
-    fun _ _ => 0, fun _ _ => 0, fun _ => 0⟩
+    fun _ _ => 0, fun _ _ => 0, fun _ => 0, fun _ => Nat.le_refl _⟩
 def wordSize : Account Word :=
   ⟨fun _ => 0, fun _ => 0, fun _ => 0, fun _ => 0, fun w => .atom w.toNat,
-    fun _ _ => 0, fun _ _ => 0, fun _ => 0⟩
+    fun _ _ => 0, fun _ _ => 0, fun _ => 0, fun _ => Nat.le_refl _⟩
 def savedSize : Account Saved :=
   ⟨fun _ => 0, fun _ => 1, fun _ => 0, fun _ => 0, fun w => .atom w.value.toNat,
-    fun _ _ => 0, fun _ _ => 0, fun _ => 0⟩
+    fun _ _ => 0, fun _ _ => 0, fun _ => 0, fun _ => Nat.le_refl _⟩
 def quotaSize (tag : String) : Account (Quota tag) :=
   ⟨fun _ => 0, fun _ => 1, fun _ => 0, fun _ => 0, fun q => .atom q.balance,
     fun q k => if tag = k then q.balance else 0,
-    fun _ k => if tag = k then 1 else 0, fun _ => 0⟩
+    fun _ k => if tag = k then 1 else 0, fun _ => 0, fun _ => Nat.le_refl _⟩
 /-- A buffer exposes spare space and the initialized words. The numeric
 projection of the latter is its length. A pending write adds a width
 without changing the initialized prefix. -/
 def bufferSize : Account Buffer :=
   ⟨fun b => b.data.length, Buffer.cells, fun _ => 0, fun b => b.stock.phi,
-    fun b => .pair (.atom b.spare) (.words b.data), fun _ _ => 0, fun _ _ => 0, Buffer.cap⟩
+    fun b => .pair (.atom b.spare) (.words b.data), fun _ _ => 0, fun _ _ => 0, Buffer.cap,
+    fun b => b.stock.bounded⟩
 def pendingSize : Account Pending :=
   ⟨fun p => p.buf.data.length + p.width, fun p => p.buf.cells, Pending.held, fun p => p.stock.phi,
-    fun p => .pair (.atom p.width) (bufferSize.view p.buf), fun _ _ => 0, fun _ _ => 0, fun p => p.buf.cap⟩
+    fun p => .pair (.atom p.width) (bufferSize.view p.buf), fun _ _ => 0, fun _ _ => 0, fun p => p.buf.cap,
+    fun p => p.stock.bounded⟩
 
 section
 variable {α β : Type}
@@ -80,18 +85,19 @@ def pair (i : Account α) (j : Account β) : Account (α × β) :=
     fun x => i.held x.1 + j.held x.2, fun x => i.phi x.1 + j.phi x.2,
     fun x => .pair (i.view x.1) (j.view x.2), fun x k => i.units x.1 k + j.units x.2 k,
     fun x k => i.owners x.1 k + j.owners x.2 k,
-    fun x => i.capacity x.1 + j.capacity x.2⟩
+    fun x => i.capacity x.1 + j.capacity x.2, fun x => Nat.add_le_add (i.bounded x.1) (j.bounded x.2)⟩
 
 def sum (i : Account α) (j : Account β) : Account (Sum α β) :=
   ⟨Sum.elim i.size j.size, Sum.elim i.cells j.cells, Sum.elim i.held j.held, Sum.elim i.phi j.phi,
     Sum.elim (fun x => .inl (i.view x)) (fun y => .inr (j.view y)),
-    Sum.elim i.units j.units, Sum.elim i.owners j.owners, Sum.elim i.capacity j.capacity⟩
+    Sum.elim i.units j.units, Sum.elim i.owners j.owners, Sum.elim i.capacity j.capacity,
+    fun | .inl x => i.bounded x | .inr y => j.bounded y⟩
 
 end
 
 def free (α : Type) : Account α :=
   ⟨fun _ => 0, fun _ => 0, fun _ => 0, fun _ => 0, fun _ => .atom 0,
-    fun _ _ => 0, fun _ _ => 0, fun _ => 0⟩
+    fun _ _ => 0, fun _ _ => 0, fun _ => 0, fun _ => Nat.le_refl _⟩
 
 /-- A closed universe of ownership shapes. Words in a frame are duplicable.
 A payload carries the result of a planning pass until the reservation. -/

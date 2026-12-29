@@ -108,14 +108,37 @@ The [amortized calculation](../Lorenz/Offer.lean) can cover a push with four
 steps and three cells by accounting for the potential on the input and
 output. These figures are for the primitive alone.
 
+## Sizes at a call
+
+The [local checker](../Lorenz/LocalPrice.lean) follows initialized lengths
+and pending widths through the ownership operations. A fixed-length loan
+uses the maximum of the bounds on its target and its readers. A stream
+uses the maximum over its readers for each pass. A repeated reader does
+not increase the maximum. A procedure's public polynomial instead uses
+the sum of the input lengths and pending widths, plus its declared growth.
+
+For example, sorting a two-word array can use a bound of two even with
+an unrelated 64-word array live. If a buffer's length is unknown the
+checker can use the enclosing size bound. Dropping the last array resets
+the size and potential bounds to zero, even if a saved word or quota
+remains live. The fixed cells of those owners still count.
+
+Both arms of a branch are priced. Only reachable exits need to contribute
+observations to the continuation. A loop uses a common bound for all
+visits. The checker either propagates the observations through the visit
+count or proves that a proposed bound survives every pass. If that check
+fails, it forgets the proposed facts. In particular, a loan inside a
+loop that grows its array cannot rely on the length at the first visit.
+
 ## Storage across visits
 
 A successful split acquires a cell and merging its share releases one.
 A refusal needs neither. Taking separate maxima for the split and the
 two arms can charge an extra cell on every visit to a loop.
 
-For a named `repeat`, find the range of fixed storage needed by the
-types at the loop boundary. A saved word, quota, array header or pending
+For a named `repeat` or `for x in a upto N`, find the range of fixed
+storage needed by the types at the loop boundary. A counted read keeps
+the array and a hidden word counter live, including on empty probes. A saved word, quota, array header or pending
 array header costs one cell. Words in a frame cost zero. Add the two
 ranges for a product. For a choice use the smaller minimum and larger
 maximum of the arms. The [resource view](Modules.md#prices) of a sealed
@@ -201,6 +224,9 @@ denial from an ordinary reservation refusal.
   When a linked core tree exceeds 65,536 nodes counting repeated calls,
   the static checker uses its amortized summary and `price` for a procedure
   reports only the published bound. This avoids expanding shared callees.
+  The portable size calculation uses the cached allowance when the flow
+  weight exceeds 131,072. Here a published procedure counts once and a
+  loop includes the weight of all scheduled visits.
 
 These are conservative limits on parts of the compiler. They can prevent
 an answer even when a valid Lorenz budget exists. They give no bound on the

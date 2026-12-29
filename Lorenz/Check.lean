@@ -13,17 +13,30 @@ namespace Lorenz
 namespace Static
 open Store
 
+/-- Keep the cached bound, including storage reuse. Within the flow
+budget, also evaluate the bill on the sizes reaching each operation.
+A published procedure summary has the same weight for every provider. -/
 def Block.portableQuote (p : Block unitSize unitSize) : Usage :=
-  p.portable.plan.atSize p.portable.growth
+  let cached := p.portable.plan.atSize p.portable.growth
+  if p.flowWeight ≤ Fact.Analysis.allowance then
+    cached.meet (p.localPrice.cost .portable 0 [.unknown]).amortized
+  else cached
 
 theorem Block.portable_bound (p : Block unitSize unitSize) (env : Providers) (s : Nat) :
-    ((p.link env).run sem () s).2.Le p.portableQuote :=
-  (p.priced env).closed s
+    ((p.link env).run sem () s).2.Le p.portableQuote := by
+  have cached := (p.priced env).closed s
+  unfold portableQuote
+  split
+  · have c := (p.localPrice.sound .portable env () s 0 (.atom 0) [.unknown]
+      (Nat.le_refl _) ⟨.unknown,List.mem_singleton_self _,trivial⟩).2.1
+    apply Usage.le_meet cached
+    simpa [PriceMode.target,Covered,Funded,unitSize,Usage.Le,Demand.Le] using c
+  · exact cached
 
 /-- Both estimates hold on the original binding. Keep the better bound
 for each resource, including reuse proved at a typed loop boundary. -/
 def Block.quote (p : Block unitSize unitSize) : Usage :=
-  let linked := if p.weight ≤ 65536 then ((LocalPrice.infer p.code).cost 0).direct
+  let linked := if p.weight ≤ 65536 then (p.localPrice.cost .linked 0 [.unknown]).direct
     else p.plan.atSize p.growth
   linked.meet p.portableQuote
 
@@ -33,7 +46,9 @@ theorem Block.quote_sound (p : Block unitSize unitSize) (s : Nat) :
     (p.code.run sem () s).2.Le p.quote := by
   apply Usage.le_meet
   · split
-    · exact (LocalPrice.sound p.shape () s 0 (Nat.le_refl _) (Nat.le_refl _)).direct
+    · simpa only [PriceMode.target,p.original] using
+        (p.localPrice.sound .linked .original () s 0 (.atom 0) [.unknown]
+          (Nat.le_refl _) ⟨.unknown,List.mem_singleton_self _,trivial⟩).1
     · rw [p.correctGrowth, p.correctOffer]
       exact (p.amortized_sound s).trans (offer_sound _ _)
   · simpa only [p.original] using p.portable_bound .original s

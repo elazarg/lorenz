@@ -72,13 +72,13 @@ def examples():
     invoke("run", grow, 4002, 1536, 0, reject=True)
 
     booking = ROOT / "examples/booking.lor"
-    quote(booking, 52, 17, 3)
+    quote(booking, 48, 11, 3)
     run(booking, 4, 34, 34, 4, 3)
     run(booking, 8, 43, 43, 8, 3)
     invoke("run", booking, 64, 2, 3, reject=True)
 
     retry = ROOT / "examples/retry.lor"
-    quote(retry, 46, 34, 1)
+    quote(retry, 44, 33, 1)
     run(retry, 2, 16, 14, 2, 1)
     run(retry, 4, 19, 16, 4, 1)
     run(retry, 7, 23, 17, 7, 1)
@@ -96,8 +96,8 @@ def sample_log():
     buffered = ROOT / "examples/sample-log-buffered.lor"
     if direct.read_text().split("fn submit", 1)[1] != buffered.read_text().split("fn submit", 1)[1]:
         raise AssertionError("sample-log clients should be identical")
-    quote(direct, 37, 21, 2)
-    quote(buffered, 45, 22, 2)
+    quote(direct, 30, 12, 2)
+    quote(buffered, 38, 13, 2)
     invoke("run", buffered, 37, 4, 2, reject=True)
     for name, path, ranges in [
         ("direct", direct, [(range(4, 6), 23, 4), (range(6, 9), 25, 6), ([9, 10, 11, 18], 26, 9)]),

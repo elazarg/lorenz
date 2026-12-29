@@ -123,15 +123,7 @@ theorem offer_sound (p : Prog Op α β) (n : Nat) :
     rw [Prog.quote, offer, Offer.invoke_at]
     exact Usage.invoke_mono ih
 
-theorem Kind.phi_le (k : Kind) (a : k.denote) : k.measure.phi a ≤ k.measure.size a := by
-  induction k with
-  | unit | word | saved | writer | quota => exact Nat.le_refl _
-  | sealed _ _ ih => exact ih a
-  | buffer => exact Buffer.stock a |>.bounded
-  | pending => exact Pending.stock a |>.bounded
-  | pair _ _ x y => exact Nat.add_le_add (x a.1) (y a.2)
-  | sum _ _ x y => cases a with
-    | inl v => exact x v
-    | inr v => exact y v
+theorem Kind.phi_le (k : Kind) (a : k.denote) : k.measure.phi a ≤ k.measure.size a :=
+  k.measure.bounded a
 
 end Lorenz.Static

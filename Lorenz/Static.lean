@@ -1,4 +1,5 @@
 import Lorenz.Storage
+import Lorenz.LocalPrice
 
 /-! Compositional block constructors cache bounds and the proofs that
 keep them valid under every allowed change of procedure bindings. -/
@@ -14,6 +15,7 @@ every provider environment. Open calls supply a separate uniform proof. -/
 def withFlow (p : Block i j) (f : Fact.Flow)
     (h : ∀ a s, Fact.Describes f (i.view a) (j.view (p.code.run sem a s).1)) : Block i j :=
   { p with
+    localPrice := .leaf p.code p.shape f h
     flowWeight := 1
     summarize := Fact.Analysis.single f
     link := fun _ => p.code
@@ -38,7 +40,7 @@ def leaf (p : Prog Op α β) (h : Shape i j p)
   ⟨p, h, (infer p).growth, offer p, 1, rfl, rfl, 1, Fact.Analysis.single f,
     fun _ => p, rfl, costOf p, fun _ => h, fun _ => .ofShape h,
     fun _ n a s => Fact.Describes.single (describes a s) n, .closed p, .closed p,
-    .closed p, .closed p f describes, p.allowed, fun _ _ => rfl⟩
+    .closed p, .closed p f describes, p.allowed, fun _ _ => rfl, .leaf p h f describes⟩
 
 def skip : Block i i :=
   leaf .skip .skip Fact.Flow.same fun _ _ => Fact.Describes.same _
@@ -47,8 +49,8 @@ def tick (n : Nat) : Block i i :=
   leaf (.tick n) .tick Fact.Flow.same fun _ _ => Fact.Describes.same _
 
 def prim (op : Op α β) : Block (inputSize op) (outputSize op) :=
-  { leaf (.prim op) (.prim op) (Transfer.primitive op) (Transfer.primitive_ok op) with
-    releases := .primitive op }
+  let p := leaf (.prim op) (.prim op) (Transfer.primitive op) (Transfer.primitive_ok op)
+  { p with releases := .primitive op, localPrice := LocalPrice.focus op p.localPrice }
 
 def seq (x : Block i j) (y : Block j k) : Block i k :=
   ⟨.seq x.code y.code, .seq x.shape y.shape, x.growth + y.growth, x.plan.seq y.plan,
@@ -72,7 +74,8 @@ def seq (x : Block i j) (y : Block j k) : Block i k :=
       simp only [Prog.run, h, k]),
     x.effects.seq y.effects, x.releases.seq y.releases x.flowWeight y.flowWeight,
     fun scope => x.allowed scope && y.allowed scope,
-    fun env scope => by rw [Prog.allowed, x.allowed_ok, y.allowed_ok]⟩
+    fun env scope => by rw [Prog.allowed, x.allowed_ok, y.allowed_ok],
+    x.localPrice.seq y.localPrice⟩
 
 def first (x : Block i j) : Block (pair i k) (pair j k) :=
   ⟨.first x.code, .first x.shape, x.growth, x.plan, 1 + x.weight,
@@ -87,7 +90,7 @@ def first (x : Block i j) : Block (pair i k) (pair j k) :=
       intro p q h
       funext a s
       simp only [Prog.run, h]),
-    x.effects.first, x.releases.first, x.allowed, x.allowed_ok⟩
+    x.effects.first, x.releases.first, x.allowed, x.allowed_ok, .first x⟩
 
 def swap : Block (pair i j) (pair j i) :=
   leaf .swap .swap Fact.Flow.swap fun _ _ => Fact.Describes.swap _ _
@@ -138,7 +141,8 @@ def branch (x : Block i k) (y : Block j k) : Block (sum i j) k :=
       simp only [Prog.run, h, k]),
     x.effects.branch y.effects, x.releases.branch y.releases x.flowWeight y.flowWeight,
     fun scope => x.allowed scope && y.allowed scope,
-    fun env scope => by rw [Prog.allowed, x.allowed_ok, y.allowed_ok]⟩
+    fun env scope => by rw [Prog.allowed, x.allowed_ok, y.allowed_ok],
+    x.localPrice.branch y.localPrice⟩
 
 def loop (n : Nat) (x : Block i i) : Block i i :=
   ⟨.loop n x.code, .loop x.shape, n * x.growth, x.plan.times n, 1 + x.weight,
@@ -153,7 +157,7 @@ def loop (n : Nat) (x : Block i i) : Block i i :=
       intro p q h
       funext a s
       simp only [Prog.run, h]),
-    x.effects.loop n, x.releases.loop n x.flowWeight, x.allowed, x.allowed_ok⟩
+    x.effects.loop n, x.releases.loop n x.flowWeight, x.allowed, x.allowed_ok, .loop x n⟩
 
 /-- Named loops have a type that bounds changes in the fixed cells. -/
 def counted {t : Kind} (n : Nat) (x : Block t.measure t.measure) : Block t.measure t.measure :=
@@ -173,7 +177,11 @@ def call (x : Block i j) : Block i j :=
       intro p q h
       funext a s
       simp only [Prog.run, h]),
-    x.effects.call, x.releases.call, x.allowed, x.allowed_ok⟩
+    x.effects.call, x.releases.call, x.allowed, x.allowed_ok, x.localPrice.call⟩
+
+/-- Narrow the local estimate at a typed ownership boundary. -/
+def cut {a b : Kind} (p : Block a.measure b.measure) : Block a.measure b.measure :=
+  { p with localPrice := p.localPrice.cut }
 
 end Block
 

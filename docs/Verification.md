@@ -26,7 +26,7 @@ lake env lean tests/Audit.lean
 1. Read the [pool](../examples/telemetry.lor) and its [provider](../examples/lib/record.lorlib).
    Check the three drops in order. The last array `[4,0]` records the
    first logged sample and the number of misses. The trace spends 71
-   steps at 13 cells. The static estimate allows 97 steps and 33 cells.
+   steps at 13 cells. The static estimate allows 94 steps and 30 cells.
    The header proof establishes that 71 steps suffice from 13 cells up.
 2. Read [`Demand.seq`](../Lorenz/Resource.lean), [`Prog.run`](../Lorenz/Core.lean)
    and [`Prog.admit_iff`](../Lorenz/Admission.lean). Given valid primitive
@@ -76,6 +76,24 @@ have separate [limits](../experiments/compiler/LIMITS.md). Rebinding a
 helper triggers fresh evaluation. A replacement can meet its
 published price while changing a generated literal. If the expanded pool
 tokens change, `lorenz relink` rejects the replacement.
+
+## Prices for the arguments in use
+
+[`LocalPrice.sound`](../Lorenz/Block.lean) relates the input size and
+symbolic owner observations to both a direct and an amortized charge.
+[`LocalPrice.cut`](../Lorenz/LocalPrice.lean) uses proved lengths and
+pending widths to lower the size bound. [`readerLimit_ok`](../Lorenz/Borrow.lean)
+covers each reader, including duplicates. When converting the amortized
+charge into a direct one, [`Account.bounded`](../Lorenz/Store.lean)
+bounds unused potential by logical size. Custom accounts must supply
+that inequality.
+
+`PriceMode.linked` fixes the original provider. `PriceMode.portable` uses
+only a procedure's public facts, growth and bill. In both cases a
+[closed estimate](../Lorenz/Check.lean) can keep the smaller proved
+bound for each resource. The [regressions](../tests/quote_review.py)
+vary sibling sizes, reader aliases, previous reservations, repeated
+growth and the choice of private body.
 
 ## When a storage estimate closes the profile
 

@@ -89,7 +89,7 @@ def trace(path, *budget):
 
 
 def example():
-    quote(CLIENT, 1606, 45, 3)
+    quote(CLIENT, 1477, 40, 3)
     run(CLIENT, 26, 597, 597, 26, 3)
     invoke("trace", CLIENT, 597, 25, 3, reject=True)
     expect("verified steps=597 cells>=26 frames=3", invoke("check", CLIENT))

@@ -63,10 +63,10 @@ chosen budget would always take the other arm.
 |---|---|---|---|
 | [Saved word](../examples/saved.lor) | 9, 4, 1 | 7, 2, 1 | 7 |
 | [A thousand pushes](../examples/grow.lor) | 4,002, 3,001, 0 | 2,036, 1,537, 0 | 2,036 |
-| [Reservation with retry](../examples/retry.lor) | 46, 34, 1 | 19, 4, 1 | 16 |
-| [Ticket booking](../examples/booking.lor) | 52, 17, 3 | 34, 4, 3 | 34 |
-| [Direct sample log](../examples/sample-log-direct.lor) | 37, 21, 2 | 26, 9, 2 | 26 |
-| [Buffered sample log](../examples/sample-log-buffered.lor) | 45, 22, 2 | 33, 7, 2 | 33 |
+| [Reservation with retry](../examples/retry.lor) | 44, 33, 1 | 19, 4, 1 | 16 |
+| [Ticket booking](../examples/booking.lor) | 48, 11, 3 | 34, 4, 3 | 34 |
+| [Direct sample log](../examples/sample-log-direct.lor) | 30, 12, 2 | 26, 9, 2 | 26 |
+| [Buffered sample log](../examples/sample-log-buffered.lor) | 38, 13, 2 | 33, 7, 2 | 33 |
 
 A smaller budget can fund a particular path. A grant can also exceed the work
 because a request has to be funded before a refund becomes available. The
