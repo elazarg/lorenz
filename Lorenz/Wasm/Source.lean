@@ -61,6 +61,13 @@ theorem Deployment.execute {req} (d : Deployment p req limits) {b : Budget} (abi
   obtain ⟨ptr,left,exec,_,_,out⟩ := d.solution.run (inputs b)
   exact ⟨ptr,left,exec,by rwa [budget_inputs abi] at out⟩
 
+/-- The chosen machine bill and the host receipt cap hold together. -/
+theorem Deployment.reads {req} (d : Deployment p req limits) {b : Budget} (abi : InABI b) :
+    let s := d.solution
+    ReadsWithin s.best.bytes (req.limit s.best.bill) (req.receiptLimit s.best.receiptBytes)
+      b (reference p.block.code b) :=
+  receipt_bound d.solution.best.checked d.solution.within d.solution.receiptWithin abi
+
 namespace Verified
 variable {bytes : ByteArray} {limit : Bill} (v : Verified p limits bytes limit)
 include v
@@ -181,6 +188,11 @@ theorem returns_zero {b : Budget} (abi : InABI b) (small : b.cells < d.claim.bud
   obtain ⟨ptr,left,exec,out⟩ := d.execute abi
   rw [referenceFrom,ite_eq_right (Nat.not_le_of_lt small),output_denied_iff] at out
   exact ⟨left,out ▸ exec⟩
+
+theorem reads {b : Budget} (abi : InABI b) :
+    ReadsWithin d.bytes d.limit (req.receiptLimit d.solution.best.receiptBytes)
+      b (referenceFrom p.block.code d.claim.budget.cells b) :=
+  receipt_bound_from d.solution.best.checked d.solution.within d.solution.receiptWithin abi
 
 theorem exact_run {b : Budget} (abi : InABI b) (room : d.claim.budget.cells ≤ b.cells) :
     run d.bytes (inputs b) d.limit = some (reference p.block.code b) := by

@@ -41,6 +41,9 @@ structure Request where
   minimize : Goal := .ops
   limits : List (Goal × Nat) := []
   baseline : Bool := false
+  receiptBytes : Option Nat := none
+
+def Request.receiptLimit (r : Request) (bound : Nat) := r.receiptBytes.getD bound
 
 /-- An omitted cap grants exactly the certified amount on that axis. -/
 def Request.limit (r : Request) (b : Bill) : Bill :=
@@ -56,11 +59,21 @@ structure Artifact (spec : Spec) extends Proposal where
 
 def Artifact.bill {spec} (a : Artifact spec) := a.checked.bill
 
-def Artifact.describe {spec} (a : Artifact spec) := s!"{a.label} {a.bill.describe}"
+def Artifact.receiptBytes {spec} (a : Artifact spec) := a.checked.reads.bytes
+
+def Artifact.describe {spec} (a : Artifact spec) :=
+  let host := if a.checked.target.image.size == 0 then "" else s!" receipt_bytes={a.receiptBytes}"
+  s!"{a.label} {a.bill.describe}{host}"
+
+/-- A smaller binary can have a longer reachable receipt. Pruning must
+preserve candidates that meet an independent host cap. -/
+def Artifact.dominates {spec} (a b : Artifact spec) :=
+  decide (a.bill.Fits b.bill ∧ a.receiptBytes ≤ b.receiptBytes)
 
 structure Solution (spec : Spec) (req : Request) where
   best : Artifact spec
   within : best.bill.Fits (req.limit best.bill)
+  receiptWithin : best.receiptBytes ≤ req.receiptLimit best.receiptBytes
   frontier : List (Artifact spec)
 
 theorem Solution.run {spec req} (s : Solution spec req) (env : Env) :
@@ -74,7 +87,9 @@ def insertBest (dominates : α → α → Bool) (xs : List α) (x : α) : List �
   if xs.any (dominates · x) then xs else x :: xs.filter (!dominates x ·)
 
 private def explainMiss (req : Request) (bills : List String) : String :=
-  let limits := String.intercalate " " (req.limits.map fun (k,v) => s!"{k.name}<={v}")
+  let machine := req.limits.map fun (k,v) => s!"{k.name}<={v}"
+  let host := req.receiptBytes.toList.map fun n => s!"receipt_bytes<={n}"
+  let limits := String.intercalate " " (machine ++ host)
   s!"no validated candidate fits {limits}\n" ++ String.intercalate "\n" bills
 
 def solve {spec : Spec} (req : Request) (proposals : List Proposal)
@@ -87,18 +102,19 @@ def solve {spec : Spec} (req : Request) (proposals : List Proposal)
   for plan in submitted do
     let cert ← (validate plan.bytes).mapError (fun e => s!"{plan.label} rejected: {e}")
     let candidate : Artifact spec := ⟨plan,cert⟩
-    frontier := insertBest (fun a b => decide (a.bill.Fits b.bill)) frontier candidate
+    frontier := insertBest Artifact.dominates frontier candidate
   let mut failure := "empty target search"
   for plan in proposals do
     match validate plan.bytes with
     | .ok cert =>
       let candidate : Artifact spec := ⟨plan,cert⟩
-      frontier := insertBest (fun a b => decide (a.bill.Fits b.bill)) frontier candidate
+      frontier := insertBest Artifact.dominates frontier candidate
     | .error e => failure := e
   if frontier.isEmpty then throw failure
   let ordered := frontier.mergeSort fun x y => !(y.bill.rank req.minimize).lex (x.bill.rank req.minimize)
   for a in ordered do
-    if h : a.bill.Fits (req.limit a.bill) then return ⟨a,h,ordered⟩
+    if h : a.bill.Fits (req.limit a.bill) then
+      if host : a.receiptBytes ≤ req.receiptLimit a.receiptBytes then return ⟨a,h,host,ordered⟩
   throw (explainMiss req (ordered.map Artifact.describe))
 
 end Lorenz.Wasm

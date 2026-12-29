@@ -75,42 +75,47 @@ private theorem covered {r : Row} (env : Env) (mem : r.contains (budget env).cel
   · simp only [es,ef,Row.charge,Row.result,budget]
     cases r.ticket <;> simp <;> rfl
 
-private def Valid (m : Module) (box : Region) (k : Cost) :=
-  ∀ env, box.domain.Models env → ∃ ptr,
-    m.body.eval env m.arity = some ptr ∧ (m.body.spent env m.arity).Le k ∧
-    lookup m.image ptr = .ok box.want
+private structure Estimate where
+  machine : Cost
+  receiptBytes : Nat
 
-private def checkRegion (m : Module) (box : Region) : Except String {k : Cost // Valid m box k} := do
+private def Valid (m : Module) (box : Region) (k : Estimate) :=
+  ∀ env, box.domain.Models env → ∃ ptr n,
+    m.body.eval env m.arity = some ptr ∧ (m.body.spent env m.arity).Le k.machine ∧
+    lookupMeasured m.image ptr = .ok (box.want,n) ∧ n ≤ k.receiptBytes
+
+private def checkRegion (m : Module) (box : Region) : Except String {k : Estimate // Valid m box k} := do
   match h : m.body.analyze box.domain m.arity with
   | none => throw s!"cannot rule out a trap at {box.describe}"
   | some q =>
   match single : q.range.single with
   | none => throw s!"inconclusive: return value varies at {box.describe}"
   | some ptr =>
-  match data : lookup m.image ptr with
+  match data : lookupMeasured m.image ptr with
   | .error e => throw e
-  | .ok out =>
+  | .ok (out,n) =>
     if eq : out = box.want then
-      return ⟨q.cost,by
+      return ⟨⟨q.cost,n⟩,by
         intro env ok
         obtain ⟨w,hw,within,spent⟩ := Body.analyze_sound h ok
         have same := Range.single_ok within single
-        exact ⟨ptr,same ▸ hw,spent,eq ▸ data⟩⟩
+        exact ⟨ptr,n,same ▸ hw,spent,eq ▸ data,Nat.le_refl _⟩⟩
     else throw s!"wrong admission, usage or events at {box.describe} (pointer {ptr.toNat})"
 
 private def checkRegions (m : Module) : (xs : List Region) →
-    Except String {k : Cost // ∀ r ∈ xs, Valid m r k}
-  | [] => return ⟨⟨0,0,0⟩,by simp⟩
+    Except String {k : Estimate // ∀ r ∈ xs, Valid m r k}
+  | [] => return ⟨⟨⟨0,0,0⟩,0⟩,by simp⟩
   | box :: rest => do
     let here ← checkRegion m box
     let more ← checkRegions m rest
-    return ⟨here.val.join more.val,by
+    let cap := max here.val.receiptBytes more.val.receiptBytes
+    return ⟨⟨here.val.machine.join more.val.machine,cap⟩,by
       intro r mem env ok
       rcases List.mem_cons.mp mem with rfl | member
-      · obtain ⟨w,hw,cost,out⟩ := here.property env ok
-        exact ⟨w,hw,cost.left _,out⟩
-      · obtain ⟨w,hw,cost,out⟩ := more.property r member env ok
-        exact ⟨w,hw,cost.right _,out⟩⟩
+      · obtain ⟨w,n,hw,cost,out,le⟩ := here.property env ok
+        exact ⟨w,n,hw,cost.left _,out,Nat.le_trans le (Nat.le_max_left _ _)⟩
+      · obtain ⟨w,n,hw,cost,out,le⟩ := more.property r member env ok
+        exact ⟨w,n,hw,cost.right _,out,Nat.le_trans le (Nat.le_max_right _ _)⟩⟩
 
 private def validateRows {expected : Budget → Option Receipt} (rows : List Row)
     (proof : Covers rows expected) (bytes : ByteArray) :
@@ -121,15 +126,26 @@ private def validateRows {expected : Budget → Option Receipt} (rows : List Row
     if abi : m.arity = 3 ∧ m.image.extract 0 4 = header then
       let boxes := rows.flatMap Row.regions
       let k ← checkRegions m boxes
-      return ⟨m,read,k.val,by
+      have verified : ∀ env, ∃ ptr out n, m.body.eval env m.arity = some ptr ∧
+          (m.body.spent env m.arity).Le k.val.machine ∧
+          lookupMeasured m.image ptr = .ok (out,n) ∧ n ≤ k.val.receiptBytes ∧
+          specFor expected m env ptr := by
         intro env
         have endPoint : (budget env).cells < top := (env 1).isLt
         obtain ⟨r,mem,within,agree⟩ := proof _ endPoint
         obtain ⟨box,member,models,want⟩ := covered env within
         have present : box ∈ boxes := List.mem_flatMap.mpr ⟨r,mem,member⟩
-        obtain ⟨ptr,hw,cost,hout⟩ := k.property _ present env models
-        refine ⟨ptr,hw,cost,abi.1,abi.2,?_⟩
-        simp only [output,hout,want,Except.map,agree]⟩
+        obtain ⟨ptr,n,hw,cost,hout,le⟩ := k.property _ present env models
+        refine ⟨ptr,box.want,n,hw,cost,hout,le,abi.1,abi.2,?_⟩
+        simp only [output,lookup,hout,want,Except.map,agree]
+      return ⟨m,read,k.val.machine,⟨k.val.receiptBytes,by
+        intro env ptr eval _
+        obtain ⟨w,out,n,hw,_,read,le,_⟩ := verified env
+        have eq := Option.some.inj (hw.symm.trans eval)
+        exact ⟨out,n,eq ▸ read,le⟩⟩,by
+        intro env
+        obtain ⟨ptr,_,_,hw,cost,_,_,ok⟩ := verified env
+        exact ⟨ptr,hw,cost,ok⟩⟩
     else throw "expected run(steps, cells, frames) and a Lorenz receipt segment"
 
 def validate {p : Program} (t : Table p 0) (bytes : ByteArray) :
@@ -165,9 +181,13 @@ theorem output_denied_iff {ptr : Word} {image : ByteArray} {cells : Nat} :
     output image ptr cells = .ok none ↔ ptr = 0 := by
   by_cases z : ptr = 0
   · subst ptr; exact iff_of_true rfl rfl
-  simp only [output,lookup,z,ite_false,iff_false]
-  split <;> simp [Except.map,bind,Except.bind,pure,Except.pure]
-  cases Read.receipt.run ⟨image,ptr.toNat⟩ <;> simp
+  simp only [z,iff_false]
+  cases h : lookupMeasured image ptr with
+  | error => simp [output,lookup,h,Except.map]
+  | ok v =>
+    rcases v with ⟨_|r,n⟩
+    · exact (z (lookupMeasured_denied h).1).elim
+    · simp [output,lookup,h,Except.map]
 
 variable {p : Program} {bytes : ByteArray} {limit : Bill}
 
@@ -188,6 +208,42 @@ theorem refinesFrom {start : Nat} (c : Certificate (specFrom p start) bytes)
     (funded : c.bill.Fits limit) {b : Budget} (abi : InABI b) :
     run bytes (inputs b) limit = some (referenceFrom p start b) :=
   refinesFor c funded abi
+
+/-- One successful machine invocation and one read from the decoded image.
+Both refer to the same pointer. The host cap is in addition to the machine bill. -/
+def ReadsWithin (bytes : ByteArray) (limit : Bill) (cap : Nat)
+    (b : Budget) (expected : Option Receipt) : Prop :=
+  ∃ m ptr left out n, decode bytes = .ok m ∧
+    execute bytes (inputs b) limit = some (ptr,left) ∧
+    lookupMeasured m.image ptr = .ok (out,n) ∧
+    out.map (Receipt.restore b.cells) = expected ∧ n ≤ cap
+
+variable {cap : Nat}
+
+private theorem receiptBoundFor {expected : Budget → Option Receipt}
+    (c : Certificate (specFor expected) bytes) (funded : c.bill.Fits limit)
+    (host : c.reads.bytes ≤ cap) {b : Budget} (abi : InABI b) :
+    ReadsWithin bytes limit cap b (expected b) := by
+  have pool : c.target.image ≠ .empty := by
+    obtain ⟨_,_,_,_,head,_⟩ := c.sound (inputs b)
+    intro empty
+    rw [empty] at head
+    exact (show ByteArray.empty.extract 0 4 ≠ header by decide) head
+  obtain ⟨ptr,left,out,n,exec,read,le,_,_,result⟩ := c.run_receipt (inputs b) _ funded pool
+  rw [budget_inputs abi] at result
+  simp only [output,lookup,read,Except.map,Except.ok.injEq] at result
+  exact ⟨_,ptr,left,out,n,c.decoded,exec,read,result,Nat.le_trans le host⟩
+
+theorem receipt_bound (c : Certificate (spec p) bytes) (funded : c.bill.Fits limit)
+    (host : c.reads.bytes ≤ cap) {b : Budget} (abi : InABI b) :
+    ReadsWithin bytes limit cap b (reference p b) :=
+  receiptBoundFor c funded host abi
+
+theorem receipt_bound_from {start : Nat} (c : Certificate (specFrom p start) bytes)
+    (funded : c.bill.Fits limit) (host : c.reads.bytes ≤ cap)
+    {b : Budget} (abi : InABI b) :
+    ReadsWithin bytes limit cap b (referenceFrom p start b) :=
+  receiptBoundFor c funded host abi
 
 theorem Table.allDenied_run_iff (t : Table p 0) (c : Certificate (spec p) bytes)
     (funded : c.bill.Fits limit) :

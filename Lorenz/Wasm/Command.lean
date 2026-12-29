@@ -20,6 +20,11 @@ private def request (review : Bool) : List String → Except String Request
     let some key := goals.find? (·.name == axis) | throw s!"unknown cost '{axis}'"
     let r ← request review more
     return {r with minimize := key}
+  | "--receipt-bytes" :: n :: more => do
+    let k ← CLI.natural "receipt byte count" n
+    let r ← request review more
+    if r.receiptBytes.isSome then throw "duplicate --receipt-bytes"
+    return {r with receiptBytes := some k}
   | flag :: n :: more => do
     let some key := goals.find? (fun g => flag == "--" ++ g.name)
       | throw s!"unknown target option '{flag}'"
@@ -69,6 +74,7 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if suggest && word.isNone then throw "--suggest requires --word"
   if args.count "--suggest" > 1 then throw "duplicate --suggest"
   let search ← request review (args.erase "--suggest")
+  if word.isSome && search.receiptBytes.isSome then throw "--receipt-bytes requires a pool"
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
   return ⟨word,result,search,extra.reverse,suggest,fromHeader⟩
 

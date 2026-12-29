@@ -95,13 +95,54 @@ refuses to overwrite an existing file.
 node tools/run.mjs "$out/stock.wasm" 85 8 1
 ```
 
+## Budget the host reader
+
+The WebAssembly function returns an address. For a pool, `receipt_bytes`
+is a separate upper bound on the bytes the host reads to recover **one**
+result. Cap it on `target`, `compile` or `certify` with `--receipt-bytes N`.
+The six machine costs remain available for `--min`. A word function
+returns its value directly and takes no receipt cap.
+
+```sh
+"$lorenz" target examples/ingest.lor --receipt-bytes 30
+"$lorenz" compile examples/ingest.lor "$out/small.wasm" --from-header --receipt-bytes 29
+"$lorenz" certify examples/ingest.lor "$out/small.wasm" --from-header --receipt-bytes 29
+```
+
+Ingest needs at most 30 bytes across all inputs. Denying pools below
+nine cells removes the longest record and reduces this bound to 29.
+Returning zero reads zero bytes. On admission the [reader](../Lorenz/Wasm/Receipt.lean)
+counts the four-byte header plus the span from the returned offset to
+the end of that receipt. The span includes all charges, lengths, tags,
+quota names, reservation outcomes, private drops and publications.
+Padding **inside** an encoded integer counts. Gaps before the record,
+other records and trailing bytes are outside the read.
+
+For example, consider this pool with one iteration or 1,500.
+
+```v
+pool { repeat 1500 { array a; push a 42; drop a; } }
+```
+
+| Iterations | Operations | Pages | Module bytes | Receipt bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 10 | 1 | 95 | 15 |
+| 1,500 | 10 | 1 | 6,099 | 6,015 |
+
+The [regression test](../tests/receipt_budget.py) also submits modules
+with padded fields and counts reads in an independent Python decoder.
+The cap applies to the complete audit receipt even if the caller only
+uses the published results. With Node and WABT installed, run
+`python3 -B tests/receipt_budget.py --all` to replay the examples under
+both applicable storage policies.
+
 ## Submitting a competing implementation
 
 Pass `--candidate FILE.wasm` to `target` or `compile` to add an external
 proposal to the search. You can submit up to eight. Every submitted file
 must validate against the source and any `--result` clause. A rejected
 submission fails the command even if the built-in optimizer finds a
-valid alternative. The machine caps apply to the winner. The order of
+valid alternative. Machine and receipt caps apply to the winner. The order of
 submission breaks exact ties. Use `certify` to examine just one file.
 
 ## What is compiled
@@ -234,8 +275,9 @@ The theorem ends at Lorenz's executable model of the decoded subset. It assumes
 that the host supplies the indicated arguments, sufficient resources
 and the certified bytes, and leaves the data segment intact. The mapping
 from this model to the external WebAssembly specification, the runtime,
-JIT and hardware is tested empirically. There is no bound on native stack
-bytes, elapsed time, compilation, module instantiation or host receipt
-processing. The file loader, CLI and Lean executable have the assumptions
+JIT and hardware is tested empirically. The receipt bound covers input
+bytes in the modeled reader. Host allocations, formatting, processing time,
+native stack bytes, compilation and module instantiation remain unbounded
+by this proof. The file loader, CLI and Lean executable have the assumptions
 listed in [Verification](Verification.md). Only run trusted modules or
 bytes you have certified against your intended source.

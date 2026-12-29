@@ -130,11 +130,18 @@ def receipt : Parser Receipt := do
 
 end Read
 
-def lookup (image : ByteArray) (ptr : Word) : Except String (Option Receipt) := do
-  if ptr = 0 then return none
+/-- Count the four header bytes and the span consumed by the sequential
+reader, including noncanonical LEB encodings. A denial reads no memory. -/
+def lookupMeasured (image : ByteArray) (ptr : Word) :
+    Except String (Option Receipt × Nat) := do
+  if ptr = 0 then return (none,0)
   if image.extract 0 4 != header || ptr.toNat < 4 then throw "invalid receipt pointer or header"
-  let (r,_) ← Read.receipt.run ⟨image,ptr.toNat⟩
-  return some r
+  let (r,stop) ← Read.receipt.run ⟨image,ptr.toNat⟩
+  if stop.pos < ptr.toNat || image.size < stop.pos then throw "invalid receipt span"
+  return (some r,4 + (stop.pos - ptr.toNat))
+
+def lookup (image : ByteArray) (ptr : Word) : Except String (Option Receipt) :=
+  (lookupMeasured image ptr).map Prod.fst
 
 def output (image : ByteArray) (ptr : Word) (cells : Nat) : Except String (Option Receipt) :=
   (lookup image ptr).map (Option.map (Receipt.restore cells))

@@ -1,4 +1,4 @@
-import Lorenz.Wasm.Decode
+import Lorenz.Wasm.ReceiptBudget
 
 /-!
 # The common contract for a compiled artifact
@@ -16,6 +16,7 @@ structure Certificate (spec : Spec) (bytes : ByteArray) where
   target : Module
   decoded : decode bytes = .ok target
   bound : Cost
+  reads : ReceiptBound target
   sound : ∀ env, ∃ w,
     target.body.eval env target.arity = some w ∧
     (target.body.spent env target.arity).Le bound ∧ spec target env w
@@ -43,6 +44,18 @@ theorem enough (c : Certificate spec bytes) (env : Env) :
     ∃ w left, execute bytes env c.bill = some (w,left) ∧ spec c.target env w := by
   obtain ⟨w,k,ok,_,_,result⟩ := c.run env _ (Bill.refl _)
   exact ⟨w,k,ok,result⟩
+
+/-- Metering receipt input is separate from execution in the machine.
+The reader starts at the pointer returned by that execution. -/
+theorem run_receipt (c : Certificate spec bytes) (env : Env) (limit : Bill)
+    (fits : c.bill.Fits limit) (pool : c.target.image ≠ .empty) :
+    ∃ ptr left out n, execute bytes env limit = some (ptr,left) ∧
+      lookupMeasured c.target.image ptr = .ok (out,n) ∧ n ≤ c.reads.bytes ∧
+      spec c.target env ptr := by
+  obtain ⟨ptr,eval,spent,ok⟩ := c.sound env
+  obtain ⟨left,exec,_⟩ := Module.funded_path eval spent fits
+  obtain ⟨out,n,read,le⟩ := c.reads.covers env ptr eval pool
+  exact ⟨ptr,left,out,n,by rw [execute,c.decoded]; exact exec,read,le,ok⟩
 
 end Certificate
 end Lorenz.Wasm

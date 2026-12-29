@@ -42,6 +42,7 @@ private def usage : String := String.intercalate "\n" [
   "Use --from-header to deny storage below a named pool's cell minimum and keep all other decisions.",
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
+  "For pools, --receipt-bytes N caps bytes read by the host per result, including its header.",
   "Use --word FN for a visible word helper and --result N for a result ceiling.",
   "Add --suggest to --word or gpu --certify to recover checked source clauses.",
   "lorenz demo --help                         list the reference demonstrations",

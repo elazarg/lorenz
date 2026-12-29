@@ -70,7 +70,7 @@ def validateProgram (original : Program h) (bytes : ByteArray) :
         | throw "inconclusive: unsafe, unsupported or oversized word computation"
       let some ⟨_,eq⟩ := original.val.compare t m.arity
         | throw s!"inconclusive: cannot prove the binary implements '{h.name}'"
-      return ⟨m,read,bound m,by
+      return ⟨m,read,bound m,.empty abi.2,by
         intro env
         refine ⟨t.eval env m.arity,proof env,covers m env,abi.1,abi.2,?_⟩
         rintro xs rfl
