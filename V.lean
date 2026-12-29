@@ -20,4 +20,4 @@ import V.Cases
 import V.Stream.Merge
 import V.Wasm
 import V.Gpu.Launch
-import V.Gpu.Validate
+import V.Gpu.Certified

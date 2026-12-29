@@ -50,7 +50,7 @@ def main : IO Unit := do
     let report ← IO.Process.output {cmd := "lean", args := #[s!"examples/{file}.lean"]}
     unless report.exitCode == 0 do
       throw (IO.userError s!"{file} example failed\n{report.stdout}{report.stderr}")
-  for file in ["Wasm", "Affine", "CompilerProof", "GpuModel", "GpuElf", "Scalar", "Loan", "Stream", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
+  for file in ["Wasm", "Affine", "CompilerProof", "GpuModel", "GpuElf", "GpuNative", "Scalar", "Loan", "Stream", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
     let result ← IO.Process.output {cmd := "lean", args := #["--run", s!"tests/{file}.lean"]}
     IO.print result.stdout
     IO.eprint result.stderr

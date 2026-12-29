@@ -96,8 +96,14 @@ partial and an exact workgroup boundary. The test reports which of O1
 and O2 can be certified for each function and grid. The initial run
 accepted 43 of 60 objects at 1,001 items and 50 of 60 at 1,024 items.
 At each size, 25 of the 30 functions had a certified implementation.
-This is a coverage measurement for the initial validator and LLVM
-21.1.8. A change in instruction scheduling alone can affect the result.
+After adding overlapping address calculations, partial waits, fused
+shifts and unsigned comparisons, all 120 objects passed on LLVM 21.1.8.
+The partial wait makes only the first of two ordered global reads
+available. The checker rejects reading or overwriting the second
+destination until the full wait, including an implicit high word write.
+See [the instruction tests](../tests/GpuNative.lean) and the
+[MI200 ISA, pp. 30–31](https://www.amd.com/content/dam/amd/en/documents/instinct-tech-docs/instruction-set-architectures/instinct-mi200-cdna2-instruction-set-architecture.pdf).
+A change in instruction scheduling alone can affect coverage.
 
 ## Units and lifetime
 
@@ -165,6 +171,10 @@ recognized instruction sequence against the Lorenz helper using the
 source for arbitrary input words. `address_ok` justifies its active
 array accesses, and `full_trace` accounts for the logical bytes in
 any permutation of the grid.
+[`Certificate.end_to_end`](../V/Gpu/Certified.lean) starts from the
+submitted file. It proves each output slot is written once and bounds
+the sum of the actual source charges for those writes. It also checks
+the machine resource limits and, when provided, the allocation profile.
 
 Coverage is limited to a subset of `gfx90a` code objects and integer
 instructions. For example, the compiler can generate a `quotient`

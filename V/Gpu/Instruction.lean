@@ -71,8 +71,8 @@ theorem address_eq (i : Index) (w : i.width = s.threads) (r : Region s) (l : Lan
   rfl
 
 inductive Op where
-  | add | sub | mul | band | bor | xor | shl | shr
-  deriving Repr
+  | add | sub | mul | band | bor | xor | shl | shr | lt
+  deriving DecidableEq, Repr
 
 def Op.apply (a b : Word) : Op → Word
   | .add => a + b
@@ -83,10 +83,11 @@ def Op.apply (a b : Word) : Op → Word
   | .xor => a ^^^ b
   | .shl => a <<< (b.toNat % 32)
   | .shr => a >>> (b.toNat % 32)
+  | .lt => Wasm.truth (a < b)
 
 def Op.toBin : Op → Wasm.Bin
   | .add => .add | .sub => .sub | .mul => .mul
-  | .band => .band | .bor => .bor | .xor => .xor | .shl => .shl | .shr => .shr
+  | .band => .band | .bor => .bor | .xor => .xor | .shl => .shl | .shr => .shr | .lt => .lt
 
 theorem Op.equiv (op : Op) (x y : Word) :
     op.toBin.apply x y = some (op.apply x y) := by cases op <;> rfl
@@ -98,14 +99,19 @@ inductive Alu where
   | lit (w : Word)
   | bin (op : Op) (left right : Alu)
   | mask (bound : Word) (count value : Alu)
+  | extreme (greatest : Bool) (left right : Alu)
   | mad (x y z : Alu)
-  deriving Repr
+  deriving DecidableEq, Repr
 
 def Alu.eval (env : Wasm.Env) : Alu → Word
   | .arg i => env i
   | .lit w => w
   | .bin op x y => op.apply (x.eval env) (y.eval env)
   | .mask n x y => if x.eval env < n then y.eval env else 0
+  | .extreme greatest x y =>
+    let a := x.eval env
+    let b := y.eval env
+    if a ≤ b then (if greatest then b else a) else (if greatest then a else b)
   | .mad x y z =>
     let result := (x.eval env).setWidth 64 * (y.eval env).setWidth 64 + (z.eval env).setWidth 64
     result.setWidth 32
@@ -115,6 +121,9 @@ def Alu.expr : Alu → Wasm.Expr
   | .lit w => .const w
   | .bin op x y => .bin op.toBin x.expr y.expr
   | .mask n x y => .select y.expr (.const 0) (.bin .lt x.expr (.const n))
+  | .extreme greatest x y =>
+    let c := Wasm.Expr.bin .le x.expr y.expr
+    if greatest then .select y.expr x.expr c else .select x.expr y.expr c
   | .mad x y z => .bin .add (.bin .mul x.expr y.expr) z.expr
 
 theorem Alu.equiv (v : Alu) (env : Wasm.Env) :
@@ -126,6 +135,9 @@ theorem Alu.equiv (v : Alu) (env : Wasm.Env) :
   | mask n x y hx hy =>
     simp only [expr,Wasm.Expr.eval,hx,hy,bind,Option.bind_some,pure,Wasm.Bin.apply,eval,Wasm.truth]
     by_cases h : x.eval env < n <;> simp [h]
+  | extreme greatest x y hx hy =>
+    cases greatest <;> by_cases h : x.eval env ≤ y.eval env <;>
+      simp [expr,Wasm.Expr.eval,hx,hy,Wasm.Bin.apply,eval,Wasm.truth,h]
   | mad x y z hx hy hz =>
     simp only [expr,Wasm.Expr.eval,hx,hy,hz,bind,Option.bind_some,Wasm.Bin.apply,eval]
     rw [BitVec.setWidth_add _ _ (by decide),BitVec.setWidth_mul _ _ (by decide)]
