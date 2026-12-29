@@ -1,6 +1,7 @@
 import Lorenz.Boundary
 import Lorenz.Releases
 import Lorenz.Effects
+import Lorenz.StepAnalysis
 
 namespace Lorenz.Static
 open Store
@@ -104,6 +105,7 @@ structure Block (i : Account α) (j : Account β) where
   allowed : Authority → Bool
   allowed_ok : ∀ env scope, (link env).allowed scope = allowed scope
   localPrice : LocalPrice i j link
+  stepAnalysis : StepAnalysis i j link portable.growth
 
 namespace Block
 

@@ -129,6 +129,39 @@ Procedures publish a [complete resource budget](Pool.md) with growth,
 cells and frames. The [worksheet](Portable.md) explains the accounting
 when combining procedure budgets in a pool.
 
+### Charging for one exit
+
+A procedure can cap the step debit on a named result tag. Write these
+clauses after the optional budget and before the `ensures` clauses.
+
+```v
+proc send(Worker job, word message) returns ((Worker | Worker) job)
+    on job.right debit <= 7
+    ensures job.right.sent == job.sent
+```
+
+This is an excerpt from the [worker](../examples/quotas/worker.lorlib).
+`job.right` is the refusal. The debit includes dispatch and equals
+`net steps + output potential − input potential`. A refusal here
+returns the identical worker, so this is just the net charge.
+The caller still supplies the peak. The [failover procedure](../examples/quotas/failover.lorlib)
+uses the refund only on refusal, when it needs to call the backup.
+
+The clause accepts a nonnegative integer and a tag such as `x.left`
+or `x.right.left`. Each declaration may give up to 64 distinct tags.
+For each promised tag, a replacement must publish a bound no larger
+at the same named path. An inactive tag gives the caller no credit.
+A separate data or progress guarantee specifies what the result means.
+
+The ordinary estimate remains available without these clauses.
+A requested tighter bill can trigger a separate analysis of the
+possible exits. It follows at most 128 alternatives at each split
+and uses a finite work allowance. A loop uses its aggregate price
+and forgets the result shape. If the analysis cannot establish the
+bill or a promised debit, the declaration fails. See [the proof and
+controls](Purchase.md) for the boundary between a computed estimate
+and a checked public promise.
+
 ## Checking replacement
 
 Run `lorenz check NEW --against OLD` on two declaration-only libraries.

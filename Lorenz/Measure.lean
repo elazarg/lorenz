@@ -254,6 +254,26 @@ private def clause (ts : Types) (params results : Fields) : Parser (List Fact.Cl
   | some .upper => return [atPath (.upper term)]
   | none => return [atPath (.lower term), atPath (.upper term)]
 
+/-- Additional promises about the amortized step debit, including the
+call frame's dispatch tick. Only a result tag may select a price. -/
+def debitClauses (ts : Types) (results : Fields) : Parser (List Debit) := do
+  let mut ds : List Debit := []
+  for _ in [:65] do
+    unless ← accept "on" do return ds.reverse
+    if ds.length == 64 then break
+    let key ← name
+    let (k,base) ← field results key "result"
+    expect "."
+    let p ← project ts k true
+    let label := key ++ "." ++ p.text
+    unless p.isTag do throw s!"expected an exit tag before debit, found '{label}'"
+    expect "debit"
+    expect "<="
+    let limit ← amount
+    if ds.any (·.label == label) then throw s!"duplicate debit for '{label}'"
+    ds := ⟨base ++ p.path,label,limit⟩ :: ds
+  throw "more than 64 exit debits"
+
 /-- Numeric equalities use two slots. Sequence equalities use one. -/
 def postconditions (ts : Types) (params results : Fields) : Parser (List Fact.Clause) := do
   let mut clauses := []

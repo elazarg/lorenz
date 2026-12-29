@@ -13,7 +13,9 @@ def Procedure.models (p : Procedure) (b : Bill) : Prop :=
   ∀ n (a : Value p.params) s, (layout p.params).measure.size a ≤ n →
     let r := (Prog.call p.body.code.code).run sem a s
     r.2.Fits (b.budget n) ∧
-    (layout p.body.ys).measure.size r.1 ≤ (layout p.params).measure.size a + b.growth
+    (layout p.body.ys).measure.size r.1 ≤ (layout p.params).measure.size a + b.growth ∧
+    Debit.Paid b.debits ((layout p.body.ys).measure.view r.1)
+      ((layout p.params).measure.phi a) ((layout p.body.ys).measure.phi r.1) r.2.steps
 
 theorem Signature.Implementation.billed {b : Signature} (f : b.Implementation)
     (n : Nat) (x : b.Input) (s : Nat) (size : (layout b.params).measure.size x ≤ n) :
@@ -26,16 +28,18 @@ theorem Signature.Implementation.billed {b : Signature} (f : b.Implementation)
 theorem Procedure.weaken {p : Procedure} {a b : Bill}
     (has : p.models a) (fits : a.covers b = true) : p.models b := by
   intro n v s size
-  obtain ⟨⟨step,cell,frame⟩,grow⟩ := has n v s size
+  obtain ⟨⟨step,cell,frame⟩,grow,terms⟩ := has n v s size
   obtain ⟨g,t,c,f⟩ := Bill.covers_sound fits n
   exact ⟨⟨Nat.le_trans step t, Nat.le_trans cell c, Nat.le_trans frame f⟩,
-    Nat.le_trans grow (Nat.add_le_add_left g _)⟩
+    Nat.le_trans grow (Nat.add_le_add_left g _),terms.weaken (Bool.and_eq_true_iff.mp fits).2⟩
 
 theorem Procedure.billed (p : Procedure) : p.models p.bill :=
   fun n a s size => by
     have paid := (p.implementation .original).billed n a s size
     simp only [Procedure.implementation, p.body.code.original] at paid
-    exact paid
+    have terms := (p.implementation .original).debited a s
+    simp only [Procedure.implementation, p.body.code.original] at terms
+    exact ⟨paid.1,paid.2,terms⟩
 
 def Signature.accepts (b : Signature) (a : Procedure) : Bool :=
   decide (a.key = b.key ∧ a.params = b.params ∧ a.results = b.results) && a.bill.covers b.bill &&

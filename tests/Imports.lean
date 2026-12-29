@@ -104,7 +104,7 @@ example (p : Procedure) : CoversCalls p.invoke [p] := by
 -- An opaque supplier returns an array. The client must pay for dropping
 -- whatever was returned. It never sees the contents or allocation policy.
 private def supplier : Signature :=
-  ⟨"make",[],[("a",.buffer)],⟨4,⟨.lit 30,⟨15,0⟩,⟨1,0⟩⟩⟩,[]⟩
+  ⟨"make",[],[("a",.buffer)],⟨4,⟨.lit 30,⟨15,0⟩,⟨1,0⟩⟩,[]⟩,[]⟩
 
 private def client {api : List Signature} (pub : supplier ∈ api) : Prog (Import api) Unit Unit :=
   .seq (.prim (.invoke supplier pub))

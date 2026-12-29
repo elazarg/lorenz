@@ -20,6 +20,7 @@ proc start(quota(Calls) allowance, array out) returns (Worker job)
 // Pay exactly once, after securing room for the message.
 // Either kind of refusal leaves both resources available for retry.
 proc send(Worker job, word message) returns ((Worker | Worker) job)
+    on job.right debit <= 7
     ensures job.left when job.credit >= 1 && job.room >= 1
     ensures job.right when job.credit <= 0
     ensures job.left.credit == job.credit - 1

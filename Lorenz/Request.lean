@@ -143,6 +143,9 @@ def request (k : Kind) (limit : Nat) :
     Code (.pair .word (.pair .buffer k)) (.sum (.pair .pending k) (.pair .buffer k)) :=
   let p := requestCode k limit
   { p.withFlow (requestFlow limit) (fun a s => request_sound k limit false a s (by simp)) with
+    -- Keep the two prices inside the checked width test. Giving
+    -- the whole block one price would charge a refusal for copying.
+    stepAnalysis := p.stepAnalysis
     releases := .closedIf p.code (requestFlowIf limit) (request_sound k limit) }
 
 /-- A bounded expression always pays for computing and testing the width.

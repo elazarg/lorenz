@@ -98,7 +98,12 @@ def replacement(folder):
 
 def contracts(folder):
     path = folder / "limit"
-    for clause, smaller in [("s + 10", "s + 9"), ("2*s + 3", "2*s + 2"),
+    # A refused issue returns the copy reserve before incrementing misses.
+    # The original public bill remains 10, the path analysis establishes 9.
+    path.write_text(REC.read_text().replace("s + 10", "s + 9"))
+    expect("steps<=s+(9)", invoke("check", path))
+    invoke("check", path, "--against", REC)
+    for clause, smaller in [("s + 10", "s + 8"), ("2*s + 3", "2*s + 2"),
                             ("frames 2", "frames 1"), ("growth 1", "growth 0")]:
         path.write_text(REC.read_text().replace(clause, smaller))
         expect("cannot prove budget", invoke("check", path, reject=True))

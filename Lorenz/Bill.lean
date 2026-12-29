@@ -8,7 +8,7 @@ open Static Store
 /-- The public price includes the full advertised allowance at each
 nested call. A replacement never has to match a private discount. -/
 def Bill.cached {i : Account α} {j : Account β} (p : Block i j) : Bill :=
-  ⟨p.portable.growth, p.portable.plan.invoke⟩
+  ⟨p.portable.growth, p.portable.plan.invoke, []⟩
 
 /-- An isolated call may retain its whole input allowance for steps
 and storage. Its frame is always returned. -/
@@ -31,31 +31,73 @@ theorem Signature.Implementation.isolated {b : Signature} (f : b.Implementation)
 
 def Bill.describe (b : Bill) : String :=
   s!"steps<=s+({b.offer.steps}) cells<=2*s+{b.offer.cells.peak} " ++
-  s!"frames<={b.offer.frames.peak} n=s+{b.growth}"
+  s!"frames<={b.offer.frames.peak} n=s+{b.growth}" ++
+  String.join (b.debits.map fun d => s!" {d.describe}")
+
+def Bill.spaceFits (a b : Bill) : Bool :=
+  decide (a.growth ≤ b.growth ∧ a.offer.cells.peak ≤ b.offer.cells.peak ∧
+    a.offer.frames.peak ≤ b.offer.frames.peak)
 
 def Bill.covers (a b : Bill) : Bool :=
-  decide (a.growth ≤ b.growth ∧ a.offer.cells.peak ≤ b.offer.cells.peak ∧
-    a.offer.frames.peak ≤ b.offer.frames.peak) &&
-  a.offer.steps.fits b.offer.steps
+  a.spaceFits b && a.offer.steps.fits b.offer.steps && Debit.covers a.debits b.debits
 
 theorem Bill.refines {a b : Bill} (ok : a.covers b = true) :
     a.allowance.Le b.allowance := by
-  simp only [covers, Bool.and_eq_true, decide_eq_true_eq] at ok
-  obtain ⟨⟨g,c,f⟩, prices⟩ := ok
+  simp only [covers, spaceFits, Bool.and_eq_true, decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨g,c,f⟩, prices⟩,_⟩ := ok
   have price := Loan.Bound.fits_sound prices
   refine ⟨g, fun n => ?_⟩
   have := price n
   simp only [allowance, Offer.atSize, Usage.Le, Demand.Le, Demand.ofGate]
   omega
 
+/-- A client may exploit a refund through the path analysis when the
+aggregate step bill alone cannot establish its declared price. -/
+def Bill.check {i : Account α} {j : Account β} (b : Bill) (p : Block i j) : Bool :=
+  let coarse := Bill.cached p
+  coarse.spaceFits b &&
+    p.stepAnalysis.call.verify (coarse.offer.steps.fits b.offer.steps) b.offer.steps b.debits
+
+theorem Bill.check_cached {i : Account α} {j : Account β} (p : Block i j) :
+    (Bill.cached p).check p = true := by
+  simp [check, cached, spaceFits, StepAnalysis.verify, Loan.Bound.fits]
+
+theorem Bill.checked {i : Account α} {j : Account β} (p : Block i j) {b : Bill}
+    (env : Providers) (ok : b.check p = true) (a : α) (s n : Nat)
+    (room : i.size a + b.growth ≤ n) :
+    let r := (Prog.call (p.link env)).run sem a s
+    (Growth i j a r.1 b.growth ∧ Covered i j a r (b.allowance.plan.atSize n)) ∧
+    Debit.Paid b.debits (j.view r.1) (i.phi a) (j.phi r.1) r.2.steps := by
+  obtain ⟨space,proof⟩ := Bool.and_eq_true_iff.mp ok
+  obtain ⟨g,c,f⟩ := of_decide_eq_true space
+  have enough : i.size a + p.portable.growth ≤ n :=
+    Nat.le_trans (Nat.add_le_add_left g _) room
+  have old := (p.priced env).invoke
+  obtain ⟨⟨grow,cap⟩,steps,cells,frame⟩ := old.paid a s n enough
+  have usual (fits : (Bill.cached p).offer.steps.fits b.offer.steps = true) :=
+    steps.weaken (v := Demand.ofGate (b.offer.steps.eval n) 0)
+      ⟨Loan.Bound.fits_sound fits n, by
+        have le := Loan.Bound.fits_sound fits n
+        change (Demand.ofGate ((Bill.cached p).offer.steps.eval n) 0).net ≤ _
+        simp [Demand.ofGate,le]⟩
+  obtain ⟨price,terms⟩ := p.stepAnalysis.call.verify_sound proof env a s n enough usual
+  refine ⟨⟨⟨Nat.le_trans grow (Nat.add_le_add_left g _),?_⟩,price,
+    cells.weaken ⟨c,Int.le_trans old.cells (Int.ofNat_le.mpr c)⟩,
+    frame.trans ⟨f,old.frames⟩⟩,terms⟩
+  change p.portable.growth ≤ b.growth at g
+  change _ ≤ _ + _ + 2*p.portable.growth at cap
+  omega
+
 theorem Bill.dispatch {i : Account α} {j : Account β} (p : Block i j) {b : Bill}
-    (env : Providers) (ok : (Bill.cached p).covers b = true) :
-    PriceBound i j (.call (p.link env)) b.allowance := by
-  have h := (p.priced env).invoke
-  apply h.declare
-  refine Allowance.Le.trans ?_ (Bill.refines ok)
-  refine ⟨Nat.le_refl _, fun n => ?_⟩
-  exact ⟨.refl _, ⟨Nat.le_refl _, h.cells⟩, ⟨Nat.le_refl _, h.frames⟩⟩
+    (env : Providers) (ok : b.check p = true) :
+    PriceBound i j (.call (p.link env)) b.allowance :=
+  ⟨Int.le_refl _, Int.le_refl _, fun a s n room => (Bill.checked p env ok a s n room).1⟩
+
+theorem Bill.debited {i : Account α} {j : Account β} (p : Block i j) {b : Bill}
+    (env : Providers) (ok : b.check p = true) (a : α) (s : Nat) :
+    let r := (Prog.call (p.link env)).run sem a s
+    Debit.Paid b.debits (j.view r.1) (i.phi a) (j.phi r.1) r.2.steps :=
+  (Bill.checked p env ok a s _ (Nat.le_refl _)).2
 
 theorem Bill.covers_sound {a b : Bill} (ok : a.covers b = true) (n : Nat) :
     a.growth ≤ b.growth ∧ (a.budget n).steps ≤ (b.budget n).steps ∧
@@ -69,7 +111,7 @@ theorem Bill.covers_sound {a b : Bill} (ok : a.covers b = true) (n : Nat) :
   exact ⟨g, Nat.add_le_add_left steps n, Nat.add_le_add_left c (2*n), f⟩
 
 theorem Bill.refl (b : Bill) : b.covers b = true := by
-  simp [covers, Loan.Bound.fits]
+  simp [covers, spaceFits, Loan.Bound.fits, Debit.covers_refl]
 
 open Scalar.Parse (Parser pop accept expect amount)
 
@@ -89,6 +131,6 @@ def Bill.parse : Parser (Option Bill) := do
   let frames ← amount
   expect "growth"
   let growth ← amount
-  return some ⟨growth,steps,⟨cells,0⟩,⟨frames,0⟩⟩
+  return some ⟨growth,⟨steps,⟨cells,0⟩,⟨frames,0⟩⟩,[]⟩
 
 end Lorenz.Named

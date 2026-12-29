@@ -1,4 +1,5 @@
 import Lorenz.Allowance
+import Lorenz.Debit
 import Lorenz.Post.Path
 import Lorenz.Admission
 import Lorenz.FlowStore
@@ -163,6 +164,7 @@ abbrev Value (xs : Fields) := (layout xs).denote
 structure Bill where
   growth : Nat
   offer : Offer
+  debits : List Debit := []
 
 def Bill.budget (b : Bill) (n : Nat) : Budget :=
   ⟨n + b.offer.steps.eval (n + b.growth), 2*n + b.offer.cells.peak, b.offer.frames.peak⟩
@@ -198,6 +200,9 @@ structure Signature.Implementation (b : Signature) where
   internal : code.internal = true
   facts : ∀ x s, Fact.Satisfies b.clauses ((layout b.params).measure.view x)
     ((layout b.results).measure.view (code.run sem x s).1)
+  debited : ∀ x s, let r := code.run sem x s
+    Debit.Paid b.bill.debits ((layout b.results).measure.view r.1)
+      ((layout b.params).measure.phi x) ((layout b.results).measure.phi r.1) r.2.steps
 
 end Lorenz.Named
 

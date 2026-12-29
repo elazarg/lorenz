@@ -137,7 +137,7 @@ structure Procedure where
   body : Chunk params
   checked : body.ys = results
   bill : Bill
-  paid : (Bill.cached body.code).covers bill = true
+  paid : bill.check body.code = true
   clauses : List Fact.Clause
   internal : body.code.internal = true
   certified : Fact.check (layout params) body.code.flow clauses = true
@@ -165,6 +165,7 @@ def Procedure.implementation (p : Procedure) (env : Providers) : p.signature.Imp
   priced := Bill.dispatch _ env p.paid
   internal := (p.body.code.internal_ok env).trans p.internal
   facts := p.link_obeys env
+  debited := Bill.debited _ env p.paid
 
 /-- The body selected at a direct call, including the original fallback. -/
 def Procedure.binding (p : Procedure) (env : Providers) : p.signature.Implementation :=
@@ -211,6 +212,10 @@ def Procedure.invoke (p : Procedure) : Code (layout p.params) (layout p.body.ys)
       change Prog.call (p.body.code.link .original) = Prog.call p.body.code.code
       rw [p.body.code.original]
     localPrice := p.localPrice.cut
+    stepAnalysis := StepAnalysis.summary (u := p.bill.allowance)
+      (fun e => (choose e).priced) (Fact.publish (layout p.body.ys) p.clauses)
+      (fun e x s => Fact.publish_sound _ _ ((choose e).facts x s))
+      p.bill.debits (fun e => (choose e).debited)
     portable := p.bill.allowance
     shaped := fun env => (choose env).shaped
     priced := fun env => (choose env).priced
@@ -626,13 +631,14 @@ private def signature (ts : Types) (input : Bool) : Parser Fields := do
     expect ","
   throw "signature exceeds 64 fields"
 
-private def head (ts : Types) : Parser (String × Fields × Fields × Option Bill × List Fact.Clause × Body) := do
+private def head (ts : Types) : Parser (String × Fields × Fields × Option Bill × List Debit × List Fact.Clause × Body) := do
   let key ← name
   let params ← signature ts true
   let outputs ← if ← accept "returns" then signature ts false else pure (params.filter (·.2 != .word))
   let budget ← Bill.parse
+  let debits ← debitClauses ts outputs
   let clauses ← postconditions ts params outputs
-  return (key, params, outputs, budget, clauses, ← block)
+  return (key, params, outputs, budget, debits, clauses, ← block)
 
 /-- Report an actual unproved clause, including for multi-clause contracts. -/
 def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []) (ts : Types := {}) (site : Site := {}) :
@@ -641,7 +647,7 @@ def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []
   let mut ps := initial
   for _ in [:129] do
     let "proc" :: tail := input | return (ps, input)
-    let ⟨(key,params,outputs,limit,clauses,body),rest⟩ ← up (((head ts).run tail).mapError (site.report input))
+    let ⟨(key,params,outputs,limit,debits,clauses,body),rest⟩ ← up (((head ts).run tail).mapError (site.report input))
     if lib.names.contains key || ps.any (·.key == key) then throw s!"duplicate function '{key}'"
     let mut p ← (build ts lib ps 32 site params body).mapError (site.report input)
     for (param,k) in params do
@@ -654,13 +660,14 @@ def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []
     let proc ← if hInternal : finish.internal = true then
       match yes : Fact.failure (layout params) finish.flow clauses with
       | none =>
-        let checked := fun (b : Bill) (paid : inferred.covers b = true) =>
+        let checked := fun (b : Bill) (paid : b.check finish = true) =>
           Procedure.mk key params outputs ⟨outputs,finish,p.ops,p.growth⟩ rfl b paid clauses
             hInternal (by simp [Fact.check, yes])
-        match limit with
-        | none => pure (checked inferred inferred.refl)
-        | some b =>
-          if h : inferred.covers b = true then pure (checked b h)
+        match limit, debits with
+        | none, [] => pure (checked inferred (Bill.check_cached finish))
+        | _, _ =>
+          let b := { (limit.getD inferred) with debits }
+          if h : b.check finish = true then pure (checked b h)
           else throw s!"cannot prove budget for '{key}'\ninferred {inferred.describe}\nlimit {b.describe}"
       | some gap => throw (site.report input s!"in '{key}', {gap.explain}")
     else throw (site.report input s!"in '{key}', only a pool may publish results or supply or recover a quota")

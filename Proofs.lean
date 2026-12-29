@@ -11,6 +11,7 @@ import Proofs.EncoderControl
 import Proofs.Primed
 import Proofs.Worker
 import Proofs.WorkerPrice
+import Proofs.Failover
 import Proofs.Session
 import Proofs.SendPair
 import Proofs.Stock

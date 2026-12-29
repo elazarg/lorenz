@@ -70,8 +70,39 @@ buffer is returned, so the two terms are equal. On growth or release
 they can differ. Treating a reduction in potential as fresh spendable
 quota would break the accounting.
 
+## Spending the refund through an interface
+
+The [source checker](../Lorenz/StepPricing.lean) now accepts
+`on out.right debit <= 3` on the fast provider. Keeping both ordinary
+bills fixed, give `attempt` a budget of `s + 18`. The checker can prove
+the 21-step deployment and its publication for every conforming
+replacement. With no refusal clause it cannot prove that budget.
+The slow provider fails the three-step promise. Publishing four on
+the fast provider is truthful, but too weak for this client.
+
+The [worker](../examples/quotas/worker.lorlib) publishes
+`on job.right debit <= 7`. The [failover wrapper](../examples/quotas/failover.lorlib)
+tries the backup only after refusal. Each attempt has one argument
+step. Its public bill falls from `s + 25` to `s + 21` at combined input
+length `s`. It also promises a debit of at most 13 on primary delivery.
+The public price covers all inputs, including when neither worker can
+deliver. The checker proves the refusal bound for every balance, even
+when the hypothetical peak exceeds the available cells. Actual
+admission still checks every gate.
+
+A [stronger Lean proof](../Proofs/Failover.lean) uses the exact
+worker law. Given a full primary of length `n ≥ 8`, a backup with
+credit and spare room, and at least one free cell, `n + 11` steps
+and two frames guarantee **one delivery and exactly one payment**.
+The other worker is unchanged. The caller need not predict which
+log will get the message. With positive credit, redirection costs
+`max(n + 9, 19)` at peak and 19 net. At length 7, the primary's
+usual 18-step budget is one short. At length 8 it suffices. This
+stronger claim needs the worker law as well as the source interface.
+
 ```sh
-lake build Proofs.WorkerPrice
+lake build lorenz Proofs.Failover
+python3 -B tests/debits.py
 lake env lean experiments/review/debits/Debit.lean
 python3 -B experiments/review/debits/replay.py
 ```

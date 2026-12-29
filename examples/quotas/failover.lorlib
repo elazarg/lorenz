@@ -1,0 +1,24 @@
+use "worker.lorlib";
+
+// A left exit marks the worker that sent the message. Two right exits
+// return both workers unchanged for a later retry.
+proc failover(Worker primary, Worker backup, word message)
+    returns ((Worker | Worker) primary, (Worker | Worker) backup)
+    budget steps s + 21 cells 2*s + 7 frames 2 growth 2
+    on primary.left debit <= 13
+    ensures primary.left.sent == primary.sent ++ [message]
+    ensures primary.right.sent == primary.sent
+    ensures backup.left.sent == backup.sent ++ [message]
+    ensures backup.right.sent == backup.sent {
+  resume(primary, message);
+  match primary {
+    left {
+      left primary Worker;
+      right backup Worker;
+    }
+    right {
+      right primary Worker;
+      resume(backup, message);
+    }
+  }
+}

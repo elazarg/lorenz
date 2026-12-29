@@ -22,23 +22,28 @@ def contract (b : Signature) : Contract b.Input b.Output where
     let i := (layout b.params).measure
     let j := (layout b.results).measure
     r.2.Fits (b.bill.budget (i.size a)) ∧ j.size r.1 ≤ i.size a + b.bill.growth ∧
-      Balanced i j a r ∧ r.2.Valid ∧ Fact.Satisfies b.clauses (i.view a) (j.view r.1)
+      Balanced i j a r ∧ r.2.Valid ∧ Fact.Satisfies b.clauses (i.view a) (j.view r.1) ∧
+      Debit.Paid b.bill.debits (j.view r.1) (i.phi a) (j.phi r.1) r.2.steps
 
 theorem Implementation.implements {b : Signature} (f : b.Implementation) :
     b.contract.Models (f.code.run sem) := by
   intro x s _
   have cost := f.billed _ x s (Nat.le_refl _)
-  exact ⟨cost.1, cost.2, f.shaped.balanced x s, Prog.run_valid Store.valid .., f.facts x s⟩
+  exact ⟨cost.1, cost.2, f.shaped.balanced x s, Prog.run_valid Store.valid .., f.facts x s, f.debited x s⟩
 
 private def bindBody (a : Procedure) (xs ys : Fields) (bill : Bill) (cs : List Fact.Clause)
     (h : a.params = xs) (k : a.body.ys = ys) (paid : a.bill.covers bill = true)
     (post : a.obeys cs) : Implementation ⟨a.key,xs,ys,bill,cs⟩ := by
   subst xs ys
-  refine ⟨.call a.body.code.code, .call a.body.code.shape, ?_, ?_, post⟩
+  refine ⟨.call a.body.code.code, .call a.body.code.shape, ?_, ?_, post, ?_⟩
   · have bound := (Bill.dispatch a.body.code .original a.paid).declare (Bill.refines paid)
     rwa [a.body.code.original] at bound
   · change a.body.code.code.internal = true
     rw [← a.body.code.original, a.body.code.internal_ok, a.internal]
+  · intro x s
+    have terms := Bill.debited a.body.code .original a.paid x s
+    rw [a.body.code.original] at terms
+    exact terms.weaken (Bool.and_eq_true_iff.mp paid).2
 
 def bind (b : Signature) (a : Procedure) (ok : b.accepts a = true) : b.Implementation := by
   rcases b with ⟨key,xs,ys,bill,cs⟩

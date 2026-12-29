@@ -136,4 +136,11 @@ theorem refusal_remaining (q : Quota "Calls") (b : Buffer) (s : Nat) (old : Job)
   simp only [sendPrice]
   split <;> simp [Usage.remaining, Demand.ofGate, Demand.zero, Demand.remaining] <;> omega
 
+def sendLaw : send.api.ReceiptLaw := fun ((q,b),v,_) s r =>
+  Worker.Outcome q b v s r.1.1 ∧ r.2 = sendPrice q b r.1.1
+
+theorem originalPrice : send.assumesReceipt .original sendLaw := by
+  rintro ⟨⟨q,b⟩,v,⟨⟩⟩ s
+  exact send_receipt q b v s
+
 end Lorenz.Library.Worker
