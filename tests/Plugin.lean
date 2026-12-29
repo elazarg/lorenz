@@ -60,7 +60,28 @@ private def checkDeployment {src bytes cap} (r : Replay src bytes cap) : IO Unit
   check ((Emit.module p.plan).data == bytes.data) "module differs from the kernel-checked fixture"
   check (decide (r.certificate.bill = cap)) "deployment price changed"
 
+private def testPrice (b : Loan.Bound) (inputs : List Nat) : IO Unit := do
+  let some gate := price b | throw (IO.userError "price gate missing")
+  for n in inputs do
+    let v := gate.eval (fun _ => BitVec.ofNat 32 n)
+    check ((v.map BitVec.toNat) == some (b.eval n)) s!"wrong gate at {n} for {b}"
+
+private def prices : IO Unit := do
+  let edges := (List.range 32).flatMap fun i => [2^i-1, 2^i, 2^i+1]
+  testPrice .depth (edges ++ [2^32-1])
+  let line : Loan.Bound := .mul (.lit 6) .size
+  let curve : Loan.Bound := .add (.mul .size .size) (.lit 6)
+  check (line.crossing curve == none && curve.crossing line == none) "two switches needed"
+  testPrice (.join line curve) (List.range 14)
+  let big : Loan.Bound := .lit (2^40)
+  check (big.crossing .size == some (2^40)) "large threshold"
+  testPrice (.mul (.join big .size) (.lit 0)) edges
+  check (Loan.Bound.crossing (.lit 2) .size == some 2) "width crossing"
+  let bulky := (List.range 16).foldl (fun b _ => Loan.Bound.join b .depth) line
+  check (price bulky |>.isSome) "dominance collapsed the nested gate"
+
 def main : IO Unit := do
+  prices
   checkDeployment Library.Receive.original
   checkDeployment Library.Receive.replacement
   casesFor decoder.provider 8 226 6

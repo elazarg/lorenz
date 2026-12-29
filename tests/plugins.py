@@ -208,6 +208,46 @@ plugin grid upto 128 publish with quota(Calls);
 """
 
 
+CHOICE = """stream sample(mut array dst, array input, word mode) returns word steps infer {
+  if mode {
+    for x in input { emit dst x; }
+  } else {
+    emit dst 0;
+    emit dst len(input);
+  }
+  return 1;
+}
+plugin sample upto 512 publish with quota(Calls);
+"""
+
+
+def prices(tmp):
+    """Exercise both sides of an inferred maximum and both gates at powers of two."""
+    src = tmp / "choice.lor"
+    for extra in ("", " budget steps 3*n + 8 + bits(n) width n + 2 + bits(n)"):
+        wasm = tmp / ("bits.wasm" if extra else "choice.wasm")
+        src.write_text(CHOICE.replace("upto 512", "upto 512" + extra))
+        quote = invoke("compile", src, wasm)
+        expect("bits(n)" if extra else "cells<=n + max(n, 2)", quote)
+        invoke("certify", src, wasm)
+        rows = []
+        expected = []
+        for n in (0, 1, 2, 3, 4, 7, 8, 9, 255, 256, 257, 511, 512, 513):
+            xs = list(range(n))
+            work = 3*n + 12 + n.bit_length() if extra else max(3*n + 1, 4) + 8
+            space = 2*n + 2 + n.bit_length() if extra else n + max(n, 2)
+            for mode in (0, 1):
+                for w, c in ((work, space), (work-1, space), (work, space-1)):
+                    rows.append((xs, [w, c, 1, 1, mode], True))
+                    accept = n <= 512 and w >= work and c >= space
+                    sent = (xs if mode else [0, n]) if accept else None
+                    expected.append((4 if accept else 0, sent))
+        if NODE:
+            for result, want in zip(engine(wasm, rows), expected, strict=True):
+                assert (result["status"], result["sent"]) == want
+        trace(src, wasm, rows[:24] + rows[-12:])
+
+
 def independent(tmp):
     """A different plugin, a word argument, linked helpers and nested scans."""
     src, wasm = tmp / "grid.lor", tmp / "grid.wasm"
@@ -250,3 +290,4 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         framing(Path(folder))
         independent(Path(folder))
+        prices(Path(folder))

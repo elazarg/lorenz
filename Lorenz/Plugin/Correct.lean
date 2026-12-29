@@ -6,7 +6,7 @@ import Lorenz.Plugin.Read
 # What a checked plugin guarantees
 
 Read a supported WebAssembly module as structured instruction sequences.
-The length gate precedes the two polynomial tests. All three budgets
+The length gate precedes the two price tests. All three budgets
 are checked before a scan. The only call is in the terminal sequence.
 The stream's validity flag decides whether the output is eligible for it.
 -/
@@ -55,8 +55,8 @@ theorem gates (len : xs.length < 2^32) :
   · have small : e.room.eval e.limit < 2^32 := by
       have := c.memory
       omega
-    obtain ⟨u,hu,vu⟩ := price_sound c.time w input c.clock le
-    obtain ⟨v,hv,vv⟩ := price_sound c.space w input small le
+    obtain ⟨u,hu,vu⟩ := price_sound c.time w size c.clock le
+    obtain ⟨v,hv,vv⟩ := price_sound c.space w size small le
     have cost : w 1 = steps := rfl
     have space : w 2 = cells := rfl
     have depth : w 3 = frames := rfl

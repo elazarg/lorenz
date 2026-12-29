@@ -200,7 +200,15 @@ A host that needs a deadline must enforce its own.
 
 The first target supports one reader, word parameters, linked scalar
 helpers, local assignments, conditionals, emissions, and nested
-single-reader scans. Use a polynomial budget for both work and width.
+single-reader scans. Both gates accept sums, products and `bits(n)`. The
+compiler also handles maxima inferred from branches. For example, a
+stream that copies the input or emits two words needs `n + max(n, 2)`
+cells. A [checked crossing](../Lorenz/Loan/Crossing.lean) lets the guest
+choose the larger arm by comparing the length with 2. When the checker
+cannot find a single switch, the guest compares the two values. A
+[bit length](../Lorenz/Plugin/Depth.lean) takes five tests even for zero.
+The guest checks length before evaluating either price. Each expanded
+gate must fit the expression limits of 32,768 nodes and depth 512.
 The input, scratch and 32-bit step ceiling must fit at the declared
 limit. General owning pools, multiple readers, indexed probes, zip and
 merge are outside this open target. A closed pool still uses its

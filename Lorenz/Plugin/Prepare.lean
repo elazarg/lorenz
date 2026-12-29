@@ -53,8 +53,8 @@ def prepare (e : Entry) : Except String (Prepared e) := do
   let pages := max 1 ((e.room.eval e.limit + 16383) / 16384)
   let ⟨space⟩ ← requireProof (0 < pages ∧ pages ≤ 65536 ∧ e.room.eval e.limit ≤ pages * 16384)
     "input and scratch exceed the 32-bit address space"
-  let ⟨steps,ts⟩ ← requireValue (price e.work) "give the plugin a polynomial step budget"
-  let ⟨cells,cs⟩ ← requireValue (price e.room) "give the plugin a polynomial width budget"
+  let ⟨steps,ts⟩ ← requireValue (price e.work) "plugin step gate exceeds the expression size or depth limit"
+  let ⟨cells,cs⟩ ← requireValue (price e.room) "plugin width gate exceeds the expression size or depth limit"
   let ⟨result,found⟩ ← requireValue (slot keys "$result") "missing plugin result"
   let body ← match ok : lower (slot keys) f.body with
     | .error msg => throw msg

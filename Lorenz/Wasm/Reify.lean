@@ -255,6 +255,11 @@ private def reads (slot : Nat) : Nat → Expr → Nat → Option Nat
   | d+1, .select x y c, n+1 | d+1, .branch x y c, n+1 => do
     reads slot d c (← reads slot d y (← reads slot d x n))
 
+/-- Budget expanded instruction occurrences before emission. A shared
+expression can appear several times in the final instruction stream. -/
+def fitsExpr (slots : Nat) (e : Expr) (nodes : Nat := 32768) : Bool :=
+  (reads slots maxExprDepth e nodes).isSome
+
 private theorem reads_ok {slot depth fuel left : Nat} {e : Expr} {a b : Env}
     (ok : reads slot depth e fuel = some left) (agree : ∀ i, i < slot → a i = b i) :
     e.eval a = e.eval b := by

@@ -100,16 +100,6 @@ private def lowerTerm (slot : String → Option Nat) : Nat → (e : Scalar.Term 
       intro n bound
       simp [readsBelow, ru n bound, rv n bound, rt n bound]⟩
 
--- Guards and comparisons can reuse an operand. Count its expanded
--- occurrences before a downstream encoder or cost calculation visits it.
-private def remaining : Nat → Wasm.Expr → Nat → Option Nat
-  | 0, _, _ | _, _, 0 => none
-  | _+1, .const _, n+1 | _+1, .get _, n+1 => some n
-  | d+1, .eqz x, n+1 => remaining d x n
-  | d+1, .bin _ x y, n+1 => do remaining d y (← remaining d x n)
-  | d+1, .branch x y z, n+1 | d+1, .select x y z, n+1 => do
-    remaining d z (← remaining d y (← remaining d x n))
-
 private def checked (slot : String → Option Nat) (e : Scalar.Expr) :
     Except String {t : Wasm.Expr // Correct slot e.eval t} := do
   let some (⟨term,eq⟩,_) := (e.symbol .linked).run 65536
@@ -117,7 +107,7 @@ private def checked (slot : String → Option Nat) (e : Scalar.Expr) :
   unless (Scalar.Term.remaining 4096 [term]).isSome do
     throw "inconclusive: scalar formula exceeds expansion limit"
   let ⟨out,exec,reads⟩ ← lowerTerm slot Wasm.maxExprDepth term
-  unless (remaining Wasm.maxExprDepth out 32768).isSome do
+  unless Wasm.Kernel.fitsExpr Wasm.maxLocals out do
     throw "inconclusive: lowered scalar expression exceeds size or depth limit"
   return ⟨out, fun s w known => (exec s w known).trans (congrArg some (eq s).symm), reads⟩
 
