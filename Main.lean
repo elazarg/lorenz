@@ -2,6 +2,7 @@ import V
 import V.Demo
 import V.Wasm.Command
 import V.Wasm.Source
+import V.Gpu.Command
 
 open V
 
@@ -30,6 +31,7 @@ private def usage : String := String.intercalate "\n" [
   "Add --spends TAG=N,TAG=LOW..HIGH to verify, require or portable for spending bounds.",
   "Portable reports header spending separately. Use --spends to require a proof.",
   "Add --allow TAG=N,TAG=N to a pool command to cap grants. Use --allow - for none.",
+  "v gpu FILE FN [--inspect IMAGE.hsaco [--profile FILE]]  check a GPU map budget",
   "v target FILE [OPTIONS]              compare validated WebAssembly budgets",
   "v compile FILE NEW.wasm [OPTIONS]    write a checked standalone WebAssembly module",
   "v certify FILE MODULE.wasm [CAPS]    check bytes independently against the source",
@@ -313,9 +315,9 @@ private def namedCommand (mode : String) (root : Modules.Project) (args : List S
       unless args.isEmpty || args == ["--resources"] do throw usage
       return root.describe false (!args.isEmpty)
     unless mode == "check" && args.isEmpty do throw "expected a pool"
-    return root.describe true
+    return Gpu.Command.summary root (root.describe true)
   withPool root limits fun p => do
-    if mode == "check" then return (← checkPool p args).val
+    if mode == "check" then return Gpu.Command.summary root (← checkPool p args).val
     if mode == "portable" then return ← portablePool p args
     let block := p.block
     let evaluate := fun values => evalBlock mode block values p.pool.grants
@@ -548,6 +550,11 @@ private def dispatch (args : List String) (limits : Limits) : IO (Except String 
   | ["check", path, "--against", ref] =>
     if limits.isSome then return .error "--allow requires a pool"
     return ← against path ref
+  | "gpu" :: path :: key :: opts =>
+    match ← withSource path (fun _ => .error "gpu requires named source")
+        (fun root => Gpu.Command.find root key) with
+    | .error e => return .error (located path e)
+    | .ok job => return (← Gpu.Command.run job opts).mapError (located path)
   | ["comptime", path] =>
     return (← withSource path (fun _ => .error "comptime requires named source")
       (fun root => .ok root.stageReport)).mapError (located path)

@@ -1,0 +1,52 @@
+import V.Gpu.Check
+import V.Project
+
+/-! GPU commands never launch a kernel. Reports concern the selected
+entry point and the allocation assumptions in the supplied profile. -/
+namespace V.Gpu.Command
+
+def summary (p : Modules.Project) (msg : String) :=
+  String.intercalate "\n" (msg :: p.jobs.map Job.describe)
+
+private def loadProfile (path : String) : IO (Except String Profile) := do
+  let src ← Modules.readText path
+  return do
+    let tokens ← Scalar.lex (← src)
+    let (p,_) ← Parse.profile.run tokens
+    pure p
+
+private def loadImage (path : System.FilePath) : IO (Except String ByteArray) := do
+  try
+    let stat ← path.metadata
+    if stat.type != .file then return .error "expected a regular GPU code object"
+    if stat.byteSize.toNat > Elf.maxBytes then return .error "GPU code object too large"
+    let bytes ← IO.FS.withFile path .read fun h => h.read (Elf.maxBytes+1).toUSize
+    if bytes.size != stat.byteSize.toNat then return .error "incomplete GPU code object read"
+    return .ok bytes
+  catch _ => return .error s!"cannot read '{path}'"
+
+def find (root : Modules.Project) (name : String) : Except String Job := do
+  let some j := root.jobs.find? (·.helper.name == name)
+    | throw s!"no GPU request for '{name}' in this file"
+  return j
+
+private def usage := "v gpu FILE FN [--inspect IMAGE.hsaco [--profile FILE]]"
+
+def run (job : Job) (args : List String) : IO (Except String String) := do
+  if args.isEmpty then return .ok job.describe
+  let [mode,file] := args.take 2 | return .error usage
+  if mode != "--inspect" then return .error usage
+  let mut p := none
+  match args.drop 2 with
+  | [] => pure ()
+  | ["--profile",path] =>
+    match ← loadProfile path with
+    | .error e => return .error e
+    | .ok profile => p := some profile
+  | _ => return .error usage
+  let bytes ← loadImage file
+  return do
+    let r ← inspect job p (← bytes)
+    return "resource declarations fit (instructions unchecked)\n" ++ r.describe
+
+end V.Gpu.Command

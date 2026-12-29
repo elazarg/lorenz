@@ -1,5 +1,6 @@
 import V.Pool
 import V.Resume
+import V.Gpu.Contract
 
 /-! Elaboration of the import graph. Procedures close over the exact
 typed code that was visible in their own module. The export list controls
@@ -72,6 +73,7 @@ structure Project extends Scope where
   tail : List String := []
   site : Site := {}
   stages : Comptime.File := {}
+  jobs : List Gpu.Job := []
 
 def Project.types (p : Project) := p.ownerTypes p.path
 
@@ -126,7 +128,7 @@ private def link (cache : List (FilePath × Project)) (file : SourceFile) :
       else "export list must precede declarations"))
   let ⟨parsed⟩ ← up (parseStaged scope.lib tokens file.site)
   let lib := parsed.lib
-  let rest := parsed.tail
+  let ⟨jobs,rest⟩ ← up ((Gpu.Parse.jobs lib.words).run parsed.tail file.site.report)
   for p in ps do
     if lib.names.contains p.key then throw s!"duplicate function '{p.key}'"
   let (allProcs,tail) ← Named.procedures lib rest ps ts file.site
@@ -145,6 +147,9 @@ private def link (cache : List (FilePath × Project)) (file : SourceFile) :
   for key in selected do
     unless keys.contains key do throw s!"unknown export '{key}'"
   if !tail.isEmpty && visible.isSome then throw "an export list belongs in a library"
+  for job in jobs do
+    unless selected.contains job.helper.name do
+      throw s!"GPU request needs exported helper '{job.helper.name}'"
   -- No filtering during elaboration. Imported definitions retain their
   -- original bindings when selected for re-export.
   let mut publicBindings := []
@@ -154,7 +159,7 @@ private def link (cache : List (FilePath × Project)) (file : SourceFile) :
         unless (f.params ++ f.results).all (Named.visible selected ·.2) do
           throw s!"export the owner types in the signature of '{f.key}'"
       publicBindings := (scope.find? d.key).getD ⟨file.path,d⟩ :: publicBindings
-  return ⟨⟨publicBindings.reverse⟩,file.path,tail,file.site,parsed.stages⟩
+  return ⟨⟨publicBindings.reverse⟩,file.path,tail,file.site,parsed.stages,jobs⟩
 
 abbrev Registry := List (FilePath × Project)
 
