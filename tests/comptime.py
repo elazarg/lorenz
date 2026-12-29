@@ -161,6 +161,22 @@ pool steps 10 cells 2 frames 0 delivers ([@result]) {
     invoke("check", new, "--against", old)
     expect("relink changed the client pool source", invoke("relink", src, old, new, reject=True))
 
+    # A replacement must not change a staged plugin limit either.
+    src.write_text("""
+use "@result.lorlib";
+comptime result = tag();
+stream pass(mut array dst, array input) returns word steps infer {
+  for x in input { emit dst x; }
+  return 1;
+}
+plugin pass upto @result publish with quota(Calls);
+""")
+    expect("input<=11", invoke("check", src))
+    for command in [("relink", src, old, new), ("target", src, "--replace", old, new)]:
+        expect("relink changed the client plugin source", invoke(*command, reject=True))
+    new.write_text(provider)
+    expect("identical admission gates", invoke("relink", src, old, new))
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:

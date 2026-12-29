@@ -465,7 +465,7 @@ private def relinkGraphs {α : Type} (files provider : List Modules.SourceFile) 
               let ok ← compareLibraries impl spec
               visit ⟨client,candidate,same.2,entry,imports,plan,impl,spec,rest,orig,found,swap,
                 by rw [same.1]; exact rebuilt,supplied,ok.property⟩ ok.val
-          else throw "relink changed the client source"
+          else throw s!"relink changed the client {client.tail.headD ""} source"
         | .ok [] => throw "empty dependency graph"
         | .error e => throw e
 
