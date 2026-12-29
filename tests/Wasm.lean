@@ -14,6 +14,14 @@ example : strict.eval (fun _ => 1) = none := by decide
 example : (Expr.bin .shl (.const 7) (.const 32)).eval (fun _ => 0) = some 7 := by decide
 example : safe.cost = ⟨5,2,1⟩ := by decide
 
+-- The source can rule out an expensive arm that would trap. That
+-- cannot justify hoisting both operands into an eager select.
+example : safe.analyze (fun _ => ⟨1,100⟩) = some ⟨⟨9,9⟩,⟨3,1,1⟩⟩ := by decide
+example : safe.analyze (fun _ => Range.any) = none := by decide
+example : strict.analyze (fun _ => ⟨1,100⟩) = none := by decide
+example : (Expr.bin .rem (.get 0) (.const 10)).analyze (fun _ => Range.any) =
+    some ⟨⟨0,9⟩,⟨3,2,0⟩⟩ := by decide
+
 private def sum : Module :=
   ⟨1,.save (.bin .mul (.get 0) (.get 0)) (.ret (.bin .add (.get 0) (.get 1))),.empty⟩
 

@@ -28,9 +28,22 @@ def Body.eval (env : Env) (slot : Nat) : Body → Option Word
 def Cost.save (e k : Cost) : Cost :=
   ⟨e.ops + 1 + k.ops,max e.stack k.stack,max e.control k.control⟩
 
+theorem Cost.Le.save {x x' k k' : Cost} (h : x.Le x') (g : k.Le k') :
+    (x.save k).Le (x'.save k') := by simp only [Cost.Le,Cost.save] at *; omega
+
 def Body.cost : Body → Cost
   | .ret e => e.cost.unary
   | .save e rest => e.cost.save rest.cost
+
+def Body.spent (env : Env) (slot : Nat) : Body → Cost
+  | .ret e => (e.spent env).unary
+  | .save e rest => (e.spent env).save
+    (rest.spent (store env slot ((e.eval env).getD 0)) (slot+1))
+
+theorem Body.spent_le (env : Env) (slot : Nat) (b : Body) : (b.spent env slot).Le b.cost := by
+  induction b generalizing env slot with
+  | ret e => exact (e.spent_le env).unary
+  | save e _ ih => exact (e.spent_le env).save (ih _ _)
 
 /-- The final `return` and each store cost one instruction. No stack debris
 may survive from one statement to the next. -/
@@ -42,25 +55,34 @@ def Body.run (cap d : Nat) : Body → Env → Nat → Nat → Option (Word × Na
     let ([v],k+1) ← e.run env cap [] n d | none
     rest.run cap d (store env slot v) (slot+1) k
 
-theorem Body.funded {b : Body} {env : Env} {slot : Nat} {w : Word}
+theorem Body.funded_path {b : Body} {env : Env} {slot : Nat} {w : Word}
     (h : b.eval env slot = some w) (n cap d : Nat)
-    (steps : b.cost.ops ≤ n) (space : b.cost.stack ≤ cap) (labels : b.cost.control ≤ d) :
-    ∃ left, b.run cap d env slot n = some (w,left) ∧ n ≤ left + b.cost.ops := by
+    (steps : (b.spent env slot).ops ≤ n) (space : (b.spent env slot).stack ≤ cap)
+    (labels : (b.spent env slot).control ≤ d) :
+    ∃ left, b.run cap d env slot n = some (w,left) ∧ n = left + (b.spent env slot).ops := by
   induction b generalizing env slot n with
   | ret e =>
-    simp only [cost, Cost.unary] at steps space labels ⊢
-    obtain ⟨_|k,eq,le⟩ := Expr.funded (e := e) h [] n cap d (by omega) (by simpa) labels
+    simp only [spent, Cost.unary] at steps space labels ⊢
+    obtain ⟨_|k,eq,le⟩ := Expr.funded_path (e := e) h [] n cap d (by omega) (by simpa) labels
     · omega
     exact ⟨k,by simp [run,eq],by omega⟩
   | save e rest ih =>
-    simp only [cost, Cost.save] at steps space labels ⊢
     simp only [eval,bind,Option.bind_eq_some_iff] at h
     obtain ⟨v,hv,hk⟩ := h
-    obtain ⟨_|k,eq,le⟩ := Expr.funded hv [] n cap d (by omega)
+    simp only [spent,Cost.save,hv,Option.getD_some] at steps space labels ⊢
+    obtain ⟨_|k,eq,le⟩ := Expr.funded_path hv [] n cap d (by omega)
       (by simp only [List.length_nil,Nat.zero_add]; omega) (by omega)
     · omega
     obtain ⟨left,exec,spent⟩ := ih hk k (by omega) (by omega) (by omega)
     exact ⟨left,by simp [run,eq,exec],by omega⟩
+
+theorem Body.funded {b : Body} {env : Env} {slot : Nat} {w : Word}
+    (h : b.eval env slot = some w) (n cap d : Nat)
+    (steps : b.cost.ops ≤ n) (space : b.cost.stack ≤ cap) (labels : b.cost.control ≤ d) :
+    ∃ left, b.run cap d env slot n = some (w,left) ∧ n ≤ left + b.cost.ops := by
+  obtain ⟨o,t,c⟩ := spent_le env slot b
+  obtain ⟨left,exec,eq⟩ := funded_path h n cap d (by omega) (by omega) (by omega)
+  exact ⟨_,exec,by omega⟩
 
 structure Module where
   arity : Nat
@@ -80,8 +102,10 @@ structure Bill extends Cost where
   bytes : Nat
   deriving DecidableEq, Repr
 
-def Module.bill (m : Module) (size : Nat) : Bill :=
-  ⟨m.body.cost,m.arity + m.body.locals,m.pages,size⟩
+def Module.price (m : Module) (size : Nat) (cost : Cost) : Bill :=
+  ⟨cost,m.arity + m.body.locals,m.pages,size⟩
+
+def Module.bill (m : Module) (size : Nat) : Bill := m.price size m.body.cost
 
 def Bill.Fits (need limit : Bill) : Prop :=
   need.ops ≤ limit.ops ∧ need.stack ≤ limit.stack ∧ need.control ≤ limit.control ∧
@@ -101,8 +125,19 @@ theorem Module.funded {m : Module} {size : Nat} {limit : Bill} {env : Env} {w : 
     (h : m.body.eval env m.arity = some w) (ok : (m.bill size).Fits limit) :
     ∃ left, m.execute size env limit = some (w,left) ∧ limit.ops ≤ left + m.body.cost.ops := by
   obtain ⟨steps,space,control,rest⟩ := ok
-  simp only [bill] at rest
+  simp only [bill,price] at rest
   rw [execute,ite_eq_left rest]
   exact Body.funded h _ _ _ steps space control
+
+theorem Module.funded_path {m : Module} {size : Nat} {limit : Bill} {env : Env}
+    {w : Word} {k : Cost} (h : m.body.eval env m.arity = some w)
+    (bound : (m.body.spent env m.arity).Le k) (ok : (m.price size k).Fits limit) :
+    ∃ left, m.execute size env limit = some (w,left) ∧
+      limit.ops = left + (m.body.spent env m.arity).ops := by
+  obtain ⟨steps,space,control,rest⟩ := ok
+  simp only [price] at rest
+  rw [execute,ite_eq_left rest]
+  exact Body.funded_path h _ _ _ (Nat.le_trans bound.1 steps)
+    (Nat.le_trans bound.2.1 space) (Nat.le_trans bound.2.2 control)
 
 end V.Wasm

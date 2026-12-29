@@ -84,12 +84,63 @@ def Cost.branch (c x y : Cost) : Cost :=
   ⟨c.ops + 1 + max x.ops y.ops, max c.stack (max x.stack y.stack),
     max c.control (max x.control y.control + 1)⟩
 
+def Cost.enter (c k : Cost) : Cost :=
+  ⟨c.ops + 1 + k.ops, max c.stack k.stack, max c.control (k.control + 1)⟩
+
+def Cost.join (a b : Cost) : Cost :=
+  ⟨max a.ops b.ops,max a.stack b.stack,max a.control b.control⟩
+
+def Cost.Le (a b : Cost) : Prop :=
+  a.ops ≤ b.ops ∧ a.stack ≤ b.stack ∧ a.control ≤ b.control
+
+namespace Cost
+variable {x x' y y' c c' : Cost}
+
+theorem Le.refl (x : Cost) : x.Le x := by simp [Le]
+theorem Le.trans (h : x.Le y) (g : y.Le c) : x.Le c := by unfold Le at *; omega
+theorem Le.unary (h : x.Le x') : x.unary.Le x'.unary := by simp only [Le,Cost.unary] at *; omega
+theorem Le.binary (h : x.Le x') (g : y.Le y') : (x.binary y).Le (x'.binary y') := by
+  simp only [Le,Cost.binary] at *; omega
+theorem Le.select (h : x.Le x') (g : y.Le y') (f : c.Le c') :
+    (x.select y c).Le (x'.select y' c') := by simp only [Le,Cost.select] at *; omega
+theorem Le.enter (f : c.Le c') (g : x.Le x') : (c.enter x).Le (c'.enter x') := by
+  simp only [Le,Cost.enter] at *; omega
+theorem Le.left (h : x.Le x') (y : Cost) : x.Le (x'.join y) := by
+  simp only [Le,join] at *; omega
+theorem Le.right (h : y.Le y') (x : Cost) : y.Le (x.join y') := by
+  simp only [Le,join] at *; omega
+
+end Cost
+
 def Expr.cost : Expr → Cost
   | .const _ | .get _ => ⟨1,1,0⟩
   | .eqz x => x.cost.unary
   | .bin _ x y => x.cost.binary y.cost
   | .select x y c => x.cost.select y.cost c.cost
   | .branch c x y => c.cost.branch x.cost y.cost
+
+/-- Count only instructions on the selected path, including both inputs
+to an eager selection. This is used only on nontrapping evaluations. -/
+def Expr.spent (env : Env) : Expr → Cost
+  | .const _ | .get _ => ⟨1,1,0⟩
+  | .eqz x => (x.spent env).unary
+  | .bin _ x y => (x.spent env).binary (y.spent env)
+  | .select x y c => (x.spent env).select (y.spent env) (c.spent env)
+  | .branch c x y => (c.spent env).enter
+    (if c.eval env = some 0 then y.spent env else x.spent env)
+
+theorem Expr.spent_le (env : Env) (e : Expr) : (e.spent env).Le e.cost := by
+  induction e with
+  | const | get => exact .refl _
+  | eqz _ ih => exact ih.unary
+  | bin _ _ _ x y => exact x.binary y
+  | select _ _ _ x y c => exact x.select y c
+  | branch c x y hc hx hy =>
+    change ((c.spent env).enter _).Le (c.cost.enter (x.cost.join y.cost))
+    apply hc.enter
+    split
+    · exact hy.right _
+    · exact hx.left _
 
 abbrev Stack := List Word
 abbrev State := Stack × Nat
@@ -117,24 +168,24 @@ def Expr.run (env : Env) (cap : Nat) : Expr → Stack → Nat → Nat → Option
     let (test :: rest,k+1) ← c.run env cap s n (d+1) | none
     if test = 0 then y.run env cap rest k d else x.run env cap rest k d
 
-theorem Expr.funded {env : Env} {e : Expr} {w : Word} (h : e.eval env = some w)
-    (s : Stack) (n cap d : Nat) (steps : e.cost.ops ≤ n)
-    (space : s.length + e.cost.stack ≤ cap) (labels : e.cost.control ≤ d) :
-    ∃ left, e.run env cap s n d = some (w :: s,left) ∧ n ≤ left + e.cost.ops := by
+theorem Expr.funded_path {env : Env} {e : Expr} {w : Word} (h : e.eval env = some w)
+    (s : Stack) (n cap d : Nat) (steps : (e.spent env).ops ≤ n)
+    (space : s.length + (e.spent env).stack ≤ cap) (labels : (e.spent env).control ≤ d) :
+    ∃ left, e.run env cap s n d = some (w :: s,left) ∧ n = left + (e.spent env).ops := by
   induction e generalizing s n d w with
   | const a | get a =>
     cases h
-    simp only [cost] at steps space ⊢
+    simp only [spent] at steps space ⊢
     exact ⟨n-1,by simp [run,push,show s.length < cap by omega,show 0 < n by omega],by omega⟩
   | eqz x ih =>
-    simp only [cost,Cost.unary] at steps space labels ⊢
+    simp only [spent,Cost.unary] at steps space labels ⊢
     simp only [eval, Option.map_eq_some_iff] at h
     obtain ⟨v,hv,rfl⟩ := h
     obtain ⟨_|k,eq,le⟩ := ih hv s n d (by omega) space labels
     · omega
     exact ⟨k,by simp [run,eq],by omega⟩
   | bin op x y ix iy =>
-    simp only [cost,Cost.binary] at steps space labels ⊢
+    simp only [spent,Cost.binary] at steps space labels ⊢
     simp only [eval,bind,Option.bind_eq_some_iff] at h
     obtain ⟨a,hx,b,hy,ok⟩ := h
     obtain ⟨m,mx,f⟩ := ix hx s n d (by omega) (by omega) (by omega)
@@ -143,7 +194,7 @@ theorem Expr.funded {env : Env} {e : Expr} {w : Word} (h : e.eval env = some w)
     · omega
     exact ⟨k,by simp [run,mx,my,ok],by omega⟩
   | select x y c ix iy ic =>
-    simp only [cost,Cost.select] at steps space labels ⊢
+    simp only [spent,Cost.select] at steps space labels ⊢
     simp only [eval,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at h
     obtain ⟨a,hx,b,hy,v,hc,rfl⟩ := h
     obtain ⟨m,mx,f⟩ := ix hx s n d (by omega) (by omega) (by omega)
@@ -154,9 +205,9 @@ theorem Expr.funded {env : Env} {e : Expr} {w : Word} (h : e.eval env = some w)
     · omega
     exact ⟨k,by simp [run,mx,my,mc],by omega⟩
   | branch c x y ic ix iy =>
-    simp only [cost,Cost.branch] at steps space labels ⊢
     simp only [eval,bind,Option.bind_eq_some_iff] at h
     obtain ⟨v,hc,ok⟩ := h
+    simp only [spent,Cost.enter,hc,Option.some.injEq] at steps space labels ⊢
     cases d with
     | zero => omega
     | succ d =>
@@ -164,10 +215,20 @@ theorem Expr.funded {env : Env} {e : Expr} {w : Word} (h : e.eval env = some w)
       · omega
       split at ok
       · rename_i zero
+        simp only [zero,ite_true] at steps space labels ⊢
         obtain ⟨l,eq,f⟩ := iy ok s k d (by omega) (by omega) (by omega)
         exact ⟨l,by simp [run,mc,zero,eq],by omega⟩
       · rename_i nonzero
+        simp only [nonzero,ite_false] at steps space labels ⊢
         obtain ⟨l,eq,f⟩ := ix ok s k d (by omega) (by omega) (by omega)
         exact ⟨l,by simp [run,mc,eq]; intro h; exact (nonzero h).elim,by omega⟩
+
+theorem Expr.funded {env : Env} {e : Expr} {w : Word} (h : e.eval env = some w)
+    (s : Stack) (n cap d : Nat) (steps : e.cost.ops ≤ n)
+    (space : s.length + e.cost.stack ≤ cap) (labels : e.cost.control ≤ d) :
+    ∃ left, e.run env cap s n d = some (w :: s,left) ∧ n ≤ left + e.cost.ops := by
+  obtain ⟨o,t,c⟩ := spent_le env e
+  obtain ⟨left,exec,eq⟩ := funded_path h s n cap d (by omega) (by omega) (by omega)
+  exact ⟨_,exec,by omega⟩
 
 end V.Wasm
