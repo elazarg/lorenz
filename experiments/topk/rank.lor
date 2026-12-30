@@ -1,0 +1,23 @@
+// Break ties by increasing position. Zeroes are also the padding value.
+stream rank(mut array out, array slots, array data)
+    budget steps 25*len(slots)*len(data) + 14*len(slots) + 5 width len(slots) {
+  let cap = 4294967295;
+  let previous = 0;
+  for slot in slots {
+    let pos = 0;
+    let winner = 0;
+    let picked = 0;
+    for x in data {
+      set pos = pos + 1;
+      if ((x < cap) | ((x == cap) & (pos > previous))) & (x > winner) {
+        set winner = x;
+        set picked = pos;
+      }
+    }
+    emit out winner;
+    set cap = winner;
+    set previous = picked;
+  }
+}
+
+plugin rank upto 4096 accept 1 publish with quota(Calls);

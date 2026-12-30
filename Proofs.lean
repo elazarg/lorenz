@@ -13,6 +13,7 @@ import Proofs.Merge
 import Proofs.MergePlugin
 import Proofs.UnpackBytes
 import Proofs.HistogramBytes
+import Proofs.TopKBytes
 import Proofs.Unpack
 import Proofs.Interfaces
 import Proofs.Encoder

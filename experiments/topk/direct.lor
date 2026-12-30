@@ -1,0 +1,28 @@
+// Same scalar-k interface and padded result as topk.lor, with no selection pass.
+stream direct(mut array out, array data, word k) returns word steps infer {
+  if k <= 512 {
+    let cap = 0xffffffff;
+    let used = 0;
+    repeat min(k, 512) {
+      let winner = 0;
+      let count = 0;
+      for x in data {
+        if x < cap {
+          set winner = max(winner, x);
+        } else {
+          set count = count + (x == cap);
+        }
+      }
+      if count > used {
+        set used = used + 1;
+      } else {
+        set cap = winner;
+        set used = 1;
+      }
+      emit out cap;
+    }
+  }
+  return k <= 512;
+}
+
+plugin direct upto 4096 publish with quota(Calls);

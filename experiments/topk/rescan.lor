@@ -1,0 +1,26 @@
+// The slot values are immaterial. Their length is the requested k.
+stream rescan(mut array out, array slots, array data)
+    budget steps 11*len(slots)*len(data) + 16*len(slots) + 5 width len(slots) {
+  let cap = 0xffffffff;
+  let used = 0;
+  for slot in slots {
+    let winner = 0;
+    let count = 0;
+    for x in data {
+      if x < cap {
+        set winner = max(winner, x);
+      } else {
+        set count = count + (x == cap);
+      }
+    }
+    if count > used {
+      set used = used + 1;
+    } else {
+      set cap = winner;
+      set used = 1;
+    }
+    emit out cap;
+  }
+}
+
+plugin rescan upto 4096 accept 1 publish with quota(Calls);
