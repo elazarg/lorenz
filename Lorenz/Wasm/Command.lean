@@ -145,6 +145,20 @@ def word (h : Scalar.Helper) (opt : Options) (list : Bool) (input : Option ByteA
   let advice ← Kernel.fromModule s.best.checked
   return {out with message := out.message ++ "\n" ++ advice.clauses}
 
+/-- A host can send the exact bytes it will instantiate. Streams may
+return partial chunks. Read through EOF while enforcing the file limit. -/
+def readStdin : IO (Except String ByteArray) := do
+  try
+    let input ← IO.getStdin
+    let mut bytes := ByteArray.empty
+    repeat
+      let chunk ← input.read 65536
+      if chunk.isEmpty then return .ok bytes
+      if bytes.size + chunk.size > maxModuleBytes then
+        return .error "WebAssembly module too large"
+      bytes := bytes ++ chunk
+  catch _ => return .error "cannot read WebAssembly module from standard input"
+
 def read (path : System.FilePath) : IO (Except String ByteArray) := do
   try
     let stat ← path.metadata

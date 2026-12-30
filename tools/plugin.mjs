@@ -1,5 +1,6 @@
-// Host for certified Lorenz plugins. Check submitted bytes with lorenz certify
-// first. The host owns the allowance and copies the payload before publishing.
+// Host for certified Lorenz plugins. Use loadCertified to check submitted
+// bytes, or load for bytes already checked by the caller.
+import { spawnSync } from 'node:child_process'
 import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
@@ -143,9 +144,21 @@ function stageFile(view, offset, path, length) {
   }
 }
 
-function instantiate(bytes) {
-  const binary = ArrayBuffer.isView(bytes)
+// Bind the certificate to a private copy, before the engine sees any
+// module code. The same copy is used for instantiation and preflight.
+function instantiate(bytes, check) {
+  const view = ArrayBuffer.isView(bytes)
     ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)
+  const binary = check ? new Uint8Array(view) : view
+  const required = check && Array.from(check.lengths, word)
+  if (check) {
+    const argv = ['certify', check.source, '-', '--lengths', required.join(','), ...check.options]
+    const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary })
+    if (result.error) throw result.error
+    if (result.status !== 0 || !result.stdout.toString().startsWith('certified plugin ')) {
+      throw Error(result.stderr.toString().trim() || 'plugin certification failed')
+    }
+  }
   const module = new WebAssembly.Module(binary)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
   const match = names.length === 1 && /^run([1-9][0-9]*)?$/.exec(names[0].name)
@@ -186,6 +199,9 @@ function instantiate(bytes) {
         { length: run.length - readers }, (_, i) => word(args[i]))
       const sources = Array.from({ length: readers }, (_, i) => inputs[i])
       const lengths = sources.map(input => files ? fileLength(input) : word(input.length))
+      if (required && (lengths.length !== required.length || lengths.some((n, i) => n !== required[i]))) {
+        throw Error('input lengths differ from the certified request')
+      }
       const params = [lengths[0], steps, cells, frames, calls, ...lengths.slice(1), ...words]
       if (!admitted(...params)) {
         if (run(...params) !== 0) throw Error('inconsistent plugin admission')
@@ -216,9 +232,18 @@ function instantiate(bytes) {
 
 // One reader takes a flat vector as before. Multi-reader plugins take
 // one vector per reader, in the order of the stream signature.
-export function load(bytes) {
-  const { readers, invoke } = instantiate(bytes)
+function runner({ readers, invoke }) {
   return (input, args, publish) => invoke(readers === 1 ? [input] : input, args, publish)
+}
+
+export function load(bytes) {
+  return runner(instantiate(bytes))
+}
+
+// Certify once and reuse the instance for arbitrary inputs of the same
+// lengths. Supply trusted source and compiler options from the host.
+export function loadCertified(bytes, source, lengths, options = []) {
+  return runner(instantiate(bytes, { source, lengths, options }))
 }
 
 function parse(s) {
@@ -229,6 +254,12 @@ function parse(s) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [path, ...args] = process.argv.slice(2)
+    const at = args.indexOf('--certify')
+    const check = at < 0 ? null : args.splice(at + 1)
+    if (check) {
+      args.pop()
+      if (!check.length) throw Error('expected --certify SOURCE [CAPS]')
+    }
     const files = args[0] === '--bytes'
     if (files) args.shift()
     const inputs = [args.shift()]
@@ -237,7 +268,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       inputs.push(args.shift())
     }
     if (!path || inputs.some(x => !x) || args.length < 4) {
-      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | --bytes PATH [--reader-bytes PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH]')
+      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | --bytes PATH [--reader-bytes PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH] [--certify SOURCE [CAPS]]')
     }
     let publish
     if (args.at(-1) === '--refuse') {
@@ -255,8 +286,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         }
       }
     }
-    const { invoke } = instantiate(readFileSync(path))
     const sources = files ? inputs : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))
+    const { invoke } = instantiate(readFileSync(path), check && {
+      source: check[0], lengths: sources.map(s => files ? fileLength(s) : s.length), options: check.slice(1)
+    })
     console.log(JSON.stringify(invoke(sources, args.map(parse), publish, files)))
   } catch (error) {
     console.error(error.message)

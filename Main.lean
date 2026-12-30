@@ -48,6 +48,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz target FILE [OPTIONS]               compare validated WebAssembly budgets",
   "lorenz compile FILE NEW.wasm [OPTIONS]     write a checked standalone WebAssembly module",
   "lorenz certify FILE MODULE.wasm [CAPS]     check bytes independently against the source",
+  "For certify, use - in place of MODULE.wasm to read the bytes from standard input.",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
   "Use --from-header to deny storage below a named pool's cell minimum and keep all other decisions.",
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
@@ -671,7 +672,7 @@ private def target (op path : String) (args : List String) (limits : Limits) :
   if req.word.isSome && swap.isSome then return .error "--replace requires a plugin target"
   let mut bytes := none
   if op == "certify" then
-    match ← Wasm.Command.read file with
+    match ← (if file == "-" then Wasm.Command.readStdin else Wasm.Command.read file) with
     | .error e => return .error e
     | .ok b => bytes := some b
   let mut submitted := []

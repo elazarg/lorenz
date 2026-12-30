@@ -1,5 +1,6 @@
 """Exercise separate immutable inputs, admission before staging and the host ABI."""
 import json
+import os
 from pathlib import Path
 import random
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from plugin_meter import MASK, Module
+from source import CLI
 from plugins import EX, NODE, ROOT, WABT, engine, expect, invoke, report
 
 PAYOUT = EX / "payout.lor"
@@ -39,7 +41,7 @@ def wire(readers):
 
 def node(wasm, *args, reject=False):
     p = subprocess.run([NODE, ROOT / "tools/plugin.mjs", wasm, *map(str, args)],
-                       capture_output=True, text=True, timeout=10)
+                       capture_output=True, text=True, timeout=10, env=dict(os.environ, LORENZ=str(CLI)))
     if reject:
         assert p.returncode and not p.stdout, (p.stdout, p.stderr)
         return p.stderr
@@ -137,10 +139,62 @@ def request_ops(source, wasm, ns, extra=()):
     return cap
 
 
+def checked_host(tmp, wasm, cap):
+    # Certify against a private copy, then change both caller-owned inputs
+    # to the loader. Only the certified lengths may reach the input reader.
+    program = """
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {loadCertified} from './tools/plugin.mjs'
+const [path, src, cap] = process.argv.slice(1)
+const lengths = [4, 128]
+const bytes = readFileSync(path)
+const run = loadCertified(bytes, src, lengths, ['--request-ops', cap, '--pages', '1'])
+bytes.fill(0)
+lengths.reverse()
+const table = [1, 5, 2, 8, ...Array(124).fill(0)]
+const args = [5635, 136, 1, 1, 9]
+const trap = Array(128)
+Object.defineProperty(trap, 0, {get() { throw Error('unexpected read') }})
+let calls = 0
+const send = () => { ++calls; return true }
+assert.throws(() => run([trap, [1,2,3,4]], args, send), /lengths differ/)
+assert.equal(run([[1,2,2,7], trap], [5634, ...args.slice(1)], send).status, 0)
+assert.equal(run([[1,6,2,3], table], args, send).status, 1)
+assert.deepEqual(run([[1,2,2,7], table], args, send).sent, [1,2,2,7])
+assert.deepEqual(run([[2,7,1,2], table], args, send).sent, [2,7,1,2])
+assert.equal(calls, 2)
+"""
+    subprocess.run([NODE, "--input-type=module", "-e", program, wasm, LENGTHS, str(cap)],
+                   cwd=ROOT, check=True, timeout=10, env=dict(os.environ, LORENZ=str(CLI)))
+    batch, policy, output = (tmp / name for name in ("batch", "policy", "checked-output"))
+    batch.write_bytes(bytes([1, 2, 2, 7]))
+    policy.write_bytes(bytes([1, 5, 2, 8] + [0] * 124))
+    args = ("--bytes", batch, "--reader-bytes", policy, 5635, 136, 1, 1, 9,
+            "--write", output, "--certify", LENGTHS, "--request-ops")
+    expect("--request-ops allows", node(wasm, *args, cap-1, reject=True))
+    new = tmp / "payout-lengths-once.wasm"
+    expect("--request-ops allows", node(new, *args, cap, *SWAP, reject=True))
+    node(new, *args, 20000, reject=True)  # Wrong source
+    invalid = tmp / "trailing.wasm"
+    invalid.write_bytes(wasm.read_bytes() + b"\\x00")
+    node(invalid, *args, cap, reject=True)
+    assert not output.exists()
+    assert node(wasm, *args, cap)["status"] == 4
+    assert output.read_bytes() == batch.read_bytes()
+    print("Checked host binding to submitted bytes, reader lengths and a request cap")
+
+
 def check_requests(tmp):
     wasm = tmp / "payout-lengths.wasm"
     opts = ["--lengths", "4,128"]
     small = request_ops(LENGTHS, wasm, [4, 128])
+    # Pipes may split the input and trailing data must never be ignored.
+    for data, status in [(wasm.read_bytes(), 0), (b"", 1), (wasm.read_bytes() + bytes(65536), 1)]:
+        p = subprocess.run([CLI, "certify", LENGTHS, "-", *opts], input=data, capture_output=True, timeout=10)
+        assert p.returncode == status and bool(p.stdout) == (status == 0), p.stderr
+    if NODE:
+        checked_host(tmp, wasm, small)
     large = request_ops(LENGTHS, wasm, [128, 4])
     assert request_ops(LENGTHS, wasm, [0, 512]) < small < large
     assert request_ops(LENGTHS, wasm, [512, 512]) == report(invoke("target", LENGTHS))["ops"]

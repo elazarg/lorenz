@@ -280,6 +280,38 @@ runtime gate or change the bytes. Before relying on a request bound,
 match the actual lengths and binary to the ones certified. Both counts
 exclude the cost of the host callback.
 
+The sample host can bind the certificate to a private copy of the module
+and the actual lengths before instantiation. Pass `--certify` and the
+trusted source after the usual arguments. Put all compiler caps and
+any `--replace OLD NEW` after that. For this six-word by four-word
+request the ceiling is 2,269.
+
+```sh
+LORENZ="$l" node tools/plugin.mjs "$dir/by-length.wasm" 501,2500,733,1200,501,700 \
+  --reader 501,3200,733,1200 1249 16 1 1 4400 \
+  --certify "$client" --pages 1 --request-ops 2269
+```
+
+Lower the last number to 2,268 and the host refuses to load the module.
+A certification error occurs before any guest status or call. The host
+uses the `lorenz` executable on `PATH` unless `LORENZ` points to another
+copy. The command `lorenz certify SOURCE -` reads the submitted bytes
+from standard input, so the engine consumes the same bytes checked by
+the compiler even if the file is replaced.
+
+For repeated calls from JavaScript, use a trusted source path and bind
+the lengths once. The returned function checks the lengths on each call,
+before accessing the elements. Other data of the same lengths are fine.
+
+```js
+import {loadCertified} from './tools/plugin.mjs'
+
+const run = loadCertified(bytes, 'examples/plugins/payout-lengths.lor',
+  [6, 4], ['--pages', '1', '--request-ops', '2269'])
+const reply = run([[501,2500,733,1200,501,700], [501,3200,733,1200]],
+  [1249,16,1,1,4400], publish)
+```
+
 ## Set a portable price
 
 ```text
@@ -404,8 +436,9 @@ Stage the next input explicitly. Unused memory can retain old data.
 The trusted host can see scratch on invalid input. Only the length
 passed to `publish` identifies the current attempted payload.
 
-Use `certify` with the intended source and caps before instantiating a
-submitted binary. Bounds cover guest instructions, memory pages,
+`load` assumes the caller already certified these exact bytes against
+the intended source and caps. For submitted bytes, use
+[`loadCertified`](#check-the-guest-budget-for-one-request). Bounds cover guest instructions, memory pages,
 locals and stack resources. They exclude input staging, compilation,
 instantiation, host work and scheduling. A call credit limits attempts.
 A host that needs a deadline must enforce its own.
