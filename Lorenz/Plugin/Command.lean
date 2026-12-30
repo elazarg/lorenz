@@ -2,7 +2,7 @@ import Lorenz.Plugin.Chain.Source
 import Lorenz.Plugin.Chain.Search
 import Lorenz.Plugin.Chain.Trace
 import Lorenz.Plugin.Search
-import Lorenz.Plugin.GateMeter
+import Lorenz.Plugin.Denial
 import Lorenz.Wasm.Command
 
 /-! Frontend for source execution, compilation and independent binary replay. -/
@@ -234,6 +234,23 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     throw "expected a plugin command"
   return summary client
 
+/-- Machine-readable limits for exactly the submitted bytes and lengths.
+Only fixed field names and natural numbers enter this format. Keep the
+standalone checker independent of Lean's elaboration libraries. -/
+private def quoteJson (client : Entry ⊕ Chain) (a : Build) (ns : List Nat) : String :=
+  let src := (host client).quote ns
+  let denied := a.gate.denialOps
+  let depth := match client with | .inl _ => 1 | .inr _ => 2
+  let fields := fun (items : List (String × Nat)) =>
+    String.intercalate "," (items.map fun (name,n) => "\"" ++ name ++ "\":" ++ toString n)
+  let source := fields [("steps",src.steps),("cells",src.cells),("frames",src.frames),("calls",1)]
+  let guest := fields [("ops",a.opsAt ns),("frames",depth),("pages",a.bill.pages),
+    ("bytes",a.bill.bytes),("locals",a.bill.locals),("stack",a.bill.stack),("control",a.bill.control)]
+  let denial := fields [("steps",denied.steps),("cells",denied.cells),("frames",denied.frames)]
+  "{\"schema\":\"lorenz.plugin.v1\",\"lengths\":[" ++
+    String.intercalate "," (ns.map toString) ++ "],\"source\":{" ++ source ++
+    "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
+
 def target (root : Modules.Project) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result := do
@@ -245,6 +262,7 @@ def target (root : Modules.Project) (opt : Wasm.Command.Options)
   let ns := (opt.invocation.map (·.lengths)).getD []
   let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths
   let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra
+  if opt.invocation.any (·.json) then return ⟨quoteJson client a ns,a.bytes⟩
   let detail := match quote with
     | none => ""
     | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"

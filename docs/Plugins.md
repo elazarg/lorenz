@@ -73,15 +73,15 @@ byte, so a line break inside a field cannot split the output.
 
 ```sh
 l=.lake/build/bin/lorenz
-src=examples/plugins/csv-column.lor
-dir=$(mktemp -d)
-"$l" compile "$src" "$dir/column.wasm" --pages 1
-printf 'id,name\r\n1,"B,D"\r\n2,C' > "$dir/table.csv"
-n=$(wc -c < "$dir/table.csv")
-set -- --bytes "$dir/table.csv" "$((77*n+63))" "$((2*n+1))" 1 1 2 1
-"$l" trace "$src" "$@"
-node tools/plugin.mjs "$dir/column.wasm" "$@" --write "$dir/names"
-od -An -t u1 "$dir/names"
+csv=examples/plugins/csv-column.lor
+csvdir=$(mktemp -d)
+"$l" compile "$csv" "$csvdir/column.wasm" --pages 1
+printf 'id,name\r\n1,"B,D"\r\n2,C' > "$csvdir/table.csv"
+n=$(wc -c < "$csvdir/table.csv")
+set -- --bytes "$csvdir/table.csv" "$((77*n+63))" "$((2*n+1))" 1 1 2 1
+"$l" trace "$csv" "$@"
+node tools/plugin.mjs "$csvdir/column.wasm" "$@" --write "$csvdir/names"
+od -An -t u1 "$csvdir/names"
 ```
 
 Both runs produce `[66,44,68,0,67,0]`, the bytes for `B,D` and `C`
@@ -356,6 +356,7 @@ the **Wasm instructions** the guest can execute. Use the same certified
 module for every request, and pass lengths in reader order.
 
 ```sh
+client="$p/payout-lengths.lor"
 "$l" certify "$client" "$dir/by-length.wasm" --lengths 4,128 --request-ops 13000
 "$l" target "$client" --lengths 128,4
 "$l" target "$client" --lengths 4,128 \
@@ -404,9 +405,42 @@ import {loadCertified} from './tools/plugin.mjs'
 
 const run = loadCertified(bytes, 'examples/plugins/payout-lengths.lor',
   [6, 4], ['--pages', '1', '--request-ops', '2261'])
+const {source, guest} = run.quote
 const reply = run([[501,2500,733,1200,501,700], [501,3200,733,1200]],
-  [1249,16,1,1,4400], publish)
+  [source.steps, source.cells, source.frames, source.calls, 4400], publish)
 ```
+
+`run.quote` is frozen. The host obtains it in the same certification
+that checks the bytes. The unchecked `load` helper has no quote.
+Other hosts can read the same record from standard output.
+
+```sh
+"$l" certify "$client" "$dir/by-length.wasm" --lengths 6,4 --quote-json
+```
+
+The `lorenz.plugin.v1` record includes the ordered `lengths` and two
+sets of bounds. For these lengths `source` reserves 1,249 steps, 16 cells,
+one frame and at most one call. `guest.ops` is the instruction ceiling
+for **this request shape**. The remaining guest fields give the program's
+`bytes`, fixed `pages`, `locals`, `stack`, `control` and live guest `frames`.
+
+When serving a queue, reserve steps and instructions **before** running
+the guest. The same cells, frame slots and memory page can serve the next
+request. Debit calls by `reply.spent`, including refusals. A throwing
+callback has already spent a credit. Keep the work reservation and use
+the `PublicationError` receipt for its call debit. A reply alone cannot
+tell you how much work to refund. Two invalid requests with the same
+reply may have taken different paths.
+
+A source budget denial charges zero source steps and no credit. The
+guest still runs the gate. For certified lengths, take the first
+insufficient grant in order and reserve `guest.denialOps.steps`,
+`guest.denialOps.cells` or `guest.denialOps.frames`. All three are
+[instruction ceilings](../Lorenz/Plugin/Denial.lean). A shortage of
+call credits is handled after validation and needs the ordinary
+instruction reservation. See the [queue test](../tests/plugin_quote.mjs)
+for a worked example. The separate host preflight, staging and callback
+costs remain outside these figures.
 
 ## Set a portable price
 

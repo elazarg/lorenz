@@ -39,6 +39,7 @@ still cover every call, including those at other lengths. -/
 structure Invocation where
   lengths : List Nat
   ops : Option Nat
+  json : Bool := false
 
 structure Options where
   word : Option String
@@ -74,12 +75,16 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if fromHeader && word.isSome then throw "--from-header requires a named pool, incompatible with --word"
   let (args,sizes) ← take "--lengths" args
   let (args,budget) ← take "--request-ops" args
+  let json := args.contains "--quote-json"
+  if args.count "--quote-json" > 1 then throw "duplicate --quote-json"
+  if json && (!review || sizes.isNone) then throw "--quote-json requires certify with --lengths"
+  let args := args.erase "--quote-json"
   let mut invocation := none
   if let some raw := sizes then
     if word.isSome || fromHeader then throw "--lengths requires a plugin"
     let ns := (← CLI.parseArray raw).data.map BitVec.toNat
     let ops ← budget.mapM (CLI.natural "request operation limit")
-    invocation := some ⟨ns,ops⟩
+    invocation := some ⟨ns,ops,json⟩
   else if budget.isSome then throw "--request-ops requires --lengths"
   let (args,bound) ← take "--result" args
   let mut result := none

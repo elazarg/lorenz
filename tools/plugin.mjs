@@ -176,6 +176,36 @@ function stageFile(view, offset, path, length) {
   }
 }
 
+// The checker emits only fixed keys and natural numbers. Fail closed if
+// an older checker is selected or JS cannot represent a bound exactly.
+function certify(binary, check, required) {
+  const argv = ['certify', check.source, '-', '--lengths', required.join(','), '--quote-json',
+    ...check.options]
+  const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary, encoding: 'utf8' })
+  if (result.error) throw result.error
+  if (result.status !== 0) throw Error(result.stderr.trim() || 'plugin certification failed')
+  let quote
+  try {
+    quote = JSON.parse(result.stdout)
+  } catch {
+    throw Error('expected a certified plugin quote')
+  }
+  const fields = (obj, names) => names.every(k => Number.isSafeInteger(obj?.[k]) && obj[k] >= 0)
+  const limits = ['steps', 'cells', 'frames']
+  if (quote?.schema !== 'lorenz.plugin.v1' || !Array.isArray(quote.lengths) ||
+      quote.lengths.length !== required.length || required.some((n, i) => n !== quote.lengths[i]) ||
+      !fields(quote.source, [...limits, 'calls']) || quote.source.calls !== 1 ||
+      !fields(quote.guest, ['ops', 'frames', 'pages', 'bytes', 'locals', 'stack', 'control']) ||
+      quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
+    throw Error('invalid or unrepresentable certified plugin quote')
+  }
+  Object.freeze(quote.lengths)
+  Object.freeze(quote.source)
+  Object.freeze(quote.guest.denialOps)
+  Object.freeze(quote.guest)
+  return Object.freeze(quote)
+}
+
 // Bind the certificate to a private copy, before the engine sees any
 // module code. The same copy is used for instantiation and preflight.
 function instantiate(bytes, check) {
@@ -183,14 +213,7 @@ function instantiate(bytes, check) {
     ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)
   const binary = check ? new Uint8Array(view) : view
   const required = check && Array.from(check.lengths, word)
-  if (check) {
-    const argv = ['certify', check.source, '-', '--lengths', required.join(','), ...check.options]
-    const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary })
-    if (result.error) throw result.error
-    if (result.status !== 0 || !result.stdout.toString().startsWith('certified plugin ')) {
-      throw Error(result.stderr.toString().trim() || 'plugin certification failed')
-    }
-  }
+  const quote = check && certify(binary, check, required)
   const module = new WebAssembly.Module(binary)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
   const match = names.length === 1 && /^run([1-9][0-9]*)?$/.exec(names[0].name)
@@ -266,15 +289,17 @@ function instantiate(bytes, check) {
       active = undefined
     }
   }
-  return { readers, invoke }
+  return { readers, invoke, quote }
 }
 
 // One reader takes a flat vector as before. Multi-reader plugins take
 // one vector per reader, in the order of the stream signature.
 // Asynchronous callbacks are unsupported. A throw or a non-Boolean reply
 // raises PublicationError with the debit for this invocation.
-function runner({ readers, invoke }) {
-  return (input, args, publish) => invoke(readers === 1 ? [input] : input, args, publish)
+function runner({ readers, invoke, quote }) {
+  const run = (input, args, publish) => invoke(readers === 1 ? [input] : input, args, publish)
+  if (quote) Object.defineProperty(run, 'quote', { value: quote, enumerable: true })
+  return run
 }
 
 export function load(bytes) {

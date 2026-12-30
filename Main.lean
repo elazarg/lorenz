@@ -56,6 +56,7 @@ private def usage : String := String.intercalate "\n" [
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
   "For plugins, --lengths CSV quotes guest work at those lengths. --request-ops N checks that bound.",
+  "With certify --lengths, add --quote-json to return source and guest bounds as JSON.",
   "For pools, --receipt-bytes N caps bytes read by the host per result, including its header.",
   "Use --word FN for a visible word helper and --result N for a result ceiling.",
   "Add --suggest to --word or gpu --certify to recover checked source clauses.",
