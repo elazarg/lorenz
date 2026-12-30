@@ -1,3 +1,4 @@
+import Lorenz.Scalar
 import Lorenz.Loan.Price
 import Lorenz.Loan.Control
 import Lorenz.Loan.Schedule

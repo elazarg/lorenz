@@ -43,7 +43,7 @@ def generate (p : Procedure) (limit : Nat) : Except String (Artifact p limit) :=
           | throw s!"unsupported operation in owning procedure '{p.key}'"
         unless w.plan.fits do throw "inconclusive: owning procedure exceeds 32768 symbolic visits"
         match generated : planScript w.plan keys limit with
-        | none => throw s!"cannot lower '{p.key}' to bounded owner operations within the scalar fragment and budget"
+        | none => throw s!"unsupported or oversized operation in '{p.key}' within the owner scalar fragment and budget"
         | some script =>
           unless script.fits do throw "inconclusive: expanded owner expressions exceed 32768 nodes"
           return ⟨keys,h,resultOk,unique,w,script,generated⟩

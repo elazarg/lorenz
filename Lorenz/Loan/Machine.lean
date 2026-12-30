@@ -1,6 +1,6 @@
 import Lorenz.Buffer
 import Lorenz.Loan.Range
-import Lorenz.Scalar
+import Lorenz.ScalarOp
 
 /-!
 # Fixed-length register machine

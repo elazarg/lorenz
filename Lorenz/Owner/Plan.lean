@@ -1,5 +1,6 @@
 import Lorenz.Store
 import Lorenz.ScalarExpr
+import Lorenz.Loan.Program
 
 /-!
 # Projection of an owning procedure
@@ -38,6 +39,8 @@ inductive Plan where
   | fill
   | cancel
   | push
+  | snapshot
+  | scan (f : Loan.Func) (rest : List (String × Kind)) (key : String) (args : Scalar.Args)
   deriving Repr
 
 namespace Plan
@@ -118,6 +121,15 @@ def eval : Plan → Tree → Nat → Option (Tree × Usage)
       let n := xs.length
       let c := max 1 (2*n)
       some (.pair (.atom (c-(n+1))) out,⟨.ofGate (2+n) 0,.ofGate c n,.zero⟩)
+  | .snapshot, .pair (.atom spare) (.words xs), _ =>
+    some (.pair (.pair (.atom spare) (.words xs)) (.atom (BitVec.ofNat 32 spare).toNat),.zero)
+  | .scan f rest key args, .pair (.pair (.atom spare) (.words xs)) t, _ =>
+    let v := Scalar.put (env rest t) s!"len({key})" (BitVec.ofNat 32 xs.length)
+    let ws := (args.run v).1
+    let out := f.run xs [] ws
+    let u := Usage.tick (f.execute xs [] ws).2.steps.peak
+    some (.pair (.atom out.2.toNat) (.pair (.pair (.atom spare) (.words out.1)) t),
+      (Usage.tick args.cost).seq u.invoke)
   | _, _, _ => none
 
 end Plan

@@ -21,6 +21,8 @@ import Lorenz.Next
 import Lorenz.Public
 import Lorenz.Loan.Adapter
 import Lorenz.Loan.Fixed
+import Lorenz.Loan.Measured.Init
+import Lorenz.Loan.Measured.Stream
 import Lorenz.Refinement
 import Lorenz.Cases
 import Lorenz.Stream.Merge

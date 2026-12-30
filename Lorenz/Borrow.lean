@@ -34,6 +34,7 @@ def pickLoan (key : String) (xs : Fields) : Except String (Pick xs .buffer) := d
     (by intro b; simp [Kind.measure, Account.totals, pair, wordSize])
     (fun m => [.pair m .unknown])
     (fun _ _ _ ok => ⟨_, List.mem_singleton_self _, ok, trivial⟩)
+  let snapshot := { snapshot with owner? := some ⟨.snapshot, fun _ _ => rfl⟩ }
   return ⟨(s!"{key}.spare",.word) :: p.rest,
     .seq p.take (.seq (.first snapshot) .assoc),
     .seq (.second (eraseWord (layout p.rest))) p.put⟩
@@ -129,10 +130,22 @@ private def pricedEdit {a b : Kind} (e : Edit a b) (charge : Nat → Fact.Mark �
       e.actual x ≤ charge n m) : Code a b :=
   { liftEdit e with localPrice := .edit e charge ok }
 
+/-- A loan on just its target has no external reader projections. Its argument
+table is prepaid once, outside the call, and a write preserves spare capacity. -/
+private theorem scan_eq (f : Loan.Func) (xs : Fields) (key : String) (args : Scalar.Args)
+    (b : Buffer) (v : Value xs) (s : Nat) :
+    (Owner.Plan.scan f xs key args).eval (.pair (bufferSize.view b) ((layout xs).measure.view v)) s =
+      let ws := arguments xs key args b v
+      let out := editBuffer f b [] ws
+      some (.pair (wordSize.view out.1) (.pair (bufferSize.view out.2) ((layout xs).measure.view v)),
+        (Usage.tick args.cost).seq (Usage.tick (f.execute b.data [] ws).2.steps.peak).invoke) := by
+  simp only [bufferSize, Owner.Plan.eval, owner_env, arguments_eq, editBuffer, wordSize,
+    Buffer.spare, f.length]
+
 def loan (f : Loan.Func) (xs : Fields) (key : String)
     (rs : List (Reader ((key,.buffer)::xs))) (args : Scalar.Args) :
     Code (.pair .buffer (layout xs)) (.pair .word (.pair .buffer (layout xs))) :=
-  .seq (prepay (.pair .buffer (layout xs)) args (fun (b,v) =>
+  let op := Block.seq (prepay (.pair .buffer (layout xs)) args (fun (b,v) =>
       Scalar.put (env xs v) s!"len({key})" (BitVec.ofNat 32 b.data.length)))
     (.call (pricedEdit (a := .pair (.pair .buffer (layout xs)) .writer)
     (b := .pair .word (.pair .buffer (layout xs))) {
@@ -184,6 +197,10 @@ def loan (f : Loan.Func) (xs : Fields) (key : String)
         exact Nat.le_trans (readerLimit_ok rs (b,v) (n := n)
           (by change b.data.length + (layout xs).measure.size v ≤ n; omega) h.fst bs mem)
           (Nat.le_max_right ..))))
+  { op with owner? := if empty : rs.isEmpty then some ⟨.scan f xs key args, by
+      obtain rfl := List.isEmpty_iff.mp empty
+      rintro ⟨b,v⟩ s
+      exact scan_eq f xs key args b v s⟩ else none }
 
 abbrev Packet (xs : Fields) := Kind.pair .buffer (layout xs)
 abbrev Ticket (xs : Fields) := Kind.pair .pending (layout xs)

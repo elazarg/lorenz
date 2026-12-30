@@ -1,5 +1,7 @@
 import Lorenz.Codec
 import Lorenz.Loan
+import Lorenz.Loan.Measured.Init
+import Lorenz.Loan.Measured.Stream
 import Lorenz.Project
 
 /-! Run from the project root with `lake env lean --run tests/Loan.lean`. -/
@@ -74,6 +76,34 @@ def verify (f : Loan.Func) (xs : List Word) (rs : List (List Word)) (args : List
 def words : Nat → List (List Word)
   | 0 => [[]]
   | n+1 => (words n).flatMap fun xs => [0 :: xs, 1 :: xs, 4294967295 :: xs]
+
+open Loan.Measured in
+def measured : IO Unit := do
+  let fs ← functions "
+    fn place(mut array data, word carry) steps infer {
+      let old = 0;
+      for x in data {
+        if x > carry { set old = x; set x = carry; set carry = old; }
+      }
+    }"
+  let f ← find fs "place"
+  let some p := checkShape f | throw (IO.userError "expected a measured loan")
+  let tail : List Word := [4294967295]
+  for (xs, expected, steps) in [([1,6],[1,4,6],30), ([5,6],[4,5,6],36),
+      ([6,1],[4,1,6],30)] do
+    let args := [4]
+    let direct := f.execute (xs ++ tail) [] args
+    check (direct.1.data.toList == expected && direct.2 == .tick steps) "source data or exact charge"
+    let s := Stream.Frame.start ["input"] ["value"] [xs] args
+    let loaded := Stream.Fold.exec [xs] (init f tail [.var "value"]) s
+    for send in [false,true] do
+      let t := Stream.Fold.exec [xs] (p.stream tail send) loaded
+      check (t.env tally == BitVec.ofNat 32 steps && t.env "value" == 4) "measured registers"
+      check (t.output.reverse == if send then expected else []) "measured writeback"
+  let sort ← find (← exampleFns "selection-sort") "selectionSort"
+  check (checkShape sort).isNone "nested loops are not a single measured scan"
+where
+  checkShape := Loan.Measured.check
 
 def codecAndSort : IO Unit := do
   let fs ← exampleFns "codec"
@@ -379,6 +409,7 @@ def contracts : IO Unit := do
 end LoanTest
 
 def main : IO Unit := do
+  LoanTest.measured
   LoanTest.codecAndSort
   LoanTest.distance
   LoanTest.heap
