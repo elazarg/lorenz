@@ -6,6 +6,8 @@ import Lorenz.Pool
 import Lorenz.Owner
 import Lorenz.Owner.Deployment
 import Lorenz.Delivery
+import Lorenz.Width
+import Lorenz.WidthCharge
 import Lorenz.Replace
 import Lorenz.Provider
 import Lorenz.Claims

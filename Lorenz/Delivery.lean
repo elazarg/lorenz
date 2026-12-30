@@ -55,28 +55,58 @@ private def assembled : Prog Op (Buffer × Value xs) (StreamResult xs) :=
 private theorem plan_quiet :
     (planCode f key rs args limit).history sem observe (b,v) space = [] := rfl
 
+/-- Equal planning decisions give equal results, charges and reservation
+events. Accepted widths reach both allocators unchanged. -/
+theorem stream_trace_eq_of_iff (other : Nat)
+    (agree : let w := (emission f key rs args b v).1.length
+      w ≤ limit ∧ w < 2^32 ↔ w ≤ other ∧ w < 2^32) :
+    (stream f xs key rs args limit).code.trace sem observe (b,v) space =
+      (stream f xs key rs args other).code.trace sem observe (b,v) space := by
+  change (assembled f key rs args limit).trace sem observe (b,v) space =
+    (assembled f key rs args other).trace sem observe (b,v) space
+  rw [Prog.trace_eq, Prog.trace_eq]
+  have orig := plan_run f key rs args b v limit space
+  have alt := plan_run f key rs args b v other space
+  simp only [← agree] at alt
+  by_cases hw : (emission f key rs args b v).1.length ≤ limit ∧
+      (emission f key rs args b v).1.length < 2^32
+  · simp only [ite_eq_left hw] at orig alt
+    simp only [assembled, attempt, Prog.run, Prog.thenRun, Prog.history, plan_quiet, orig, alt,
+      Sum.elim_inl, sem, observe, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hw.2,
+      Nat.min_eq_left hw.1, Nat.min_eq_left (agree.mp hw).1]
+  · simp only [ite_eq_right hw] at orig alt
+    simp only [assembled, Prog.run, Prog.thenRun, Prog.history, plan_quiet, orig, alt, Sum.elim_inr]
+
 /-- Lowering a call with a tighter public width preserves the exact result,
 charges and reservation events, including a refusal's shortfall. -/
 theorem streamLimit_trace :
     (stream f xs key rs args (streamLimit f rs limit)).code.trace sem observe (b,v) space =
-      (stream f xs key rs args limit).code.trace sem observe (b,v) space := by
-  change (assembled f key rs args (streamLimit f rs limit)).trace sem observe (b,v) space =
-    (assembled f key rs args limit).trace sem observe (b,v) space
-  rw [Prog.trace_eq, Prog.trace_eq]
-  have fit : (emission f key rs args b v).1.length ≤ streamLimit f rs limit ↔
-      (emission f key rs args b v).1.length ≤ limit :=
-    streamLimit_iff f rs v (arguments xs key args b v) limit
-  have orig := plan_run f key rs args b v limit space
-  have cut := plan_run f key rs args b v (streamLimit f rs limit) space
-  simp only [fit] at cut
-  by_cases hw : (emission f key rs args b v).1.length ≤ limit ∧
-      (emission f key rs args b v).1.length < 2^32
-  · simp only [ite_eq_left hw] at orig cut
-    simp only [assembled, attempt, Prog.run, Prog.thenRun, Prog.history, plan_quiet, orig, cut,
-      Sum.elim_inl, sem, observe, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hw.2,
-      Nat.min_eq_left hw.1, Nat.min_eq_left (fit.mpr hw.1)]
-  · simp only [ite_eq_right hw] at orig cut
-    simp only [assembled, Prog.run, Prog.thenRun, Prog.history, plan_quiet, orig, cut, Sum.elim_inr]
+      (stream f xs key rs args limit).code.trace sem observe (b,v) space :=
+  stream_trace_eq_of_iff f key rs args b v _ space _
+    (and_congr (streamLimit_iff f rs v (arguments xs key args b v) limit) Iff.rfl)
+
+/-- A bound on the input packet covers every reader, including aliases.
+A size-specific reservation price can therefore retain the source limit. -/
+theorem stream_min_trace {n w : Nat} (size : (Packet xs).measure.size (b,v) ≤ n)
+    (width : f.width n ≤ w) :
+    (stream f xs key rs args limit).code.trace sem observe (b,v) space =
+      (stream f xs key rs args (min limit w)).code.trace sem observe (b,v) space := by
+  apply stream_trace_eq_of_iff
+  have small : (layout xs).measure.size v ≤ n := Nat.le_trans (Nat.le_add_left ..) size
+  have fits : (emission f key rs args b v).1.length ≤ w :=
+    Nat.le_trans (f.bounded _ (arguments xs key args b v) n
+      (fun r h => Nat.le_trans (inputs_bound rs v r h) small)) width
+  simp only [Nat.le_min, fits, and_true]
+
+theorem stream_min_run {n w : Nat} (size : (Packet xs).measure.size (b,v) ≤ n)
+    (width : f.width n ≤ w) :
+    (stream f xs key rs args limit).code.run sem (b,v) space =
+      (stream f xs key rs args (min limit w)).code.run sem (b,v) space := by
+  have eq := stream_min_trace f key rs args b v limit space size width
+  change (assembled f key rs args limit).trace sem observe (b,v) space =
+    (assembled f key rs args (min limit w)).trace sem observe (b,v) space at eq
+  rw [Prog.trace_eq, Prog.trace_eq] at eq
+  exact (Prod.mk.inj eq).1
 
 private theorem run_plan :
     streamResult f key rs args b v limit space =

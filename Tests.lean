@@ -3,6 +3,15 @@ import Lorenz.Demo
 
 open Lorenz
 
+-- Each pass can append up to the entry size. A second pass sees the
+-- larger owner, up to the fixed limit on each request.
+private def doubleWidth : Static.Width := ⟨4096,1,0⟩
+example : (doubleWidth.times 0 2).eval 7 = 21 := by decide
+example : (doubleWidth.seq doubleWidth 3).eval 7 = 24 := by decide
+example : (doubleWidth.times 0 2).eval 4096 = 8192 := by decide
+example : (doubleWidth.times 0 2).eval 0 = 0 := by decide
+example : ((doubleWidth.times 0 2).fits ⟨8192,2,0⟩) = false := by decide
+
 -- A checked index needs a live bound even for a hand-built loan.
 example : (Loan.Block.seq (.act (.assign "i" (.lit 10)))
     (.act (.load "x" .target (.checked "i")))).indexOK [] = false := by decide
