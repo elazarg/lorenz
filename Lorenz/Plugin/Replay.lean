@@ -24,8 +24,7 @@ def client? (src : Source) : Option (Client src) := src.program? (P := fun _ => 
 
 def validate? (e : Entry) (bytes : ByteArray) (cap : Bill) :
     Option {c : Certificate e bytes // c.bill.Fits cap} := do
-  let .ok plan := prepare e | none
-  let .ok c := certify plan bytes | none
+  let .ok c := validate e bytes | none
   if h : c.bill.Fits cap then return ⟨c,h⟩ else none
 
 /-- Keep source projections independent of binary validation. In

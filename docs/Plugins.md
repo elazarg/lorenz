@@ -18,8 +18,8 @@ src=examples/plugins/receive.lor
 dir=$(mktemp -d)
 "$l" check "$src"
 "$l" price "$src" 6
-"$l" compile "$src" "$dir/read.wasm" --pages 1 --ops 151599
-"$l" certify "$src" "$dir/read.wasm" --pages 1 --ops 151599
+"$l" compile "$src" "$dir/read.wasm" --pages 1 --ops 135215
+"$l" certify "$src" "$dir/read.wasm" --pages 1 --ops 135215
 ```
 
 The framing format doubles a zero in the payload. A single `0,1`
@@ -269,30 +269,33 @@ module for every request, and pass lengths in reader order.
   --replace "$p/summarize.lorlib" "$p/summarize-once.lorlib"
 ```
 
-The first check succeeds with `guest_ops<=12183`. Swapping the lengths
-raises the ceiling to 577,499. The replacement needs a ceiling of 13,235
-at the original lengths despite its identical source gate. A failed
+The first check succeeds with `guest_ops<=12177`. Swapping the lengths
+raises the ceiling to 577,369. The replacement needs a ceiling of 12,173
+at the original lengths. At a limit of 12,175 the host can certify only
+the replacement despite identical source gates. The [comparison](../experiments/review/OPTIMIZE.md)
+also shows why the reference builds give a different answer. A failed
 check means the bound is too high to certify. Many paths cost less.
 
-`--ops` still limits the whole deployment (14,716,507 for this client).
-`--request-ops` checks a bound for the given lengths. It does not add a
-runtime gate or change the bytes. Before relying on a request bound,
-match the actual lengths and binary to the ones certified. Both counts
-exclude the cost of the host callback.
+`--ops` still limits the whole deployment (14,715,993 for this client).
+`--request-ops` checks a bound for the given lengths. The compiler can
+use it to select a fitting implementation. `certify` always checks the
+exact submitted bytes. There is no extra runtime gate. Match the actual
+lengths and binary to the ones certified. Both counts exclude the cost
+of the host callback.
 
 The sample host can bind the certificate to a private copy of the module
 and the actual lengths before instantiation. Pass `--certify` and the
 trusted source after the usual arguments. Put all compiler caps and
 any `--replace OLD NEW` after that. For this six-word by four-word
-request the ceiling is 2,269.
+request the ceiling is 2,261.
 
 ```sh
 LORENZ="$l" node tools/plugin.mjs "$dir/by-length.wasm" 501,2500,733,1200,501,700 \
   --reader 501,3200,733,1200 1249 16 1 1 4400 \
-  --certify "$client" --pages 1 --request-ops 2269
+  --certify "$client" --pages 1 --request-ops 2261
 ```
 
-Lower the last number to 2,268 and the host refuses to load the module.
+Lower the last number to 2,260 and the host refuses to load the module.
 A certification error occurs before any guest status or call. The host
 uses the `lorenz` executable on `PATH` unless `LORENZ` points to another
 copy. The command `lorenz certify SOURCE -` reads the submitted bytes
@@ -307,7 +310,7 @@ before accessing the elements. Other data of the same lengths are fine.
 import {loadCertified} from './tools/plugin.mjs'
 
 const run = loadCertified(bytes, 'examples/plugins/payout-lengths.lor',
-  [6, 4], ['--pages', '1', '--request-ops', '2269'])
+  [6, 4], ['--pages', '1', '--request-ops', '2261'])
 const reply = run([[501,2500,733,1200,501,700], [501,3200,733,1200]],
   [1249,16,1,1,4400], publish)
 ```
@@ -367,8 +370,28 @@ charges and the modeled target work on one input.
 
 Here the source uses 46 steps, nine cells and one frame. The complete
 pass needs a grant of 59 steps and 12 cells under this policy. The
-binary executes 226 instructions. Denial still executes the gate
+selected binary executes 202 instructions. Denial still executes the gate
 instructions even though it has zero source charge.
+
+## Select and trace a build
+
+`compile` and `target` try the reference plan and a plan with checked
+scalar and branch simplifications. They rank fitting modules by the
+chosen cost (`--min ops` by default). Use `--baseline` to reproduce
+the reference bytes. The source gates are identical. Both modules must
+pass the independent instruction reader. If none fit, the search
+has only ruled out the plans it tried.
+
+```sh
+"$l" compile "$src" "$dir/reference.wasm" --baseline
+"$l" trace "$src" --wasm "$dir/reference.wasm" 42,0,0,7,0,1 59 12 1 1
+"$l" trace "$src" --wasm "$dir/read.wasm" 42,0,0,7,0,1 59 12 1 1
+```
+
+The reference uses 226 operations here. The selected version takes 202.
+Both send `[42,0,7]`. `trace --wasm` first checks that the supplied module
+implements this source. With no module, `trace` follows the default build.
+For a different provider, pass the same `--replace` to each command.
 
 ## Change the provider without editing the client
 
@@ -391,8 +414,8 @@ results for these two bodies, including invalid inputs.
 
 | Decoder | Bytes | Worst ops up to 4,096 words | Ops on the six-word sample | Peak control depth |
 | --- | ---: | ---: | ---: | ---: |
-| Original | 321 | 151,599 | 226 | 6 |
-| Replacement | 321 | 143,407 | 234 | 5 |
+| Original | 312 | 135,215 | 202 | 6 |
+| Replacement | 312 | 127,023 | 214 | 5 |
 
 The second decoder tests for an escape first. It saves a comparison
 on the longest path and adds one on ordinary nonzero words. Recheck

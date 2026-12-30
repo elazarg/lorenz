@@ -1,5 +1,5 @@
 import Lorenz.Plugin.Source
-import Lorenz.Plugin.Emit
+import Lorenz.Plugin.Search
 import Lorenz.Plugin.GateMeter
 import Lorenz.Wasm.Command
 
@@ -66,21 +66,25 @@ private def details (first : String) (u : Usage) (m : Cost) :=
   let charge := s!"work={u.steps.peak} cells={u.cells.peak} frames={u.frames.peak}"
   s!"{first}\n{charge}\nops={m.ops} stack={m.stack} control={m.control}"
 
-private def simulate (e : Entry) (trace : Bool) (rs : Stream.Readers) (q : Request) :
+/-- Replay the specified bytes, or the same default build as `compile`. -/
+private def tracePlan (e : Entry) (trace : Bool) (input : Option ByteArray) :
+    Except String (Option Plan) := do
+  unless trace do return none
+  return some (← Plugin.select e {} [] none input []).checked.plan
+
+private def simulate (e : Entry) (trace : Option Plan) (rs : Stream.Readers) (q : Request) :
     Except String String := do
   let b := allowance q.steps q.cells q.frames
   let first := report (e.run rs q.words b q.calls.toNat (fun _ => !q.refuse)) q.calls
-  unless trace do return first
+  let some p := trace | return first
   let u := e.usage rs q.words b q.calls.toNat
-  let p := (← prepare e).plan
   return details first u (p.tally rs q.words q.steps q.cells q.frames q.calls)
 
 /-- On denial there is no input to stage, even if the file exceeds
 the guest's memory. The trace still includes the failed gate. -/
-private def denied (e : Entry) (trace : Bool) (ns : List Nat) (q : Request) : Except String String := do
+private def denied (trace : Option Plan) (ns : List Nat) (q : Request) : Except String String := do
   let first := report ⟨0,none⟩ q.calls
-  unless trace do return first
-  let p := (← prepare e).plan
+  let some p := trace | return first
   let env := Scalar.values (arguments ns q.words q.steps q.cells q.frames q.calls)
   let (some false,m) := Memory.gateMeter p env | throw "source and guest admission gates disagree"
   return details first .zero m
@@ -102,7 +106,7 @@ private def inputs (e : Entry) (first flag : String) (options : List String)
 
 /-- Check all file sizes and the complete budget before reading the first
 payload. A changed file size invalidates the admission decision. -/
-private def files (e : Entry) (trace : Bool) (paths : List String) (q : Request) :
+private def files (e : Entry) (trace : Option Plan) (paths : List String) (q : Request) :
     IO (Except String String) := do
   let mut files := []
   for name in paths do
@@ -117,7 +121,7 @@ private def files (e : Entry) (trace : Bool) (paths : List String) (q : Request)
   files := files.reverse
   let ns := files.map Prod.snd
   unless e.admitted ns (allowance q.steps q.cells q.frames) do
-    return denied e trace ns q
+    return denied trace ns q
   let mut rs := []
   for (path,n) in files do
     try
@@ -128,10 +132,10 @@ private def files (e : Entry) (trace : Bool) (paths : List String) (q : Request)
   return simulate e trace rs.reverse q
 
 def file (e : Entry) (trace : Bool) (first : System.FilePath) (args : List String)
-    (caps : Option Store.Spending) : IO (Except String String) :=
-  match inputs e first.toString "--reader-bytes" args caps with
-  | .error msg => pure (.error msg)
-  | .ok (paths,q) => files e trace paths q
+    (caps : Option Store.Spending) (input : Option ByteArray := none) : IO (Except String String) :=
+  match inputs e first.toString "--reader-bytes" args caps, tracePlan e trace input with
+  | .error msg, _ | _, .error msg => pure (.error msg)
+  | .ok (paths,q), .ok plan => files e plan paths q
 
 private def quoteAt (e : Entry) (ns : List Nat) : Except String String := do
   unless ns.length == e.provider.readers.length do
@@ -143,13 +147,13 @@ private def quoteAt (e : Entry) (ns : List Nat) : Except String String := do
   return s!"{detail}n={n} steps<={b.steps} cells<={b.cells} frames<=1 Calls<=1"
 
 def source (root : Modules.Project) (mode : String) (args : List String)
-    (caps : Option Store.Spending) : Except String String := do
+    (caps : Option Store.Spending) (input : Option ByteArray := none) : Except String String := do
   let e ← parse root
   if mode == "run" || mode == "trace" then
     let csv :: rest := args | throw "expected INPUT_CSV or --bytes FILE"
     let (raw,q) ← inputs e csv "--reader" rest caps
     let rs ← raw.mapM fun item => return (← CLI.parseArray item).data
-    return ← simulate e (mode == "trace") rs q
+    return ← simulate e (← tracePlan e (mode == "trace") input) rs q
   authorize caps 1
   if mode == "price" then
     let ns ← args.mapM (CLI.natural "input length")
@@ -158,17 +162,6 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     throw "expected a plugin command"
   return summary e
 
-/-- Query the same certified module for one invocation. No change to
-the guest, the admission policy, or the global certification request. -/
-private def priceRequest {e : Entry} {bytes : ByteArray} (a : Certificate e bytes)
-    (r : Wasm.Command.Invocation) : Except String String := do
-  let bill ← quoteAt e r.lengths
-  let guest := a.plan.boundAt r.lengths
-  if let some limit := r.ops then
-    unless guest.ops ≤ limit do
-      throw s!"request at lengths={r.lengths} needs a ceiling of {guest.ops} guest operations, --request-ops allows {limit}"
-  return s!"\nrequest {bill} guest_ops<={guest.ops}"
-
 def target (root : Modules.Project) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result := do
@@ -176,19 +169,13 @@ def target (root : Modules.Project) (opt : Wasm.Command.Options)
     throw "--from-header and --receipt-bytes require a closed pool"
   authorize caps 1
   let e ← parse root
-  let c ← prepare e
-  let mut best := input.getD (Emit.module c.plan)
-  for candidate in extra do
-    let _ ← (certify c candidate.bytes).mapError (fun msg => s!"{candidate.label} rejected: {msg}")
-    if candidate.bytes.size < best.size then best := candidate.bytes
-  let a ← certify c best
-  let cap := opt.search.limit a.bill
-  unless a.bill.Fits cap do
-    throw s!"plugin exceeds target limits {cap.describe}\nrequires {a.bill.describe}"
-  let detail ← match opt.invocation with
-    | none => pure ""
-    | some r => priceRequest a r
+  let ns := (opt.invocation.map (·.lengths)).getD []
+  let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths
+  let a ← Plugin.select e opt.search ns (opt.invocation.bind (·.ops)) input extra
+  let detail := match quote with
+    | none => ""
+    | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"
   return ⟨s!"certified {summary e}\n{a.bill.describe} input_offset=0 " ++
-    s!"scratch_offset={4 * c.plan.scratch} import=lorenz.publish{detail}",best⟩
+    s!"scratch_offset={4 * a.checked.plan.scratch} import=lorenz.publish{detail}",a.bytes⟩
 
 end Lorenz.Plugin.Command

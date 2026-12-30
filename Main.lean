@@ -33,6 +33,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz run FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   run a plugin",
   "lorenz trace FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   include work and Wasm costs",
   "For plugin run and trace, replace CSV with --bytes PATH to supply a byte file.",
+  "For trace, put --wasm MODULE before the plugin inputs to meter those checked bytes.",
   "Use --reader CSV or --reader-bytes PATH for each additional input.",
   "lorenz price FILE N [N ...]                quote a plugin at the given input lengths",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
@@ -596,19 +597,31 @@ private def withProvider {α : Type} (path : String) (swap : Option (String × S
     named s.candidate
 
 private def sourceCommand (mode path : String) (args : List String) (limits : Limits) :
-    IO (Except String String) :=
-  match replacement args with
-  | .error msg => pure (.error msg)
-  | .ok ("--bytes" :: rest,swap) => do
+    IO (Except String String) := do
+  let (args,swap) ← match replacement args with
+    | .error msg => return .error msg
+    | .ok pair => pure pair
+  let (rest,bytes) ← match args with
+    | "--wasm" :: more => do
+      unless mode == "trace" do return .error "--wasm requires trace"
+      let file :: rest := more | return .error "expected --wasm MODULE"
+      match ← Wasm.Command.read file with
+      | .error msg => return .error msg
+      | .ok bytes => pure (rest,some bytes)
+    | _ => pure (args,none)
+  if let "--bytes" :: more := rest then
     unless mode == "run" || mode == "trace" do return .error "--bytes input requires run or trace"
-    let file :: options := rest | return .error "expected --bytes PATH"
+    let file :: options := more | return .error "expected --bytes PATH"
     let need := Except.error "--bytes input requires a plugin"
     match ← withProvider path swap (fun _ => need)
         (fun root => if root.tail.head? == some "plugin" then Plugin.parse root else need) with
     | .error msg => return .error msg
-    | .ok e => Plugin.Command.file e (mode == "trace") file options limits
-  | .ok (rest,swap) =>
-    withProvider path swap (evalBlock mode · rest) (namedCommand mode · rest limits)
+    | .ok e => return ← Plugin.Command.file e (mode == "trace") file options limits bytes
+  if bytes.isSome then
+    let need := Except.error "--wasm requires a plugin"
+    return ← withProvider path swap (fun _ => need) fun root =>
+      if root.tail.head? == some "plugin" then Plugin.Command.source root mode rest limits bytes else need
+  withProvider path swap (evalBlock mode · rest) (namedCommand mode · rest limits)
 
 private def profile (path : String) (n : Nat) (limits : Limits) : IO (Except String (List Profile.Row)) := do
   let generate := fun (p : Named.Program) => makeTable p.code n

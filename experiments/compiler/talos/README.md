@@ -34,7 +34,9 @@ reserve `8*n + 11` steps, `2*n` cells and one frame at input length `n`.
 The same target caps allow one page, 151,599 operations and one host call.
 On `42,0,0,7,0,1` both send `[42,0,7]`. The original executes 226 operations
 and the replacement executes 234, even though its certified maximum falls
-from 151,599 to 143,407.
+from 151,599 to 143,407 for the reference builds. The selected builds
+use 202 and 214 operations on this input, with maxima of 135,215 and
+127,023. Both selected modules occupy 312 bytes.
 
 Each build gets 16 calls. These cover every status, zero, one and multiple
 credits, short budgets, unsigned words and an empty publication distinct
@@ -93,7 +95,11 @@ pairs with the expected selectors, including misses.
   `[0,4,128,136]` and exits the loop before the third request.
   The other admitted case misses in the inner lookup and sends `[7,42]`.
 
-## What the 171 calls check
+## What the 342 calls check
+
+The script runs 171 calls on the reference builds and repeats them on
+the selected builds. Each `trace --wasm` uses the actual file handed to
+the other engines.
 
 - Node executes the original binaries and reports status, attempted payload
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes

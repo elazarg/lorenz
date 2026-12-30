@@ -180,10 +180,10 @@ class Build(NamedTuple):
     meter: Module
 
 
-def build(root, source, extra=()):
+def build(root, source, extra=(), baseline=False):
     file = root / (source.stem + ("-replacement" if extra else "") + ".wasm")
     caps = CAPS if source == ENTRY else ()
-    text = invoke("compile", source, file, *extra, *caps)
+    text = invoke("compile", source, file, *extra, *caps, *(["--baseline"] if baseline else []))
     assert text == invoke("certify", source, file, *extra, *caps)
     if source == ENTRY:
         expect(f"input<={LIMIT} words=0 steps<=8*n + 11 cells<=n + n frames<=1 Calls<=1", text)
@@ -204,7 +204,7 @@ def trace(file, source, extra, sample):
             raw = file.with_suffix(f".reader{i}")
             raw.write_bytes(bytes(xs))
             data.extend(["--reader-bytes" if i else "--bytes", raw])
-    return invoke("trace", source, *data, *sample.args, *extra, *([] if sample.ack else ["--refuse"]))
+    return invoke("trace", source, "--wasm", file, *data, *sample.args, *extra, *([] if sample.ack else ["--refuse"]))
 
 
 def check_access(sample, meter, observed):
@@ -274,19 +274,25 @@ def check(file, source, extra, bill, meter, samples):
     print(f"{file.stem}: {len(rows)} calls agreed")
 
 
+def check_builds(folder, baseline):
+    for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
+        swap = SWAP if entry == ENTRY else multi.SWAP
+        builds = [build(folder, entry, extra, baseline) for extra in ((), swap)]
+        assert builds[0].file.read_bytes() != builds[1].file.read_bytes()
+        for replacement, built in enumerate(builds):
+            samples = frames() if entry == ENTRY else payouts(entry, replacement)
+            check(*built, list(samples))
+    follow = folder / "follow.lor"
+    follow.write_text(lookup.FOLLOW)
+    for entry, cases in ((lookup.GATHER, lookup.gather), (follow, lookup.follow)):
+        built = build(folder, entry, baseline=baseline)
+        check(*built, list(indexed(entry, cases(), built.meter)))
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("enable Python assertions to check observations")
-    with TemporaryDirectory() as folder:
-        for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
-            swap = SWAP if entry == ENTRY else multi.SWAP
-            builds = [build(Path(folder), entry, extra) for extra in ((), swap)]
-            assert builds[0].file.read_bytes() != builds[1].file.read_bytes()
-            for replacement, built in enumerate(builds):
-                samples = frames() if entry == ENTRY else payouts(entry, replacement)
-                check(*built, list(samples))
-        follow = Path(folder) / "follow.lor"
-        follow.write_text(lookup.FOLLOW)
-        for entry, cases in ((lookup.GATHER, lookup.gather), (follow, lookup.follow)):
-            built = build(Path(folder), entry)
-            check(*built, list(indexed(entry, cases(), built.meter)))
+    for baseline in (True, False):
+        print("baseline" if baseline else "selected")
+        with TemporaryDirectory() as folder:
+            check_builds(Path(folder), baseline)

@@ -37,7 +37,7 @@ def main():
         plans = []
         for src in [SCAN, GATHER]:
             wasm = Path(tmp) / (src.stem + ".wasm")
-            out = invoke("compile", src, wasm)
+            out = invoke("compile", src, wasm, "--baseline")
             assert invoke("certify", src, wasm) == out
             plans.append((src, wasm, Module(wasm.read_bytes()), report(out)))
         for src, wasm, meter, bill in plans:
@@ -62,7 +62,7 @@ def main():
                 # statement by statement in the two reference interpreters.
                 if work > 1_000_000:
                     return
-                text = invoke("trace", src, *wire(inputs), *args)
+                text = invoke("trace", src, "--wasm", wasm, *wire(inputs), *args)
                 loads = n + (len(hits) if src == GATHER else sum(min(i+1, t) for i in keys))
                 cap = request_ops(src, wasm, [t, n])
                 r = meter.run(inputs, [t, *args, n], limit=cap)

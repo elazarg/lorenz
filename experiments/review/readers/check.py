@@ -50,7 +50,7 @@ def main():
         plans = []
         for name, source, extra in TARGETS:
             wasm = Path(folder) / (name + ".wasm")
-            target = invoke("compile", source, wasm, *extra)
+            target = invoke("compile", source, wasm, "--baseline", *extra)
             assert invoke("certify", source, wasm, *extra) == target
             plans.append((wasm, report(target), Module(wasm.read_bytes())))
         # All binaries are fixed before generating the runtime requests.
@@ -84,7 +84,7 @@ def main():
                 ceiling = request_ops(source, wasm, lengths, extra)
                 result = meter.run(host_input, raw, limit=ceiling)
                 assert (result.status, result.sent) == (status, want)
-                text = invoke("trace", source, *wire(arrays), *budget, *extra)
+                text = invoke("trace", source, "--wasm", wasm, *wire(arrays), *budget, *extra)
                 assert f"ops={result.ops} stack={result.stack} control={result.control}" in text
                 work, used = map(int, re.search(r"work=(\d+) cells=(\d+) frames=1", text).groups())
                 assert work <= steps and used <= cells

@@ -1,5 +1,6 @@
 import Lorenz.Plugin.Layout
 import Lorenz.Plugin.Lower
+import Lorenz.Plugin.Optimize
 import Lorenz.Plugin.GateEnv
 
 /-! Resolve variables, budget formulas and memory layout once.
@@ -29,7 +30,8 @@ structure Prepared (e : Entry) where
   result : slot (names e.provider) "$result" = some plan.result
   safe : plan.body.scoped plan.readers plan.slots = true
   closed : plan.body.exits = false
-  code : lower (slot (names e.provider)) e.provider.body = .ok plan.body
+  code : ∃ base, lower (slot (names e.provider)) e.provider.body = .ok base ∧
+    ∀ rs s, plan.body.eval rs s = base.eval rs s
   distinct : (e.provider.readers.map lengthToken ++ e.provider.params).Nodup
   time : workPrice plan e = some plan.steps
   space : roomPrice plan e = some plan.cells
@@ -46,7 +48,11 @@ private def requireValue (v : Option α) (msg : String) : Except String {x // v 
   | none => .error msg
   | some x => .ok ⟨x,rfl⟩
 
-def prepare (e : Entry) : Except String (Prepared e) := do
+/-- Recheck layout, prices and local access for the transformed body.
+All other correctness arguments use evaluation equality below. -/
+private def prepareWith (e : Entry) (transform : Code → Code)
+    (sound : ∀ p rs s, (transform p).eval rs s = p.eval rs s) :
+    Except String (Prepared e) := do
   let f := e.provider
   let keys := names f
   let ⟨valid⟩ ← requireProof ((f.readers.map lengthToken ++ f.params).Nodup) "duplicate parameter"
@@ -63,7 +69,7 @@ def prepare (e : Entry) : Except String (Prepared e) := do
     | .ok p => pure (⟨p,ok⟩ : {p // lower (slot keys) f.body = .ok p})
   let layout : Plan :=
     ⟨f.readers.length,4+f.readers.length+f.params.length,keys.length+4,result,e.limit,pages,
-     .const 0,.const 0,body.val⟩
+     .const 0,.const 0,transform body.val⟩
   let ⟨steps,ts⟩ ← requireValue (workPrice layout e)
     "plugin step gate exceeds the expression size or depth limit"
   let ⟨cells,cs⟩ ← requireValue (roomPrice layout e)
@@ -73,6 +79,13 @@ def prepare (e : Entry) : Except String (Prepared e) := do
     s!"plugin requires {p.locals} locals (maximum {Wasm.maxLocals})"
   let ⟨safe⟩ ← requireProof (p.body.scoped p.readers p.slots = true) "invalid plugin local access"
   let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
-  return ⟨p,rfl,rfl,rfl,rfl,locals,found,safe,closed,body.property,valid,ts,cs,clock,length,space⟩
+  return ⟨p,rfl,rfl,rfl,rfl,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
+    valid,ts,cs,clock,length,space⟩
+
+def prepare (e : Entry) : Except String (Prepared e) :=
+  prepareWith e id (fun _ _ _ => rfl)
+
+def prepareOptimized (e : Entry) : Except String (Prepared e) :=
+  prepareWith e Code.optimize Code.optimize_correct
 
 end Lorenz.Plugin

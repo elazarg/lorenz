@@ -159,6 +159,17 @@ bounds the number of distinct bindings retained by the trace interpreter.
 Repeated writes cannot grow the map beyond the writable slots, even in
 a nested scan. This bound excludes the host representation overhead.
 
+[`Code.optimize_correct`](../Lorenz/Plugin/Optimize.lean) preserves
+evaluation on arbitrary reader lists and initial states, including
+partial expression evaluation and early exits. A [prepared plan](../Lorenz/Plugin/Prepare.lean)
+carries that equality to the lowering proof. Each plan rechecks local
+access, layout and gates. The [selector](../Lorenz/Plugin/Search.lean)
+checks the emitted bytes, ranks the resulting bills, and returns proofs
+of both the deployment and request limits. The ranking procedure is
+outside the safety argument. `Selection.covers` bounds every trace at
+the specified lengths. Successful certification of supplied bytes
+requires a full match against one of the plans.
+
 For an indexed read the [memory simulation](../Lorenz/Plugin/Memory.lean)
 relates an unsigned bounds check and the conditional load to a single
 source lookup. A miss cannot read the table. The two paths keep the
@@ -166,7 +177,7 @@ same enclosing scan cursors. [`Stream.Index`](../Lorenz/Stream/Index.lean)
 equates lazy, array-backed lookups with the specification's list indexing
 for the source evaluator, the fuel check and the trace interpreter.
 [`Gather.verified.gather`](../Proofs/Gather.lean) specializes the memory
-and meter proof to the [291 submitted bytes](../Proofs/GatherBytes.lean).
+and meter proof to the [289 submitted bytes](../Proofs/GatherBytes.lean).
 `sent_iff` and `lookup` specify authorization and request order, including
 repetitions. `verified.scratch` shows exactly which words may change even
 when a miss prevents publication.

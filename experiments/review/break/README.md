@@ -1,5 +1,6 @@
 # How much work does leaving a scan save?
 
+The original comparison uses `--baseline`, with `trace --wasm` on those bytes.
 Run from the repository root with a built compiler, Node, `wasm2wat` and `wat2wasm`.
 
 ```sh

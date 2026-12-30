@@ -75,7 +75,9 @@ theorem pass (count : rs.length = e.provider.readers.length)
       r.env c.plan.result = (e.provider.run rs args).2 ∧
       r.sink = (e.provider.pass rs args).1.sink ∧
       r.sink.high ≤ e.provider.width (span (sizes rs)) := by
-  obtain ⟨r,hr,⟨out,vars,_⟩,_⟩ := lower_sound c.code (slot_inj _) rs _
+  obtain ⟨_,lowered,sound⟩ := c.code
+  rw [sound]
+  obtain ⟨r,hr,⟨out,vars,_⟩,_⟩ := lower_sound lowered (slot_inj _) rs _
     (e.provider.start rs args)
     ⟨rfl,initial_ok _ rs args steps cells frames calls count arity c.distinct e.positive,rfl⟩ 0 rfl
   refine ⟨r,hr,congrArg (fun s : Stream.Sink => s.data.reverse) out,vars _ _ c.result,out,?_⟩

@@ -31,6 +31,10 @@ python3 -B experiments/review/readers/check.py
 python3 -B tests/plugin_readers.py
 ```
 
+The comparison uses `--baseline` and `trace --wasm` to keep the same
+instruction stream as the original experiment. See [target selection](../OPTIMIZE.md)
+for the optimized builds and the change in which providers fit a cap.
+
 Compile and certify all five modules once. Then give each 2,059
 requests in Node, including full-width words, duplicate caps, malformed
 pairs and wrapped totals. Check the replies against Python arithmetic.

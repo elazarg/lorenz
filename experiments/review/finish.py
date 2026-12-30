@@ -4,6 +4,7 @@ Run python3 experiments/review/finish.py [lorenz]. Each workload contains 16
 equal-length records. Vary how many match, including none and all.
 """
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import csv
 import re
 import sys
@@ -15,7 +16,13 @@ from plugins import EX, invoke, report
 
 
 def measure(oracle, args, source):
-    bill = report(invoke("target", source))
+    with TemporaryDirectory() as folder:
+        wasm = Path(folder) / "baseline.wasm"
+        bill = report(invoke("compile", source, wasm, "--baseline"))
+        yield from measurements(oracle, args, source, wasm, bill)
+
+
+def measurements(oracle, args, source, wasm, bill):
     steps, cells, _ = price(source, LIMIT)
     grant = price(source, 256)
     for kept in (0, 1, 8, 16):
@@ -23,7 +30,7 @@ def measure(oracle, args, source):
         output = oracle(data, *args)
         assert len(data) == 256 and len(output) == 16 * kept
         wire = ",".join(map(str, data))
-        trace = invoke("trace", source, wire, *grant, 1, *args)
+        trace = invoke("trace", source, "--wasm", wasm, wire, *grant, 1, *args)
         check_sent(trace, dict(status=4, sent=list(output), spent=1, remaining=0))
         work, peak = re.search(r"work=(\d+) cells=(\d+)", trace).groups()
         yield (source.stem, kept, work, peak, report(trace)["ops"],

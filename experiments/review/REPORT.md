@@ -18,6 +18,10 @@ CPU time are distinct measurements.
 | Original | 321 | 226 | 151,599 | 6 |
 | Replacement | 321 | 234 | 143,407 | 5 |
 
+These are reference builds. The [selection study](OPTIMIZE.md)
+repeats the comparison after scalar optimization and extends it to an
+independent policy input.
+
 The replacement improves the ceiling while doing more work on this input.
 At six words it could also pass the source gate at 53 steps. The client
 fixes the threshold at 59 so a previous denial cannot become a host call.

@@ -17,19 +17,24 @@ def cpu():
     return usage.ru_utime + usage.ru_stime
 
 
-def timed(checker, mode, path, n):
+def timed(checker, mode, path, n, flags=()):
     before = cpu()
-    data = subprocess.check_output([checker, mode, "examples/plugins/csv-column.lor",
+    data = subprocess.check_output([checker, mode, "examples/plugins/csv-column.lor", *flags,
                                     "--bytes", path, str(77*n+63), str(2*n+1), "1", "1", "1", "0"],
                                    text=True, timeout=90)
     return data.strip(), cpu() - before
 
 
 def compare(checkers, path):
+    # Keep the archived trace's instruction stream fixed across compilers.
+    wasm = path.with_suffix(".wasm")
+    subprocess.check_output([checkers["current"], "compile", "examples/plugins/csv-column.lor",
+                             wasm, "--baseline"])
     print("words  guest_ops  " + "  ".join(f"{key}_cpu_s" for key in checkers))
     for n in [512, 1024, 2048, 4096, 8191]:
         path.write_bytes(b"x" * n)
-        runs = [timed(c, "trace", path, n) for c in checkers.values()]
+        runs = [timed(c, "trace", path, n, ("--wasm", wasm) if name == "current" else ())
+                for name, c in checkers.items()]
         traces = {text for text, _ in runs}
         assert len(traces) == 1, n
         trace = traces.pop()

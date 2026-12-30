@@ -174,13 +174,19 @@ assert.equal(calls, 2)
             "--write", output, "--certify", LENGTHS, "--request-ops")
     expect("--request-ops allows", node(wasm, *args, cap-1, reject=True))
     new = tmp / "payout-lengths-once.wasm"
-    expect("--request-ops allows", node(new, *args, cap, *SWAP, reject=True))
+    optimized = request_ops(LENGTHS, new, [4, 128], SWAP)
+    assert optimized < 12175 < cap
+    expect("--request-ops allows", node(new, *args, optimized-1, *SWAP, reject=True))
     node(new, *args, 20000, reject=True)  # Wrong source
     invalid = tmp / "trailing.wasm"
     invalid.write_bytes(wasm.read_bytes() + b"\\x00")
     node(invalid, *args, cap, reject=True)
     assert not output.exists()
     assert node(wasm, *args, cap)["status"] == 4
+    assert output.read_bytes() == batch.read_bytes()
+    output.unlink()
+    expect("--request-ops allows", node(wasm, *args, 12175, reject=True))
+    assert node(new, *args, 12175, *SWAP)["status"] == 4
     assert output.read_bytes() == batch.read_bytes()
     print("Checked host binding to submitted bytes, reader lengths and a request cap")
 

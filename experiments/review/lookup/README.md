@@ -5,6 +5,9 @@ list of requested positions. It preserves duplicates and order. One miss
 invalidates the whole request. With no requests it can publish an empty
 list, even for an empty table.
 
+The measurements use `--baseline` to preserve the original instruction
+stream. The [optimized builds](../OPTIMIZE.md) follow the same source gates.
+
 The [control](scan.lor) restarts a scan for each request and breaks when
 the cursor reaches the requested position. Both have the same 4,096-word
 limit on each input. Let `t` be table length and `q` be request count.

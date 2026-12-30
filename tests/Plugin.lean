@@ -57,8 +57,8 @@ private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit :
   else throw (IO.userError "invalid frame provider")
 
 private def checkDeployment {src bytes cap} (r : Replay src bytes cap) : IO Unit := do
-  let p ← IO.ofExcept (prepare r.entry)
-  check ((Emit.module p.plan).data == bytes.data) "module differs from the kernel-checked fixture"
+  let p ← IO.ofExcept (Plugin.select r.entry {} [] none none [])
+  check (p.bytes.data == bytes.data) "module differs from the kernel-checked fixture"
   check (decide (r.certificate.bill = cap)) "deployment price changed"
 
 private def testPrice (b : Loan.Bound) (inputs : List Nat) : IO Unit := do
@@ -150,10 +150,10 @@ private def lookup : IO Unit := do
   let file := "examples/plugins/gather.lor"
   let text ← IO.FS.readFile file
   let some client := Plugin.client? ⟨file,[(file,text)]⟩ | throw (IO.userError "loading gather")
-  let c ← IO.ofExcept (prepare client.parsed)
-  let p := c.plan
-  let bytes := Emit.module p
-  let cert ← IO.ofExcept (certify c bytes)
+  let choice ← IO.ofExcept (Plugin.select client.parsed {} [] none none [])
+  let p := choice.checked.plan
+  let bytes := choice.bytes
+  let cert ← IO.ofExcept (validate client.parsed bytes)
   check (bytes.data == Library.Gather.bytes.data) "gather bytes differ from the verified deployment"
   check (decide (cert.bill = Library.Gather.cap)) "gather deployment price changed"
   -- A hit must read exactly the requested table position. An invalid
@@ -170,7 +170,23 @@ private def lookup : IO Unit := do
     let no := attempt k (fun _ => false) (fun _ => false)
     check (decide (no.1 = some ⟨1,none⟩) && no.2.ops < yes.2.ops) "miss touched memory or published"
 
+private def reductions : IO Unit := do
+  let bad : Wasm.Expr := .bin .div (.const 1) (.const 0)
+  let initial : State := { params := fun _ => 0 }
+  let guarded : Code := .branch (.eqz (.const 1)) (.emit bad) (.emit (.const 7))
+  let eager : Code := .emit (.select bad (.const 7) (.const 0))
+  let empty : Code := .branch bad .skip .skip
+  check (((guarded.optimize.eval [] initial).map State.output) == some [7]) "forced inactive arm"
+  check ((eager.optimize.eval [] initial).isNone) "dropped eager select operand"
+  check ((empty.optimize.eval [] initial).isNone) "dropped trapping test"
+  let stopped : Code := .seq .skip (.emit bad)
+  check ((stopped.optimize.eval [] { initial with stopped := true }).isSome)
+    "removed leading guard while stopped"
+  let short : Code := .seq .stop (.emit bad)
+  check ((short.optimize.eval [] initial).isSome) "forced suffix after stop"
+
 def main : IO Unit := do
+  reductions
   lookup
   multiple
   early

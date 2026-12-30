@@ -136,7 +136,7 @@ def run(cli, tmp, name, variant):
     binary = tmp / (variant + name + ".wasm")
     metered = tmp / (variant + name + ".meter.wasm")
     command(cli, "check", source)
-    command(cli, "compile", source, binary)
+    command(cli, "compile", source, binary, "--baseline")
     certificate = command(cli, "certify", source, binary)
     cap = int(re.search(r"\bops=(\d+)", certificate)[1])
     instrument(binary, metered)
@@ -153,7 +153,7 @@ def run(cli, tmp, name, variant):
         price = command(cli, "price", source, str(n))
         assert f"steps<={t['steps']} cells<={t['cells']}" in price
         inp = ",".join(map(str,t["xs"])) or "-"
-        trace = command(cli, "trace", source, inp, str(t["steps"]), str(t["cells"]),
+        trace = command(cli, "trace", source, "--wasm", binary, inp, str(t["steps"]), str(t["cells"]),
                         "1", "1", *map(str,t["args"]))
         info = {k:int(v) for k,v in re.findall(r"(status|spent|remaining|work|cells|ops)=(\d+)",trace)}
         valid = int(t["out"] is not None)
