@@ -53,8 +53,11 @@ The caller's `upto` still limits the requested output allocation.
   branches are checked.
 - Combine tests with `&` and `|`, as in `if (x == 1) & (len(a) > 3) { ... }`.
   Comparisons produce zero or one. Both sides are always evaluated and charged.
-- `break;` leaves the innermost scan immediately, including a zip or
-  merge. The next statement after that scan sees the current state
+- `repeat min(count, 8) { emit dst x; }` takes a snapshot of an unsigned
+  count. A change to `count` in the body only affects later loops.
+  Zero skips the body. A literal also works, as in `repeat 4 { ... }`.
+- `break;` leaves the innermost loop immediately, including a zip, merge
+  or repeat. The next statement after that scan sees the current state
   and output checkpoint. Use `finish` explicitly to discard a segment.
   The stream result still comes from its final `return`.
 - `for x in a { ... }` visits each word, in order. Consecutive scans
@@ -73,7 +76,7 @@ The caller's `upto` still limits the requested output allocation.
 New bindings last until the end of their block. Active bindings cannot be
 shadowed. The parser allows 64 parameters after the destination, 16 block
 levels including the stream body, 256 statements per block and 64 fields per
-record. Loops take their iteration counts from reader lengths.
+record.
 
 ## Reading prices
 
@@ -90,6 +93,20 @@ or zip and at most `2*n` in a merge. Nested scans multiply visit bounds.
 A `break` costs one step. No later statement in that visit or subsequent
 visit of the same scan is executed. The structural ceiling still allows
 the full scan.
+
+A literal `repeat k` costs one step to enter and one per visit plus
+the body. A computed count costs the expression plus two steps to save
+it and open the loop. Each attempt costs two steps to advance and test
+the private counter. A positive counter enters the body. A zero counter
+exits. At the static limit the loop ends without a further attempt.
+
+The [word bound](../Lorenz/ScalarBound.lean) proves a maximum number
+of attempts. An unrestricted word can require 4,294,967,295. Write
+`min(count, 8)` to explicitly limit the count to eight. To reject larger
+counts, check that condition separately, as in the
+[run-length decoder](../examples/plugins/unpack-repeat.lor).
+The bound does not follow earlier tests on the word. For a pass over
+every word of an array, `for x in a` charges its length directly.
 
 For streams with several readers, `budget steps P width W` can express
 either ceiling in the individual lengths. For example, the

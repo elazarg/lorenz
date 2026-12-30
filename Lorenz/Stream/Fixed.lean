@@ -37,10 +37,11 @@ private theorem product_eval (x y : Bound) (n : Nat) :
 private def visits : Scan → Bound
   | .each i _ | .zip i .. => reader pins i
   | .merge i j .. => (reader pins i).plus (reader pins j)
+  | .times k => .lit k
 
 private theorem visits_eval (s : Scan) (n : Nat) :
     (visits pins s).eval n = s.allowance (fun i => (lengths pins n)[i]?.getD 0) := by
-  cases s <;> simp only [visits, Scan.allowance, reader_eval, Bound.eval_plus]
+  cases s <;> simp only [visits, Scan.allowance, reader_eval, Bound.eval_plus, Bound.eval]
 
 /-- Specialize the structural price directly so a branch scanning
 different readers in its two arms still pays for only the larger arm. -/

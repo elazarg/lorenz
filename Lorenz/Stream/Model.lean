@@ -2,6 +2,7 @@ import Lorenz.Stream.Formula
 import Lorenz.Stream.Rates
 import Lorenz.Stream.Sink
 import Lorenz.Scalar
+import Lorenz.ScalarBound
 
 /-! A stream is a pure, bounded visit over immutable readers. The same program
 computes the planned output and the words written after admission. -/
@@ -51,22 +52,26 @@ theorem Frame.env_write (f : Frame) (key name : String) (x : Word) :
 
 inductive Scan where
   | each (i : Nat) (x : String)
+  | times (n : Nat)
   | zip (i j : Nat) (x y : String)
   | merge (i j : Nat) (x y : String) (prefer : Expr) (item : String)
 
 def Scan.inputs (rs : Readers) : Scan → List Word × List Word
+  | .times _ => ([],[])
   | .each i _ => (readAt rs i, [])
   | .zip i j .. | .merge i j .. => (readAt rs i, readAt rs j)
 
 /-- Zip stops on the shorter input. Merge always consumes exactly one head. -/
 def Scan.visits (rs : Readers) : Scan → Nat
+  | .times n => n
   | .each i _ => (readAt rs i).length
   | .zip i j .. => min (readAt rs i).length (readAt rs j).length
   | .merge i j .. => (readAt rs i).length + (readAt rs j).length
 
 /-- A zip never visits more items than its first reader. A merge may
-consume every item of both. Taking all lengths equal recovers `factor`. -/
+consume every item of both. A counted loop is independent of reader sizes. -/
 def Scan.allowance (len : Nat → Nat) : Scan → Nat
+  | .times n => n
   | .each i _ | .zip i .. => len i
   | .merge i j .. => len i + len j
 
@@ -74,19 +79,35 @@ def Scan.factor : Scan → Nat
   | .merge .. => 2
   | _ => 1
 
+/-- A fixed count remains available when all readers are empty. -/
+def Scan.limit (n : Nat) (s : Scan) : Nat :=
+  match s with
+  | .times k => k
+  | _ => s.factor * n
+
+def Scan.bound (s : Scan) (each : Formula) : Formula :=
+  match s with
+  | .times k => .scale k each
+  | _ => .visits s.factor each
+
+theorem Scan.bound_eval (s : Scan) (each : Formula) (n : Nat) :
+    (s.bound each).eval n = s.limit n * each.eval n := by
+  cases s <;> rfl
+
 theorem Scan.allowance_const (s : Scan) (n : Nat) :
-    s.allowance (fun _ => n) = s.factor * n := by
-  cases s <;> simp [allowance, factor, Nat.two_mul]
+    s.allowance (fun _ => n) = s.limit n := by
+  cases s <;> simp [allowance, limit, factor, Nat.two_mul]
 
 theorem Scan.visits_allowance (s : Scan) (rs : Readers) (len : Nat → Nat)
     (h : ∀ i, (readAt rs i).length ≤ len i) : s.visits rs ≤ s.allowance len := by
   cases s with
+  | times _ => exact Nat.le_refl _
   | each i _ => exact h i
   | zip i _ _ _ => exact Nat.le_trans (Nat.min_le_left ..) (h i)
   | merge i j _ _ _ _ => exact Nat.add_le_add (h i) (h j)
 
 theorem Scan.visits_le (scan : Scan) (rs : Readers) (n : Nat)
-    (h : ∀ xs ∈ rs, xs.length ≤ n) : scan.visits rs ≤ scan.factor * n := by
+    (h : ∀ xs ∈ rs, xs.length ≤ n) : scan.visits rs ≤ scan.limit n := by
   rw [← Scan.allowance_const]
   exact scan.visits_allowance rs _ (fun i => length_readAt rs i n h)
 
@@ -94,6 +115,7 @@ def Scan.advance (scan : Scan) (f : Frame) : Frame := Id.run do
   let (l,r) :: rest := f.cursors | return f
   let next := fun a b => { f with cursors := (a,b) :: rest }
   match scan with
+  | .times _ => return f
   | .each _ x => return (next l.tail []).write x (l.headD 0)
   | .zip _ _ x y => return ((next l.tail r.tail).write x (l.headD 0)).write y (r.headD 0)
   | .merge _ _ x y prefer item =>
@@ -104,12 +126,13 @@ def Scan.advance (scan : Scan) (f : Frame) : Frame := Id.run do
       return (next l r.tail).write item (r.headD 0)
 
 def Scan.stepCost : Scan → Nat
-  | .each .. => 1
+  | .each .. | .times .. => 1
   | .zip .. => 2
   | .merge _ _ _ _ prefer _ => 2 + prefer.cost
 
 inductive Act where
   | assign (key : String) (e : Expr)
+  | countDown (key : String)
   | emit (e : Expr)
   | finish (e : Expr)
   | enter (inputs : List Word × List Word)
@@ -119,6 +142,8 @@ inductive Act where
 
 def Act.apply (f : Frame) : Act → Frame
   | .assign key e => f.write key (e.eval f.env)
+  | .countDown key => if f.env key = 0 then { f with stopped := true }
+    else f.write key (f.env key - 1)
   | .emit e => { f with sink := f.sink.push (e.eval f.env) }
   | .finish e => { f with sink := f.sink.finish (e.eval f.env) }
   | .enter inputs => { f with cursors := inputs :: f.cursors }
@@ -128,7 +153,7 @@ def Act.apply (f : Frame) : Act → Frame
 
 def Act.cost : Act → Nat
   | .assign _ e | .emit e | .finish e => e.cost + 1
-  | .enter .. | .stop => 1
+  | .enter .. | .stop | .countDown _ => 1
   | .advance scan => scan.stepCost
   | .leave => 0
 
@@ -169,6 +194,20 @@ inductive Block where
   | branch (g : Test) (yes no : Block)
   | scan (source : Scan) (body : Block)
 
+/-- A count is evaluated once. Each dynamic attempt spends a tick on the
+private countdown and exits immediately on zero. The word bound is a
+static ceiling, so a change to a variable in the body cannot extend or
+shorten the requested count. A literal needs no private state. -/
+def Block.repeatWord (key : String) (e : Expr) (body : Block) : Block :=
+  match e with
+  | .lit v => .scan (.times v.toNat) body
+  | _ => .seq (.step (.assign key e))
+      (.scan (.times (min e.upper Scalar.largest)) (.seq (.step (.countDown key)) body))
+
+theorem repeat_limit (e : Expr) (env : Env) :
+    (e.eval env).toNat ≤ min e.upper Scalar.largest :=
+  Nat.le_min.mpr ⟨e.bounded env,word_le _⟩
+
 /-- Count block nodes up to a limit before trying optional static analyses. -/
 def Block.spend : Block → Nat → Option Nat
   | _, 0 => none
@@ -179,7 +218,7 @@ def Block.spend : Block → Nat → Option Nat
 /-- A scan consumes its own breaks. Only a break aimed at an enclosing
 scan needs a guard on the continuation of this block. -/
 def Block.exits : Block → Bool
-  | .step .stop => true
+  | .step .stop | .step (.countDown _) => true
   | .seq a b | .branch _ a b => a.exits || b.exits
   | .skip | .step _ | .scan .. => false
 
@@ -223,7 +262,7 @@ def Block.bound (work : Bool) : Block → Formula
   | .branch g yes no => .add (.lit (if work then g.cost else 0))
       (.worst (bound work yes) (bound work no))
   | .scan s body => .add (.lit (if work then 1 else 0))
-      (.visits s.factor (.add (.lit (if work then s.stepCost else 0)) (bound work body)))
+      (s.bound (.add (.lit (if work then s.stepCost else 0)) (bound work body)))
 
 /-- Evaluate a pass bound at any set of visit counts. A single proof of
 the cost rules handles both concrete reader lengths and a uniform ceiling. -/
@@ -238,7 +277,7 @@ def Block.priceAt (work : Bool) (counts : Scan → Nat) : Block → Nat
 
 theorem Block.bound_priceAt (b : Block) (work : Bool) (n : Nat) :
     (b.bound work).eval n = b.priceAt work (Scan.allowance (fun _ => n)) := by
-  induction b <;> simp_all [bound, priceAt, Formula.lit, Formula.eval, Scan.allowance_const]
+  induction b <;> simp_all [bound, priceAt, Formula.lit, Formula.eval, Scan.bound_eval, Scan.allowance_const]
 
 def Frame.start (readers params : List String) (rs : Readers) (args : List Word) : Frame :=
   let sizes := (readers.zip rs).map fun (key,xs) => ("len(" ++ key ++ ")", BitVec.ofNat 32 xs.length)

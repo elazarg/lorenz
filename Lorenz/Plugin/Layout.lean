@@ -12,13 +12,14 @@ namespace Lorenz.Plugin
 def lengthToken (reader : String) : String := "len(" ++ reader ++ ")"
 
 private def scanNames : Stream.Scan → List String → List String
+  | .times _, rest => rest
   | .each _ x, rest => x :: rest
   | .zip _ _ x y, rest => x :: y :: rest
   | .merge _ _ x y _ item, rest => x :: y :: item :: rest
 
 -- Accumulate in source order without copying the prefix at each sequence.
 private def bindings : Stream.Block → List String → List String
-  | .step (.assign x _), rest => x :: rest
+  | .step (.assign x _), rest | .step (.countDown x), rest => x :: rest
   | .step (.advance scan), rest => scanNames scan rest
   | .skip, rest | .step _, rest => rest
   | .seq a b, rest => bindings a (bindings b rest)

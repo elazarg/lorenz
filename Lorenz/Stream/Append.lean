@@ -61,6 +61,11 @@ private theorem keeps {b : Block} (ok : b.appends = true) (rs : Readers) :
     cases a with
     | finish => contradiction
     | advance s => exact advance s
+    | countDown key =>
+      intro prior f k h
+      change AtPeak prior ((Act.countDown key).apply f)
+      simp only [Act.apply]
+      split <;> exact h
     | emit e =>
       intro prior f k h
       change max f.sink.high (f.sink.size + 1) = max prior (f.sink.size + 1)

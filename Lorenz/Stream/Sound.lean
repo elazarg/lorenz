@@ -16,6 +16,9 @@ private theorem step_peak (a : Act) (f : Frame) :
     (a.apply f).sink.high ≤ f.sink.high + a.count := by
   cases a with
   | emit => exact Nat.max_le.mpr ⟨Nat.le_succ _, Nat.succ_le_succ f.sink.bounded⟩
+  | countDown _ =>
+    simp only [Act.apply, Act.count, Nat.add_zero]
+    split <;> exact Nat.le_refl _
   | advance scan =>
     simp only [Act.apply, Act.count, Nat.add_zero, Scan.advance]
     split
@@ -103,7 +106,7 @@ theorem Block.running_of_no_exit (b : Block) (rs : Readers) (f : Frame) (k : Nat
   | skip => exact running
   | step a =>
     cases a with
-    | stop => contradiction
+    | stop | countDown => contradiction
     | leave => rfl
     | advance scan =>
       change (scan.advance f).stopped = false

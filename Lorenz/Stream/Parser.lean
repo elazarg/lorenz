@@ -121,6 +121,11 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
         let (source,inner) ← scope.scan
         let loop ← block depth { inner with inScan := true } false .braced
         body := .seq body (.scan source loop)
+      | "repeat" =>
+        let count ← scope.expr
+        let loop ← block depth { scope with inScan := true } false .braced
+        -- Nested loops have distinct depths. Siblings can reuse a private counter.
+        body := .seq body (.repeatWord ("$repeat" ++ toString depth) count loop)
       | "if" =>
         let (g,inner) ← scope.test
         let (yes,no) ← ifBranches (block depth inner false) (block depth scope false) .skip

@@ -174,6 +174,30 @@ The first call publishes eight copies of 17, using every reserved
 cell. The second is denied before reading the count. See the
 [trial replay](../experiments/review/WIDTH.md) for provider changes.
 
+## Repeat an emission
+
+The [counted decoder](../examples/plugins/unpack-repeat.lor) replaces
+eight emission sites with `repeat min(count, 8) { emit out x; }`.
+It validates the count before reading the following value. One pass
+now costs at most `41*n + 9` steps, with the same `4*n` scratch bound.
+The [source proof](../Proofs/Unpack.lean) characterizes all successful
+decodings and the prefix left in scratch on malformed input.
+
+```sh
+rle=examples/plugins/unpack-repeat.lor
+"$l" compile "$rle" "$dir/count.wasm" --pages 1
+node tools/plugin.mjs "$dir/count.wasm" 8,17 95 10 1 1
+node tools/plugin.mjs "$dir/count.wasm" 9,17 95 10 1 1
+"$l" compile examples/plugins/varint.lor "$dir/varint.wasm" --pages 1
+node tools/plugin.mjs "$dir/varint.wasm" 624485 77 6 1 1
+```
+
+Eight copies of 17 are published. A count of nine causes a refusal
+with the credit intact. The [unsigned encoder](../examples/plugins/varint.lor)
+uses a literal count of four and an early break. It sends the ULEB128
+bytes `[229,142,38]`. The [comparison](../experiments/repeat/README.md)
+measures module size, source prices and guest instructions separately.
+
 ## Keep policy separate from the batch
 
 The [payout example](../examples/plugins/payout.lor) takes two inputs.

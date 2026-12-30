@@ -5,9 +5,10 @@ import Lorenz.Stream.Sound
 /-!
 # Lowering a stream pass
 
-A loop traverses one or two immutable readers. Its unread suffixes
-correspond to the top cursor of the source frame. The simulation
-preserves every enclosing cursor, including across early exits.
+A loop's unread suffixes correspond to the top cursor of the source
+frame. Counted loops leave both suffixes empty and can stop early
+when their saved count reaches zero. The simulation preserves every
+enclosing cursor, including across early exits.
 -/
 namespace Lorenz.Plugin
 
@@ -17,6 +18,7 @@ private def localSlot (slot : String → Option Nat) (name : String) : Except St
   | none => .error s!"missing stream plugin local '{name}'"
 
 private def lowerScan (slot : String → Option Nat) : Stream.Scan → Except String Traversal
+  | .times n => .ok (.times n)
   | .each reader x => do return .each reader (← localSlot slot x)
   | .zip a b x y => do return .zip a b (← localSlot slot x) (← localSlot slot y)
   | .merge a b x y prefer item => do
@@ -26,6 +28,9 @@ private def lowerScan (slot : String → Option Nat) : Stream.Scan → Except St
 def lower (slot : String → Option Nat) : Stream.Block → Except String Code
   | .skip => .ok .skip
   | .step .stop => .ok .stop
+  | .step (.countDown key) => do
+    let i ← localSlot slot key
+    return .branch (.get i) (.set i (.bin .sub (.get i) (.const 1))) .stop
   | .step (.assign key e) => do return .set (← localSlot slot key) (← lowerExpr slot e)
   | .step (.emit e) => do return .emit (← lowerExpr slot e)
   | .step (.finish e) => do return .finish (← lowerExpr slot e)
@@ -110,6 +115,12 @@ private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y) :
     Traverses slot scan t := by
   cases scan with
+  | times n =>
+    cases ok
+    refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
+    rintro ⟨l,r⟩ outer s f known cursor
+    simp only [Stream.Scan.advance,cursor,Traversal.advance]
+    exact ⟨_,_,rfl,known,cursor,rfl⟩
   | each reader key =>
     rw [lowerScan] at ok
     obtain ⟨i,hi,done⟩ := passed ok
@@ -212,6 +223,16 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
       cases ok
       intro s f known k _
       exact ⟨{s with stopped := true},rfl,⟨known.1,known.2.1,rfl⟩,rfl,fun _ => rfl⟩
+    case countDown key =>
+      obtain ⟨i,hs,done⟩ := passed ok
+      cases done
+      intro s f known k _
+      have atSlot := localSlot_ok hs
+      simp only [Stream.Block.code,Prog.run,Stream.sem,Stream.Act.apply,Code.eval,
+        Wasm.Expr.eval,known.2.1 key i atSlot,bind,Option.bind_some,Wasm.Bin.apply,Option.map_some]
+      split
+      · exact ⟨_,rfl,⟨known.1,known.2.1,rfl⟩,rfl,fun _ => rfl⟩
+      · exact ⟨_,rfl,known.write inj atSlot _,rfl,fun _ => rfl⟩
     case assign key e =>
       obtain ⟨i,hs,tail⟩ := passed ok
       obtain ⟨t,he,done⟩ := passed tail

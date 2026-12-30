@@ -378,8 +378,7 @@ theorem sound {e : Estimate} (ok : estimate? b = some e)
   rename_i i curve found
   cases ok
   have run := (prepare_ok found hr (State.initial readers params rs args) 0).2
-  have size : (Scan.each i "").visits rs ≤ n := by
-    simpa [Scan.factor] using (Scan.each i "").visits_le rs n hr
+  have size : (Scan.each i "").visits rs ≤ n := length_readAt rs i n hr
   rw [Estimate.bound, Formula.bound_eval, Formula.eval]
   exact Nat.le_trans (Curve.estimate_ok (q := curve) run)
     (Nat.add_le_add_right (Nat.mul_le_mul_left _ size) _)

@@ -1,0 +1,24 @@
+stream varint(mut array out, array words) steps infer {
+  for x in words {
+    let value = x;
+    if value >= 128 {
+      emit out (value & 127) | 128;
+      set value = value >> 7;
+      if value >= 128 {
+        emit out (value & 127) | 128;
+        set value = value >> 7;
+        if value >= 128 {
+          emit out (value & 127) | 128;
+          set value = value >> 7;
+          if value >= 128 {
+            emit out (value & 127) | 128;
+            set value = value >> 7;
+          }
+        }
+      }
+    }
+    emit out value;
+  }
+}
+
+plugin varint upto 2730 accept 1 publish with quota(Calls);

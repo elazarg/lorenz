@@ -86,6 +86,8 @@ a frame increase call depth.
 | Loan load, break, next or swap | 1, 1, 1 or 3 plus any address costs | 0 |
 | Loan loop | 1 for setup plus optional limit, 1 per visit plus body | 0 |
 | Stream scan | 1 to open, 1 per single or 2 per paired visit, plus merge comparison when present | 0 |
+| Stream literal `repeat` | 1 to open, 1 per visit plus body | 0 |
+| Stream computed `repeat` | 2 plus expression to open, 2 per attempt plus any entered body | 0 |
 | Stream write, emission, return or general test | 1 plus expression | 0 |
 | Stream checked lookup | 2 plus expression | 0 |
 | Pool-to-stream call | 1 plus arguments and plan, any reservation, then arguments and second pass on success | +1 frame during call |

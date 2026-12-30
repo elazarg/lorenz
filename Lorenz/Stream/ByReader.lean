@@ -3,16 +3,18 @@ import Lorenz.Stream.Rates
 
 /-! A scan multiplies the price of one visit by the length of its
 reader. Merges consume both readers. For zip, the first reader bounds
-the number of pairs even when the second one runs out first. -/
+the number of pairs even when the second one runs out first. Counted
+loops multiply coefficients without introducing a reader length. -/
 namespace Lorenz.Stream
 
 private def scanRates : Scan → Rates
   | .each i _ | .zip i .. => Rates.reader i
   | .merge i j .. => Rates.plus (Rates.reader i) (Rates.reader j)
+  | .times k => Rates.lit k
 
 private theorem scanRates_eval (len : Nat → Nat) (s : Scan) :
     Rates.eval len (scanRates s) = s.allowance len := by
-  cases s <;> simp only [scanRates, Scan.allowance, Rates.eval_reader, Rates.eval_plus]
+  cases s <;> simp only [scanRates, Scan.allowance, Rates.eval_reader, Rates.eval_plus, Rates.eval_lit]
 
 /-- A branch takes the larger coefficient at every product of lengths.
 This can overestimate the maximum when different arms use different readers. -/
@@ -68,6 +70,7 @@ private def slots (depth : Nat) : Block → Nat
   | .step _ => depth + 1
   | .seq a b => slots depth a + slots depth b
   | .branch _ a b => depth + 1 + slots depth a + slots depth b
+  | .scan (.times _) body => depth + 1 + (depth + 1 + slots depth body)
   | .scan s body => depth + 1 + s.factor * (depth + 2 + slots (depth + 1) body)
 
 /-- First bound the traversal as for the optional width analyses. Check

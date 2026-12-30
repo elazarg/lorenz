@@ -47,7 +47,7 @@ private def certified {c : Cert} {base : Nat} (fresh : Fresh c.key readers param
     simp only [Frame.start,Sink.empty,pay,Demand.ofGate,Nat.zero_add,Nat.zero_max] at peak
     rw [Formula.bound_eval, Formula.eval, Nat.add_comm, Nat.mul_assoc]
     have size : Cert.count rs ≤ n := by
-      simpa [Cert.count,Scan.factor] using (Scan.each 0 "").visits_le rs n hs
+      simpa [Cert.count,Scan.limit,Scan.factor] using (Scan.each 0 "").visits_le rs n hs
     exact Nat.le_trans peak (Nat.add_le_add_left (Nat.mul_le_mul_left _ (Nat.mul_le_mul_left _ size)) _)
 
 /-- Search is only a hint. A result is accepted by the proved validator. -/

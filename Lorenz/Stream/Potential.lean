@@ -10,7 +10,8 @@ holds four slots after the first word and spends them on the second.
 `Covers` composes these accounts with the existing `Demand` operations. It
 bounds both the highest slot ever used and the output still live at exit.
 `Cert.pre` checks a finite table of saved slots for one control variable.
-Its soundness theorem is independent of how the table was obtained.
+Counted loops pay for their whole bound from the surrounding account.
+No check or proof needs to expand a literal count.
 -/
 
 namespace Lorenz.Stream.Width
@@ -199,10 +200,11 @@ private theorem forTest_sound {key : String} {f : Frame} {g : Test} {a b : Optio
       · exact .inl ⟨rfl, (both_le h).1⟩
       · exact .inr ⟨rfl, (both_le h).2⟩
 
-/-- Maximum number of outer scans on any path. `Cert.pre` requires
-a scan body to contain no further scans. -/
+/-- Maximum number of reader scans on a path. Counted loops draw no
+allowance from reader lengths. Their bodies are checked separately. -/
 def scans : Block → Nat
-  | .scan .. => 1
+  | .scan (.times _) _ => 0
+  | .scan (.each ..) _ | .scan (.zip ..) _ | .scan (.merge ..) _ => 1
   | .seq a b => scans a + scans b
   | .branch _ a b => max (scans a) (scans b)
   | _ => 0
@@ -219,6 +221,10 @@ def stop : Table := c.phi.map (fun _ => some 0 : Nat → Option Nat)
 private def branch (g : Test) (yes no : Table) : Table :=
   buildTable c.phi.length fun u => forTest c.key u (get yes u) (get no u) g
 
+/-- Add a fixed cost to each available entry before entering a block. -/
+private def reserve (t : Table) (n : Nat) : Table :=
+  buildTable c.phi.length fun u => (get t u).map (· + n)
+
 /-- Backward computation of capacity required to reach postcondition `t`.
 An emit needs one slot. A checkpoint keeps the same requirement, taking no
 credit for a possible rollback. If a block can break, its continuation may
@@ -226,19 +232,28 @@ be skipped and the current state must also meet the postcondition directly.
 
 At a scan, each saved potential plus the rate must fund one visit ending
 with the invariant restored. The invariant must also cover the tail after
-the scan, even for empty input or an early exit. Unsupported operations
-produce no usable entries. -/
+the scan, even for empty input or an early exit.
+
+For a counted loop the postcondition itself serves as the invariant.
+Check one visit, then reserve the full number of visits at once. We use
+the structural width of a visit as a candidate and check it against the
+table, since the body can also change the tracked word. -/
 def pre : Block → Table → Table
   | .skip, t => t
   | .step (.assign k e), t =>
     if k = c.key then buildTable c.phi.length fun u => (known c.key u e).bind (get t)
     else t
-  | .step (.emit _), t => buildTable c.phi.length fun u => (get t u).map (· + 1)
+  | .step (.countDown k), t => if k = c.key then [] else t
+  | .step (.emit _), t => c.reserve t 1
   | .step (.finish _), t | .step .stop, t => t
   | .seq a b, t =>
     let next := pre b t
     pre a (if a.exits then c.branch .running next t else next)
   | .branch g a b, t => c.branch g (pre a t) (pre b t)
+  | .scan (.times n) b, t =>
+    if n = 0 then t else
+    let fee := b.priceAt false (Scan.allowance fun _ => 0)
+    if scans b == 0 && covered t (pre b t) fee then c.reserve t (fee * n) else []
   | .scan (.each 0 x) b, t =>
     if x != c.key && scans b == 0 &&
         covered c.saved (pre b c.saved) c.rate && covered c.saved t 0 then c.saved
@@ -268,9 +283,22 @@ private theorem step_sound (rs : Readers) (a : Act) (t : Table) :
         rw [ite_eq_right (Ne.symm ne)]
         exact h
     exact ⟨i, next, Nat.le_max_left .., by simp [Frame.write, pay, Demand.ofGate]⟩
+  | countDown key =>
+    simp only [pre]
+    split
+    · exact c.unavailable _ _ _
+    · rename_i ne
+      intro f k i h
+      refine ⟨i, ?_, ?_⟩
+      · simp only [Block.code, Prog.run, sem, Act.apply]
+        split
+        · exact h
+        · simpa only [keyAt, atKey, Frame.env_write, ite_eq_right (Ne.symm ne)] using h
+      · simp only [Block.code, Prog.run, sem, Act.apply]
+        split <;> simp [Frame.write, pay, Demand.ofGate, Nat.le_max_left]
   | emit e =>
     intro f k i h
-    change get (buildTable _ _) (f.env c.key) = some i at h
+    simp only [pre, reserve, keyAt, atKey] at h
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp (get_buildTable h)
     refine ⟨j, hj, ?_⟩
     simp only [Block.code, Prog.run, sem, Act.apply, Sink.push, pay, Demand.ofGate]
@@ -346,6 +374,58 @@ private theorem keeps_key (x : String) (ne : x ≠ c.key) (f : Frame) :
 /-- Number of possible visits to the first reader, including skipped ones. -/
 def count (rs : Readers) := (Scan.each 0 "").visits rs
 
+/-- Both kinds of loop restore an invariant after one paid visit.
+A break also restores it, and all later guarded visits can be skipped. -/
+private theorem loop_sound {rs : Readers} (s : Scan) {b : Block} {v t : Table} {fee : Nat}
+    (same : ∀ f, (s.advance f).sink = f.sink ∧ (s.advance f).env c.key = f.env c.key)
+    (step : covered v (c.pre b v) fee = true)
+    (tail : ∀ (u : Word) i, get v u = some i → ∃ j, get t u = some j ∧ j ≤ i + 0)
+    (ih : Covers (b.code rs) (c.keyAt (c.pre b v)) (c.keyAt v) (pay 0)) :
+    Covers ((Block.scan s b).code rs) (c.keyAt v) (c.keyAt t) (pay (fee * s.visits rs)) := by
+  have entry := c.move (.enter (s.inputs rs)) v v 0
+    (fun _ => ⟨rfl, rfl⟩) (fun _ i h => ⟨i, h, Nat.le_refl _⟩)
+  have visit := c.move (.advance s) v (c.pre b v) fee same (fun _ _ => covered_sound step)
+  have leave := c.move .leave v t 0 (fun _ => ⟨rfl, rfl⟩) tail
+  have body := (visit.seq ih).guarded b.exits (by simp [pay, Demand.ofGate, Demand.seq])
+  have full := entry.seq ((body.loop (s.visits rs)).seq leave)
+  rw [pay_add, Nat.add_zero, pay_loop, pay_add, Nat.add_zero, pay_add, Nat.zero_add] at full
+  exact full
+
+/-- A fixed reservation pays for the block without any further allowance. -/
+private theorem prepaid {p : Prog Op Frame Frame} {t : Table} {n : Nat}
+    (paid : Covers p (c.keyAt t) (c.keyAt t) (pay n)) :
+    Covers p (c.keyAt (c.reserve t n)) (c.keyAt t) (pay 0) := by
+  intro f k i h
+  change get (buildTable _ _) (f.env c.key) = some i at h
+  obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.mp (get_buildTable h)
+  obtain ⟨z, hz, peak, net⟩ := paid f k j hj
+  refine ⟨z, hz, ?_⟩
+  simp only [pay, Demand.ofGate] at peak net ⊢
+  omega
+
+private theorem times_sound {rs : Readers} {n : Nat} {b : Block} {t : Table}
+    (ih : Covers (b.code rs) (c.keyAt (c.pre b t)) (c.keyAt t)
+      (pay (scans b * (c.rate * count rs)))) :
+    Covers ((Block.scan (.times n) b).code rs)
+      (c.keyAt (c.pre (.scan (.times n) b) t)) (c.keyAt t) (pay 0) := by
+  simp only [pre]
+  split
+  · subst n
+    intro f k i hi
+    exact ⟨i, hi, Nat.le_max_left .., by
+      simp [Block.code, Prog.run, Prog.thenRun, Scan.visits, Prog.iter, sem, Act.apply,
+        pay, Demand.ofGate]⟩
+  split
+  · rename_i ok
+    simp only [Bool.and_eq_true, beq_iff_eq] at ok
+    rw [ok.1, Nat.zero_mul] at ih
+    have same (f : Frame) : (Scan.times n).advance f = f := by
+      unfold Scan.advance
+      split <;> rfl
+    exact c.prepaid (c.loop_sound (.times n) (fun f => by rw [same]; exact ⟨rfl,rfl⟩)
+      ok.2 (fun _ i h => ⟨i, h, Nat.le_refl _⟩) ih)
+  exact c.unavailable _ _ _
+
 private theorem scan_sound {rs : Readers} {x : String} {b : Block} {t : Table}
     (ih : Covers (b.code rs) (c.keyAt (c.pre b c.saved)) (c.keyAt c.saved)
       (pay (scans b * (c.rate * count rs)))) :
@@ -357,15 +437,7 @@ private theorem scan_sound {rs : Readers} {x : String} {b : Block} {t : Table}
     simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at ok
     obtain ⟨⟨⟨ne, flat⟩, step⟩, tail⟩ := ok
     rw [flat, Nat.zero_mul] at ih
-    have entry := c.move (.enter ((Scan.each 0 x).inputs rs)) c.saved c.saved 0
-      (fun _ => ⟨rfl, rfl⟩) (fun _ i h => ⟨i, h, Nat.le_refl _⟩)
-    have visit := c.move (.advance (.each 0 x)) c.saved (c.pre b c.saved) c.rate
-      (c.keeps_key x ne) (fun _ _ => covered_sound step)
-    have leave := c.move .leave c.saved t 0 (fun _ => ⟨rfl, rfl⟩) (fun _ _ => covered_sound tail)
-    have body := (visit.seq ih).guarded b.exits (by simp [pay, Demand.ofGate, Demand.seq])
-    have full := entry.seq ((body.loop (count rs)).seq leave)
-    rw [pay_add, Nat.add_zero, pay_loop, pay_add, Nat.add_zero, pay_add, Nat.zero_add] at full
-    exact full
+    exact c.loop_sound (.each 0 x) (c.keeps_key x ne) step (fun _ _ => covered_sound tail) ih
   exact c.unavailable _ _ _
 
 /-- The precondition computed for any block suffices for its actual
@@ -389,9 +461,12 @@ theorem sound (b : Block) (rs : Readers) (t : Table) :
       (Nat.mul_le_mul_right _ (Nat.le_max_left ..))
       (Nat.mul_le_mul_right _ (Nat.le_max_right ..))
   | scan s b hb =>
-    rw [scans, Nat.one_mul]
     cases s with
+    | times n =>
+      rw [scans, Nat.zero_mul]
+      exact c.times_sound (hb _)
     | each i x =>
+      rw [scans, Nat.one_mul]
       cases i with
       | zero => exact c.scan_sound (hb _)
       | succ => exact c.unavailable _ _ _

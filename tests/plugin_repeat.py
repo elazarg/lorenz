@@ -1,0 +1,148 @@
+"""Check counted loops on fresh inputs including nested exits and changing counts."""
+from itertools import product
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from plugin_chain import compare
+from plugin_meter import MASK
+from plugin_readers import compile_checked
+from plugin_width import unpack
+from plugins import EX, NODE, engine, expect, invoke
+
+REPEAT = EX / "unpack-repeat.lor"
+VARINT = EX / "varint.lor"
+SNAPSHOT = """stream snapshot(mut array dst, array a, word seed) steps infer {
+  let count = seed;
+  repeat min(count, 4) {
+    set count = 0;
+    repeat 2 {
+      emit dst count;
+      set count = count + 1;
+      if seed == 3 { break; }
+    }
+    finish dst (seed != 2);
+    if seed == 4 { break; }
+  }
+  repeat min(count, 3) { emit dst 9; }
+  for x in a {
+    repeat min(x, 3) {
+      if x == 2 { break; }
+      emit dst x;
+    }
+  }
+}
+plugin snapshot upto 8 accept 1 publish with quota(Calls);
+"""
+
+
+def leb128(words):
+    out = []
+    for w in words:
+        while w > 127:
+            w, digit = divmod(w, 128)
+            out.append(128 + digit)
+        out.append(w)
+    return out
+
+
+def snapshot(words, seed):
+    out = []
+    count = seed
+    for _ in range(min(count, 4)):
+        count = 0
+        start = len(out)
+        for _ in range(2):
+            out.append(count)
+            count += 1
+            if seed == 3:
+                break
+        if seed == 2:
+            del out[start:]
+        if seed == 4:
+            break
+    out.extend([9] * min(count, 3))
+    for x in words:
+        if x != 2:
+            out.extend([x] * min(x, 3))
+    return out
+
+
+def check(tmp, source, limit, price, reference, cases, bulk=()):
+    wasm = tmp / (source.stem + ".wasm")
+    meter, bill = compile_checked(source, wasm, 1, limit=limit)
+    rows, replies = [], []
+
+    def test(words, params, trace):
+        expected = reference(words, *params)
+        quote = (*price(len(words)), None)
+        for r, _ in compare(source, wasm, (), meter, bill, rows, replies,
+                            [words], params, quote, expected, full=trace, trace=trace):
+            if expected is not None:
+                assert r.stores >= len(expected)
+
+    for words, params in cases:
+        test(words, params, True)
+    if meter or NODE:
+        for words in bulk:
+            test(words, [], False)
+    if NODE:
+        assert engine(wasm, rows) == replies
+    print(f"Checked {len(rows)} grants for {wasm.stem}")
+    return bill
+
+
+def immediate_exit(tmp):
+    # A retry limit is not an instruction trace. The compiled price
+    # recognizes that no attempt can reach the back edge.
+    source = tmp / "huge.lor"
+    source.write_text("""stream huge(mut array d, array a, word n) steps infer {
+  repeat 0 { emit d 99; }
+  repeat 1000000000 { break; }
+  repeat min(n, 600000000) { break; }
+  emit d n;
+}
+plugin huge upto 1 accept 1 publish with quota(Calls);
+""")
+    bill = check(tmp, source, 1, lambda n: (3800000015, n+1), lambda _, x: [x],
+                 [([], [MASK]), ([], [0])])
+    assert bill["ops"] < 100 and bill["bytes"] < 400
+
+
+def prices(tmp):
+    expect("width proof word=haveCount saved=[0, 4] per_visit=4 structural=800",
+           invoke("price", REPEAT, "unpack", 100))
+    fixed = invoke("growth", REPEAT, "unpack", "--fixed", "pairs", 8, "--at", 13)
+    expect("proved width<=32 growth=Theta(1)", fixed)
+    source = tmp / "bound.lor"
+    contract = REPEAT.read_text().replace("steps infer", "budget steps 41*n + 9 width 4*n")
+    source.write_text(contract)
+    invoke("check", source)
+    for old, new, why in [("41*n", "40*n", "pass step estimate"),
+                          ("4*n", "3*n", "width estimate"),
+                          ("min(count, 8)", "min(count, 9)", "pass step estimate")]:
+        source.write_text(contract.replace(old, new))
+        expect(why, invoke("check", source, reject=True))
+    source.write_text(contract.replace("41*n", "45*n").replace("min(count, 8)", "min(count, 9)"))
+    expect("width estimate", invoke("check", source, reject=True))
+
+
+def main():
+    with TemporaryDirectory() as path:
+        tmp = Path(path)
+        prices(tmp)
+        immediate_exit(tmp)
+        src = tmp / "snapshot.lor"
+        src.write_text(SNAPSHOT)
+        check(tmp, src, 8, lambda n: (24*n+147, 4*n+11), snapshot,
+              [([1, 2, 3, MASK], [k]) for k in (0, 1, 2, 3, 4, MASK)] + [([], [2])])
+        pairs = [[1, 0], [8, MASK], [], [1, 7, 2], [0, 9], [8, 0, 9, 1]]
+        small = [list(xs) for n in range(5) for xs in product((0, 1, 8, 9), repeat=n)]
+        check(tmp, REPEAT, 3276, lambda n: (41*n+13, 5*n), unpack,
+              [(data, []) for data in pairs], small + [[8, MASK]*1638])
+        edges = [v for k in (7, 14, 21, 28) for v in (2**k-1, 2**k)]
+        check(tmp, VARINT, 2730, lambda n: (70*n+7, 6*n), leb128,
+              [([], []), (edges, []), ([0, 1, 624485, MASK], [])], [[MASK]*2730])
+
+
+if __name__ == "__main__":
+    main()
