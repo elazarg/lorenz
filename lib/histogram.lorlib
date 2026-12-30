@@ -1,4 +1,4 @@
-export histogram;
+export histogram, byteHistogram;
 
 // Allocate one bin per key. Ignore keys outside the range of bin indices.
 stream histogram(mut array bins, array keys) steps infer {
@@ -7,4 +7,15 @@ stream histogram(mut array bins, array keys) steps infer {
   for x in keys {
     update bins[x] as count = count + 1 into hit;
   }
+}
+
+// Count byte frequencies in 256 fixed bins. Reject the entire batch on a non-byte.
+stream byteHistogram(mut array bins, array keys) returns word steps infer {
+  repeat 256 { emit bins 0; }
+  let hit = 1;
+  for key in keys {
+    update bins[key] as count = count + 1 into hit;
+    if hit == 0 { break; }
+  }
+  return hit;
 }

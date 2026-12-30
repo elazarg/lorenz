@@ -173,9 +173,11 @@ destination keeps its previous contents and capacity.
 | --- | --- | --- | --- |
 | [paths](paths.lorlib) | `keepPaths` keeps nonempty NUL-terminated names with a specified four-byte suffix | `25n+13` | `n` |
 | [varint](varint.lorlib) | `varint` emits unsigned LEB128, one byte per word | `70n+1` | `5n` |
+| [varint](varint.lorlib) | `unvarint` checks canonical groups and rejects an incomplete or oversized record | `42n+9` | `n` |
 | [framing](framing.lorlib) | `stuffFrame` doubles zeros, appends `0,1` and returns the payload length | `10n+9` | `2n+2` |
 | [gather](gather.lorlib) | `gather` appends the words at valid indices in request order and returns the miss count | `8n+5` | `n` |
 | [histogram](histogram.lorlib) | `histogram` appends one bin per key and counts keys in range | `13n+4` | `n` |
+| [histogram](histogram.lorlib) | `byteHistogram` counts 256 possible byte values with full-width bins | `12n+774` | `256` |
 | [merge](merge.lorlib) | `mergeSorted` merges two ascending readers, choosing the left on ties | `14n+1` | `2n` |
 | [topk](topk.lorlib) | `selectTop` keeps up to 512 largest unsigned readings, returning zero for a larger request | `240n+2655` | `min(n,512)` |
 | [topk](topk.lorlib) | `descending` orders readings from largest to smallest, including ties | `n(11n+16)+5` | `n` |

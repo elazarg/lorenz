@@ -1,4 +1,6 @@
 import Lorenz.Plugin.Replay
+import Lorenz.Plugin.Mixed.Replay
+import Lorenz.Plugin.ByteTransfer
 import Lorenz.Plugin.Publication
 import Lorenz.Plugin.Delivery.Source
 import Lorenz.Plugin.Delivery.Single

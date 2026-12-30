@@ -364,3 +364,20 @@ path = "examples/owners/frame-target.lor"
 name = "OwnerSources"
 roots = ["Proofs.OwnedFrameModel", "Proofs.FrameTargetReplay"]
 needs = ["ownerFrame", "ownerTarget"]
+
+[[input_file]]
+name = "varintStream"
+path = "lib/varint.lorlib"
+
+[[input_file]]
+name = "varintWriter"
+path = "examples/plugins/varint.lor"
+
+[[input_file]]
+name = "varintReader"
+path = "examples/plugins/unvarint.lor"
+
+[[lean_lib]]
+name = "VarintSources"
+roots = ["Proofs.Varint", "Proofs.VarintEncoder"]
+needs = ["varintStream", "varintWriter", "varintReader"]

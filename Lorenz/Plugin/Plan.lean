@@ -43,6 +43,8 @@ structure Plan where
   body : Code
   placement : Placement := .dense
   caps : List Nat := []
+  /-- Maximum scratch elements before rounding the logical memory to pages. -/
+  capacity : Nat := 0
   deriving DecidableEq, Repr
 
 /-- Index of the first scan cursor, after the output length and optional mark. -/

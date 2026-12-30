@@ -59,7 +59,7 @@ namespace Prepared
 variable {c : Pipeline} (a : Prepared c)
 
 def gate : Plan :=
-  ⟨c.readers,c.arity,c.arity+a.saves.all.length,0,c.limit,c.pages,a.steps,a.cells,.skip,.dense,c.caps⟩
+  ⟨c.readers,c.arity,c.arity+a.saves.all.length,0,c.limit,c.pages,a.steps,a.cells,.skip,.dense,c.caps,0⟩
 
 def image : Image :=
   ⟨a.gate,a.saves,a.code.route a.gate (Slots.start a.gate) c.buffers⟩

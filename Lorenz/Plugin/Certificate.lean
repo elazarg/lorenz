@@ -221,7 +221,7 @@ def certifyPorts {e : Entry} (ports : Ports) (k : Packing) (c : Prepared e) (byt
   | .error msg => .error msg
   | .ok () =>
     match k with
-    | .words => .ok ⟨c,ok,by simp⟩
+    | .words | .byteInput => .ok ⟨c,ok,by simp⟩
     | .bytes =>
       if safe : Packed.Write.check c.plan.slots [] c.plan.body then .ok ⟨c,ok,fun _ => safe⟩
       else .error "--packed cannot prove that every scratch write fits a byte"

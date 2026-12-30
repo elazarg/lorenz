@@ -241,6 +241,15 @@ capacities. This layout is available for single-stage plugins. The checker
 binds the export, byte accesses and page count to `--packed`. Pass
 `loadCertified(bytes, source, [n], ['--packed', '--pages', '1'])`.
 The resulting `run.quote.elementBytes` is 1. Word quotes omit this field.
+
+For [byte readers with word output](PluginFiles.md#decode-bytes-into-full-words),
+use `--byte-input` for both compilation and certification. The exports
+are `runByteIn`, `runByteIn2` and so on. Input reservations are contiguous
+byte regions. Scratch starts at the next four-byte boundary after them.
+Its length counts little-endian words. `run.quote.inputElementBytes` is 1
+and `run.quote.outputElementBytes` is 4. Padding uses physical bytes
+and adds no source cells. The host accepts numeric bytes and `--bytes`
+files. Use `--write-u32le` to preserve the full output range.
 Both layouts pass arrays of unsigned numbers to the host callback.
 
 The [Node host](../tools/plugin.mjs) runs a copy of the admission

@@ -72,33 +72,34 @@ private def expression : Wasm.Expr → Parser Unit
     expression n
     tag 0x0b
 
-private def address (k : Packing) (i : Nat) : Parser Unit := do
+private def address (width : Element) (i : Nat) : Parser Unit := do
   localGet i
-  match k with
-  | .words => constant 2; tag 0x74
-  | .bytes => constant 1073741823; tag 0x71
+  match width with
+  | .word => constant 2; tag 0x74
+  | .byte => constant 1073741823; tag 0x71
 
 /-- Decode both immediates as unsigned integers, including valid padding.
-The access width fixes the opcode and natural alignment together. -/
-private def memoryOp (k : Packing) (op32 op8 : UInt8) (base : Nat) : Parser Unit := do
-  match k with
-  | .words => tag op32; count 2
-  | .bytes => tag op8; count 0
-  count (k.offset base)
+The access width fixes the opcode and natural alignment together.
+The caller supplies the expected byte offset for the selected region. -/
+private def memoryOp (width : Element) (op32 op8 : UInt8) (offset : Nat) : Parser Unit := do
+  match width with
+  | .word => tag op32; count 2
+  | .byte => tag op8; count 0
+  count offset
 
-private def loadAt (k : Packing) (cursor base i : Nat) : Parser Unit := do
-  address k cursor
-  memoryOp k 0x28 0x2d base
+private def loadAt (width : Element) (cursor offset i : Nat) : Parser Unit := do
+  address width cursor
+  memoryOp width 0x28 0x2d offset
   localSet i
 
 private def loadWord (k : Packing) (p : Plan) (cursor reader i : Nat) : Parser Unit :=
-  loadAt k cursor (p.base reader) i
+  loadAt k.input cursor (k.offset (p.base reader)) i
 
 private def storeScratch (k : Packing) (p : Plan) (cursor : Nat) (value : Wasm.Expr) :
     Parser Unit := do
-  address k cursor
+  address k.output cursor
   expression value
-  memoryOp k 0x36 0x3a p.scratch
+  memoryOp k.output 0x36 0x3a (k.scratch p)
 
 private def increment (i : Nat) : Parser Unit := do
   localGet i
@@ -214,7 +215,7 @@ private def commands (k : Packing) (p : Plan) (cursor exit : Nat) : Code → Par
     localGet cursor
     localGet p.slots
     literal [0x49,0x71,0x04,0x40]
-    loadAt k cursor p.scratch old
+    loadAt k.output cursor (k.scratch p) old
     storeScratch k p cursor value
     constant 1
     localSet hit
@@ -341,7 +342,7 @@ def settlePorts (ports : Ports) (k : Packing) (p : Plan) : Parser Unit := do
       constant (j+1)
       tag 0x49
     returnIf 2
-    constant (k.offset p.scratch)
+    constant (k.scratch p)
     localGet p.slots
     tag 0x10
     count j

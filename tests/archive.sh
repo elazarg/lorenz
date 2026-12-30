@@ -32,6 +32,15 @@ run_bundled "$node" tools/plugin.mjs paths.wasm --bytes names 317 24 1 1 7782695
   --write selected --certify "$packed" --packed --pages 1
 printf 'a.csv\0' | cmp - selected
 
+ints=examples/plugins/unvarint.lor
+run_bundled ./lorenz compile "$ints" read.wasm --byte-input --pages 1
+printf '\254\002\377\377\377\377\017' > encoded
+run_bundled "$node" tools/plugin.mjs read.wasm --bytes encoded 307 14 1 1 \
+  --write-u32le decoded --certify "$ints" --byte-input --pages 1
+printf '\054\001\000\000\377\377\377\377' | cmp - decoded
+run_bundled "$node" tools/plugin.mjs read.wasm 172,2,128 139 6 1 1 |
+  grep -Fx '{"status":1,"sent":null,"spent":0,"remaining":1}'
+
 alarm=examples/plugins/alarm-fallback.lor
 run_bundled ./lorenz compile "$alarm" alarm.wasm --pages 1
 run_bundled "$node" tools/plugin.mjs alarm.wasm 24,104,17,99 3992 8 1 2 80 4 \

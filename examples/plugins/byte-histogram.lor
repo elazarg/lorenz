@@ -1,0 +1,3 @@
+use "../../lib/histogram.lorlib";
+
+plugin byteHistogram upto 64512 publish with quota(Calls);

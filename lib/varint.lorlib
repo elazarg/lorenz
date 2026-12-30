@@ -1,4 +1,4 @@
-export varint;
+export varint, unvarint;
 
 // Encode unsigned 32-bit words as ULEB128 bytes, least significant group first.
 // At most four bytes can need a continuation bit. The last byte always fits.
@@ -12,4 +12,27 @@ stream varint(mut array out, array words) steps infer {
     }
     emit out value;
   }
+}
+
+// Decode canonical unsigned 32-bit ULEB128. Scale is the place value
+// of the next group. Only four bits fit in the fifth group, and a
+// multi-byte word must end in a nonzero group.
+stream unvarint(mut array out, array bytes) returns word steps infer {
+  let value = 0;
+  let scale = 1;
+  for x in bytes {
+    if (x > 255) | ((scale == 268435456) & (x > 15)) | ((scale != 1) & (x == 0)) {
+      set scale = 0;
+      break;
+    }
+    set value = value + (x & 127) * scale;
+    if x < 128 {
+      emit out value;
+      set value = 0;
+      set scale = 1;
+    } else {
+      set scale = scale * 128;
+    }
+  }
+  return scale == 1;
 }

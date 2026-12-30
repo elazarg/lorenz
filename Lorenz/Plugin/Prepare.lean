@@ -61,6 +61,7 @@ structure Prepared (e : Entry) where
   time : workPrice plan e = some plan.steps
   space : roomPrice plan e = some plan.cells
   clock : Caps.maxCost e.provider e.caps e.limit + 4 < 2^32
+  capacity : plan.capacity = e.maxWidth
   address : plan.scratch < 2^30
   memory : 0 < plan.pages ∧ plan.pages ≤ 65536 ∧
     plan.scratch + Caps.maxWidth e.provider e.caps e.limit ≤ plan.pages * 16384
@@ -98,7 +99,7 @@ private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Co
   let layout : Plan :=
     ⟨f.readers.length,4+f.readers.length+f.params.length,max (keys.length+4) body.val.extent,
      result,e.limit,pages,
-     .const 0,.const 0,transform body.val,.dense,e.caps⟩
+     .const 0,.const 0,transform body.val,.dense,e.caps,e.maxWidth⟩
   let ⟨steps,ts⟩ ← requireValue (workPrice layout e)
     "plugin step gate exceeds the expression size or depth limit"
   let ⟨cells,cs⟩ ← requireValue (roomPrice layout e)
@@ -109,7 +110,7 @@ private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Co
   let ⟨safe⟩ ← requireProof (p.body.scoped p.readers p.slots = true) "invalid plugin local access"
   let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
   return ⟨p,rfl,rfl,rfl,rfl,rfl,shape,fits,Nat.le_max_left ..,locals,found,safe,closed,⟨specialize,body.val,body.property,sound body.val⟩,
-    valid,ts,cs,clock,length,space⟩
+    valid,ts,cs,clock,rfl,length,space⟩
 
 private def plain (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
   prepareWith specialize e id (fun _ _ _ => rfl)

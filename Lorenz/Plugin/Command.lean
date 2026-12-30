@@ -148,11 +148,14 @@ private def select (ports : Ports) (lookup : Option Lookup.Spec) (client : Entry
   | .inl e =>
     let a ← Plugin.selectPorts ports packing e req ns ops input extra
     let p := a.checked.plan
-    let suffix := if packing == .bytes then " element_bytes=1" else ""
+    let suffix := match packing with
+      | .words => ""
+      | .bytes => " element_bytes=1"
+      | .byteInput => " input_element_bytes=1 output_element_bytes=4"
     return ⟨p, {}, fun _ => p.tally, a.bytes, a.bill, a.opsAt,
-      s!"scratch_offset={packing.offset p.scratch}{suffix}", packing⟩
+      s!"scratch_offset={packing.scratch p}{suffix}", packing⟩
   | .inr c =>
-    if packing == .bytes then throw "--packed requires a single-stage plugin"
+    if let some flag := packing.flag then throw s!"{flag} requires a single-stage plugin"
     let a ← Pipeline.selectPorts ports c req ns ops input extra priced lookup
     let m := a.checked.image
     let extra := match offsets m.route with
@@ -259,13 +262,15 @@ private def tracePlan (e : Host) (client : Entry ⊕ Pipeline) (trace : Bool) (i
   | .ok build => return some build
   | .error why =>
     if input.isSome && client.isLeft then
-      if let .ok build := select e.ports e.lookup client {} [] none input [] [] .bytes then return some build
+      for k in [Packing.bytes,.byteInput] do
+        if let .ok build := select e.ports e.lookup client {} [] none input [] [] k then
+          return some build
     throw why
 
 private def simulate (e : Host) (trace : Option Build) (rs : Stream.Readers) (q : Request) :
     Except String String := do
   let b := allowance q.steps q.cells q.frames
-  if trace.any (·.packing == .bytes) && e.admitted (sizes rs) q.words b then
+  if trace.any (·.packing.input == .byte) && e.admitted (sizes rs) q.words b then
     if rs.any (·.any (fun x => x.toNat > 255)) then throw "packed input must fit a byte"
   let answer : Delivery.Host :=
     fun port _ => if q.decline.contains port then .refuse else .accept
@@ -407,7 +412,7 @@ private def files (e : Host) (trace : Option Build)
   let ns := files.map InputFile.length
   unless e.admitted ns q.words (allowance q.steps q.cells q.frames) do
     return denied e trace ns q
-  if trace.any (·.packing == .bytes) && files.any (fun f => f.format.width != 1) then
+  if trace.any (·.packing.input == .byte) && files.any (fun f => f.format.width != 1) then
     return .error "packed plugins require byte files"
   let mut rs := []
   for f in files do
@@ -503,7 +508,10 @@ private def quoteJson (e : Host) (client : Entry ⊕ Pipeline) (a : Build) (ns :
         | .resume n => ",\"ownerMaxSpare\":" ++ toString n
       let limit := if kind == .extend then ",\"ownerLimit\":" ++ toString e.limit else ""
       ",\"ownerABI\":\"" ++ kind.name ++ "\"" ++ limit ++ spare
-  let memory := if a.packing == .bytes then ",\"elementBytes\":1" else ""
+  let memory := match a.packing with
+    | .words => ""
+    | .bytes => ",\"elementBytes\":1"
+    | .byteInput => ",\"inputElementBytes\":1,\"outputElementBytes\":4"
   let routes := if ports == {} then "" else
     ",\"ports\":[\"" ++ String.intercalate "\",\"" ports.names ++ "\"]"
   let lookup := match e.lookup with
@@ -549,7 +557,7 @@ private def targetEntry (ports : Ports) (lookup : Option Lookup.Spec) (client : 
       pure s!" spare<={bound}"
     | _ => pure ""
   let a ← select ports lookup client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
-    (if opt.packed then .bytes else .words)
+    opt.packing
   if json then return ⟨quoteJson e client a ns values owner,a.bytes⟩
   let detail := match quote with
     | none => ""

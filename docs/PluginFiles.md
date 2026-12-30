@@ -1,7 +1,8 @@
 # Process files with a plugin
 
 Read a column from CSV, [keep matching records](#filter-records-in-one-scan),
-[pack bytes](#pack-input-and-output-bytes) or [count keys](#update-pending-output). The host can write a new
+[pack bytes](#pack-input-and-output-bytes),
+[decode integers](#decode-bytes-into-full-words) or [count keys](#update-pending-output). The host can write a new
 file only after the whole input has passed validation.
 
 Run the blocks in order from the root of the [download or checkout](../README.md).
@@ -125,6 +126,40 @@ a later `finish` discards it. For a byte `b`, `(b & 127) + 128` works.
 Adding 129 can yield 256. No store can silently truncate that result.
 See the [interface](PluginHost.md#the-wasm-interface) and
 [verification scope](Verification.md).
+
+## Decode bytes into full words
+
+Use `--byte-input` when the reader contains bytes and the result may
+exceed 255. The [decoder](../examples/plugins/unvarint.lor) reads
+canonical unsigned LEB128. Each byte contributes seven bits, low groups
+first. A high bit means another byte follows. The two bytes `172,2`
+represent `44 + 128 × 2 = 300`.
+
+```sh
+src=examples/plugins/unvarint.lor
+"$l" compile "$src" "$dir/read.wasm" --byte-input --pages 1
+printf '\254\002\377\377\377\377\017' > "$dir/encoded"
+LORENZ="$l" node tools/plugin.mjs "$dir/read.wasm" --bytes "$dir/encoded" \
+  307 14 1 1 --write-u32le "$dir/values" --certify "$src" --byte-input --pages 1
+printf '\054\001\000\000\377\377\377\377' | cmp - "$dir/values"
+node tools/plugin.mjs "$dir/read.wasm" 172,2,128 139 6 1 1
+```
+
+The first call writes `[300,4294967295]` as little-endian words.
+The second ends mid-record. It returns status 1, publishes nothing
+and keeps its credit. Overlong encodings and values above the
+unsigned 32-bit maximum also invalidate the whole batch.
+
+The decoder reserves `42*n + 13` steps and `2*n` cells. For 13,104
+bytes, the default layout needs two pages and `--byte-input` needs one.
+The [round-trip proof](../Proofs/VarintRoundTrip.lean) checks the
+encoder and decoder binaries together. Any 2,620 words fit, even at
+five bytes each. Longer inputs up to 2,730 words fit when they encode
+to at most 13,104 bytes.
+
+A [byte histogram](../examples/plugins/byte-histogram.lor) uses the
+same layout. A single page holds 64,512 input bytes followed by
+256 word counters. A counter can hold the whole input length.
 
 ## Update pending output
 

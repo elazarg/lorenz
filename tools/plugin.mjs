@@ -55,7 +55,7 @@ function sizeBytes(n) {
 // Run just the four admission gates before accessing any input. Copy the
 // original instructions into a function with no memory or imports. This
 // keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
-function preflight(bytes, readers, arity, output, elementBytes, names) {
+function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names) {
   let pos = 8, end = bytes.length
   function require(ok) {
     if (!ok) throw Error('unexpected Lorenz plugin header')
@@ -185,7 +185,7 @@ function preflight(bytes, readers, arity, output, elementBytes, names) {
   require(count > 0 && count <= functionsEnd - pos)
   const stages = count - 1
   require(!typed || stages >= 2)
-  require(!stages || elementBytes === 4)
+  require(!stages || inputBytes === 4)
   pos = functionsEnd
   pos = section(5)
   // A pipeline exports one immutable i32 byte offset. Verify the
@@ -280,7 +280,10 @@ function preflight(bytes, readers, arity, output, elementBytes, names) {
 
   require(pos < end)
   const gateEnd = pos
-  const base = elementBytes * offsets[readers]
+  // Readers are contiguous. Pad only after the last reserved byte
+  // when scratch must begin on a word boundary.
+  const inputEnd = inputBytes * offsets[readers]
+  const base = Math.ceil(inputEnd / outputBytes) * outputBytes
 
   // The first helper has returned a length in local arity. Check the
   // whole record shape and one debited query per row, including the
@@ -418,8 +421,8 @@ const chunkSize = 65536
 // After admission, bound reads by the original size and probe for EOF.
 // Copy matching representations directly, even when a short read splits
 // a little-endian word. Expand bytes for an ordinary word plugin.
-function stageFile(view, offset, { path, width }, length, elementBytes) {
-  if (width > elementBytes) throw Error('--u32le is unsupported for packed plugins. Use --bytes')
+function stageFile(view, offset, { path, width }, length, inputBytes) {
+  if (width > inputBytes) throw Error('--u32le is unsupported for byte readers. Use --bytes')
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     const bytes = length * width
@@ -433,7 +436,7 @@ function stageFile(view, offset, { path, width }, length, elementBytes) {
       const n = readSync(fd, buffer, 0, Math.min(left + 1, buffer.length), null)
       if (n === 0 && left === 0 && fstatSync(fd).size === bytes) return
       if (n === 0 || n > left) throw Error(changed)
-      if (width === elementBytes) {
+      if (width === inputBytes) {
         new Uint8Array(view.buffer, view.byteOffset + offset, n).set(buffer.subarray(0, n))
         offset += n
       } else {
@@ -558,6 +561,8 @@ function certify(binary, check, required) {
   const options = Array.from(check.options, String)
   const words = requestedWords(options)
   const maxSpare = optionWord(options, '--resume')
+  const packed = options.includes('--packed'), mixed = options.includes('--byte-input')
+  if (packed && mixed) throw Error('choose either --packed or --byte-input')
   const argv = ['certify', check.source, '-', '--lengths', required.join(','), '--quote-json', ...options]
   const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary, encoding: 'utf8' })
   if (result.error) throw result.error
@@ -572,7 +577,9 @@ function certify(binary, check, required) {
   const limits = ['steps', 'cells', 'frames']
   const schema = words === null ? 'lorenz.plugin.v1' : 'lorenz.plugin.v2'
   if (quote?.schema !== schema || !sameVector(quote.lengths, required) ||
-      quote.elementBytes !== (options.includes('--packed') ? 1 : undefined) ||
+      quote.elementBytes !== (packed ? 1 : undefined) ||
+      quote.inputElementBytes !== (mixed ? 1 : undefined) ||
+      quote.outputElementBytes !== (mixed ? 4 : undefined) ||
       (words === null ? quote.words !== undefined : !sameVector(quote.words, words)) ||
       (quote.ports !== undefined && (!validPorts(quote.ports) || sameVector(quote.ports, defaultPorts))) ||
       !fields(quote.source, [...limits, 'calls']) ||
@@ -581,7 +588,7 @@ function certify(binary, check, required) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
   const ports = quote.ports ?? defaultPorts
-  if ((quote.lookup !== undefined && (!validLookup(quote.lookup, ports) || quote.elementBytes === 1 ||
+  if ((quote.lookup !== undefined && (!validLookup(quote.lookup, ports) || packed || mixed ||
        Object.hasOwn(quote, 'ownerABI'))) ||
       quote.source.calls < ports.length ||
       quote.source.calls > ports.length + (quote.lookup?.limit ?? 0)) {
@@ -599,7 +606,7 @@ function certify(binary, check, required) {
   }
   if (Object.hasOwn(quote, 'ownerABI')) {
     const minimum = maxSpare === undefined ? (extend ? 4 : 3) : (extend ? 6 : 4)
-    if (quote.ports || quote.elementBytes === 1 || !options.includes('--owner') || required.length !== 1 ||
+    if (quote.ports || packed || mixed || !options.includes('--owner') || required.length !== 1 ||
         !['append-v1', 'extend-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) ||
         !Number.isInteger(quote.wordCount) || quote.wordCount < minimum) {
       throw Error('invalid owner certificate')
@@ -638,11 +645,14 @@ function instantiate({ binary, required, quote }) {
     throw Error('invalid plugin host ports')
   }
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
-  const match = names.length === 1 && /^run(Bytes)?([1-9][0-9]*)?$/.exec(names[0].name)
-  if (!match || match[2] === '1') throw Error('expected run or runBytes with optional reader count')
+  const match = names.length === 1 && /^run(Bytes|ByteIn)?([1-9][0-9]*)?$/.exec(names[0].name)
+  if (!match || match[2] === '1') throw Error('expected run, runBytes or runByteIn with optional reader count')
   const readers = Number(match[2] ?? 1)
-  const elementBytes = match[1] ? 1 : 4
-  if (quote && (quote.lengths.length !== readers || (quote.elementBytes ?? 4) !== elementBytes)) {
+  const inputBytes = match[1] ? 1 : 4
+  const outputBytes = match[1] === 'Bytes' ? 1 : 4
+  if (quote && (quote.lengths.length !== readers ||
+      (quote.inputElementBytes ?? quote.elementBytes ?? 4) !== inputBytes ||
+      (quote.outputElementBytes ?? quote.elementBytes ?? 4) !== outputBytes)) {
     throw Error('certified reader count or element size differs from the plugin export')
   }
   let active
@@ -683,9 +693,9 @@ function instantiate({ binary, required, quote }) {
     }
     const offset = address >>> 0, size = count >>> 0
     const view = new DataView(memory.buffer)
-    if (offset !== scratch || offset + elementBytes * size > view.byteLength ||
+    if (offset !== scratch || offset + outputBytes * size > view.byteLength ||
         active.input + size > active.cells) throw Error('invalid publication interval')
-    const payload = elementBytes === 1
+    const payload = outputBytes === 1
       ? Array.from(new Uint8Array(view.buffer, offset, size))
       : Array.from({ length: size }, (_, j) => view.getUint32(offset + 4 * j, true))
     // Give each named sink an independent copy. The receipt always
@@ -721,7 +731,7 @@ function instantiate({ binary, required, quote }) {
     throw Error('certified word count differs from the plugin signature')
   }
   const { offsets, scratch, ports, lookup, admitted } =
-    preflight(binary, readers, run.length, instance.exports.scratch, elementBytes, services)
+    preflight(binary, readers, run.length, instance.exports.scratch, inputBytes, outputBytes, services)
   if (quote && !sameVector(ports, quote.ports ?? defaultPorts)) {
     throw Error('certified ports differ from the plugin imports')
   }
@@ -760,14 +770,14 @@ function instantiate({ binary, required, quote }) {
       if (!keepPrefix) {
         const view = new DataView(memory.buffer)
         for (let i = 0; i < readers; i++) {
-          const offset = elementBytes * offsets[i]
-          if (files) stageFile(view, offset, sources[i], lengths[i], elementBytes)
+          const offset = inputBytes * offsets[i]
+          if (files) stageFile(view, offset, sources[i], lengths[i], inputBytes)
           else {
             const xs = sources[i]
             for (let j = 0; j < lengths[i]; j++) {
               const x = word(xs[j])
-              if (elementBytes === 1) {
-                if (x > 255) throw Error('expected a byte in packed plugin input')
+              if (inputBytes === 1) {
+                if (x > 255) throw Error('expected a byte in plugin input')
                 view.setUint8(offset + j, x)
               } else view.setUint32(offset + 4 * j, x, true)
             }
@@ -809,7 +819,8 @@ export function load(bytes) {
 // Certify once and reuse the instance for arbitrary inputs of the same
 // lengths. Passing ['--words', '10,8'] also binds the two word arguments
 // in order. Omit --words for universal pricing where the checker permits it.
-// Supply trusted source and compiler options, including --packed for bytes.
+// Supply trusted source and compiler options, including --packed for byte
+// input and output, or --byte-input for byte readers and word output.
 export function loadCertified(bytes, source, lengths, options = []) {
   return runner(instantiate(prepare(bytes, { source, lengths, options })))
 }
@@ -904,7 +915,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       inputs.push(args.shift())
     }
     if (!path || inputs.some(x => !x) || args.length < 4) {
-      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | [--decline CSV] [--write PATH | --write-u32le PATH]] [--certify SOURCE [--packed] [--words CSV] [CAPS]]')
+      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | [--decline CSV] [--write PATH | --write-u32le PATH]] [--certify SOURCE [--packed | --byte-input] [--words CSV] [CAPS]]')
     }
     const sources = files ? inputs.map((path, i) => ({ path, width: widths[i] }))
       : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))

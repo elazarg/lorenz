@@ -4,8 +4,9 @@ Count visits in the entry and its private functions. A loop's back edge targets
 the first instruction in the body. The implicit function label, delimiters, instance
 initialization, and host work are outside the measurements. The export and
 length guard determine the number and size of the immutable input regions.
-The runBytes ABI uses one byte per element in a single pass. Its scalar
-arguments, locals, length counters and arithmetic remain unsigned i32.
+The runBytes ABI uses byte readers and scratch. The runByteIn ABI uses
+byte readers and aligned word scratch. Scalar arguments, locals, length
+counters and arithmetic remain unsigned i32.
 Each private call can read its own external prefixes and the retained output
 of its predecessor. Scratch alternates between two regions and is initially
 unwritten on every visit. Only the last helper can publish. After refusal
@@ -115,8 +116,10 @@ def _input_caps(code, readers, locals_):
 
 class _Memory:
     def __init__(self, module, words, args):
-        self.size = module.itemsize
-        self.fmt = "B" if module.packed else "I"
+        self.input_size = module.input_size
+        self.input_fmt = "B" if self.input_size == 1 else "I"
+        self.output_size = module.output_size
+        self.output_fmt = "B" if self.output_size == 1 else "I"
         self.sources = [words] if module.readers == 1 else words
         if len(self.sources) != module.readers:
             raise ValueError("wrong number of input arrays")
@@ -141,19 +144,19 @@ class _Memory:
                 if not isinstance(xs, Sequence) or n > cap or n > len(xs):
                     raise ValueError("uninitialized reader prefix")
                 try:
-                    self.inputs.append(struct.pack(f"<{n}{self.fmt}", *xs[:n]))
+                    self.inputs.append(struct.pack(f"<{n}{self.input_fmt}", *xs[:n]))
                 except struct.error as error:
-                    if self.size == 1:
+                    if self.input_size == 1:
                         raise ValueError("expected a byte in packed input") from error
                     raise
 
     def seal(self, length):
         # A rollback can leave words past the producer's returned length.
         # Never make those words readable by the consumer.
-        if self.size*length > len(self.output):
+        if self.output_size*length > len(self.output):
             raise ValueError("intermediate length exceeds written prefix")
         self.origin, self.origin_end = self.base, self.store_end
-        self.intermediate = self.output[:self.size*length]
+        self.intermediate = self.output[:self.output_size*length]
         self.index += 1
         # Even on reuse, a pass starts with no initialized output.
         self.base, self.store_end = self.buffers[self.index % 2]
@@ -170,7 +173,7 @@ class _Memory:
     def load(self, address, offset, reads):
         # An effective address does not wrap at 32 bits. A cursor cannot
         # enter the next reader, even if both prefixes are completely full.
-        if address + offset + self.size > self.end:
+        if address + offset + self.input_size > self.end:
             raise struct.error("load outside linear memory")
         self.stage()
         if offset < self.middle:
@@ -186,36 +189,39 @@ class _Memory:
             data = self.intermediate
         else:
             raise ValueError("load outside input regions")
-        if address + disp + self.size > len(data):
+        if address + disp + self.input_size > len(data):
             raise ValueError("load outside initialized reader prefix")
         if reads is not None:
             reads.append((reader, address + disp))
-        return struct.unpack_from("<" + self.fmt, data, address + disp)[0]
+        return struct.unpack_from("<" + self.input_fmt, data, address + disp)[0]
 
     def load_pending(self, address, mark, index, count, reads):
         # Rollback can leave stale bytes after count. Require the entire
         # claimed prefix to have been written during this pass.
-        if address != self.size*index or not mark <= index < count or self.size*count > len(self.output):
+        if (address != self.output_size*index or not mark <= index < count or
+                self.output_size*count > len(self.output)):
             raise ValueError("load outside pending scratch prefix")
         if reads is not None:
             reads.append((-1, self.base + address))
-        return struct.unpack_from("<" + self.fmt, self.output, address)[0]
+        return struct.unpack_from("<" + self.output_fmt, self.output, address)[0]
 
     def store(self, address, value):
         self.stage()
         pos = address - self.base
-        if address + self.size > self.store_end or not 0 <= pos <= len(self.output):
+        if (address + self.output_size > self.store_end or not 0 <= pos <= len(self.output) or
+                (self.input_size != self.output_size and pos % self.output_size)):
             raise ValueError("store outside scratch prefix")
         # Only store8 discards high bits. Loads zero extend the stored byte.
-        if self.size == 1:
+        if self.output_size == 1:
             value &= 255
-        self.output[pos:pos+self.size] = struct.pack("<" + self.fmt, value)
+        self.output[pos:pos+self.output_size] = struct.pack("<" + self.output_fmt, value)
 
     def publish(self, address, length):
         self.stage()
-        if address != self.scratch or address != self.base or self.size*length > len(self.output):
+        if (address != self.scratch or address != self.base or
+                self.output_size*length > len(self.output)):
             raise ValueError("publication outside written scratch prefix")
-        return list(struct.unpack_from(f"<{length}{self.fmt}", self.output))
+        return list(struct.unpack_from(f"<{length}{self.output_fmt}", self.output))
 
 
 class _Function:
@@ -491,7 +497,7 @@ class Module:
         if len(exports) != 2 or '(export "memory" (memory 0))' not in exports:
             raise ValueError("expected plugin function and memory exports")
         exports.remove('(export "memory" (memory 0))')
-        entry = re.fullmatch(r'\(export "run(Bytes)?([1-9][0-9]*)?" \(func (\d+)\)\)', exports.pop())
+        entry = re.fullmatch(r'\(export "run(Bytes|ByteIn)?([1-9][0-9]*)?" \(func (\d+)\)\)', exports.pop())
         if self.chain and len(funcs) < 2:
             raise ValueError("expected a private helper")
         results = [1] + [2] * (len(funcs)-2) + [1] if self.chain else [1]
@@ -502,13 +508,13 @@ class Module:
                 not entry or entry[2] == "1" or int(entry[3]) != len(imports) or
                 [f.results for f in funcs] != results or not self.pages):
             raise ValueError("expected a Lorenz publishing plugin")
-        self.packed = bool(entry[1])
-        if self.packed and self.chain:
+        self.entry = "run" + (entry[1] or "") + (entry[2] or "")
+        self.packed = entry[1] == "Bytes"
+        self.byte_input = entry[1] == "ByteIn"
+        if entry[1] and self.chain:
             raise ValueError("packed plugins require a single pass")
-        self.itemsize = 1 if self.packed else 4
-        other = WORDS if self.packed else BYTES
-        if any(op in other for fn in funcs for op, _ in fn.code):
-            raise ValueError("memory access width disagrees with the plugin export")
+        self.itemsize = self.input_size = 1 if entry[1] else 4
+        self.output_size = 1 if self.packed else 4
         self.functions = funcs
         gate = funcs[0]
         self.code = gate.code
@@ -522,8 +528,18 @@ class Module:
             raise ValueError("missing local for reader maximum")
         self.caps, self.shaped, prices = _input_caps(self.code, self.readers, gate.locals)
         self.input_limit = max(self.caps)
-        self.offsets = list(accumulate((self.itemsize*n for n in self.caps), initial=0))
-        low = self.offsets.pop()
+        self.offsets = list(accumulate((self.input_size*n for n in self.caps), initial=0))
+        self.input_end = self.offsets.pop()
+        low = self.input_end + (-self.input_end % self.output_size)
+        if self.byte_input:
+            # A trailing zero-capacity reader can share the scratch base.
+            # Its byte load must be unreachable even when the bases coincide.
+            valid = {("i32.load8_u", address) for address in self.offsets}
+            valid.update((op, low) for op in WORDS)
+            if any(op in MEMORY and (op, addr) not in valid for op, addr in self.code):
+                raise ValueError("memory access width or base disagrees with the plugin export")
+        elif any(op in (WORDS if self.packed else BYTES) for fn in funcs for op, _ in fn.code):
+            raise ValueError("memory access width disagrees with the plugin export")
         end = 65536 * self.pages
         self.scratch = scratch if self.chain else low
         if max(low, self.scratch) > min(MASK, end):
@@ -540,7 +556,7 @@ class Module:
         self.cut = self.cuts[0]
         # A scalar reserves at least one input stride below the upper
         # buffer. With explicit capacities every odd pass may emit nothing.
-        gap = 0 if self.shaped else self.itemsize*self.input_limit
+        gap = 0 if self.shaped else self.input_size*self.input_limit
         self.buffers = _buffers(funcs[1:], low, gap, self.scratch, end)
         if self.shaped and self.chain:
             start = 0
@@ -668,7 +684,7 @@ class Module:
                         if (pc, address, slots[fn.count], slots[fn.count+1]) != writeback:
                             raise ValueError("pending update changed address or bounds")
                         writeback = None
-                    elif pending and (arg != memory.base or address != self.itemsize*slots[fn.count]):
+                    elif pending and (arg != memory.base or address != self.output_size*slots[fn.count]):
                         raise ValueError("expected append at scratch counter")
                     if not filling:
                         memory.store(address + arg, value)

@@ -106,7 +106,7 @@ def finish (p : Plan) (m : Memory.Machine) (host : List Word → Bool) : Outcome
   if m.env p.result = 0 then ⟨1,none⟩
   else if (m.env 4).toNat = 0 then ⟨2,none⟩
   else
-    let offset := BitVec.ofNat 32 (Packing.bytes.offset p.scratch)
+    let offset := BitVec.ofNat 32 (Packing.bytes.scratch p)
     let payload := Memory.slice m.mem offset.toNat (m.env p.slots).toNat
     ⟨if host payload then 4 else 3,some payload⟩
 
@@ -115,7 +115,7 @@ Element counts stay in the caller's units in both layouts. -/
 theorem finish_eq (p : Plan) (m : Memory.Machine) (host : List Word → Bool)
     (small : p.scratch < 2^30) :
     Memory.finish p m host = finish p m host := by
-  simp only [Memory.finish,finish,Packing.offset,BitVec.toNat_ofNat,
+  simp only [Memory.finish,finish,Packing.scratch,BitVec.toNat_ofNat,
     Nat.mod_eq_of_lt (by omega : 4 * p.scratch < 2^32),
     Nat.mod_eq_of_lt (by omega : p.scratch < 2^32),Nat.mul_div_cancel_left _ (by decide : 0 < 4)]
 

@@ -21,27 +21,28 @@ private def inc (out : ByteArray) (i : Nat) :=
   localSet ((lit (getLocal out i) 1).push 0x6a) i
 
 /-- The word shift discards the two high index bits. Mask them explicitly
-in packed mode so the same index selects the same element. -/
-private def address (k : Packing) (out : ByteArray) (i : Nat) :=
+for a byte access so the same index selects the same element. -/
+private def address (width : Element) (out : ByteArray) (i : Nat) :=
   let index := getLocal out i
-  match k with
-  | .words => (lit index 2).push 0x74
-  | .bytes => (lit index 1073741823).push 0x71
+  match width with
+  | .word => (lit index 2).push 0x74
+  | .byte => (lit index 1073741823).push 0x71
 
-private def memoryOp (k : Packing) (out : ByteArray) (op32 op8 : UInt8) (base : Nat) :=
-  let op := match k with
-    | .words => (out.push op32).push 2
-    | .bytes => (out.push op8).push 0
-  putNat op (k.offset base)
+/-- The offset is already in bytes, including any alignment gap before scratch. -/
+private def memoryOp (width : Element) (out : ByteArray) (op32 op8 : UInt8) (offset : Nat) :=
+  let op := match width with
+    | .word => (out.push op32).push 2
+    | .byte => (out.push op8).push 0
+  putNat op offset
 
-private def loadAt (k : Packing) (out : ByteArray) (cur base i : Nat) :=
-  localSet (memoryOp k (address k out cur) 0x28 0x2d base) i
+private def loadAt (width : Element) (out : ByteArray) (cur offset i : Nat) :=
+  localSet (memoryOp width (address width out cur) 0x28 0x2d offset) i
 
 private def loadWord (k : Packing) (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
-  loadAt k out cur (p.base reader) i
+  loadAt k.input out cur (k.offset (p.base reader)) i
 
 private def storeScratch (k : Packing) (p : Plan) (out : ByteArray) (cur : Nat) (value : Expr) :=
-  memoryOp k (value.encode (address k out cur)) 0x36 0x3a p.scratch
+  memoryOp k.output (value.encode (address k.output out cur)) 0x36 0x3a (k.scratch p)
 
 private def setMin (out : ByteArray) (i : Nat) (a b : Expr) :=
   localSet ((Expr.select a b (.bin .lt a b)).encode out) i
@@ -105,7 +106,7 @@ private def body (k : Packing) (p : Plan) (exit : Nat) : Code → Nat → ByteAr
     let saved := localTee (index.encode out) cur
     let lower := (getLocal saved (p.slots+1)).push 0x4f
     let inside := getLocal (getLocal lower cur) p.slots ++ ByteArray.mk #[0x49,0x71,0x04,0x40]
-    let loaded := loadAt k inside cur p.scratch old
+    let loaded := loadAt k.output inside cur (k.scratch p) old
     let stored := storeScratch k p loaded cur value
     let yes := localSet (lit stored 1) hit
     (localSet (lit (yes.push 0x05) 0) hit).push 0x0b
@@ -177,7 +178,7 @@ private def runBodyWith (k : Packing) (p : Plan) (out : ByteArray) :=
 def runBody (p : Plan) (out : ByteArray) := runBodyWith .words p out
 
 private def offer (k : Packing) (p : Plan) (out : ByteArray) (index : Nat) :=
-  let args := getLocal (lit out (k.offset p.scratch)) p.slots
+  let args := getLocal (lit out (k.scratch p)) p.slots
   exitIf (putNat (args.push 0x10) index) 4
 
 /-- Each rejection advances to the next import if the original call grant
