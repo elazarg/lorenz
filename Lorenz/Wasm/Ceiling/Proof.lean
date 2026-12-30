@@ -68,6 +68,22 @@ private partial def separate (g : MVarId) : MetaM (List MVarId) := g.withContext
 
 elab "ceiling_cases" : tactic => liftMetaTactic separate
 
+/-- Linear arithmetic can compare the two charges once it knows that
+a full row remains when the cursor is strictly below the row count. -/
+theorem scaledBound (n x : Nat) : n ≤ x ∨ n * x + n ≤ n * n := by
+  by_cases done : n ≤ x
+  · exact .inl done
+  · have more : x + 1 ≤ n := by omega
+    exact .inr (by simpa [Nat.mul_succ] using Nat.mul_le_mul_left n more)
+
+elab "scale_counter" : tactic => liftMetaTactic1 fun g => g.withContext do
+  let some t := (← instantiateMVars (← g.getType)).find? fun x =>
+    x.isAppOfArity ``HMul.hMul 6 && x.appArg!.isAppOf ``BitVec.toNat &&
+    x.appFn!.appArg!.hasFVar && !x.hasLooseBVars
+    | return some g
+  let pf ← mkAppM ``scaledBound #[t.appFn!.appArg!, t.appArg!]
+  return some (← (← g.assert `bound (← inferType pf) pf).intro1P).2
+
 macro "pay_paths" : tactic =>
   `(tactic| (
     ceiling_paths
@@ -82,22 +98,39 @@ macro "pay_paths" : tactic =>
     all_goals first
       | omega
       | split <;> omega
-      | (simp (disch := omega) only [Nat.mod_eq_of_lt] at *; omega)))
+      | (simp (config := { failIfUnchanged := false }) (disch := omega) only
+          [Nat.mod_eq_of_lt, Nat.mul_add, Nat.mul_one, Nat.mul_zero] at *
+         scale_counter
+         omega)))
 
 theorem closedEmpty (P : Point → Prop) : (∀ p ∈ ([] : Map), P p) ↔ True := by simp
+
+macro "pay_cuts " ps:ident : tactic =>
+  `(tactic| (
+    unfold $ps
+    simp only [Closed,List.forall_mem_cons,closedEmpty,and_true]
+    repeat' apply And.intro
+    all_goals
+      as_aux_lemma =>
+        intro e hyp
+        pay_paths))
 
 macro "cover_paths " ps:ident " depth " d:num : tactic =>
   `(tactic| (
     apply covers (ps := $ps) (bound := $d)
-    · unfold $ps
-      simp only [Closed,List.forall_mem_cons,closedEmpty,and_true]
-      repeat' apply And.intro
-      all_goals
-        as_aux_lemma =>
-          intro e hyp
-          pay_paths
+    · pay_cuts $ps
     · as_aux_lemma =>
         intro n args small count
+        pay_paths))
+
+macro "price_paths " ps:ident " with " price:ident " depth " d:num : tactic =>
+  `(tactic| (
+    apply coversBy (ps := $ps) (bound := $d) (price := $price)
+    · intro length valid
+      pay_cuts $ps
+    · as_aux_lemma =>
+        intro n args small count
+        unfold $price
         pay_paths))
 
 end Lorenz.Wasm.Ceiling

@@ -63,8 +63,13 @@ inductive Prefix (code : List Op) : Frame → Nat → Prop where
 def initial (args : List Word) : Frame :=
   ⟨0, fun i => args[i]?.getD 0, []⟩
 
-def Covers (p : Entry) (N allowance : Nat) : Prop :=
+/-- Price the original public argument. The guest may overwrite it.
+A longer input may take a cheaper path. -/
+def CoversBy (p : Entry) (N : Nat) (price : Nat → Nat) : Prop :=
   ∀ (n : Word) (args : List Word), n.toNat ≤ N → args.length + 1 = p.arity →
-    ∀ k, Prefix p.code (initial (n::args)) k → k ≤ allowance
+    ∀ k, Prefix p.code (initial (n::args)) k → k ≤ price n.toNat
+
+def Covers (p : Entry) (N allowance : Nat) : Prop :=
+  CoversBy p N (fun _ => allowance)
 
 end Lorenz.Wasm.Ceiling

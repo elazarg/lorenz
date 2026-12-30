@@ -135,12 +135,21 @@ theorem check.prefix {code : List Op} {ps : Map} {bound : Nat}
         have := ih again
         omega
 
+/-- The facts and balances may remember the original length even after
+the corresponding local has changed. This requires no runtime storage. -/
+theorem coversBy {entry : Entry} {ps : Nat → Map} {bound N : Nat} {price : Nat → Nat}
+    (closed : ∀ n ≤ N, Closed entry.code (ps n) bound)
+    (init : ∀ (n : Word) (args : List Word), n.toNat ≤ N → args.length + 1 = entry.arity →
+      check entry.code (ps n.toNat) (price n.toNat) bound (initial (n::args)) 0) :
+    CoversBy entry N price := by
+  intro n args valid arity k path
+  simpa using check.prefix (closed _ valid) path (init n args valid arity)
+
 theorem covers {entry : Entry} {ps : Map} {bound N budget : Nat}
     (closed : Closed entry.code ps bound)
     (init : ∀ (n : Word) (args : List Word), n.toNat ≤ N → args.length + 1 = entry.arity →
       check entry.code ps budget bound (initial (n::args)) 0) :
-    Covers entry N budget := by
-  intro n args valid arity k path
-  simpa using check.prefix closed path (init n args valid arity)
+    Covers entry N budget :=
+  coversBy (ps := fun _ => ps) (price := fun _ => budget) (fun _ _ => closed) init
 
 end Lorenz.Wasm.Ceiling

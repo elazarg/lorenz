@@ -5,6 +5,9 @@ to reserve. This experiment takes ordinary integer Wasm. It needs the
 bytes, the name `run` and a public upper limit for the first argument.
 It needs no source code, assumed loop counts or fixed input data.
 
+See [reserving by length](Prices.md), [comparison with Wanalyze](Wanalyze.md)
+and [why Shopify Functions fall outside this model](Host.md).
+
 ## Try one module
 
 From the source tree, use the project's Lean toolchain, WABT and
@@ -99,8 +102,8 @@ and [build flags](../../review/suppliers/c.mjs). The C functions used
 fixed buffers, no recursion or allocator, no library calls, and no
 supplier-defined globals. The build disables unrolling, vectorization
 and jump tables. The proofs establish one ceiling per distinct binary
-in this set. The sharper
-length tables in that experiment still have only test evidence.
+in this set. A separate [length proof](Prices.md) covers three of them.
+The original experimental tables still have only test evidence.
 The two duplicated binaries account for four submissions.
 
 | Submission | Maximum first argument | Checked instructions | Most seen in the replay |

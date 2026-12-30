@@ -180,9 +180,13 @@ useful result or bound on host work or re-entry.
 [Three literal examples](../Proofs/CeilingExamples.lean) from clang
 are checked by the regular Lean build. The [standalone experiment](../experiments/compiler/ceilings/README.md)
 can also search for a proof using Z3. Lean checks every transfer even
-when the proposal comes from a saved file. The deployment ceilings
-and the [experimental tables per length](../experiments/review/ceilings/RESULTS.md)
-have different evidence.
+when the proposal comes from a saved file. [Three hand-written schedules](../Proofs/CeilingPrices.lean)
+price the same bytes by the original unsigned length, including a
+quadratic price for payment 7. [Settlement](../Lorenz/Wasm/Ceiling/Settlement.lean)
+establishes the refund with a matching meter and relates it to the
+continuation's demand. [The comparison](../experiments/compiler/ceilings/Prices.md)
+measures reserved instructions. The earlier [experimental tables](../experiments/review/ceilings/RESULTS.md)
+remain separate test evidence.
 
 For a direct plugin with publication imports, [the reader](../Lorenz/Plugin/Read.lean)
 also checks a [second decoding](../Lorenz/Wasm/PrefixDecode.lean)
