@@ -5,43 +5,49 @@ import Lorenz.ScalarParse
 namespace Lorenz.Loan.Elab
 open Scalar Scalar.Parse
 
-private def factor (nested : Parser Bound) : Parser Bound := do
+private def factor (atom : String → Parser α) (nested : Parser α) : Parser α := do
   match ← pop with
-  | "n" => return .size
-  | "bits" =>
-    expect "("
-    expect "n"
-    expect ")"
-    return .depth
   | "(" =>
     let b ← nested
     expect ")"
     return b
-  | t =>
+  | t => atom t
+
+private def productTerm (atom : String → Parser α) (mul : α → α → α)
+    (nested : Parser α) : Parser α := do
+  let mut b ← factor atom nested
+  for _ in [:64] do
+    unless ← accept "*" do return b
+    b := mul b (← factor atom nested)
+  throw "more than 64 factors in a step bound"
+
+/-- Share syntax and parsing limits across uniform and per-reader budgets.
+Each language supplies just the legal atoms and two operations. -/
+def polynomial (atom : String → Parser α) (add mul : α → α → α) : Nat → Parser α
+  | 0 => throw "step bound nested too deeply"
+  | depth+1 => do
+    let term := productTerm atom mul (polynomial atom add mul depth)
+    let mut b ← term
+    for _ in [:128] do
+      unless ← accept "+" do return b
+      b := add b (← term)
+    throw "more than 128 terms in a step bound"
+
+def term : String → Parser Bound
+  | "n" => pure .size
+  | "bits" => do
+    expect "("
+    expect "n"
+    expect ")"
+    return .depth
+  | t => do
     let some k := decimal? t
       | throw s!"expected a nonnegative coefficient, n or bits(n), found '{t}'"
     return .lit k
 
-private def productTerm (nested : Parser Bound) : Parser Bound := do
-  let mut b ← factor nested
-  for _ in [:64] do
-    unless ← accept "*" do return b
-    b := .mul b (← factor nested)
-  throw "more than 64 factors in a step bound"
-
-private def polynomial : Nat → Parser Bound
-  | 0 => throw "step bound nested too deeply"
-  | depth+1 => do
-    let term := productTerm (polynomial depth)
-    let mut b ← term
-    for _ in [:128] do
-      unless ← accept "+" do return b
-      b := .add b (← term)
-    throw "more than 128 terms in a step bound"
-
 /-- Read a size-indexed ceiling in a loan, stream or procedure budget. -/
 def ceiling : Parser Bound := do
-  let b ← polynomial 32
+  let b ← polynomial term Bound.add Bound.mul 32
   unless Compare.affordable b do throw "step bound exceeds polynomial comparison work limit"
   return b
 
