@@ -17,7 +17,7 @@ import Lorenz.Imports
 import Lorenz.Portable
 import Lorenz.Next
 import Lorenz.Public
-import Lorenz.Loan.Each
+import Lorenz.Loan.Adapter
 import Lorenz.Loan.Fixed
 import Lorenz.Refinement
 import Lorenz.Cases

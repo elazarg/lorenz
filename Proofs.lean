@@ -1,4 +1,5 @@
 import Lorenz.Public
+import Proofs.Delta
 import Proofs.InsertProof
 import Proofs.InsertControl
 import Proofs.InsertClient
