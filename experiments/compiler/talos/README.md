@@ -34,6 +34,35 @@ script retains the executable transitions, initialization and bounded
 runner verbatim, omitting the relational proof development. This experiment
 does not check the upstream proofs.
 
+## Distinguish admission from validation
+
+The [warehouse replay](warehouse.py) is a separate short run. From the
+same checkout with `scratch` set as above, use
+
+```sh
+LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B experiments/compiler/talos/warehouse.py
+```
+
+It checks the exact [two modules](../../../Proofs/BookingBytes.lean)
+from the fourth supplier handoff. For each binary, 100 denials run with
+no initialized reader words. The valid lengths include incomplete triples
+and both limits. Five calls exceed a length limit, including requests
+for 2³²−1 words. Nine funded calls exercise a late invalid field, an
+empty offer, missing credits, acceptance and refusal.
+
+| First failed test | Operations | Operand stack | Control depth |
+| --- | ---: | ---: | ---: |
+| Length | 22 | 3 | 1 |
+| Steps | 46 | 5 | 1 |
+| Cells | 58 | 5 | 1 |
+| Frames | 61 | 5 | 1 |
+
+The two guests agree on these costs. Talos and WABT also agree on the
+operation counts, memory accesses, local state and
+attempted calls for each image. A late validation failure can leave
+[different private data](../../../Proofs/Booking.lean) across images.
+The 218 calls here are separate from the main run below.
+
 ## One worker, three guest modules
 
 After setting up the runtime, replay the [payment worker](../../review/batch/README.md)
