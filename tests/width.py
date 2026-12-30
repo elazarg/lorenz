@@ -77,7 +77,7 @@ def declarations(folder):
 
     def declare(name, budget):
         file = folder / (name + ".lorlib")
-        file.write_text(LIB.read_text().replace("    ensures src", f"    {budget}\n    ensures src"))
+        file.write_text(LIB.read_text().replace("    ensures src", f"    {budget}\n    ensures src", 1))
         return file
 
     same = declare("exact", exact)

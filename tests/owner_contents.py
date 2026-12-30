@@ -8,6 +8,7 @@ from source import ROOT, expect, invoke
 
 APPEND = ROOT / "lib/append.lorlib"
 PROMISE = "ensures dst.left.contents == dst.contents ++ src.contents"
+PROGRESS = "ensures dst.left when dst.spare >= src.length && src.length <= 4294967295"
 
 COLLECT = """use "append.lorlib";
 linear Bag = array measure count = length sequence items = contents sequence values = contents;
@@ -97,6 +98,63 @@ pool {
         expect("drop length=1 capacity=1 words=[9]", invoke("trace", pool, 100, 6, 2))
 
 
+def progress(tmp):
+    """A success condition and a payload condition exclude different providers."""
+    original = APPEND.read_text()
+    provider = tmp / "append.lorlib"
+    expect(PROGRESS, invoke("interface", APPEND))
+    weak = tmp / "conditional.lorlib"
+    weak.write_text(original.replace(PROGRESS, ""))
+    refusal = original.split("  call copyWords")[0] + "  right dst array;\n}\n"
+    provider.write_text(refusal.replace(PROGRESS, ""))
+    invoke("check", provider, "--against", weak)
+    expect("does not preserve " + PROGRESS, invoke("check", provider, "--against", APPEND, reject=True))
+    provider.write_text(refusal)
+    expect("cannot prove " + PROGRESS, invoke("check", provider, reject=True))
+
+    # An easier precondition gives a stronger promise to a replacement client.
+    provider.write_text(original.replace(">= src.length", ">= src.length + 1"))
+    invoke("check", APPEND, "--against", provider)
+    invoke("check", provider, "--against", APPEND, reject=True)
+
+    # Owner observations are natural numbers. Stream plans must fit a word.
+    for change in ("dst.spare >= src.length", "dst.spare >= src.length - 1 && src.length <= 99",
+                   "dst.spare >= src.spare && src.length <= 2"):
+        provider.write_text(original.replace(PROGRESS, "ensures dst.left when " + change))
+        expect("cannot prove ensures dst.left", invoke("check", provider, reject=True))
+
+    wrapper = tmp / "caller.lorlib"
+    use = """use "append.lorlib";
+proc send(array old, array log, array events)
+    returns (array old, (array | array) log, array events)
+    ensures log.left when events.length <= 2048 && log.spare >= events.length
+    ensures log.left.contents == log.contents ++ events.contents {
+  call appendAll(log, events);
+}
+"""
+    provider.write_text(original)
+    for test in ("log.spare >= events.length", "events.length <= log.spare",
+                 "log.spare >= events.length + 2"):
+        wrapper.write_text(use.replace("log.spare >= events.length", test))
+        invoke("check", wrapper)
+    for test in ("log.spare >= old.length", "old.spare >= events.length",
+                 "log.spare >= events.length - 1", "log.spare <= events.length"):
+        wrapper.write_text(use.replace("log.spare >= events.length", test))
+        expect("cannot prove ensures log.left", invoke("check", wrapper, reject=True))
+    wrapper.write_text(use)
+    provider.write_text(weak.read_text())
+    expect("cannot prove ensures log.left", invoke("check", wrapper, reject=True))
+
+    # The same lower-bound transfer applies to a direct word-sized request.
+    wrapper.write_text("""proc issueWords(array out, word count) returns ((pending | array) out)
+        ensures out.left when out.spare >= count && count <= 4096 {
+      issue out count upto 4096;
+    }""")
+    invoke("check", wrapper)
+    wrapper.write_text(wrapper.read_text().replace(">= count", ">= count - 1"))
+    invoke("check", wrapper, reject=True)
+
+
 def composition(tmp):
     provider = tmp / "append.lorlib"
     provider.write_text(APPEND.read_text())
@@ -164,6 +222,7 @@ if __name__ == "__main__":
     source.CLI = parser.parse_args().lorenz.resolve()
     with TemporaryDirectory() as folder:
         provider(Path(folder))
+        progress(Path(folder))
         composition(Path(folder))
         syntax(Path(folder))
     print("Checked exact owner contents, ordered substitution, limits and replacements")

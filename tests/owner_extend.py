@@ -131,7 +131,9 @@ def check(tmp, name, bound):
 def loose_append():
     # Exercise the original resource-only replacement policy in isolation.
     return APPEND.read_text().replace(
-        "    ensures dst.left.contents == dst.contents ++ src.contents\n", "")
+        "    ensures dst.left.contents == dst.contents ++ src.contents\n", "").replace(
+        "    ensures dst.left when dst.spare >= src.length && src.length <= 4294967295\n", "").replace(
+        "    ensures src.spare == src.spare\n", "")
 
 
 def replacement(tmp):

@@ -14,24 +14,6 @@ open Static (Kind)
 
 namespace Post
 
-/-- A conditional promise is available only where the caller can prove
-its entry threshold from the argument it is actually supplying. -/
-def active (input : Mark) (c : Clause) : Bool :=
-  c.guards.all fun g =>
-    let r := inspect input g.path
-    match g.direction with
-    | .lower => (Amount.lit g.threshold).le (lower r)
-    | .upper => (uppers r).any (·.le (.lit g.threshold))
-
-theorem active_sound {root x : Tree} {m : Mark} {c : Clause}
-    (ok : Holds root m x) (yes : active m c = true) : Guard.Met c.guards x := by
-  intro g hg
-  have found := List.all_eq_true.mp yes g hg
-  cases e : g.direction <;> simp only [e, Direction.holds] at found ⊢
-  · exact Nat.le_trans (Amount.le_sound found root) (lower_sound ok g.path)
-  · obtain ⟨u,mem,le⟩ := List.any_eq_true.mp found
-    exact Nat.le_trans (upper_sound ok g.path mem) (Term.le_sound le root)
-
 /-- Substitution composes the declared shift with the caller's lower bound.
 The result keeps at most one residual per input observation. -/
 def resolve (input : Mark) : Term → Amount
@@ -45,6 +27,46 @@ theorem resolve_sound {root x : Tree} {m : Mark} (ok : Holds root m x) (t : Term
   | ref p take give =>
     rw [resolve, Amount.eval_shift, Term.eval]
     exact Nat.add_le_add_right (Nat.sub_le_sub_right (lower_sound ok p) take) give
+
+/-- Each known upper bound remains valid after the same monotone shift.
+An unbounded input supplies no upper bound, even after subtraction. -/
+def resolveUpper (input : Mark) : Term → List Term
+  | .lit n => [.lit n]
+  | .ref p take give => (uppers (inspect input p)).map (·.shift take give)
+
+theorem resolveUpper_sound {root x : Tree} {m : Mark} (ok : Holds root m x) (t : Term)
+    {u : Term} (mem : u ∈ resolveUpper m t) : t.eval x ≤ u.eval root := by
+  cases t with
+  | lit n =>
+    obtain rfl := List.mem_singleton.mp mem
+    exact Nat.le_refl _
+  | ref p take give =>
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp mem
+    rw [Term.eval_shift, Term.eval]
+    exact Nat.add_le_add_right (Nat.sub_le_sub_right (upper_sound ok p hs) take) give
+
+/-- A conditional promise is available only where the caller can prove
+its entry threshold from the argument it is actually supplying. -/
+def active (input : Mark) (c : Clause) : Bool :=
+  c.guards.all fun g =>
+    let r := inspect input g.path
+    match g.direction with
+    | .lower => (resolveUpper input g.threshold).any fun u => u.amount.le (lower r)
+    | .upper => (uppers r).any fun u => u.amount.le (resolve input g.threshold)
+
+theorem active_sound {root x : Tree} {m : Mark} {c : Clause}
+    (ok : Holds root m x) (yes : active m c = true) : Guard.Met c.guards x := by
+  intro g hg
+  have found := List.all_eq_true.mp yes g hg
+  cases e : g.direction <;> simp only [e, Direction.holds] at found ⊢
+  · obtain ⟨u,mem,le⟩ := List.any_eq_true.mp found
+    have h := Amount.le_sound le root
+    rw [Term.eval_amount] at h
+    exact Nat.le_trans (resolveUpper_sound ok g.threshold mem) (Nat.le_trans h (lower_sound ok g.path))
+  · obtain ⟨u,mem,le⟩ := List.any_eq_true.mp found
+    have h := Amount.le_sound le root
+    rw [Term.eval_amount] at h
+    exact Nat.le_trans (upper_sound ok g.path mem) (Nat.le_trans h (resolve_sound ok g.threshold))
 
 /-- The length of a single input and a suffix fits in one term. -/
 private def termAt (dir : Direction) (p : Path) (c : Clause) : Option Term :=
@@ -152,23 +174,6 @@ theorem amount_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds
         exact Nat.max_le.mpr ⟨rest, Static.Transfer.lower_ok
           (combined_sound ok (sat c List.mem_cons_self) here yes)⟩
       · exact rest
-
-/-- Each known upper bound remains valid after the same monotone shift.
-An unbounded input supplies no upper bound, even after subtraction. -/
-def resolveUpper (input : Mark) : Term → List Term
-  | .lit n => [.lit n]
-  | .ref p take give => (uppers (inspect input p)).map (·.shift take give)
-
-theorem resolveUpper_sound {root x : Tree} {m : Mark} (ok : Holds root m x) (t : Term)
-    {u : Term} (mem : u ∈ resolveUpper m t) : t.eval x ≤ u.eval root := by
-  cases t with
-  | lit n =>
-    obtain rfl := List.mem_singleton.mp mem
-    exact Nat.le_refl _
-  | ref p take give =>
-    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp mem
-    rw [Term.eval_shift, Term.eval]
-    exact Nat.add_le_add_right (Nat.sub_le_sub_right (upper_sound ok p hs) take) give
 
 private def ceilings (p : Path) (cs : List Clause) : List Term :=
   cs.filterMap (termAt .upper p)

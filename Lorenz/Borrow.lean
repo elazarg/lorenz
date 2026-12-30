@@ -242,13 +242,57 @@ theorem streamLimit_iff (v : Value xs) (args : List Word) (limit : Nat) :
     omega
   · rfl
 
-/-- A stream can price its successful reservation at the current reader
-lengths, including repeated arguments. A missing ceiling preserves the
-original request limit. No public price depends on the private body. -/
-private def plannedWidth (m : Fact.Mark) : Fact.Mark :=
+/-- A nonexpanding stream with one reader inherits every upper bound on
+that reader's length. Exact copies qualify even with a loose advertised
+width. A filter may emit nothing, so no lower bounds are inherited. -/
+private def readerWidth (m : Fact.Mark) : Fact.Mark :=
+  match rs with
+  | [r] =>
+    if f.output.bill.fits .size || f.copy?.isSome then .atom (.lit 0) (Transfer.uppers (r.lengthMark m))
+    else .unknown
+  | _ => .unknown
+
+private theorem readerWidth_ok (v : Value xs) (args : List Word)
+    {root : Fact.Tree} {m : Fact.Mark} (h : Fact.Holds root m ((layout xs).measure.view v)) :
+    Fact.Holds root (readerWidth f rs m) (.atom (f.run (inputs rs v) args).1.length) := by
+  unfold readerWidth
+  split
+  · rename_i r
+    split
+    · rename_i fits
+      have le : (f.run (inputs [r] v) args).1.length ≤ (r.read v).length := by
+        rcases Bool.or_eq_true_iff.mp fits with bill | copy
+        · exact Nat.le_trans (f.bounded _ args (r.read v).length (by simp [inputs]))
+            (Loan.Bound.fits_sound bill _)
+        · exact Nat.le_of_eq (congrArg List.length ((f.copy?.get copy).down (r.read v) args))
+      exact ⟨Nat.zero_le _, fun t mem => Nat.le_trans le
+        (Transfer.uppers_ok (r.marked v root m h) t mem)⟩
+    · trivial
+  · trivial
+
+/-- The per-reader price gives a numerical ceiling when all lengths are
+bounded. Keep all reader terms until both checks have run. The request
+caps the list when clamping the width for storage in a pending owner. -/
+def plannedWidth (m : Fact.Mark) : Fact.Mark :=
+  let width := readerWidth f rs m
   match rs.mapM (fun r => Transfer.ceiling (r.lengthMark m)) with
-  | none => .unknown
-  | some ns => Transfer.atMost .unknown (f.widthAt ns)
+  | none => width
+  | some ns => .atom (.lit 0) (.lit (f.widthAt ns) :: Transfer.uppers width)
+
+/-- Both the planner's word limit and the allocator's spare capacity
+use this same test. Every comparison proved for the reader survives. -/
+theorem plannedWidth_covered (r : Reader xs) (m : Fact.Mark) {bound : Fact.Amount}
+    (shrinks : (f.output.bill.fits .size || f.copy?.isSome) = true)
+    (ok : Transfer.covered (r.lengthMark m) bound = true) :
+    Transfer.covered (plannedWidth f [r] m) bound = true := by
+  have eq : readerWidth f [r] m = .atom (.lit 0) (Transfer.uppers (r.lengthMark m)) := by
+    simp only [readerWidth,ite_eq_left shrinks]
+  unfold plannedWidth
+  rw [eq]
+  dsimp only
+  split <;> simp only [Transfer.covered,Transfer.uppers,List.any_cons,Bool.or_eq_true]
+  · exact ok
+  · exact Or.inr ok
 
 /-- The uniform and per-reader prices are both monotone in the lengths
 of the same ordered list of readers. Repeated projections keep both slots. -/
@@ -283,14 +327,18 @@ private theorem amount_le (bill : Loan.Bound) (detail : Option Stream.Rates)
 private theorem plannedWidth_ok (v : Value xs) (args : List Word)
     {root : Fact.Tree} {m : Fact.Mark} (h : Fact.Holds root m ((layout xs).measure.view v)) :
     Fact.Holds root (plannedWidth f rs m) (.atom (f.run (inputs rs v) args).1.length) := by
+  have width := readerWidth_ok f rs v args h
   unfold plannedWidth
+  dsimp only
   split
-  · trivial
+  · exact width
   · rename_i ns eq
-    apply Transfer.atMost_ok (m := .unknown) trivial
-    simp only [Stream.Func.run, Stream.Frame.output, List.length_reverse, Stream.Sink.length_eq]
-    exact Nat.le_trans (f.pass _ args).1.sink.bounded (Nat.le_trans (f.pass_priced _ args).2
-      (amount_le rs _ _ v _ (fun r _ => Transfer.ceiling_ok (r.marked v root m h)) eq))
+    refine ⟨Nat.zero_le _, fun t mem => ?_⟩
+    rcases List.mem_cons.mp mem with rfl | old
+    · simp only [Stream.Func.run, Stream.Frame.output, List.length_reverse, Stream.Sink.length_eq]
+      exact Nat.le_trans (f.pass _ args).1.sink.bounded (Nat.le_trans (f.pass_priced _ args).2
+        (amount_le rs _ _ v _ (fun r _ => Transfer.ceiling_ok (r.marked v root m h)) eq))
+    · exact Transfer.uppers_ok width t old
 
 /-- The total size is always available to the step quote as a fallback. -/
 private def streamCost (n : Nat) (m : Fact.Mark) :=
@@ -327,8 +375,10 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       by_cases h : (f.run (inputs rs v) (unpack args table)).1.length ≤ limit ∧
           (f.run (inputs rs v) (unpack args table)).1.length < 2^32
       all_goals simp [h, Packet, Sized, Kind.measure, Account.totals, pair, free, wordSize, sum] <;> repeat' constructor
-    flow := fun m => .inl (.pair (.pair m.fst.fst (plannedWidth f rs m.fst.snd)) m.fst.snd) ::
-      if always then [] else [.inr m.fst]
+    flow := fun m =>
+      let width := plannedWidth f rs m.fst.snd
+      .inl (.pair (.pair m.fst.fst width) m.fst.snd) ::
+        if always || Transfer.covered width (.lit (min limit (2^32 - 1))) then [] else [.inr m.fst]
     describes := by
       rintro ⟨⟨b,v⟩,table⟩ root m h
       dsimp only
@@ -341,12 +391,18 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
         rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt fits.2]
         exact plannedWidth_ok f rs v (unpack args table) h.fst.snd
       · erw [ite_eq_right fits]
-        have no : always = false := by
+        have no : (always || Transfer.covered (plannedWidth f rs m.fst.snd)
+            (.lit (min limit (2^32 - 1)))) = false := by
           apply Bool.eq_false_iff.mpr
           intro yes
-          simp only [always, Bool.and_eq_true, decide_eq_true_eq] at yes
-          have le := fixedWidth_le f rs yes.1 v (unpack args table)
-          exact fits ⟨Nat.le_trans le yes.2.1, Nat.lt_of_le_of_lt le yes.2.2⟩
+          rcases Bool.or_eq_true_iff.mp yes with fixed | localWidth
+          · simp only [always, Bool.and_eq_true, decide_eq_true_eq] at fixed
+            have le := fixedWidth_le f rs fixed.1 v (unpack args table)
+            exact fits ⟨Nat.le_trans le fixed.2.1, Nat.lt_of_le_of_lt le fixed.2.2⟩
+          · have le := Transfer.covered_ok (plannedWidth_ok f rs v (unpack args table)
+              h.fst.snd) localWidth
+            rw [Fact.Amount.eval_lit] at le
+            exact fits (by omega)
         exact ⟨.inr m.fst, by simp [no], h.fst⟩
     formula := f.work.bill
     agrees := fun _ => rfl

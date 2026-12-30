@@ -48,6 +48,21 @@ giving status 4 with tag `right`. At 13 cells the reservation succeeds.
 Completing the write needs seven additional steps. With only 27 steps
 the guest returns status 1. Both original handles stay live.
 
+## What a replacement must do
+
+The [contract](Postconditions.md#joining-arrays) requires an exact
+copy on the left exit, preservation on the right and an unchanged
+source on both. A provider cannot simply refuse every request.
+
+```v
+ensures dst.left when dst.spare >= src.length && src.length <= 4294967295
+```
+
+For example, the destination with one spare slot returned below must
+accept a one-word source in a funded call. A fresh dense destination
+has no spare slots. The contract leaves its allocation decision open,
+so the 12 and 13 cell outcomes above describe this implementation.
+
 ## Pass both results forward
 
 In the third run, the first call leaves 33 steps and one spare slot.

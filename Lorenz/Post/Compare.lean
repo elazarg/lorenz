@@ -9,13 +9,20 @@ order of clauses is irrelevant.
 -/
 namespace Lorenz.Fact
 
+/-- Order terms by their values. When both refer to an input, its
+public name must agree as well as its resolved position. -/
+private def namedLe (a b : Term) (ia ib : String) : Bool :=
+  a.le b && match a, b with
+    | .ref .., .ref .. => decide (ia = ib)
+    | _, _ => true
+
 /-- A provider may need fewer resources. Each of its requirements
 must follow from a requirement in the original conjunction. -/
 private def Guard.weaker (a b : Guard) : Bool :=
   decide (a.label = b.label ∧ a.path = b.path ∧ a.direction = b.direction) &&
     match a.direction with
-    | .lower => decide (a.threshold ≤ b.threshold)
-    | .upper => decide (b.threshold ≤ a.threshold)
+    | .lower => namedLe a.threshold b.threshold a.input b.input
+    | .upper => namedLe b.threshold a.threshold b.input a.input
 
 def Guard.covers (actual required : List Guard) : Bool :=
   actual.all fun a => required.any fun b => a.weaker b
@@ -24,7 +31,7 @@ theorem Guard.covers_refl (gs : List Guard) : Guard.covers gs gs = true := by
   apply List.all_eq_true.mpr
   intro g member
   apply List.any_eq_true.mpr
-  exact ⟨g,member,by cases e : g.direction <;> simp [weaker,e]⟩
+  exact ⟨g,member,by cases e : g.direction <;> cases t : g.threshold <;> simp [weaker,e,t,namedLe]⟩
 
 theorem Guard.covers_sound {actual required : List Guard} {x : Tree}
     (ok : Guard.covers actual required = true) (h : Met required x) : Met actual x := by
@@ -33,14 +40,9 @@ theorem Guard.covers_sound {actual required : List Guard} {x : Tree}
   simp only [Guard.weaker, Bool.and_eq_true, decide_eq_true_eq] at weaker
   obtain ⟨⟨_,path,dir⟩,le⟩ := weaker
   specialize h b hb
-  cases e : a.direction <;> simp [path, ← dir, e, Direction.holds] at le h ⊢ <;> omega
-
-/-- Order terms by their values. When both refer to an input, its
-public name must agree as well as its resolved position. -/
-private def namedLe (a b : Term) (ia ib : String) : Bool :=
-  a.le b && match a, b with
-    | .ref .., .ref .. => decide (ia = ib)
-    | _, _ => true
+  cases e : a.direction <;> simp only [path, ← dir, e, Direction.holds, namedLe, Bool.and_eq_true] at le h ⊢
+  · exact Nat.le_trans (Term.le_sound le.1 x) h
+  · exact Nat.le_trans h (Term.le_sound le.1 x)
 
 def Clause.covers (actual required : Clause) : Bool :=
   Guard.covers actual.guards required.guards &&

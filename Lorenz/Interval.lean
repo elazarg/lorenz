@@ -47,25 +47,35 @@ theorem exactAmount_ok {t : Term} (h : Holds root m (.atom n)) (eq : exactAmount
   rw [Term.eval_amount] at lo
   exact Nat.le_antisymm (Nat.le_trans lo (lower_ok h)) (uppers_ok h _ (List.mem_of_find?_eq_some eq))
 
-def atLeast (m : Mark) (k : Nat) : Mark :=
-  .atom ((lower m).join (.lit k)) (uppers m)
+def atLeastTerm (m : Mark) (t : Term) : Mark :=
+  .atom ((lower m).join t.amount) (uppers m)
 
-theorem atLeast_ok (h : Holds root m (.atom n)) (le : k ≤ n) :
-    Holds root (atLeast m k) (.atom n) := by
+theorem atLeastTerm_ok {t : Term} (h : Holds root m (.atom n)) (le : t.eval root ≤ n) :
+    Holds root (atLeastTerm m t) (.atom n) := by
   refine ⟨?_, uppers_ok h⟩
-  rw [Amount.eval_join]
+  rw [Amount.eval_join, Term.eval_amount]
   exact Nat.max_le.mpr ⟨lower_ok h, le⟩
 
-def atMost (m : Mark) (k : Nat) : Mark :=
-  .atom (lower m) (Upper.cap (.lit k :: uppers m))
+def atMostTerm (m : Mark) (t : Term) : Mark :=
+  .atom (lower m) (Upper.cap (t :: uppers m))
 
-theorem atMost_ok (h : Holds root m (.atom n)) (le : n ≤ k) :
-    Holds root (atMost m k) (.atom n) := by
+theorem atMostTerm_ok {t : Term} (h : Holds root m (.atom n)) (le : n ≤ t.eval root) :
+    Holds root (atMostTerm m t) (.atom n) := by
   refine ⟨lower_ok h, ?_⟩
   intro u hu
   rcases List.mem_cons.mp (Upper.mem_cap hu) with rfl | mem
   · exact le
   · exact uppers_ok h _ mem
+
+def atLeast (m : Mark) (k : Nat) : Mark := atLeastTerm m (.lit k)
+
+theorem atLeast_ok (h : Holds root m (.atom n)) (le : k ≤ n) :
+    Holds root (atLeast m k) (.atom n) := atLeastTerm_ok (t := .lit k) h le
+
+def atMost (m : Mark) (k : Nat) : Mark := atMostTerm m (.lit k)
+
+theorem atMost_ok (h : Holds root m (.atom n)) (le : n ≤ k) :
+    Holds root (atMost m k) (.atom n) := atMostTerm_ok (t := .lit k) h le
 
 private def shiftUpper (m : Mark) (take give : Nat) :=
   (uppers m).map fun t => t.shift take give

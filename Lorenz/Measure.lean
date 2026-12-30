@@ -144,13 +144,12 @@ private def field (xs : Fields) (key role : String) : Parser (Kind × Fact.Path)
     dirs := Fact.Dir.snd :: dirs
   throw s!"unknown procedure {role} '{key}'"
 
-private def inputObservation (ts : Types) (params : Fields) (key : String) (allowWord : Bool)
+private def inputObservation (ts : Types) (params : Fields) (key : String)
     (want : Observation := .measure) :
     Parser (Fact.Path × String) := do
   let (k,base) ← field params key "input"
   if k == .word then
     if want == .sequence then throw s!"expected an input sequence, found word '{key}'"
-    unless allowWord do throw "a guard requires an input owner measure"
     if ← accept "." then throw s!"word input '{key}' has no resource measures"
     return (base, key)
   expect "."
@@ -170,7 +169,7 @@ private def boundTerm (ts : Types) (params : Fields) : Parser (Fact.Term × Stri
   unless Scalar.isName key do
     let some n := Scalar.word? key | throw s!"expected a word literal or input measure, found '{key}'"
     return (.lit n.toNat, "")
-  let (path,label) ← inputObservation ts params key true
+  let (path,label) ← inputObservation ts params key
   let op :: rest ← get | return (.ref path, label)
   unless op == "+" || op == "-" do return (.ref path, label)
   set rest
@@ -188,11 +187,10 @@ private def exitGuards (ts : Types) (params : Fields) : Parser (List Fact.Guard)
   unless ← accept "when" do return []
   let mut guards := []
   for _ in [:64] do
-    let (path,label) ← inputObservation ts params (← name) false
+    let (path,label) ← inputObservation ts params (← name)
     let some dir ← comparison | throw s!"expected '>=' or '<=' after '{label}'"
-    let value ← pop
-    let some n := Scalar.word? value | throw s!"expected a guard threshold literal, found '{value}'"
-    guards := ⟨path,n.toNat,label,dir⟩ :: guards
+    let (term,input) ← boundTerm ts params
+    guards := ⟨path,term,label,dir,input⟩ :: guards
     unless ← accept "&&" do return guards.reverse
   throw "more than 64 conditions in an exit guard"
 
@@ -222,7 +220,7 @@ private def suffix (params : Fields) : Parser (List Fact.Term × String) := do
 /-- One or more input sequences in order, then at most one word suffix.
 The input paths and the suffix have separate limits. -/
 private def sequenceBound (ts : Types) (params : Fields) : Parser (Fact.Bound × String) := do
-  let (src,input) ← inputObservation ts params (← name) false .sequence
+  let (src,input) ← inputObservation ts params (← name) .sequence
   let mut more := []
   let mut labels := [input]
   for i in [:Fact.Sequence.limit] do
@@ -233,7 +231,7 @@ private def sequenceBound (ts : Types) (params : Fields) : Parser (Fact.Bound ×
       return (.contents src words more.reverse, String.intercalate " ++ " labels.reverse ++ extra)
     if i + 1 == Fact.Sequence.limit then
       throw s!"more than {Fact.Sequence.limit} input sequences"
-    let (path,label) ← inputObservation ts params (← name) false .sequence
+    let (path,label) ← inputObservation ts params (← name) .sequence
     more := path :: more
     labels := label :: labels
   return (.contents src [] more.reverse, String.intercalate " ++ " labels.reverse)

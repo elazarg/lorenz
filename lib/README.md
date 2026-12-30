@@ -89,7 +89,9 @@ lookups may compress a path, so they still require write access.
 [`appendAll(dst, src)`](append.lorlib) returns the source unchanged.
 The [public contract](../docs/Postconditions.md#joining-arrays)
 requires the left result to contain the old destination followed by
-every source word. A right result owns the original destination,
+every source word. When those words fit the destination's spare
+capacity and the stream's 32-bit width, a funded call must go left.
+A right result owns the original destination,
 including its spare capacity. Try the
 [client](../examples/append.lor) with one cell less than it needs and
 then with enough space.

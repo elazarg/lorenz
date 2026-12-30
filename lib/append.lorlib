@@ -8,6 +8,8 @@ stream copyWords(mut array dst, array src)
 // Keep both owners. On refusal the caller can free space and retry.
 proc appendAll(array dst, array src) returns ((array | array) dst, array src)
     ensures src.contents == src.contents
+    ensures src.spare == src.spare
+    ensures dst.left when dst.spare >= src.length && src.length <= 4294967295
     ensures dst.left.contents == dst.contents ++ src.contents
     ensures dst.right.contents == dst.contents
     ensures dst.right.spare == dst.spare {

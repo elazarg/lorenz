@@ -144,6 +144,8 @@ from [`appendAll`](../lib/append.lorlib).
 
 ```v
 ensures src.contents == src.contents
+ensures src.spare == src.spare
+ensures dst.left when dst.spare >= src.length && src.length <= 4294967295
 ensures dst.left.contents == dst.contents ++ src.contents
 ensures dst.right.contents == dst.contents
 ensures dst.right.spare == dst.spare
@@ -153,9 +155,14 @@ The success clause determines every word, including the old prefix.
 A replacement that writes zeros can meet the same price and preserve
 both arrays on refusal. It fails the success clause. The
 [replacement test](../tests/owner_contents.py) checks this with and
-without the clause. A promise about the contents of an exit only
-applies if the procedure takes it. See [promising an exit](#promising-an-exit)
-for the stronger claim.
+without the clause.
+
+A provider that always refuses could satisfy both contents clauses.
+The `when` clause rules it out. If the destination already has room
+for the whole source and the copy fits the stream's 32-bit width,
+the procedure must take the left exit. Free cells elsewhere in the
+pool do not count as spare capacity in `dst`. The caller must still
+fund the call. See [promising an exit](#promising-an-exit).
 
 A caller can join several sequences in order and finish with a list
 of words, as in `dst.contents ++ first.contents ++ second.contents ++ [marker]`.
@@ -185,9 +192,10 @@ right arm means refusal.
 | `ensures a.left.room <= 8` | On success, the ticket requires at most eight slots. |
 
 A path ending in `left` or `right` requires **all** its selected tags.
-An optional `when` compares an input owner measure to an unsigned
-32-bit literal with `>=` or `<=`. A caller can use the promise whenever
-it can establish the guard. For example, `ensures s.right when s.depth <= 0`
+An optional `when` compares an input measure or a word argument with
+a [bound](#bounds-on-a-selected-result) using `>=` or `<=`. The right
+side may refer to another input, as in `dst.spare >= src.length`.
+A caller can use the promise whenever it can establish the guard. For example, `ensures s.right when s.depth <= 0`
 promises that an empty stack takes the right exit. Every call must meet
 the resource ceiling, even if a guard is false.
 

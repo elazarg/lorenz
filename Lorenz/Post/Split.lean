@@ -61,7 +61,7 @@ private def splitAt (i : Kind) (f : Flow) (c : Clause) (out : Mark) : Bool :=
   match crossing out c with
   | none => false
   | some (p,n) =>
-    under i f c ⟨p,n-1,c.input,.upper⟩ && under i f c ⟨p,n,c.input,.lower⟩
+    under i f c ⟨p,.lit (n-1),c.input,.upper,""⟩ && under i f c ⟨p,.lit n,c.input,.lower,""⟩
 
 private theorem splitAt_sound {i : Kind} {f : Flow} {c : Clause} {out : Mark}
     {x : i.denote} {y : Tree} (step : Describes f (i.measure.view x) y)
@@ -73,8 +73,8 @@ private theorem splitAt_sound {i : Kind} {f : Flow} {c : Clause} {out : Mark}
     simp only [Bool.and_eq_true] at yes
     obtain ⟨lo,hi⟩ := yes
     by_cases h : n ≤ (i.measure.view x).get p
-    · exact under_sound step hi (by simpa [Guard.Met, Direction.holds] using h)
-    · exact under_sound step lo (by simp [Guard.Met, Direction.holds]; omega)
+    · exact under_sound step hi (by simpa [Guard.Met, Direction.holds, Term.eval] using h)
+    · exact under_sound step lo (by simp [Guard.Met, Direction.holds, Term.eval]; omega)
 
 /-- Entry leaves always have an exact reference. An unknown entry subtree
 therefore records a merge at the shape limit. Never expose private paths. -/

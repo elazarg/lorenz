@@ -125,8 +125,8 @@ def seedLeaf (gs : List Guard) (p : Path) : Mark :=
   gs.foldr (fun g m =>
     if g.path = p then
       match g.direction with
-      | .lower => Static.Transfer.atLeast m g.threshold
-      | .upper => Static.Transfer.atMost m g.threshold
+      | .lower => Static.Transfer.atLeastTerm m g.threshold
+      | .upper => Static.Transfer.atMostTerm m g.threshold
     else m) (.known (.ref p))
 
 theorem seedLeaf_sound {gs : List Guard} {x : Tree} (met : Guard.Met gs x)
@@ -141,8 +141,8 @@ theorem seedLeaf_sound {gs : List Guard} {x : Tree} (met : Guard.Met gs x)
     split
     · rename_i eq
       cases e : a.direction <;> simp [eq,e,Direction.holds,locate_get here] at ha
-      · exact Static.Transfer.atLeast_ok rest ha
-      · exact Static.Transfer.atMost_ok rest ha
+      · exact Static.Transfer.atLeastTerm_ok rest ha
+      · exact Static.Transfer.atMostTerm_ok rest ha
     · exact rest
 
 end Post

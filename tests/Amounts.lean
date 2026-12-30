@@ -50,7 +50,7 @@ private def ceiling (n : Nat) : Clause :=
   {original with bound := .upper (.ref [.snd] 0 n)}
 
 private def guarded (dir : Direction) (threshold : Nat) : Clause :=
-  ⟨[.inr], .tag, "b.right", "", [⟨[.snd],threshold,"a.length",dir⟩]⟩
+  ⟨[.inr], .tag, "b.right", "", [⟨[.snd],.lit threshold,"a.length",dir,""⟩]⟩
 
 example : (ceiling 1).covers (ceiling 2) = true := by decide
 example : (ceiling 2).covers (ceiling 1) = false := by decide
@@ -63,7 +63,7 @@ example : (guarded .upper 2).covers (guarded .lower 2) = false := by decide
 -- Adding a second requirement weakens an exit promise. Reordering
 -- requirements or making either threshold easier is compatible.
 private def both (n : Nat) : List Guard :=
-  [⟨[.fst],n,"a.spare",.lower⟩,⟨[.snd],2,"a.length",.upper⟩]
+  [⟨[.fst],.lit n,"a.spare",.lower,""⟩,⟨[.snd],.lit 2,"a.length",.upper,""⟩]
 
 example : Guard.covers (both 1) (both 2).reverse = true := by decide
 example : Guard.covers (both 2) (both 1) = false := by decide

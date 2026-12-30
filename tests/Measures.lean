@@ -143,10 +143,12 @@ def main : IO Unit := do
         throw (IO.userError s!"equality lost a bound at {key}")
     for (op,bound,dir) in comparisons do
       test ("y.left when " ++ key ++ op ++ "3") (if allowed then
-        some ⟨[.snd, .snd, .fst, .inl], .tag, "y.left", "", [⟨input, 3, key, dir⟩]⟩ else none)
+        some ⟨[.snd, .snd, .fst, .inl], .tag, "y.left", "", [⟨input, .lit 3, key, dir, ""⟩]⟩ else none)
       if p.tag then
         test (key ++ " when a.spare" ++ op ++ "7")
-          (some ⟨result, .tag, key, "", [⟨[.snd, .fst, .fst], 7, "a.spare", dir⟩]⟩)
+          (some ⟨result, .tag, key, "", [⟨[.snd, .fst, .fst], .lit 7, "a.spare", dir, ""⟩]⟩)
+        test (key ++ " when a.spare" ++ op ++ "n")
+          (some ⟨result, .tag, key, "", [⟨[.snd, .fst, .fst], .ref [.fst], "a.spare", dir, "n"⟩]⟩)
         test (key ++ op ++ "1") none
       else
         test (key ++ op ++ "0") (some ⟨result, bound (.lit 0), key, "", []⟩)
@@ -165,7 +167,7 @@ def main : IO Unit := do
           some ⟨[.fst, .snd], bound term, "b.length", key, []⟩ else none) (some (len ++ printed))
 
   let parcel ← IO.ofExcept (parse (kind ts) "Parcel")
-  for (op,bound,_) in comparisons do
+  for (op,bound,dir) in comparisons do
     let top := "x.slots" ++ op ++ "n + 4294967295"
     check ts parcel top (some ⟨[.snd, .fst, .snd, .fst, .fst],
       bound (.ref [.fst] 0 4294967295), "x.slots", "n", []⟩)
@@ -178,8 +180,10 @@ def main : IO Unit := do
       check ts parcel ("x.slots" ++ op ++ rhs) none
     check ts (.sealed "Hidden" .buffer) ("x.length" ++ op ++ "0") none
     check ts (.sealed "Hidden" .pending) ("b.length" ++ op ++ "x.length") none
-    for bad in ["n" ++ op ++ "1", "x.length - 1" ++ op ++ "1", "x.length" ++ op ++ "2 + 1",
-        "x.length" ++ op ++ "4294967296", "x.length" ++ op ++ "n"] do
+    check ts parcel ("y.left when n" ++ op ++ "1")
+      (some ⟨[.snd, .snd, .fst, .inl], .tag, "y.left", "", [⟨[.fst], .lit 1, "n", dir, ""⟩]⟩)
+    for bad in ["n.spare" ++ op ++ "1", "x.length - 1" ++ op ++ "1", "x.length" ++ op ++ "2 + 1",
+        "x.length" ++ op ++ "4294967296", "x.length" ++ op ++ "n * 2"] do
       check ts parcel ("y.left when " ++ bad) none
   for bad in ["y.left when x.length == 2", "y.left when x.length < 2",
       "x.slots == 1 when x.room >= 1", "x.slots >= == n", "x.slots < 2", "x.slots <= n >= 1"] do

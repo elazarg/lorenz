@@ -34,9 +34,10 @@ def Direction.holds : Direction → Nat → Nat → Prop
 
 structure Guard where
   path : Path
-  threshold : Nat
+  threshold : Term
   label : String
   direction : Direction
+  input : String
   deriving Repr, DecidableEq
 
 inductive Bound where
@@ -72,20 +73,20 @@ def Clause.text (c : Clause) : String :=
   | .lower t => s!"{c.result} >= {t.text c.input}"
   | .upper t => s!"{c.result} <= {t.text c.input}"
 
-def Guard.text (g : Guard) : String := s!"{g.label} {g.direction.op} {g.threshold}"
+def Guard.text (g : Guard) : String := s!"{g.label} {g.direction.op} {g.threshold.text g.input}"
 
 def Clause.describe (c : Clause) : String :=
   if c.guards.isEmpty then c.text
   else c.text ++ " when " ++ String.intercalate " && " (c.guards.map Guard.text)
 
-/-- A guard list is a conjunction. Separate clauses remain independently
-applicable, so two clauses promising the same tag express alternatives. -/
-def Guard.Met (gs : List Guard) (x : Tree) : Prop :=
-  ∀ g ∈ gs, g.direction.holds g.threshold (x.get g.path)
-
 def Term.eval (root : Tree) : Term → Nat
   | .lit n => n
   | .ref p take give => root.get p - take + give
+
+/-- A guard list is a conjunction. Both terms observe the entry tree.
+Separate clauses promising the same tag express alternatives. -/
+def Guard.Met (gs : List Guard) (x : Tree) : Prop :=
+  ∀ g ∈ gs, g.direction.holds (g.threshold.eval x) (x.get g.path)
 
 def Term.amount : Term → Amount
   | .lit n => .lit n
