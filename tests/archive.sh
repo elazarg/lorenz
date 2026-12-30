@@ -117,6 +117,7 @@ grep -Fq '"dst":[1,2,3,7,8,8],"src":[7,8],"remaining":[0,13,2]' pair.txt
 grep -Fq '"dst":[1,2,3,7,8,9],"src":[9],"remaining":[15,13,2]' pair.txt
 
 test -s experiments/review/batch/README.md
+run_bundled "$node" experiments/review/batch/installed.mjs
 run_bundled "$node" experiments/review/batch/providers.mjs > providers.json
 grep -Fq '"compact":"original","fast":"fast","rows":"rows"' providers.json
 run_bundled "$node" experiments/review/batch/replacement.mjs > replacement.json

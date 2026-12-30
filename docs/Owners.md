@@ -90,6 +90,12 @@ length. Use a different checked instance for another length. A synchronous
 fourth argument `offer => boolean` can accept or refuse publication.
 The default accepts.
 
+Use `installOwner(bytes, source, {name, upto, maxLength})` from the same
+module to [install once](PluginHost.md#install-once-for-a-range-of-lengths).
+Its result `at` binds a checked procedure as `at(length)` for any source
+length from zero through `maxLength`. That maximum defaults to `upto`.
+For a two-owner append the destination may still grow to `upto`.
+
 | Status | Meaning | Credits spent | Handle after return |
 |---:|---|---:|---|
 | 0 | Transport denied | 0 | Original |

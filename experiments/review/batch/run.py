@@ -41,7 +41,7 @@ def main():
         assert actual == expected, f"worker images differ from the deployment with {proof}"
         print("Matched all three batch images to the deployed-byte proofs with", proof)
         subprocess.run([node, check, *flags], env=env, cwd=ROOT, check=True, timeout=120)
-    for script in ("retained.mjs", "funded.mjs", "providers.mjs", "replacement.mjs"):
+    for script in ("retained.mjs", "funded.mjs", "providers.mjs", "replacement.mjs", "installed.mjs"):
         subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
                        check=True, timeout=120)
 

@@ -484,19 +484,42 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     throw "expected a plugin command"
   return summary e.ports e.lookup client
 
+/-- Only these five fields vary across lengths of a checked installation. -/
+private structure Price where
+  source : Budget
+  calls : Nat
+  ops : Nat
+
+private def priceAt (e : Host) (a : Build) (ns : List Nat) (ws : List Word) : Price :=
+  ⟨e.quote ns ws, e.callsAt ns ws, a.opsAt ns⟩
+
+private def Price.row (p : Price) : String :=
+  "[" ++ csv [p.source.steps, p.source.cells, p.source.frames, p.calls, p.ops] ++ "]"
+
+/-- Evaluate the existing prices without a host-side formula interpreter.
+The checker has already validated the reader count, upper limit and
+any word parameters. All smaller lengths fit the same input region. -/
+private def table (e : Host) (a : Build) (n : Nat) (ws : List Word) : Array Price :=
+  Array.ofFn fun i : Fin (n+1) => priceAt e a [i.val] ws
+
+private theorem table_get (e : Host) (a : Build) (n : Nat) (ws : List Word) (i : Nat) (h : i ≤ n) :
+    (table e a n ws)[i]? = some (priceAt e a [i] ws) := by
+  simp [table, Nat.lt_succ_of_le h]
+
 /-- Machine-readable limits for exactly the submitted bytes and lengths.
 Only identifiers, fixed field names and natural numbers enter this format. Keep the
 standalone checker independent of Lean's elaboration libraries. -/
 private def quoteJson (e : Host) (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
     (values : Option (List Word)) (owner : Option (Owner.Format × Owner.Origin)) : String :=
   let ports := e.ports
-  let src := e.quote ns (values.getD [])
+  let p := priceAt e a ns (values.getD [])
+  let src := p.source
   let denied := a.gate.denialOps a.saves
   let depth := match client with | .inl _ => 1 | .inr _ => 2
   let fields := fun (items : List (String × Nat)) =>
     String.intercalate "," (items.map fun (name,n) => "\"" ++ name ++ "\":" ++ toString n)
-  let source := fields [("steps",src.steps),("cells",src.cells),("frames",src.frames),("calls",e.callsAt ns (values.getD []))]
-  let guest := fields [("ops",a.opsAt ns),("frames",depth),("pages",a.bill.pages),
+  let source := fields [("steps",src.steps),("cells",src.cells),("frames",src.frames),("calls",p.calls)]
+  let guest := fields [("ops",p.ops),("frames",depth),("pages",a.bill.pages),
     ("bytes",a.bill.bytes),("locals",a.bill.locals),("stack",a.bill.stack),("control",a.bill.control)]
   let denial := fields [("steps",denied.steps),("cells",denied.cells),("frames",denied.frames)]
   let header := match values with
@@ -534,9 +557,10 @@ private def targetEntry (ports : Ports) (lookup : Option Lookup.Spec) (client : 
   authorize caps e.calls
   let ns := (opt.invocation.map (·.lengths)).getD []
   let values := opt.invocation.bind (·.words)
-  let json := opt.invocation.any (·.json)
-  if json && e.usesWords && values.isNone then
-    throw "--quote-json requires --words when an argument bounds scratch"
+  let format := (opt.invocation.map (·.format)).getD .text
+  if format != .text && e.usesWords && values.isNone then
+    let flag := if format == .table then "--quote-table" else "--quote-json"
+    throw s!"{flag} requires --words when an argument bounds scratch"
   let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths values
   if let some (.extend,origin) := owner then
     if let some ws := values then
@@ -560,7 +584,15 @@ private def targetEntry (ports : Ports) (lookup : Option Lookup.Spec) (client : 
     | _ => pure ""
   let a ← select ports lookup client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
     opt.packing
-  if json then return ⟨quoteJson e client a ns values owner,a.bytes⟩
+  if format != .text then
+    let base := quoteJson e client a ns values owner
+    if format == .json then return ⟨base,a.bytes⟩
+    let [n] := ns | throw "--quote-table requires a single reader length"
+    let prices := table e a n (values.getD [])
+    let rows := String.intercalate "," (prices.map Price.row).toList
+    let out := "{\"schema\":\"lorenz.table.v1\",\"base\":" ++ base ++
+      ",\"imageOps\":" ++ toString a.bill.ops ++ ",\"rows\":[" ++ rows ++ "]}"
+    return ⟨out,a.bytes⟩
   let detail := match quote with
     | none => ""
     | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"

@@ -99,6 +99,44 @@ JS
 This host accepts up to six output words. Expect a ceiling of 2,261
 and an accepted report of `[501,3200,733,1200]`.
 
+## Install once for a range of lengths
+
+With one reader, you can certify an entire interval at installation.
+Then bind any length from 0 through the chosen maximum without starting
+the checker. Each binding has its own memory and callbacks.
+
+```sh
+decoder=examples/plugins/unvarint.lor
+"$l" compile "$decoder" "$dir/decoder.wasm" --byte-input
+node --input-type=module - "$dir/decoder.wasm" "$decoder" <<'JS'
+import {readFileSync} from 'node:fs'
+import {installCertified} from './tools/plugin.mjs'
+
+const at = installCertified(readFileSync(process.argv[2]), process.argv[3],
+  13104, ['--byte-input', '--pages', '1'])
+const run = at(3)
+const {steps, cells, frames, calls} = run.quote.source
+console.log(at.guest.ops, run.quote.guest.ops,
+  run([229,142,38], [steps, cells, frames, calls]).sent)
+JS
+```
+
+Expect `760081 223 [ 624485 ]`. The first number caps any invocation
+of this binary. The second covers a three-byte request. Use `--ops`
+for a deployment limit. Check `run.quote.guest.ops` against a request
+limit before reading the data. Word-dependent bounds require the same
+`--words` as an individual quote. For multiple readers, use
+`loadCertified` with the actual lengths.
+
+A host can request `certify SOURCE MODULE --lengths N --quote-table`.
+The `lorenz.table.v1` response contains the ordinary quote at `N` in
+`base`, the module ceiling `imageOps` and `rows` indexed from 0 through
+`N`. Each row supplies source steps, cells, frames, calls and guest
+operations in that order. Replace those fields and the one length in
+`base`. Every other field stays fixed. The checker limits `N` to
+65,536 and the reader's declared maximum. This takes space linear in
+`N` on the host. For the decoder the JSON occupies 330,984 bytes.
+
 ## Read a quote
 
 `run.quote` is frozen. The host obtains it in the same certification

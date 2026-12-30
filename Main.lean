@@ -70,6 +70,7 @@ private def usage : String := String.intercalate "\n" [
   "For plugins, --lengths CSV quotes guest work at those lengths. --request-ops N checks that bound.",
   "Add --words CSV to specialize a request to the actual word arguments in stage order.",
   "With certify --lengths, add --quote-json to return source and guest bounds as JSON.",
+  "For one reader, certify --lengths N --quote-table covers every length from 0 to N.",
   "For pools, --receipt-bytes N caps bytes read by the host per result, including its header.",
   "Use --word FN for a visible word helper and --result N for a result ceiling.",
   "Add --suggest to --word or gpu --certify to recover checked source clauses.",

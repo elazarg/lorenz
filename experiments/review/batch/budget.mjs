@@ -18,6 +18,14 @@ function loadQuote() {
   return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.run
 }
 
+// Install all five worker images and the quotation function. Later
+// requests need neither the compiler nor source files, even if they
+// select another policy or have a previously unseen length.
+export function installBatch() {
+  installedQuote ??= loadQuote()
+  return Object.freeze([...fittingPolicies()])
+}
+
 export function quoteBatch(bytes, audit = 0, provider = 'original') {
   const key = policies.indexOf(provider)
   if (key < 0) throw RangeError('unknown policy provider')

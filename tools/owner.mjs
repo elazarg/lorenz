@@ -1,5 +1,5 @@
 // A move invalidates this handle. Callers can still keep ordinary JS copies.
-import {loadCertified} from './plugin.mjs'
+import {installCertified, loadCertified} from './plugin.mjs'
 
 const owners = new WeakMap()
 let preparing = false
@@ -201,11 +201,10 @@ function replacementPath(path) {
   return path
 }
 
-// Certify at a fixed reader length. An extension takes [dst, src] and
-// reads only src. Supplying resume, even zero, requires returned handles.
-// The logical request is [fuel, space, depth, ...procedureWords]. Each run
-// takes a fresh outer grant {steps, cells, frames, calls}, defaulting to the quote.
-export function loadOwner(bytes, source, {name, upto, length, resume, replace = [], same = false}) {
+function ownerFlags(name, upto, resume, replace, same) {
+  if (typeof name !== 'string' || !name.trim() || name.trimStart().startsWith('-')) {
+    throw TypeError('expected an owner procedure name')
+  }
   const flags = ['--owner', name, '--upto', String(u32(upto))]
   if (resume !== undefined) flags.push('--resume', String(u32(resume)))
   if (!Array.isArray(replace)) throw TypeError('expected an array of replacement pairs')
@@ -217,12 +216,33 @@ export function loadOwner(bytes, source, {name, upto, length, resume, replace = 
     flags.push('--replace', replacementPath(pair[0]), replacementPath(pair[1]))
   }
   if (same) flags.push('--same')
-  const execute = loadCertified(bytes, source, [length], flags)
+  return flags
+}
+
+// Certify at a fixed reader length. An extension takes [dst, src] and
+// reads only src. Supplying resume, even zero, requires returned handles.
+// The logical request is [fuel, space, depth, ...procedureWords]. Each run
+// takes a fresh outer grant {steps, cells, frames, calls}, defaulting to the quote.
+export function loadOwner(bytes, source, {name, upto, length, resume, replace = [], same = false}) {
+  const flags = ownerFlags(name, upto, resume, replace, same)
+  return ownerRunner(loadCertified(bytes, source, [length], flags), resume !== undefined)
+}
+
+// Install one owner image. The reader may be shorter than the owner's
+// input limit, for example when only the source of an append is bounded.
+export function installOwner(bytes, source, {name, upto, maxLength = upto, resume, replace = [], same = false}) {
+  const flags = ownerFlags(name, upto, resume, replace, same)
+  if (u32(maxLength) > upto) throw RangeError('maximum reader length exceeds the owner limit')
+  const bind = installCertified(bytes, source, maxLength, flags)
+  const at = length => ownerRunner(bind(length), resume !== undefined)
+  return Object.freeze(Object.assign(at, {guest: bind.guest}))
+}
+
+function ownerRunner(execute, resumed) {
   const {quote} = execute
-  // loadCertified validates the ABI name when present.
+  // Certification validates the ABI name when present.
   if (!Object.hasOwn(quote, 'ownerABI')) throw Error('expected a certified owner procedure')
   const abi = quote.ownerABI
-  const resumed = resume !== undefined
   let active = false
   function run(input, request, outer = quote.source, publish = () => true) {
     if (active) throw Error('cannot reenter this plugin instance')

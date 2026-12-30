@@ -37,12 +37,16 @@ private def request (review : Bool) : List String → Except String Request
     return {r with limits := (key,k) :: r.limits}
   | [flag] => throw s!"unknown or incomplete target option '{flag}'"
 
-/-- An additional check for one vector of lengths. Module-wide limits
-still cover every call, including those at other lengths. -/
+inductive QuoteFormat where
+  | text | json | table
+  deriving BEq
+
+/-- Additional checks for one vector of lengths or a closed interval
+for a single reader. Module-wide limits still cover every call. -/
 structure Invocation where
   lengths : List Nat
   ops : Option Nat
-  json : Bool := false
+  format : QuoteFormat := .text
   words : Option (List Word) := none
 
 /-- Export name, maximum input length and optional maximum incoming spare. -/
@@ -132,7 +136,12 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   let json := args.contains "--quote-json"
   if args.count "--quote-json" > 1 then throw "duplicate --quote-json"
   if json && (!review || sizes.isNone) then throw "--quote-json requires certify with --lengths"
-  let args := args.erase "--quote-json"
+  let table := args.contains "--quote-table"
+  if args.count "--quote-table" > 1 then throw "duplicate --quote-table"
+  if table && (!review || sizes.isNone) then throw "--quote-table requires certify with --lengths"
+  if table && json then throw "choose --quote-json or --quote-table"
+  if table && budget.isSome then throw "--request-ops is for a single request, use --ops with --quote-table"
+  let args := (args.erase "--quote-json").erase "--quote-table"
   let ops ← budget.mapM (CLI.natural "request operation limit")
   let sweep := series.map fun s => {s with limit := ops}
   let mut invocation := none
@@ -140,7 +149,11 @@ def parse (review : Bool) (args : List String) : Except String Options := do
     if word.isSome || fromHeader then throw "--lengths requires a plugin"
     let ns := (← CLI.parseArray raw).data.map BitVec.toNat
     let words ← values.mapM fun csv => return (← CLI.parseArray csv).data
-    invocation := some ⟨ns,ops,json,words⟩
+    if table then
+      let [n] := ns | throw "--quote-table requires a single reader length"
+      if n > 65536 then throw "--quote-table length exceeds 65536"
+    let format := if table then .table else if json then .json else .text
+    invocation := some ⟨ns,ops,format,words⟩
   else if values.isSome then throw "--words requires --lengths"
   else if budget.isSome && sweep.isNone then throw "--request-ops requires --lengths or --sweep"
   let (args,bound) ← take "--result" args

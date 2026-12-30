@@ -1,5 +1,6 @@
-// Host for certified Lorenz plugins. Use loadCertified to check submitted
-// bytes, or load for bytes already checked by the caller.
+// Host for certified Lorenz plugins. Check one request with loadCertified
+// or one reader's entire length range with installCertified. Use load
+// only for bytes already checked by the caller.
 import { spawnSync } from 'node:child_process'
 import {
   closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync, writeFileSync
@@ -554,29 +555,52 @@ function checkOwnerWords(quote, words) {
   }
 }
 
+const limits = ['steps', 'cells', 'frames']
+const natural = n => Number.isSafeInteger(n) && n >= 0
+const fields = (obj, names) => names.every(k => natural(obj?.[k]))
+
+function validCalls(quote, calls) {
+  const ports = (quote.ports ?? defaultPorts).length
+  return calls >= ports && calls <= ports + (quote.lookup?.limit ?? 0)
+}
+
+function freezeQuote(quote) {
+  Object.freeze(quote.lengths)
+  if (quote.ports) Object.freeze(quote.ports)
+  if (quote.lookup) Object.freeze(quote.lookup)
+  if (quote.words) Object.freeze(quote.words)
+  Object.freeze(quote.source)
+  Object.freeze(quote.guest.denialOps)
+  Object.freeze(quote.guest)
+  return Object.freeze(quote)
+}
+
 // The checker emits only fixed keys and natural numbers. Fail closed if
 // an older checker is selected or JS cannot represent a bound exactly.
-function certify(binary, check, required) {
+function certify(binary, check, required, table = false) {
   // Interpret precisely the option strings passed to the checker.
   const options = Array.from(check.options, String)
   const words = requestedWords(options)
   const maxSpare = optionWord(options, '--resume')
   const packed = options.includes('--packed'), mixed = options.includes('--byte-input')
   if (packed && mixed) throw Error('choose either --packed or --byte-input')
-  const argv = ['certify', check.source, '-', '--lengths', required.join(','), '--quote-json', ...options]
-  const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary, encoding: 'utf8' })
+  const mode = table ? '--quote-table' : '--quote-json'
+  const argv = ['certify', check.source, '-', '--lengths', required.join(','), mode, ...options]
+  // 65,537 rows of five safe integers, plus the ordinary quote.
+  const result = spawnSync(process.env.LORENZ || 'lorenz', argv, {
+    input: binary, encoding: 'utf8', maxBuffer: (table ? 8 : 1) * 1024 * 1024
+  })
   if (result.error) throw result.error
   if (result.status !== 0) throw Error(result.stderr.trim() || 'plugin certification failed')
-  let quote
+  let report
   try {
-    quote = JSON.parse(result.stdout)
+    report = JSON.parse(result.stdout)
   } catch {
     throw Error('expected a certified plugin quote')
   }
-  const fields = (obj, names) => names.every(k => Number.isSafeInteger(obj?.[k]) && obj[k] >= 0)
-  const limits = ['steps', 'cells', 'frames']
+  const quote = table ? report?.base : report
   const schema = words === null ? 'lorenz.plugin.v1' : 'lorenz.plugin.v2'
-  if (quote?.schema !== schema || !sameVector(quote.lengths, required) ||
+  if (quote?.schema !== schema || !sameVector(quote.lengths, required) || !natural(quote.wordCount) ||
       quote.elementBytes !== (packed ? 1 : undefined) ||
       quote.inputElementBytes !== (mixed ? 1 : undefined) ||
       quote.outputElementBytes !== (mixed ? 4 : undefined) ||
@@ -590,8 +614,7 @@ function certify(binary, check, required) {
   const ports = quote.ports ?? defaultPorts
   if ((quote.lookup !== undefined && (!validLookup(quote.lookup, ports) || packed || mixed ||
        Object.hasOwn(quote, 'ownerABI'))) ||
-      quote.source.calls < ports.length ||
-      quote.source.calls > ports.length + (quote.lookup?.limit ?? 0)) {
+      !validCalls(quote, quote.source.calls)) {
     throw Error('invalid certified plugin lookup or call allowance')
   }
   if (quote.ownerMaxSpare !== maxSpare || (maxSpare !== undefined && !Object.hasOwn(quote, 'ownerABI'))) {
@@ -613,32 +636,51 @@ function certify(binary, check, required) {
     }
     if (words) checkOwnerWords(quote, words)
   }
-  Object.freeze(quote.lengths)
-  if (quote.ports) Object.freeze(quote.ports)
-  if (quote.lookup) Object.freeze(quote.lookup)
-  if (words !== null) Object.freeze(quote.words)
-  Object.freeze(quote.source)
-  Object.freeze(quote.guest.denialOps)
-  Object.freeze(quote.guest)
-  return Object.freeze(quote)
+  freezeQuote(quote)
+  if (!table) return quote
+  if (options.includes('--owner') !== Object.hasOwn(quote, 'ownerABI')) {
+    throw Error('invalid owner certificate')
+  }
+  return validateTable(report, required[0])
+}
+
+function validateTable({schema, base, imageOps, rows}, upto) {
+  if (schema !== 'lorenz.table.v1' || !natural(imageOps) ||
+      !Array.isArray(rows) || rows.length !== upto + 1) {
+    throw Error('invalid certified plugin table')
+  }
+  const denial = Math.max(...limits.map(k => base.guest.denialOps[k]))
+  for (let i = 0; i <= upto; i++) {
+    const row = rows[i]
+    if (!Array.isArray(row) || row.length !== 5 || !row.every(natural) ||
+        row[0] > 0xffffffff || row[1] > 0xffffffff || row[2] > 0xffffffff ||
+        row[1] < i || !validCalls(base, row[3]) || row[4] < denial || row[4] > imageOps) {
+      throw Error('invalid certified plugin table row at length ' + i)
+    }
+  }
+  const {steps, cells, frames, calls} = base.source
+  if (!sameVector(rows[upto], [steps, cells, frames, calls, base.guest.ops])) {
+    throw Error('last table row differs from the certified quote')
+  }
+  return {base, rows, guest: Object.freeze({...base.guest, ops: imageOps})}
 }
 
 // Bind the certificate to a private copy, before the engine sees any
 // module code. The same copy is used for instantiation and preflight.
-function prepare(bytes, check) {
+function prepare(bytes, check, table = false) {
   const view = ArrayBuffer.isView(bytes)
     ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)
   const binary = check ? new Uint8Array(view) : view
   const required = check && Array.from(check.lengths, word)
-  const quote = check && certify(binary, check, required)
+  const quote = check && certify(binary, check, required, table)
   return { binary, required, quote }
 }
 
-function instantiate({ binary, required, quote }) {
+function instantiate({ binary, required, quote, image }) {
   // A unary append needs only the input length. Extensions read the
   // source prefix and never receive the destination contents.
   const keepPrefix = quote && Object.hasOwn(quote, 'ownerABI') && quote.ownerABI === 'append-v1'
-  const module = new WebAssembly.Module(binary)
+  const module = image?.module ?? new WebAssembly.Module(binary)
   const imports = WebAssembly.Module.imports(module)
   const services = imports.map(entry => entry.name)
   if (!validPorts(services, 17) || imports.some(entry => entry.kind !== 'function' || entry.module !== 'lorenz')) {
@@ -730,8 +772,9 @@ function instantiate({ binary, required, quote }) {
       (quote?.words && quote.words.length !== params)) {
     throw Error('certified word count differs from the plugin signature')
   }
-  const { offsets, scratch, ports, lookup, admitted } =
+  const gate = image?.gate ??
     preflight(binary, readers, run.length, instance.exports.scratch, inputBytes, outputBytes, services)
+  const { offsets, scratch, ports, lookup, admitted } = gate
   if (quote && !sameVector(ports, quote.ports ?? defaultPorts)) {
     throw Error('certified ports differ from the plugin imports')
   }
@@ -797,7 +840,7 @@ function instantiate({ binary, required, quote }) {
       active = undefined
     }
   }
-  return { readers, invoke, quote, ports, lookup }
+  return { readers, invoke, quote, ports, lookup, image: { module, gate } }
 }
 
 // One reader takes a flat vector as before. Multi-reader plugins take
@@ -823,6 +866,37 @@ export function load(bytes) {
 // input and output, or --byte-input for byte readers and word output.
 export function loadCertified(bytes, source, lengths, options = []) {
   return runner(instantiate(prepare(bytes, { source, lengths, options })))
+}
+
+// Check a single reader at every length through upto in one checker call.
+// Each binding creates an independent instance. Only the immutable module,
+// the pure preflight gate and the checker's numeric table are shared.
+export function installCertified(bytes, source, upto, options = []) {
+  if (!natural(upto) || upto > 65536) throw RangeError('expected a maximum length from 0 to 65536')
+  if (typeof source !== 'string' || !source || !Array.isArray(options)) {
+    throw TypeError('expected a source path and an array of compiler options')
+  }
+  const flags = Array.from(options)
+  const reserved = ['--lengths', '--quote-json', '--quote-table', '--request-ops']
+  for (const x of flags) {
+    if (typeof x !== 'string') throw TypeError('expected string compiler options')
+    if (reserved.includes(x)) throw Error(x + ' cannot be used with installCertified')
+  }
+  const {binary, quote: {base, rows, guest}} = prepare(bytes, {
+    source, lengths: [upto], options: flags
+  }, true)
+  // Check the signature, preflight code and host imports at installation.
+  // Drop the instance used for this check. No runner is retained here.
+  const {image} = instantiate({binary, required: base.lengths, quote: base})
+  function at(length) {
+    if (!natural(length) || length > upto) throw RangeError('length outside the installed range')
+    const [steps, cells, frames, calls, ops] = rows[length]
+    const quote = length === upto ? base : freezeQuote({
+      ...base, lengths: [length], source: {steps, cells, frames, calls}, guest: {...base.guest, ops}
+    })
+    return runner(instantiate({image, required: quote.lengths, quote}))
+  }
+  return Object.freeze(Object.assign(at, {guest}))
 }
 
 function guestLimits(limits) {

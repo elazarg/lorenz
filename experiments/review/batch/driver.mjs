@@ -1,10 +1,9 @@
 // LORENZ=.lake/build/bin/lorenz node experiments/review/batch/driver.mjs
 // The deployment checks pin the guests. JavaScript implements the modeled handoffs.
-import {spawnSync} from 'node:child_process'
 import {pathToFileURL} from 'node:url'
 import {compileChecked} from './deploy.mjs'
-import {loadCertified, LookupError, PublicationError} from '../../../tools/plugin.mjs'
-import {dense, loadOwner} from '../../../tools/owner.mjs'
+import {installCertified, LookupError, PublicationError} from '../../../tools/plugin.mjs'
+import {dense, installOwner} from '../../../tools/owner.mjs'
 
 const upto = 4096
 const specs = {
@@ -26,33 +25,30 @@ function imagesFor(provider) {
       if (stage === 'allowance' && provider !== 'original')
         options.push('--replace','examples/plugins/allowance.lorlib',
           'examples/plugins/allowance-' + provider + '.lorlib')
-      compiled.set(key, compileChecked(key, file, options))
+      const image = compileChecked(key, file, options)
+      const {src, bytes, flags} = image
+      // 512 decoded words give at most 256 report triples. The
+      // destination owner can still hold up to 4096 audit words.
+      const bind = stage === 'append'
+        ? installOwner(bytes, src, {name:'appendAll', upto, maxLength:768})
+        : installCertified(bytes, src, stage === 'decode' ? 13104 : 512, flags)
+      compiled.set(key, {...image, bind})
     }
     return [stage,compiled.get(key)]
   }))
 }
 
-// Check candidate bytes in order of increasing worst-case work. The
-// roomier implementations can fail a code-size or control-depth limit.
+// Filter using module-wide limits certified at installation. The
+// per-length ceilings only affect the request budget.
 export function* fittingPolicies(limits = {}) {
-  const args = []
-  for (const [key, value] of Object.entries(limits)) {
+  const caps = Object.entries(limits)
+  for (const [key, value] of caps) {
     if (!['ops','control','stack','bytes','locals','pages'].includes(key) ||
         !Number.isSafeInteger(value) || value < 0) throw RangeError('invalid policy limit')
-    args.push('--' + key, String(value))
   }
   for (const provider of policies) {
-    const {src,bytes,flags} = imagesFor(provider).allowance
-    const check = spawnSync(process.env.LORENZ || 'lorenz',
-      ['certify', src, '-', ...flags, ...args], {input:bytes, encoding:'utf8'})
-    if (check.error) throw check.error
-    if (check.status === 0) {
-      yield provider
-      continue
-    }
-    if (check.status !== 1 || !check.stderr.includes('plugin exceeds target limits')) {
-      throw Error(check.stderr.trim() || 'policy certification failed')
-    }
+    const {guest} = imagesFor(provider).allowance.bind
+    if (caps.every(([key, cap]) => guest[key] <= cap)) yield provider
   }
 }
 
@@ -61,11 +57,10 @@ export function selectPolicy(limits = {}) {
 }
 
 function bind(images, name) {
-  const {src, bytes, flags} = images[name], cache = new Map()
+  const {bind:at} = images[name], cache = new Map()
   return length => {
     if (!cache.has(length)) {
-      const run = name === 'append' ? loadOwner(bytes, src, {name:'appendAll', upto, length})
-                                    : loadCertified(bytes, src, [length], flags)
+      const run = at(length)
       if (cache.size === 8) cache.delete(cache.keys().next().value)
       cache.set(length, run)
     }
@@ -78,7 +73,21 @@ function word(x) {
   return x
 }
 
-// A caller supplies bytes already in memory, a trusted policy Map and
+// Copy at installation time. Keep the Map private. Freezing a Map
+// object on its own would leave the set and delete methods usable.
+const snapshots = new WeakMap()
+export function snapshotLimits(entries) {
+  const map = new Map(entries)
+  for (const [k, v] of map) {
+    word(k)
+    word(v)
+  }
+  const snapshot = Object.freeze({size:map.size})
+  snapshots.set(snapshot, map)
+  return snapshot
+}
+
+// A caller supplies bytes already in memory, a trusted policy Map or snapshot and
 // optional per-stage source caps. Acquisition, compilation, host copies,
 // policy snapshots and callback work are outside all guest ceilings.
 // The sink must return a synchronous Boolean. A refusal or exception
@@ -164,7 +173,7 @@ export function openBatch(initial = [], capture = null, provider = 'original') {
     const raw = stage('decode', n, (unpack, g) => unpack(bytes, args(g), accept))
     if (raw.status !== 4) return finish(reasons[raw.status])
     if (raw.sent.length > 512) return finish('overflow')
-    const policy = new Map(limits)
+    const policy = snapshots.get(limits) ?? new Map(limits)
     const report = stage('allowance', raw.sent.length, (check, g) => check(raw.sent, [...args(g), control], {
       limits:charge(key => policy.has(key) ? policy.get(key) : null), publish:accept
     }))

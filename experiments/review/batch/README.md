@@ -18,11 +18,35 @@ node experiments/review/batch/driver.mjs
 node experiments/review/batch/check.mjs
 ```
 
-The [driver](driver.mjs) compiles three modules once and checks each
-one at the input lengths it actually sees. The first command using Node
+The [driver](driver.mjs) compiles three modules once and checks every
+supported length at installation. The first command using Node
 shows two requests sharing an audit. [The comparison](check.mjs) predicts
 the outcomes in plain JavaScript using a map of totals, ordinary integer
 arithmetic, length formulas and a separate decoder.
+
+## Run without the compiler after installation
+
+Run `node experiments/review/batch/installed.mjs` with the same `LORENZ`.
+[The example](installed.mjs) calls `installBatch()` before accepting
+requests. It installs the decoder, all three policy choices, the owner
+and the function that calculates the whole request grant. After that,
+plans, fresh workers and changes of policy need no subprocess. The test
+makes the checker unavailable, then tries 257 batches. For each it checks
+a short grant, a refused offer and a successful append.
+
+Each [one-reader installation](../../../docs/PluginHost.md#install-once-for-a-range-of-lengths)
+stores a row of five bounds per input length. There are 13,105 decoder
+rows, 513 per policy and 769 for the append. The host shares the checked
+code, retains up to eight bound instances per stage per worker and
+creates an instance for a new length. Source cells and each guest's page
+count exclude these host allocations.
+
+Call `snapshotLimits(entries)` from [driver.mjs](driver.mjs) once per
+policy revision. Pass its result as `limits` on any number of requests.
+The host copies and checks every key and value at installation. It then
+queries this private table only when the guest spends a credit on a
+lookup. A normal Map is still supported and is copied on each request
+that reaches the policy.
 
 ## Reserve before reading any data
 
@@ -135,8 +159,8 @@ three-cell payload is released.
 
 Run `node experiments/review/batch/providers.mjs` with the same
 `LORENZ`. The host keeps the client, decoder, owner and callbacks fixed.
-`selectPolicy` asks the compiler to certify each policy binary against
-the host's installation limits in order of increasing worst-case work.
+`selectPolicy` compares each certified module bill with the host's
+installation limits in order of increasing worst-case work.
 
 | Installation limit | Choice | Module bytes | Maximum operations | Control depth |
 | --- | --- | ---: | ---: | ---: |
@@ -238,8 +262,7 @@ and appending. The reported staging steps are included in that grant.
 
 The reference driver compacts each accepted audit, reports the number
 of words copied and stages it afresh next time. The host supplies input
-bytes, takes a snapshot of the whole policy map, caches instances and
-copies payloads. The grants do not bound this host work, the sink's
+bytes, manages the snapshot, caches instances and copies payloads. The grants do not bound this host work, the sink's
 runtime, or any external effects before a sink throws. The proof models
 a synchronous Boolean sink. The Node tests also cover a throwing sink.
 The modeled schedule assumes a host that stages the reported data,
