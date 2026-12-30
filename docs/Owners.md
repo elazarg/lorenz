@@ -5,12 +5,17 @@ and a sample. It tries to append that many copies of the sample. The
 [buffered provider](../examples/log/buffered.lorlib) keeps a temporary
 word live during reservation. That one cell can change the result.
 
-Build both from their procedure libraries. These examples run from the
-repository root in one shell with Lean and Node installed.
+Run the examples in one shell with Node.js installed. Start inside the
+unpacked download or at the root of a source checkout. The host uses
+`LORENZ` to check the compiled bytes before running them.
 
 ```sh
-lake build lorenz
-export LORENZ=.lake/build/bin/lorenz
+if [ -x ./lorenz ]; then
+  export LORENZ=./lorenz
+else
+  lake build lorenz
+  export LORENZ=.lake/build/bin/lorenz
+fi
 dir=$(mktemp -d)
 for provider in direct buffered
 do
@@ -360,7 +365,8 @@ and ranks checked builds. `--baseline` selects a Wasm lowering of the
 already optimized script.
 
 To compare procedure execution, independent Wasm execution and host
-behavior, run the following with Node and WABT installed.
+behavior, run these additional tests in a source checkout after
+`lake build lorenz`, with Python, Node.js and WABT installed.
 
 ```sh
 python3 -B tests/owner_compile.py

@@ -31,7 +31,8 @@ pool {
 ```
 
 ```sh
-lorenz=.lake/build/bin/lorenz
+lorenz=./lorenz
+[ -x "$lorenz" ] || lorenz=.lake/build/bin/lorenz
 "$lorenz" check lib/search.lorlib
 "$lorenz" price lib/search.lorlib bisect_left 3
 "$lorenz" verify find.lor 189 8 1 --drops 1,7,7 1

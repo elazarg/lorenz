@@ -4,43 +4,24 @@
 [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
 [![Dependencies: none](https://img.shields.io/badge/Lean_dependencies-none-brightgreen)](lake-manifest.json)
 
-**Lorenz is a small resource-verified language: its programs must stay within a
-budget.** The checker computes how many steps and how much memory a program needs, and what
-it delivers, at *every* memory size. The reasoning behind each answer is proved
-in Lean 4. Closed programs compile to WebAssembly that is checked against the source.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/budget-dark.svg">
-  <img alt="Minimum steps for one program by memory size. With 7 or 8 cells it needs 49 steps, with 9 or 10 it needs 56, and from 11 up it needs 46. A 50-step budget fails only at 9 and 10." src="docs/assets/budget-light.svg">
-</picture>
-
-This [40-line program](examples/ingest.lor) runs on a 50-step budget with 7 cells
-of memory and with 11. **With 9 cells it is rejected.** The extra memory lets a
-retry succeed, and finishing that work costs more steps. Testing the smallest
-and largest sizes would miss it. Lorenz finds every such interval:
-
-```console
-$ lorenz explore examples/ingest.lor 7
-minimum for cells>=7 draw=56 frames=2
-cells=7..8 draw=49 work=49 peak=7 frames=2 drops=[[99],[42],[11,23]]
-cells=9..10 draw=56 work=56 peak=9 frames=2 drops=[[99],[],[11,23,31]]
-cells=11..inf draw=46 work=46 peak=11 frames=2 drops=[[99],[],[11,23,31]]
-```
-
-`draw` is the exact minimum budget. `drops` is the data the program hands back.
-With 56 steps, every pool of 9 cells or more delivers sample `31`.
+**Lorenz compiles programs to WebAssembly and checks their resource
+budgets in Lean 4.** A [plugin](docs/Plugins.md) can read new input,
+process it in a loop and spend a credit to call its host. You can
+check the compiled bytes against the source and
+[replace a library](docs/Owners.md#replace-an-imported-stream) without
+editing the client.
 
 ## Try it
 
-Download the checker with its libraries, examples and guides. It is about 3 MB
-and needs neither Lean nor a compiler.
+Download the checker with its libraries, examples and guides. The
+archive is a few megabytes. The checker runs without Lean. Install Node.js
+to execute the WebAssembly examples.
 
 ```sh
 curl -fL https://github.com/elazarg/lorenz/releases/download/nightly/lorenz-linux-x86_64.tar.gz | tar xz
 cd lorenz-linux-x86_64
 lorenz=./lorenz
-"$lorenz" explore examples/ingest.lor 7
-"$lorenz" trace examples/ingest.lor 56 9 2     # steps, cells, call frames
+"$lorenz" check examples/plugins/receive.lor
 ```
 
 Replace `linux-x86_64` with `linux-arm64` on ARM Linux or `macos-arm64` on Apple
@@ -59,6 +40,59 @@ lorenz=.lake/build/bin/lorenz
 ```
 
 </details>
+
+## Decode a frame on a budget
+
+The [receiver](examples/plugins/receive.lor) accepts up to 4,096 words.
+A doubled zero represents a zero in the payload. A single zero followed
+by one ends the frame. Compile once, then supply the data at run time.
+
+```sh
+out=$(mktemp -d)
+src=examples/plugins/receive.lor
+"$lorenz" compile "$src" "$out/read.wasm" --pages 1
+"$lorenz" certify "$src" "$out/read.wasm" --pages 1
+node tools/plugin.mjs "$out/read.wasm" 42,0,0,7,0,1 59 12 1 1
+node tools/plugin.mjs "$out/read.wasm" 42,0,0,7,0,1 58 12 1 1
+```
+
+The last four numbers grant steps, cells, frames and call credits.
+Six input words require `8 × 6 + 11 = 59` steps. With one step less,
+the guest stops before its first input load and keeps the credit.
+
+```text
+{"status":4,"sent":[42,0,7],"spent":1,"remaining":0}
+{"status":0,"sent":null,"spent":0,"remaining":1}
+```
+
+Try [reading a file](docs/Plugins.md#try-a-framed-message) or
+[returning an array after a failed allocation](docs/Owners.md#retry-a-frame-reservation).
+
+## When more memory costs more steps
+
+For a closed program Lorenz can find the exact budget and the result
+at every memory size.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/budget-dark.svg">
+  <img alt="Minimum steps for one program by memory size. With 7 or 8 cells it needs 49 steps, with 9 or 10 it needs 56, and from 11 up it needs 46. A 50-step budget fails only at 9 and 10." src="docs/assets/budget-light.svg">
+</picture>
+
+This [40-line program](examples/ingest.lor) runs on a 50-step budget with 7 cells
+of memory and with 11. **With 9 cells it is rejected.** The extra memory lets a
+retry succeed, and finishing that work costs more steps. Testing the smallest
+and largest sizes would miss it. Lorenz finds every such interval.
+
+```console
+$ lorenz explore examples/ingest.lor 7
+minimum for cells>=7 draw=56 frames=2
+cells=7..8 draw=49 work=49 peak=7 frames=2 drops=[[99],[42],[11,23]]
+cells=9..10 draw=56 work=56 peak=9 frames=2 drops=[[99],[],[11,23,31]]
+cells=11..inf draw=46 work=46 peak=11 frames=2 drops=[[99],[],[11,23,31]]
+```
+
+`draw` is the exact minimum budget. `drops` is the data the program hands back.
+With 56 steps, every pool of 9 cells or more delivers sample `31`.
 
 ## What you can ask
 
@@ -110,7 +144,7 @@ out=$(mktemp -d)
 node tools/run.mjs "$out/ingest.wasm" 56 9 2
 ```
 
-## What is proved, and what is not
+## What the proofs cover
 
 | Lean proves | Outside the proofs |
 | --- | --- |
@@ -129,6 +163,7 @@ models, and [audits the axioms](tests/Audit.lean): only Lean's standard
 | You want to | Read |
 | --- | --- |
 | See every feature with commands to run | [Tour](docs/Tour.md) |
+| Process runtime input | [Plugins](docs/Plugins.md) and [owning procedures](docs/Owners.md) |
 | Write a program | [Pools and procedures](docs/Pool.md), then the [library catalogue](lib/README.md) |
 | Understand the theory | [Model](docs/Model.md) |
 | Check the trust story | [Verification](docs/Verification.md) |

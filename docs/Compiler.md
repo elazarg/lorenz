@@ -5,11 +5,13 @@ A plugin loops over the host's input arrays and can spend a call credit to
 publish the result. The pool examples below are closed programs. Their
 runtime arguments are allowances, and they return a receipt.
 
-After `lake build`, run these commands from the repository root. The Lorenz
-executable builds and checks the binary. Node runs it without Lorenz or Lean.
+Run these commands in the unpacked download or from the repository
+root after `lake build lorenz`. The Lorenz executable builds and checks
+the binary. Node runs it without Lorenz or Lean.
 
 ```sh
-lorenz=.lake/build/bin/lorenz
+lorenz=./lorenz
+[ -x "$lorenz" ] || lorenz=.lake/build/bin/lorenz
 out=$(mktemp -d)
 "$lorenz" target examples/ingest.lor
 "$lorenz" compile examples/ingest.lor "$out/ingest.wasm" --ops 18 --stack 2

@@ -1,7 +1,9 @@
 # Documentation
 
 New here? Read the [project README](../README.md), then follow the
-[tour](Tour.md) with a built checker.
+[plugin guide](Plugins.md) or the [tour](Tour.md). The download includes
+the checker, Node.js hosts, libraries and examples. Use a source checkout
+for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 
 ## Learn the language
 
@@ -9,6 +11,7 @@ New here? Read the [project README](../README.md), then follow the
 | --- | --- |
 | [Tour](Tour.md) | Every major feature with commands and expected output |
 | [Plugins](Plugins.md) | Open input, metered host calls and checked WebAssembly loops |
+| [Owning procedures](Owners.md) | Keep or transfer an array, retry a reservation and check the exact receipt |
 | [Pool](Pool.md) | Named pools, linear types and procedures |
 | [Scalar](Scalar.md) | Word helpers and exact result promises |
 | [Compile-time evaluation](Comptime.md) | Metered constants, assertions and file-local references |
@@ -25,6 +28,7 @@ New here? Read the [project README](../README.md), then follow the
 | [Modules](Modules.md) | Imports, published prices and provider replacement |
 | [Postconditions](Postconditions.md) | Promises about what a procedure returns |
 | [Portable](Portable.md) | Pricing a client by hand from public contracts |
+| [What does a caller buy?](Purchase.md) | How much a call needs, spends and leaves for the next operation |
 | [Prices](Prices.md) | The price table, expression grammar and checker limits |
 | [Log](Log.md) | Worked example: a replacement that fails only in a larger pool |
 | [Library catalogue](../lib/README.md) | The libraries that ship with Lorenz |

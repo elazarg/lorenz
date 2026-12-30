@@ -11,13 +11,18 @@ array and can release other storage, retry, or return the unfinished
 work. A pool can require an exact result across **every larger storage
 allowance**, even when the path changes.
 
-Build from the repository root with Lean 4.37. No other Lean packages
-are needed. The [price table and expression grammar](Prices.md)
+The checker examples run from the unpacked download or a source
+checkout. To run the Lean examples and tests, use a checkout with
+Lean 4.37. No other Lean packages are needed. The [price table and expression grammar](Prices.md)
 cover helpers, kernels, streams and pools.
 
 ```sh
-lake build
-lorenz=.lake/build/bin/lorenz
+if [ -x ./lorenz ]; then
+  lorenz=./lorenz
+else
+  lake build
+  lorenz=.lake/build/bin/lorenz
+fi
 "$lorenz" explore examples/ingest.lor 7
 "$lorenz" require examples/ingest.lor 56 2 --drops 99 - 11,23,31
 ```
