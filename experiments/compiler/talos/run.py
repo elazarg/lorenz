@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path("tests").resolve()))
 import owner_compile as owner
+import owner_stream as stream
 from owner_transform import model as rewrite_model
 from plugin_cascade import CASCADE, readings, sensor
 from plugin_frequencies import BINS, SCAN, answers, price as frequency_price
@@ -1397,12 +1398,28 @@ def check_words(folder, baseline):
         print(f"{entry.stem}: n={n} words=[{raw}] ceiling {cap}, any words {caps[(n,)]}")
 
 
-REWRITES = ("insort_right", "encodeFrom")
+REWRITES = ("insort_right", "encodeFrom", "frame")
+FRAME_LIMITS = {stream.FRAME: 4096, owner.DRIVER / "cases.lorlib": 8}
 
 
-def rewrite_inputs(name):
+def rewrite_inputs(path, name):
     n = owner.LIMIT
-    if name == "insort_right":
+    if name == "frame":
+        limit = FRAME_LIMITS[path]
+        # The retry on an eight-word wire reaches the guest ceiling.
+        yield [0]*3, [144, 13, 2], 1
+        for fuel, cells, tag in [(93, 10, 2), (93, 11, None), (130, 11, 1), (93, 12, 1),
+                                 (88, 10, None)]:
+            yield [42, 0, 7], [fuel, cells, 2], tag
+        yield [42, 0, 7], [130, 11, 1], None
+        # Nine words fit only the larger wire cap. At full input length
+        # force a retry there, then reuse the instance with shorter inputs.
+        yield [0, 0, 0, MASK], [121, 16, 2], 1 if limit >= 9 else 2
+        yield [0]*n, [33*n+45, 3*n+4, 2], 1 if limit >= 2*n+2 else 2
+        yield [MASK], [52, 7, 2], 1
+        yield [], [34, 3, 2], 2
+        yield [], [34, 5, 2], 1
+    elif name == "insort_right":
         # With key zero the two sorted pairs differ by one exchange.
         yield [1, 2], [50, 7, 2, 0], 1
         yield [0, 1], [44, 7, 2, 0], 1
@@ -1432,22 +1449,30 @@ def rewrite_inputs(name):
         yield [MASK], [17, 2, 2, 0], 0
 
 
-def rewrite_result(name, xs, words, expected, line):
-    fuel, cells, depth, key = words
-    packet = rewrite_model(name, xs, key, cells)
+def rewrite_result(path, name, xs, words, expected, line):
+    fuel, cells, depth = words[:3]
+    if name == "frame":
+        data, once = stream.plan(name, xs, [])
+        packet = stream.result(name, xs, data, once, FRAME_LIMITS[path], cells)
+    else:
+        packet = rewrite_model(name, xs, words[3], cells)
+        data = packet[:-8]
+    assert packet is not None
     funded = all(cost <= grant for cost, grant in zip(packet[-6::2], [fuel, cells, depth], strict=True))
     assert (packet[-8] if funded else None) == expected
     if not funded:
         gate = "staging" if fuel < len(xs)+3 or cells < len(xs)+1 else "call"
         assert line.startswith(f"denied {gate} "), line
         # Data words precede the logical test. The footer stays unwritten.
-        return None, packet[:-8]
+        return None, data
     tag, *parts = line.split()
     fields = dict(item.split("=") for item in parts)
     s, c, f = map(int, fields["total"].split(","))
     actual = [*json.loads(fields["data"]), ("array", "left", "right").index(tag),
               int(fields["cap"]), s, s-int(fields["work"]), c, c-int(fields["live"]), f, f]
     assert actual == packet, (line, packet)
+    if name == "frame":
+        packet = stream.publication(xs, packet)
     return packet, packet
 
 
@@ -1482,7 +1507,7 @@ def owner_inputs(path, name):
 def owner_reference(path, name):
     # The typed evaluator needs the repository's existing Lean objects.
     # The separate Talos process keeps its own runtime search path.
-    rows = list(rewrite_inputs(name) if name in REWRITES else owner_inputs(path, name))
+    rows = list(rewrite_inputs(path, name) if name in REWRITES else owner_inputs(path, name))
     lines = [" ".join([name, *multi.wire([xs]), *map(str, words)]) for xs, words, _ in rows]
     env = dict(os.environ, LEAN_PATH=str(driver.ROOT / ".lake/build/lib/lean"))
     run = subprocess.run(["lean", "-j1", "--run", owner.DRIVER / "Run.lean", path],
@@ -1490,7 +1515,7 @@ def owner_reference(path, name):
                          timeout=60, check=True)
     for (xs, words, expected), line in zip(rows, run.stdout.splitlines(), strict=True):
         if name in REWRITES:
-            packet, scratch = rewrite_result(name, xs, words, expected, line)
+            packet, scratch = rewrite_result(path, name, xs, words, expected, line)
             yield xs, words, packet, scratch
             continue
         packet = owner.receipt(xs, words, line)
@@ -1509,11 +1534,25 @@ def owner_cases(name, reference, quotes, base):
         grant = quotes[len(xs)]["source"]
         outer = [grant[k] for k in ("steps", "cells", "frames", "calls")]
         reads = list(range(0, 4*len(xs), 4)) if rewrite else []
+        writes = stores_at(base, out)
+        retained = name == "frame" and packet is not None and packet[-8] == 6
+        if retained:
+            # The eight-word receipt overwrites the speculative frame.
+            # A longer private tail survives without being published.
+            candidate = wire(xs)
+            writes = stores_at(base, candidate) + writes
+            out = packet + candidate[8:]
+        reaches = i == 0 or (rewrite and len(xs) == owner.LIMIT and not retained)
         row = Case(f"{name} {i}", [xs], outer + words, 4 if packet else 1, packet, out, reads,
-                   writes=stores_at(base, out), reaches_cap=i == 0 or (rewrite and len(xs) == owner.LIMIT))
+                   writes=writes, reaches_cap=reaches)
         yield row
-        if (i == 0 or (name == "appendPair" and i == 1) or
-                (rewrite and packet and (packet[-8] == 2 or not xs))):
+        if name == "frame":
+            if xs == [42, 0, 7] and packet:
+                yield from boundaries(row)
+                if retained:
+                    yield replace(row, name="replenished", args=[*outer[:3], 2, *words])
+        elif (i == 0 or (name == "appendPair" and i == 1) or
+              (rewrite and packet and (packet[-8] == 2 or not xs))):
             yield from boundaries(row)
         if packet is None:
             # The outer refusal takes precedence over logical failure.
@@ -1532,9 +1571,12 @@ def check_owners(folder):
             (cases, "preallocate", 79, 0, 8),
             (cases, "appendPair", 182, 0, 10),
             (cases, "insort_right", 156, 21, 9),
-            (cases, "encodeFrom", 65, 15, 8)]:
+            (cases, "encodeFrom", 65, 15, 8),
+            (stream.FRAME, "frame", 179, 18, 10),
+            (cases, "frame", 179, 18, 10)]:
         rewrite = name in REWRITES
-        abi = "rewrite-v1" if rewrite else "append-v1"
+        abi = "rewrite-v2" if name == "frame" else "rewrite-v1" if rewrite else "append-v1"
+        cells_per_word = 3 if name == "frame" else 2 if rewrite else 1
         reference = list(owner_reference(path, name))
         lengths = sorted({len(xs) for xs, *_ in reference})
         if not rewrite:
@@ -1549,7 +1591,7 @@ def check_owners(folder):
             assert not m.chain and any(op == "i32.load" for op, _ in m.code) == rewrite
             quotes = {n: owner.quote(path, built.file, options, n) for n in lengths}
             for n, q in quotes.items():
-                steps, cells = fixed + rate*n, (2 if rewrite else 1)*n + width
+                steps, cells = fixed + rate*n, cells_per_word*n + width
                 assert q["ownerABI"] == abi and q["wordCount"] == m.arity - 5
                 assert q["source"] == dict(steps=steps, cells=cells, frames=1, calls=1)
                 limit = built.bill["ops"]
@@ -1557,6 +1599,8 @@ def check_owners(folder):
                     limit = 41*n + 340 + int(baseline)
                 elif name == "encodeFrom":
                     limit = 35*n + 163 + 2*int(baseline)
+                elif name == "frame":
+                    limit = 48*n + 350 if baseline else 46*n + 349
                 assert q["guest"]["frames"] == 1 and q["guest"]["ops"] == limit
             assert quotes[owner.LIMIT]["guest"]["ops"] == built.bill["ops"]
             samples = list(owner_cases(name, reference, quotes, m.scratch))

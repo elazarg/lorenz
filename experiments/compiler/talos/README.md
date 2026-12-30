@@ -13,7 +13,7 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.p
 ```
 
 Only the last command is needed for another replay. Append `--owners-only`
-to replay just the 294 compiled owner calls. The setup script
+to replay just the 426 compiled owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
 It checks each SHA256 before use and builds the execution slice in the
 scratch directory. For offline setup append `--source PATH` pointing to that
@@ -104,6 +104,43 @@ identical grants. Empty input still needs credit for the footer.
 Both scans read each input word once after admission. Both reach
 their guest bounds on 257 words, then process one word with stale
 input and scratch left behind in the raw Node instance.
+
+### Frame reservations
+
+The [framer](../../../examples/owners/frame.lorlib) allows 4,096 wire
+words. The [small fixture](../../review/owners/cases.lorlib) allows
+eight. Each gets 33 calls per build with the same 257-word input
+limit. The [reservation model](../../../tests/owner_stream.py) checks
+the typed result before encoding it for `rewrite-v2`. Both wrappers
+charge `18*n+179` transport steps, `3*n+10` cells and one frame.
+At three input words this gives 233 steps and 19 cells, independent
+of the logical grants below.
+
+| Logical steps / cells / frames on `[42,0,7]` | Result | Selected ops | Loads / stores |
+| --- | --- | ---: | ---: |
+| 93 / 10 / 2 | Retain input after two refusals | 445 | 3 / 14 |
+| 93 / 11 / 2 | Retry exceeds step grant | 333 | 3 / 6 |
+| 130 / 11 / 2 | Retry succeeds | 453 | 3 / 14 |
+| 93 / 12 / 2 | First attempt succeeds | 362 | 3 / 14 |
+
+All four requests write the candidate `[42,0,0,7,0,1]` once.
+Success appends an eight-word footer. Logical denial leaves only
+the private candidate. On retention, the guest overwrites the start
+of scratch and offers exactly `[6,3,93,5,6,2,2,2]`. The tag 6 tells
+the host to keep the original right-hand owner. No second read or
+copy of the input is needed. The refund of five steps leaves a net
+debit of 88, but an 88-step grant still fails the peak. Cases include
+zero credits, refusal, renewed credit and short transport grants
+that must stop before the first memory access.
+
+Three zeros produce eight wire words. With one additional nonzero
+word, only the larger cap accepts the nine-word wire. At 257 zeros,
+the larger framer retries and reaches its reference and selected
+ceilings of 12,686 and 12,171 operations. The small fixture overwrites
+the first eight of 516 speculative words and publishes only those
+eight. The next requests reuse the same instance with one input word
+and then empty input, testing both empty retention and a fresh
+two-word frame.
 
 ## Frame decoding
 
@@ -612,9 +649,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,574 calls check
+## What the 1,706 calls check
 
-The script runs 762 calls on the reference builds and repeats them on
+The script runs 828 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
