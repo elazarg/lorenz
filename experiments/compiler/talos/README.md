@@ -12,7 +12,8 @@ python3 -B "$experiment/runtime.py" "$scratch/runtime"
 LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.py" --lorenz .lake/build/bin/lorenz
 ```
 
-Only the last command is needed for another replay. The setup script
+Only the last command is needed for another replay. Append `--owners-only`
+to replay just the 162 compiled owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
 It checks each SHA256 before use and builds the execution slice in the
 scratch directory. For offline setup append `--source PATH` pointing to that
@@ -27,6 +28,44 @@ which Talos loads through `Module.initialStore`. In `SmallStep.lean` the
 script retains the executable transitions, initialization and bounded
 runner verbatim, omitting the relational proof development. This experiment
 does not check the upstream proofs.
+
+## Compiled owners
+
+The harness compiles each [owning procedure](../../../docs/Owners.md)
+with `--owner` and `--upto 257` in both reference and selected modes.
+The [typed evaluator](../../review/owners/Run.lean) runs separately
+against the repository's existing Lean build. Its result determines
+the expected tag, capacity, peak and refund for each resource, and the
+initialized suffix. Each guest ceiling below is attained on the first
+request. Transport grants in the table use a one-word input, one frame
+and one publication credit.
+
+| Procedure | Calls per build | Transport steps / cells | Guest ops, reference / selected |
+| --- | ---: | ---: | ---: |
+| [Direct append](../../../examples/log/direct.lorlib) | 20 | 132 / 13 | 320 / 297 |
+| [Buffered append](../../../examples/log/buffered.lorlib) | 20 | 144 / 13 | 332 / 309 |
+| [Preallocate](../../review/owners/cases.lorlib) | 16 | 79 / 9 | 171 / 170 |
+| [Append pair](../../review/owners/cases.lorlib) | 25 | 182 / 11 | 346 / 345 |
+
+With 20 logical steps, four cells and two frames, `appendPair` on
+`[1]` with arguments 11 and 17 returns `[2,2,20,2,4,1,2,2,11]`.
+The right tag records an incomplete pair. The first append survived,
+so the host can reconstruct `[1,11]` at capacity two. Net work was
+18 steps. A 19-step grant still fails the peak. Increasing the cell
+grant to seven enables the second append, which now needs 22 steps.
+
+Short transport grants return status 0 before the procedure runs.
+An insufficient logical grant returns status 1. With a funded partial
+return but zero credits the guest writes the receipt privately and
+returns status 2. A host refusal returns status 3 and spends one credit
+on that same receipt. Acceptance returns status 4.
+
+The ordinary Node loader gets the real input. For each raw replay the
+harness fills all 257 input slots with unrelated words and seeds 16
+scratch words at byte 1,028. Replacing the host prefix `[1]` by
+`[4294967295]` and changing guest memory must preserve every recorded
+machine observation. All eight guests contain zero loads. The raw
+Node instance retains previous scratch writes between calls.
 
 ## Frame decoding
 
@@ -535,9 +574,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,280 calls check
+## What the 1,442 calls check
 
-The script runs 615 calls on the reference builds and repeats them on
+The script runs 696 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
@@ -546,9 +585,10 @@ and alarms requests also use the supplied word arguments for pricing.
 
 - Node executes the original binaries and reports status, attempted payload
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
-  WABT's validated disassembly. Lorenz `trace` checks the same outcome and
-  path costs on every row, using `--bytes` above the CLI's CSV limit.
-  A second Node instance runs all chains, both interleave clients, merge,
+  WABT's validated disassembly. Outside the owner cases Lorenz `trace`
+  checks the same outcome and path costs on every row, using `--bytes`
+  above the CLI's CSV limit.
+  A second Node instance runs all owners and chains, both interleave clients, merge,
   both ranges clients, histogram, rescan, guarded update, unpack and varint directly.
   It records the address and count at publication. The harness compares every
   memory page after each return with the initial memory, staged inputs
@@ -570,9 +610,9 @@ and alarms requests also use the supplied word arguments for pricing.
   expose argument values in the trace without changing the guest stack.
   The wrapper's own `local.set` and `i32.eqz` expose both returned words.
 
-Node reuses one instance per binary. Talos and WABT stage the same
-reader prefixes and stale suffixes for admitted calls. Denied calls
-receive their declared lengths with no staged input words in these two engines.
+Node reuses one instance per binary. Outside the owner cases Talos and
+WABT stage the same reader prefixes and stale suffixes for admitted calls.
+Denied calls receive their declared lengths with no staged input words.
 
 Talos, WABT and the Python meter must agree on status, attempted payload,
 operations, operand and control peaks, and ordered load and store

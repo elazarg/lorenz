@@ -5,6 +5,7 @@ from bisect import bisect_right
 from dataclasses import dataclass, replace
 from itertools import islice, product
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -13,6 +14,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path("tests").resolve()))
+import owner_compile as owner
 from plugin_cascade import CASCADE, readings, sensor
 from plugin_frequencies import BINS, SCAN, answers, price as frequency_price
 from plugin_meter import MASK, Module, Result
@@ -331,6 +333,8 @@ class Build(NamedTuple):
 
 def build(root, source, extra=(), baseline=False, *, compact=False):
     suffix = "-replacement" if extra else ""
+    if extra[:1] == ("--owner",):
+        suffix = "-" + extra[1]
     if source == CHAIN:
         suffix = "".join("-" + Path(provider).stem for provider in extra[2::3])
     options = ["--baseline"] if baseline else []
@@ -534,19 +538,28 @@ for (const [sources, params, reply] of rows) {
         assert image == b64decode(page), (file.stem, s.name)
 
 
-def check(file, source, extra, bill, meter, samples, *, pending=False):
+def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quotes=None):
     path = file.with_suffix(".wat")
     subprocess.run(["wasm2wat", "--no-debug-names", file, "-o", path], check=True)
     code = instrument(path.read_text())
     assert samples and all(len(s.readers) == meter.readers for s in samples)
     rows = [(host_input(s.readers), s.args, s.ack) for s in samples]
     native = engine(file, rows)
-    staged = list(stage(samples, meter.readers))
-    seed = [0xFEEDFACE] * 8 if pending else []
+    owning = owner_quotes is not None
+    if owning:
+        # Keep the real prefix at the host. Give the raw engines unrelated
+        # words in every input slot, even on a repeated logical request.
+        staged = [(s, [[(0x9E3779B9*(i+1) + j) & MASK for i in range(meter.input_limit)]])
+                  for j, s in enumerate(samples)]
+        seed = [0xFEEDFACE] * 16
+        paths = {}
+    else:
+        staged = list(stage(samples, meter.readers))
+        seed = [0xFEEDFACE] * 8 if pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
     queries = source in (RANGES, COMPACT, TELEMETRY, BINS, SCAN)
-    snapshot = pending or meter.chain or queries or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
+    snapshot = owning or pending or meter.chain or queries or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
     def address(reader, offset):
         if reader == -1:
             return offset  # pending update
@@ -565,10 +578,14 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         if within and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if within and (queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
+        if within and (owning or queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
             words = tuple(s.args[4:])
             request = (lengths, words)
-            if request not in quotes:
+            if owning:
+                q = owner_quotes[lengths[0]]
+                assert q["guest"]["ops"] == limit
+                quotes[request] = q["source"], q["guest"]
+            elif request not in quotes:
                 quotes[request] = (query_quote(source, file, lengths, limit) if queries else
                                    word_quote(source, file, lengths[0], words, limit))
             grant, guest = quotes[request]
@@ -601,6 +618,14 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
                 early += 4*meter.readers
                 assert (actual.stack, actual.control) == (3, 1), key
             assert actual.status == 0 and actual.ops == early, key
+        if i == 0:
+            print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
+                  f"certified limit {bill['ops']}")
+        if owning:
+            # The typed procedure evaluator supplies the reference here.
+            assert actual.loads == 0, key
+            assert observed == paths.setdefault((tuple(s.params), s.ack), observed), key
+            continue
         text = trace(file, source, extra, s)
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
         expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
@@ -611,9 +636,6 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
             # Successful validation spends seven of the ten steps per timestamp.
             steps, cells = range_price(lengths, meter.chain)
             expect(f"work={steps-3*lengths[0]} cells={cells} frames=1", text)
-        if i == 0:
-            print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
-                  f"certified limit {bill['ops']}")
     if snapshot:
         check_node_memory(file, meter, staged, stores, seed)
     print(f"{file.stem}: {len(rows)} calls agreed")
@@ -1373,6 +1395,99 @@ def check_words(folder, baseline):
         print(f"{entry.stem}: n={n} words=[{raw}] ceiling {cap}, any words {caps[(n,)]}")
 
 
+def owner_inputs(path, name):
+    # Logical steps, cells and frames, then the expected tag. None means
+    # that staging or the call itself was unfunded, even with transport.
+    if name == "appendSamples":
+        direct = path.stem == "direct"
+        steps, cells = (18, 7) if direct else (21, 8)
+        words = [4, MASK]
+        rows = [(steps, cells, 1, 1), (21, 7, 1, 1 if direct else 2), (21, 6, 1, 2),
+                (steps-1, cells, 1, None), (steps, 1, 1, None), (steps, cells, 0, None)]
+    elif name == "appendPair":
+        words = [11, 17]
+        rows = [(22, 7, 2, 1), (20, 4, 2, 2), (20, 6, 2, 2), (20, 7, 2, None),
+                (19, 4, 2, None), (20, 4, 1, None), (12, 2, 2, 2)]
+    else:
+        assert name == "preallocate"
+        words = []
+        rows = [(9, 4, 1, 0), (9, 3, 1, 0), (8, 4, 1, None), (9, 1, 1, None)]
+    for s, c, f, expected in rows:
+        yield [1], [s, c, f, *words], expected
+    if name == "appendSamples":
+        yield [1], [MASK, MASK, 1, MASK, 7], 2
+    for xs in ([], list(range(owner.LIMIT))):
+        yield xs, [MASK, MASK, MASK, *words], rows[0][3]
+    # Same guest arguments as the first row. Change both the prefix the
+    # host retains and the unrelated one in guest memory.
+    yield [MASK], [*rows[0][:3], *words], rows[0][3]
+
+
+def owner_reference(path, name):
+    # The typed evaluator needs the repository's existing Lean objects.
+    # The separate Talos process keeps its own runtime search path.
+    rows = list(owner_inputs(path, name))
+    lines = [" ".join([name, *multi.wire([xs]), *map(str, words)]) for xs, words, _ in rows]
+    env = dict(os.environ, LEAN_PATH=str(driver.ROOT / ".lake/build/lib/lean"))
+    run = subprocess.run(["lean", "-j1", "--run", owner.DRIVER / "Run.lean", path],
+                         input="\n".join(lines)+"\n", env=env, text=True, stdout=subprocess.PIPE,
+                         timeout=60, check=True)
+    for (xs, words, expected), line in zip(rows, run.stdout.splitlines(), strict=True):
+        packet = owner.receipt(xs, words, line)
+        assert (packet[0] if packet else None) == expected, (name, line)
+        if name == "appendPair" and words[:3] == [20, 4, 2]:
+            assert packet == [2, 2, 20, 2, 4, 1, 2, 2, 11]
+        if name == "preallocate" and words[:3] == [9, 4, 1]:
+            assert packet == [0, 2, 9, 1, 4, 1, 1, 1]
+        yield xs, words, packet
+
+
+def owner_cases(name, reference, quotes, base):
+    tried_empty_credit = False
+    for i, (xs, words, packet) in enumerate(reference):
+        grant = quotes[len(xs)]["source"]
+        outer = [grant[k] for k in ("steps", "cells", "frames", "calls")]
+        out = packet or []
+        row = Case(f"{name} {i}", [xs], outer + words, 4 if packet else 1, packet, out, [],
+                   writes=stores_at(base, out), reaches_cap=i == 0)
+        yield row
+        if i == 0 or (name == "appendPair" and i == 1):
+            yield from boundaries(row)
+        if packet is None:
+            # The outer refusal takes precedence over logical failure.
+            yield shortfall(row, 0)
+            if not tried_empty_credit:
+                yield replace(row, name="unfunded without credit", args=[*outer[:3], 0, *words])
+                tried_empty_credit = True
+    yield Case("over capacity", [[0]*(owner.LIMIT+1)], [MASK]*4 + words, 0)
+
+
+def check_owners(folder):
+    for path, name, steps, width in [
+            (owner.LOG / "direct.lorlib", "appendSamples", 132, 12),
+            (owner.LOG / "buffered.lorlib", "appendSamples", 144, 12),
+            (owner.DRIVER / "cases.lorlib", "preallocate", 79, 8),
+            (owner.DRIVER / "cases.lorlib", "appendPair", 182, 10)]:
+        reference = list(owner_reference(path, name))
+        assert reference[0][1:] == reference[-1][1:]
+        options = ("--owner", name, "--upto", owner.LIMIT)
+        for baseline in (True, False):
+            dest = folder / ("baseline" if baseline else "selected")
+            dest.mkdir(exist_ok=True)
+            built = build(dest, path, options, baseline)
+            m = built.meter
+            assert m.pages == 1 and m.caps == [owner.LIMIT] and m.scratch == 4*owner.LIMIT
+            assert not m.chain and all(op != "i32.load" for op, _ in m.code)
+            quotes = {n: owner.quote(path, built.file, options, n) for n in (0, 1, owner.LIMIT)}
+            for n, q in quotes.items():
+                assert q["ownerABI"] == "append-v1" and q["wordCount"] == m.arity - 5
+                assert q["source"] == dict(steps=steps, cells=n+width, frames=1, calls=1)
+                assert q["guest"]["frames"] == 1 and q["guest"]["ops"] == built.bill["ops"]
+            samples = list(owner_cases(name, reference, quotes, m.scratch))
+            check(*built, samples, owner_quotes=quotes)
+            check_request_cap(built, (1,), quotes[1]["guest"]["ops"], options)
+
+
 def check_builds(folder, baseline):
     for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
         swap = SWAP if entry == ENTRY else multi.SWAP
@@ -1419,7 +1534,14 @@ if __name__ == "__main__":
         raise RuntimeError("enable Python assertions to check observations")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lorenz", type=Path, default=driver.ROOT / ".lake/build/bin/lorenz")
-    driver.CLI = parser.parse_args().lorenz.resolve()
+    parser.add_argument("--owners-only", action="store_true", help="only replay compiled owner procedures")
+    args = parser.parse_args()
+    driver.CLI = args.lorenz.resolve()
+    print("compiled owners, baseline and selected")
+    with TemporaryDirectory() as folder:
+        check_owners(Path(folder))
+    if args.owners_only:
+        sys.exit(0)
     for baseline in (True, False):
         print("baseline" if baseline else "selected")
         with TemporaryDirectory() as folder:
