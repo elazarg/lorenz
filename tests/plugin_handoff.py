@@ -127,7 +127,7 @@ def binding(tmp, wasm):
     assert q["schema"] == "lorenz.plugin.v2" and q["words"] == [8] and q["lengths"] == [4096]
     assert q["source"] == dict(steps=986540, cells=4112, frames=1, calls=1)
     cap = q["guest"]["ops"]
-    assert cap == 2809973
+    assert cap == 2809939
     invoke(*tight, "--request-ops", cap)
     for args in [(*tight, "--request-ops", cap-1), (*req, "--request-ops", cap),
                  (*req, "--words", 512, "--request-ops", cap)]:

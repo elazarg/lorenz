@@ -284,12 +284,20 @@ def prelude (p : Plan) : Parser Unit := do
   tag 0x7f
   longest p
 
-def gates (p : Plan) : Parser Unit := do
+private def save : List Wasm.Expr → Nat → Parser Unit
+  | [], _ => pure ()
+  | e :: rest, slot => do
+    expression e
+    localSet slot
+    save rest (slot+1)
+
+def gates (p : Plan) (saves : List Wasm.Expr := []) : Parser Unit := do
   prelude p
   localGet p.top
   constant p.limit
   tag 0x4b
   returnIf 0
+  save saves p.arity
   localGet 1
   expression p.steps
   tag 0x49

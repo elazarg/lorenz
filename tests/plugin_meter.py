@@ -57,9 +57,9 @@ def _instruction(line):
 
 
 def _input_limit(code, readers, locals_):
-    """Decode the maximum-length calculation and bound from the flat listing."""
+    """Return the bound and first instruction after the length guard."""
     if readers == 1 and not any(op in ("i32.load", "i32.store", "call") for op, _ in code):
-        return 0  # no instruction can access linear memory
+        return 0, 0  # no instruction can access linear memory
     top = 0 if readers == 1 else locals_ - 1
     pc = 0
     if readers > 1:
@@ -77,7 +77,7 @@ def _input_limit(code, readers, locals_):
     if (code[pc:pc+1] != [("local.get", top)] or code[pc+2:pc+7] != guard or
             code[pc+1][0] != "i32.const" or code[pc+1][1] < 0):
         raise ValueError("missing reader length guard")
-    return code[pc+1][1]
+    return code[pc+1][1], pc + 7
 
 
 class _Memory:
@@ -209,7 +209,67 @@ class _Function:
         return cur, store
 
 
-def _chain_cuts(gate, helpers, readers):
+def _price(gate, start, stop, slots):
+    """Check scope and expression depth on both arms of a price."""
+    nodes = 0
+
+    def depth(pc, end, nesting):
+        nonlocal nodes
+        stack = []
+        while pc < end:
+            op, arg = gate.code[pc]
+            nodes += 1
+            if nodes > 32768 or nesting >= 512:
+                raise ValueError("admission price exceeds expression limits")
+            if op == "i32.const" or (op == "local.get" and arg < slots):
+                stack.append(1)
+            elif op in ("i32.add", "i32.mul", "i32.lt_u") and len(stack) >= 2:
+                stack.append(1 + max(stack.pop(), stack.pop()))
+            elif op == "if" and arg and stack and pc in gate.alts and gate.ends[pc] < end:
+                yes = depth(pc+1, gate.alts[pc], nesting+1)
+                no = depth(gate.alts[pc]+1, gate.ends[pc], nesting+1)
+                stack[-1] = 1 + max(stack[-1], yes, no)
+                pc = gate.ends[pc]
+            else:
+                raise ValueError("invalid admission price")
+            pc += 1
+        if len(stack) != 1 or stack[0] > 512:
+            raise ValueError("invalid admission price depth")
+        return stack[0]
+
+    depth(start, stop, 0)
+
+
+def _chain_prices(gate, readers, pc, stop):
+    # One handoff local plus the reader maximum when needed. Shared
+    # prices occupy consecutive slots from arity before any helper runs.
+    slots = gate.locals - (1 if readers == 1 else 2)
+    if slots < gate.arity or gate.locals > 4096:
+        raise ValueError("invalid chain gate locals")
+    code = gate.code
+
+    def find(marker):
+        try:
+            return code.index(marker, pc, stop)
+        except ValueError:
+            raise ValueError(f"missing or out-of-order admission instruction {marker}") from None
+
+    for slot in range(gate.arity, slots):
+        end = find(("local.set", slot))
+        _price(gate, pc, end, slot)
+        pc = end + 1
+    deny = [("if", 0), ("i32.const", 0), ("return", 0), ("end", 0)]
+    for grant in (1, 2):
+        end = find(("if", 0)) - 1
+        if code[pc] != ("local.get", grant) or code[end:end+5] != [("i32.lt_u", 0), *deny]:
+            raise ValueError("invalid chain budget guard")
+        _price(gate, pc+1, end, slots)
+        pc = end + 5
+    if code[pc:stop] != [("local.get", 3), ("i32.eqz", 0), *deny]:
+        raise ValueError("invalid chain frame guard")
+
+
+def _chain_cuts(gate, helpers, readers, prices):
     """Check every call and recover the cumulative external reader counts."""
     sites = [(pc, arg) for pc, (op, arg) in enumerate(gate.code) if op == "call"]
     if ([i for _, i in sites] != list(range(2, 2 + len(helpers))) or
@@ -242,6 +302,7 @@ def _chain_cuts(gate, helpers, readers):
         cuts.append(length - 4)
     if start < 0 or length != words or word != gate.arity or gate.code[start:] != expected:
         raise ValueError("invalid chain forwarding")
+    _chain_prices(gate, readers, prices, start)
     return tuple(cuts)
 
 
@@ -331,7 +392,7 @@ class Module:
             raise ValueError("too few parameters for reader lengths and grants")
         if self.readers > 1 and gate.locals == self.arity:
             raise ValueError("missing local for reader maximum")
-        self.input_limit = _input_limit(self.code, self.readers, gate.locals)
+        self.input_limit, prices = _input_limit(self.code, self.readers, gate.locals)
         stride = 4 * self.input_limit
         low = self.readers * stride
         end = 65536 * self.pages
@@ -339,7 +400,7 @@ class Module:
         if max(low, self.scratch) > min(MASK, end):
             raise ValueError("input regions exceed memory")
         if self.chain:
-            self.cuts = _chain_cuts(gate, funcs[1:], self.readers)
+            self.cuts = _chain_cuts(gate, funcs[1:], self.readers, prices)
         else:
             if any(op == "call" and arg for op, arg in gate.code):
                 raise ValueError("unexpected helper call")

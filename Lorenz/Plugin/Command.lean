@@ -97,6 +97,7 @@ private def offsets : Pipeline.Route → List Nat
 can account for a denial before staging any payload. -/
 private structure Build where
   gate : Plan
+  saves : List Wasm.Expr
   tally : Stream.Readers → List Word → Word → Word → Word → Word → Cost
   bytes : ByteArray
   bill : Bill
@@ -110,12 +111,12 @@ private def select (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List
   | .inl e =>
     let a ← Plugin.select e req ns ops input extra
     let p := a.checked.plan
-    return ⟨p, p.tally, a.bytes, a.bill, a.opsAt, s!"scratch_offset={4 * p.scratch}"⟩
+    return ⟨p, [], p.tally, a.bytes, a.bill, a.opsAt, s!"scratch_offset={4 * p.scratch}"⟩
   | .inr c =>
     let a ← Pipeline.select c req ns ops input extra priced
     let m := a.checked.image
     let layout := s!"scratch_offset={4 * m.last.scratch} intermediate_offset={csv (offsets m.route)}"
-    return ⟨m.gate, m.tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced), layout ++ " guest_frames=2"⟩
+    return ⟨m.gate, m.saves, m.tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced), layout ++ " guest_frames=2"⟩
 
 private def status : Nat → String
   | 0 => "denied"
@@ -178,7 +179,7 @@ private def denied (trace : Option Build) (ns : List Nat) (q : Request) : Except
   let first := report ⟨0,none⟩ q.calls
   let some p := trace | return first
   let env := Scalar.values (arguments ns q.words q.steps q.cells q.frames q.calls)
-  let (some false,m) := Memory.gateMeter p.gate env | throw "source and guest admission gates disagree"
+  let (some false,m) := Memory.gateMeter p.gate env p.saves | throw "source and guest admission gates disagree"
   return details first .zero m
 
 inductive FileFormat where
@@ -367,7 +368,7 @@ standalone checker independent of Lean's elaboration libraries. -/
 private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
     (values : Option (List Word)) : String :=
   let src := (host client).quote ns (values.getD [])
-  let denied := a.gate.denialOps
+  let denied := a.gate.denialOps a.saves
   let depth := match client with | .inl _ => 1 | .inr _ => 2
   let fields := fun (items : List (String × Nat)) =>
     String.intercalate "," (items.map fun (name,n) => "\"" ++ name ++ "\":" ++ toString n)

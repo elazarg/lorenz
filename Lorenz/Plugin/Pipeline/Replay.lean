@@ -31,9 +31,12 @@ def lowerUsing : (c : Pipeline) → List Strategy → Option (Lowered c)
 
 def check? (c : Pipeline) (bytes : ByteArray) (bill : Wasm.Bill) (hints : List Strategy) :
     Option {x : Certificate c bytes // x.bill = bill} := do
-  let p ← (prepare (← lowerUsing c hints)).toOption
-  let x ← (certify p bytes).toOption
-  if h : x.bill = bill then return ⟨x,h⟩ else none
+  let code ← lowerUsing c hints
+  let tryGate := fun pr => do
+    let p ← (prepareWith pr code).toOption
+    let x ← (certify p bytes).toOption
+    if h : x.bill = bill then return (⟨x,h⟩ : {x : Certificate c bytes // x.bill = bill}) else none
+  tryGate (pricing c false) <|> tryGate (pricing c true)
 
 def replay (src : Named.Source) (bytes : ByteArray) (bill : Wasm.Bill) (hints : List Strategy)
     (loaded : (client? src).isSome)

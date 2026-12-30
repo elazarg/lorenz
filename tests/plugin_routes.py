@@ -155,11 +155,21 @@ plugin echo upto 4""" + " then echo"*(count-1) + " publish with quota(Calls);")
     echo(65)
     expect("at most 64 stages", invoke("check", src, reject=True))
 
-    # Keeping n at two makes the source quote small. Substituting each
-    # previous maximum into both the comparison and its arm doubles the tree.
+    # Computing each reader maximum once keeps this gate small. Expanding
+    # the previous maximum in every arm used to exceed the expression limit.
+    wasm = tmp / "extra.wasm"
     echo(16, ", array other")
     expect("steps<=386 cells<=38", invoke("price", src, *([2]*17)))
-    expect("prices exceed expression size or depth limits", invoke("target", src, "--baseline", reject=True))
+    bill = report(invoke("compile", src, wasm, "--baseline", "--bytes", 4096))
+    assert bill == report(invoke("certify", src, wasm))
+    meter = Module(wasm.read_bytes()) if WABT else None
+    rows, replies = [], []
+    readers = [[i, i+1] for i in range(1, 18)]
+    quote = (386, 38, ",".join(["2"]*15))
+    for r, _ in compare(src, wasm, (), meter, bill, rows, replies, readers, [], quote, readers[0]):
+        assert r.stores == 32
+    if NODE:
+        assert engine(wasm, rows) == replies
 
 
 if __name__ == "__main__":

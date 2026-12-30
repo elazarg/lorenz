@@ -37,7 +37,7 @@ private def helpers : Route → List Definition
     ⟨p.arity,2,body⟩ :: helpers tail
 
 def read (m : Image) (bytes : ByteArray) : Except String Unit :=
-  let wrapper := gates m.gate *> calls m.middle m.route 2
+  let wrapper := gates m.gate m.saves *> calls m.middle m.route 2
   checkModule m.gate wrapper (helpers m.route) (some (4 * m.last.scratch)) bytes
 
 end Lorenz.Plugin.Pipeline

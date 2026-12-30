@@ -78,8 +78,8 @@ plugin gather upto 4096 accept result == 0
   then stuffFrame accept 1
   publish with quota(Calls);
 ''')
-    for src, small, large, steps in ((FRAME, 217, 290962, 73754),
-                                     (triple, 318, 536763, 127010)):
+    for src, small, large, steps in ((FRAME, 211, 290956, 73754),
+                                     (triple, 308, 536753, 127010)):
         wasm = tmp / (src.stem + "-request.wasm")
         text = invoke("compile", src, wasm)
         original = wasm.read_bytes()

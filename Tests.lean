@@ -61,7 +61,7 @@ def main : IO Unit := do
       "plugin_csv.py", "plugin_records.py", "plugin_width.py", "plugin_readers.py", "plugin_lookup.py",
       "plugin_search.py", "plugin_chain.py", "plugin_quote.py", "plugin_accept.py", "plugin_traversal.py",
       "plugin_repeat.py", "plugin_update.py", "plugin_files.py", "plugin_delta.py", "plugin_topk.py", "plugin_cap.py",
-      "plugin_same.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_handoff.py",
+      "plugin_same.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_handoff.py", "plugin_cascade.py",
       "branches.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "request_price.py", "review.py", "project_review.py", "laws.py", "comptime.py", "gpu.py", "wasm.py", "wasm_limits.py", "deployment.py", "receipt_budget.py", "feedback.py"] do
     let result ← IO.Process.output {cmd := "python3", args := #["-B", s!"tests/{file}"]}
     IO.print result.stdout

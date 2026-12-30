@@ -13,8 +13,9 @@ namespace Lorenz.Plugin.Pipeline
 open Wasm (Cost Word)
 
 /-- All admission tests on the path that enters the first helper. -/
-def checks (p : Plan) : Cost :=
-  let time := appendCost (Memory.inputTest p) (Memory.priceTest p.steps.cost)
+def checks (p : Plan) (saves : List Wasm.Expr := []) : Cost :=
+  let saved := appendCost (Memory.inputTest p) (Saves.cost saves)
+  let time := appendCost saved (Memory.priceTest p.steps.cost)
   appendCost (appendCost time (Memory.priceTest p.cells.cost)) Memory.wordTest
 
 def bodyCeiling (p : Code) (limit stride : Nat) (prior : Option Nat)
@@ -52,11 +53,11 @@ namespace Prepared
 variable {c : Pipeline} (a : Prepared c)
 
 def bound : Cost :=
-  appendCost (checks a.gate) (a.code.ceiling a.gate (Slots.start a.gate) c.buffers none none [])
+  appendCost (checks a.gate a.saves) (a.code.ceiling a.gate (Slots.start a.gate) c.buffers none none [])
 
 /-- Omit the words for a ceiling independent of the request arguments. -/
 def boundAt (ns : List Nat) (priced : List Word := []) : Cost :=
-  appendCost (checks a.gate)
+  appendCost (checks a.gate a.saves)
     (a.code.ceiling a.gate (Slots.start a.gate) c.buffers none (some ns) priced)
 
 end Prepared

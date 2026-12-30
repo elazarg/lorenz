@@ -158,7 +158,7 @@ theorem reject_cost (wire : List Word) (steps cells frames calls : Word)
     let s := initial [wire] [] steps cells frames calls
     let a := deployed.plan.route.start
     deployed.plan.tally [wire] [] steps cells frames calls =
-      appendCost (Memory.gateMeter deployed.plan.gate s.env).2
+      appendCost (Memory.gateMeter deployed.plan.gate s.env deployed.plan.saves).2
         (a.forward (a.plan.body.meter [wire] s).2 Memory.ret) := by
   obtain ⟨_,_,readers,words,first,_⟩ := signature
   obtain ⟨body,index,count,arity⟩ := initial_call
@@ -173,8 +173,8 @@ theorem reject_cost (wire : List Word) (steps cells frames calls : Word)
     (show [wire].length = decoder.provider.readers.length from first.symm)
     (show ([] : List Word).length = decoder.provider.params.length from arity.symm)
   rw [decode,(malformed wire).mpr bad] at status
-  change (Memory.gateMeter deployed.plan.gate (initial [wire] [] steps cells frames calls).env).1 =
-    some true at entered
+  change (Memory.gateMeter deployed.plan.gate (initial [wire] [] steps cells frames calls).env
+    deployed.plan.saves).1 = some true at entered
   simp only [Pipeline.Image.tally,entered,ite_true]
   conv => lhs; rw [route,Pipeline.Route.tally]
   simp only [count,List.take_succ_cons,List.take_nil,Code.meter_eval,body,ran,
@@ -246,7 +246,7 @@ theorem rejected (wire : List Word) (steps cells frames calls : Word)
     (loaded : Memory.Contains mem 0 wire) :
     let s := initial [wire] [] steps cells frames calls
     let a := deployed.plan.route.start
-    let fee := appendCost (Memory.gateMeter deployed.plan.gate s.env).2
+    let fee := appendCost (Memory.gateMeter deployed.plan.gate s.env deployed.plan.saves).2
       (a.forward (a.plan.body.meter [wire] s).2 Memory.ret)
     let go := fun mask => Pipeline.invokeMeter deployed.plan bytes mem [BitVec.ofNat 32 wire.length]
       steps cells frames calls [] host mask

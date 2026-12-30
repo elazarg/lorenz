@@ -26,7 +26,7 @@ private def helpers : Route → List Definition
     ⟨p.arity,2,body⟩ :: helpers tail
 
 def emit (m : Image) : ByteArray :=
-  let wrapper := calls m.middle m.route 2 (gates m.gate)
+  let wrapper := calls m.middle m.route 2 (gates m.gate m.saves)
   assemble m.gate wrapper (helpers m.route) (some (4 * m.last.scratch))
 
 end Lorenz.Plugin.Pipeline

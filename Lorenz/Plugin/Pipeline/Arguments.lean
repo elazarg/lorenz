@@ -1,5 +1,6 @@
 import Lorenz.Plugin.Pipeline.Image
 import Lorenz.Plugin.GateEnv
+import Lorenz.Plugin.Saves
 
 /-!
 # Routing arguments through a sequence of private passes
@@ -63,13 +64,14 @@ private theorem drop_range {w : Env} {base n middle : Nat} {xs : List Word}
   exact ite_eq_right (by omega)
 
 /-- Before the first call, the gate has preserved all the arguments. -/
-theorem ready (g : Plan) (rs : Stream.Readers) (args : List Word)
+theorem ready (g : Plan) (saves : List Wasm.Expr) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (pos : 0 < rs.length)
     (count : g.readers = rs.length) (arity : g.arity = 4+g.readers+args.length)
-    (slots : g.slots = g.arity) :
-    (start g).Ready g.arity (g.gateEnv (initial rs args steps cells frames calls).env)
+    (slots : g.arity ≤ g.slots) :
+    (start g).Ready g.arity
+      (Saves.values (g.gateEnv (initial rs args steps cells frames calls).env) g.arity saves)
       rs args steps cells frames calls := by
-  let w := g.gateEnv (initial rs args steps cells frames calls).env
+  let w := Saves.values (g.gateEnv (initial rs args steps cells frames calls).env) g.arity saves
   have all : (List.range' 0 (5+(rs.length-1+args.length))).map w =
       arguments (sizes rs) args steps cells frames calls := by
     apply List.ext_getElem
@@ -77,7 +79,8 @@ theorem ready (g : Plan) (rs : Stream.Readers) (args : List Word)
     intro i hi hj
     simp only [List.length_map,List.length_range'] at hi
     simp only [List.getElem_map,List.getElem_range',Nat.one_mul,Nat.zero_add,w]
-    rw [g.gateEnv_local _ (by omega),initial_env,Scalar.values,List.getElem?_eq_getElem hj]
+    rw [Saves.values_before _ _ _ (by omega),g.gateEnv_local _ (by omega),initial_env,
+      Scalar.values,List.getElem?_eq_getElem hj]
     rfl
   rw [split_range,split_range w (0+5),arguments] at all
   obtain ⟨header,tail⟩ := List.append_inj all (by simp)

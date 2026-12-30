@@ -566,7 +566,7 @@ the greatest cutoff reached by enough samples. It emits copies of the
 cutoff, then replaces a prefix with the readings strictly above it.
 The second stage orders only these candidates. At 4,096 readings this
 takes at most 3,877,484 source steps, 5,120 cells and one frame. The
-839-byte binary fits one page and at most 9,383,613 guest instructions.
+804-byte binary fits one page and at most 9,383,603 guest instructions.
 
 The [specification](../Proofs/TopKSpec.lean) takes a prefix of a
 descending merge sort. The [execution proof](../Proofs/TopKBytes.lean)
@@ -603,7 +603,7 @@ scratch buffers and the quadratic ordering pass are priced at `m`.
 counted=examples/plugins/topk-count.lor
 "$l" compile "$counted" "$dir/top-count.wasm" --pages 1
 "$l" price "$counted" 4096 --words 8
-"$l" certify "$counted" "$dir/top-count.wasm" --lengths 4096 --words 8 --request-ops 2809973
+"$l" certify "$counted" "$dir/top-count.wasm" --lengths 4096 --words 8 --request-ops 2809939
 "$l" trace "$counted" --wasm "$dir/top-count.wasm" 0,4294967295,2,2 3775 10 1 1 3
 LORENZ="$l" node tools/plugin.mjs "$dir/top-count.wasm" 0,4294967295,2,2 3775 10 1 1 3 \
   --certify "$counted" --words 3
@@ -611,8 +611,8 @@ LORENZ="$l" node tools/plugin.mjs "$dir/top-count.wasm" 0,4294967295,2,2 3775 10
 
 The last two calls return `[4294967295,2,2]`. With 4,096 inputs and
 eight requested results, the grant falls to 986,540 steps and 4,112
-cells. The 935-byte module still fits one page. With 512 results the
-source grant is unchanged and the larger gate adds 32 guest instructions
+cells. The 828-byte module still fits one page. With 512 results the
+source grant is unchanged and the larger gate adds eight guest instructions
 to the deployment ceiling. The [proof for these bytes](../Proofs/CountTopK.lean)
 shows that the two clients agree exactly when they make the same
 admission decision.
@@ -637,6 +637,27 @@ win=examples/plugins/window.lor
 At the command line, pass every word in stage order to `--words`.
 Omitting it gives an upper bound for all words. A grant smaller than
 that bound may still succeed.
+
+### Pass sensor readings through six stages
+
+The [sensor client](../examples/plugins/cascade.lor) scans from newest
+to oldest, removes missing values, clips readings to 65,535 and averages
+adjacent samples. It keeps rises at or above a chosen threshold, then
+uses the same two top-k stages to offer the largest rises. The value
+`4294967295` marks a missing reading.
+
+```sh
+sensor=examples/plugins/cascade.lor
+"$l" compile "$sensor" "$dir/sensor.wasm" --pages 1 --bytes 2048
+"$l" certify "$sensor" "$dir/sensor.wasm" --lengths 10 --words 10,10,10,2,10,4 --quote-json
+node tools/plugin.mjs "$dir/sensor.wasm" 2,30,3,7,20,6,4294967295,9,31,7 25244 30 1 1 10 10 10 2 10 4
+```
+
+The six words are the first three scan limits, the minimum rise,
+the number of averages to inspect and the requested number of results.
+Only two rises qualify. The host sees one offer of `[13,8]`. With
+29 cells the same request denies before reading the samples. The
+reservation must also cover inputs without missing readings.
 
 ## Zip or merge two inputs
 
@@ -767,12 +788,12 @@ receives at most one word, even for a full table.
 ```sh
 select=examples/plugins/gather-frame.lor
 "$l" compile "$select" "$dir/select.wasm"
-"$l" certify "$select" "$dir/select.wasm" --lengths 4096,1 --request-ops 217
-"$l" certify "$select" "$dir/select.wasm" --lengths 1,4096 --request-ops 290962
+"$l" certify "$select" "$dir/select.wasm" --lengths 4096,1 --request-ops 211
+"$l" certify "$select" "$dir/select.wasm" --lengths 1,4096 --request-ops 290956
 ```
 
-Both requests have the same source gate. The first can require all 217
-instructions. The second can require all 290,962. The [handoff proof](../Lorenz/Plugin/Pipeline/Bound.lean)
+Both requests have the same source gate. The first can require all 211
+instructions. The second can require all 290,956. The [handoff proof](../Lorenz/Plugin/Pipeline/Bound.lean)
 bounds the retained output by both the published width and the writes
 possible in the linked body, including any later discarded writes.
 
@@ -937,6 +958,13 @@ pipelines it merges duplicate bodies at each position, then tries at
 most 32 combinations. This includes uniform choices and mixed choices
 based on estimated helper costs. The checker always prices and rereads
 the complete module before accepting it.
+
+Each helper combination can use an inline gate or a gate with shared
+locals. Use `--min locals` to favor the smaller local count. For example,
+the counted top-k module uses 29 locals and 828 bytes by default,
+or 28 locals and 935 bytes with `--min locals`. The reference build
+uses the inline gate when it fits the expression limits, otherwise it
+computes shared widths. Both forms decide the same source grant.
 
 ```sh
 "$l" compile "$src" "$dir/reference.wasm" --baseline
@@ -1145,8 +1173,12 @@ cells. A [checked crossing](../Lorenz/Loan/Crossing.lean) lets the guest
 choose the larger arm by comparing the length with 2. When the checker
 cannot find a single switch, the guest compares the two values. A
 [bit length](../Lorenz/Plugin/Depth.lean) takes five tests even for zero.
-The guest checks length before evaluating either price. Each expanded
-gate must fit the expression limits of 32,768 nodes and depth 512.
+The guest checks length before evaluating either price. A pipeline can
+[save a private width](../Lorenz/Plugin/Pipeline/Price.lean) once and
+reuse it in later calculations. It can also save the maximum space used
+by adjacent stages. Each expression still has limits of 32,768 nodes
+and depth 512. The assignments count toward the local and guest
+instruction limits. The reader checks their order and operands.
 The input, scratch and 32-bit step ceiling must fit at the declared
 limit. General owning pools are outside this open target. A closed pool still uses its
 [receipt ABI](Compiler.md). A comma-separated list of decimal words

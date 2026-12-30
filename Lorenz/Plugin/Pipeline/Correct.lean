@@ -134,9 +134,9 @@ theorem Prepared.dispatch (a : Prepared c) (rs : Readers) (args : List Word)
   | false => rfl
   | true =>
     have size := ((c.admitted_iff _ _ _).mp h).1
-    have slots := Slots.ready a.gate rs args steps cells frames calls
+    have slots := Slots.ready a.gate a.saves rs args steps cells frames calls
       (by rw [count]; exact c.readers_pos) count.symm
-      (by change c.arity = _; rw [arity]; rfl) rfl
+      (by change c.arity = _; rw [arity]; rfl) (Nat.le_add_right _ _)
     have body := execute a.code a.gate host mask a.sized slots
       (a.ready count size (loaded h)) size arity (cover h)
     simp only [Prepared.image,Image.middle,body]

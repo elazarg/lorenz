@@ -1,0 +1,68 @@
+use "../../lib/topk.lorlib";
+
+// Report the largest rises in a sensor history, counting ties. The input
+// runs from oldest to newest. Each pass can inspect a shorter prefix of
+// its predecessor's output, starting with the most recent readings.
+stream recent(mut array out, array history, word count) returns word steps infer {
+  let k = min(count, len(history));
+  let i = len(history);
+  repeat min(k, 512) {
+    set i = i - 1;
+    if index x = i in history { emit out x; }
+  }
+  return 1;
+}
+
+// A disconnected sensor reports 0xffffffff. Saturate valid readings
+// to 16 bits so a pair of readings can be added without overflow.
+stream clean(mut array out, array raw, word count) returns word steps infer {
+  let k = min(count, len(raw));
+  let i = 0;
+  repeat min(k, 384) {
+    if index x = i in raw {
+      if x != 0xffffffff { emit out min(x, 65535); }
+    }
+    set i = i + 1;
+  }
+  return 1;
+}
+
+stream smooth(mut array out, array samples, word count) returns word steps infer {
+  let k = min(count, len(samples));
+  let i = 0;
+  let newer = 0;
+  repeat min(k, 256) {
+    if index x = i in samples {
+      if i { emit out ((newer + x) >> 1); }
+      set newer = x;
+    }
+    set i = i + 1;
+  }
+  return 1;
+}
+
+// Read the newer value first. Only upward changes can clear the floor.
+stream rises(mut array out, array means, word floor, word count) returns word steps infer {
+  let k = min(count, len(means));
+  let i = 0;
+  let newer = 0;
+  repeat min(k, 160) {
+    if index x = i in means {
+      if newer > x {
+        if newer - x >= floor { emit out (newer - x); }
+      }
+      set newer = x;
+    }
+    set i = i + 1;
+  }
+  return 1;
+}
+
+// Pass the three scan counts, the minimum rise, the number of means
+// to inspect and the number of results requested (at most 512).
+plugin recent upto 4096 width <= arg(0)
+  then clean width <= arg(0)
+  then smooth width <= arg(0)
+  then rises width <= arg(1)
+  then selectTop width <= arg(0)
+  then descending accept 1 publish with quota(Calls);

@@ -143,9 +143,14 @@ def prelude (p : Plan) :=
   let locals := (putNat (ByteArray.mk #[1]) (p.locals - p.arity)).push 0x7f
   longest p locals
 
-def gates (p : Plan) :=
+private def save : List Expr → Nat → ByteArray → ByteArray
+  | [], _, out => out
+  | e :: rest, slot, out => save rest (slot+1) (localSet (e.encode out) slot)
+
+def gates (p : Plan) (saves : List Expr := []) :=
   let input := exitIf ((lit (getLocal (prelude p) p.top) p.limit).push 0x4b) 0
-  let steps := exitIf ((p.steps.encode (getLocal input 1)).push 0x49) 0
+  let prices := save saves p.arity input
+  let steps := exitIf ((p.steps.encode (getLocal prices 1)).push 0x49) 0
   let cells := exitIf ((p.cells.encode (getLocal steps 2)).push 0x49) 0
   exitIf ((getLocal cells 3).push 0x45) 0
 

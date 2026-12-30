@@ -24,30 +24,30 @@ function word(n) {
   return n
 }
 
-function sized(bytes) {
+function sizeBytes(n) {
   const size = []
-  let n = bytes.length
   while (n >= 128) {
     size.push(128 | (n & 127))
     n >>>= 7
   }
-  return [...size, n, ...bytes]
+  return [...size, n]
 }
 
 // Run just the four admission gates before accessing any input. Copy the
 // original instructions into a function with no memory or imports. This
 // keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
 function preflight(bytes, readers, arity, output) {
-  let pos = 8
+  let pos = 8, end = bytes.length
   function require(ok) {
     if (!ok) throw Error('unexpected Lorenz plugin header')
   }
   function expect(...pattern) {
-    for (const b of pattern) require(bytes[pos++] === b)
+    for (const b of pattern) require(pos < end && bytes[pos++] === b)
   }
   function leb(signed = false) {
     let n = 0
     for (let shift = 0; shift < 32; shift += 7) {
+      require(pos < end)
       const b = bytes[pos++]
       n += (b & 127) * 2 ** shift
       if (b < 128) return signed && (b & 64) ? n - 2 ** (shift + 7) : n
@@ -66,6 +66,46 @@ function preflight(bytes, readers, arity, output) {
     expect(0x04, 0x40, 0x41)
     require(leb(true) === status)
     expect(0x0f, 0x0b)
+  }
+
+  // A price produces exactly one value, using parameters and earlier
+  // assignments. Keep the same per-expression limits as Kernel.fitsExpr.
+  // The engine has already validated the control structure. Keep the
+  // test and both arms on this depth stack until the result-i32 end.
+  function price(slots) {
+    const depths = []
+    let nodes = 0, branches = 0
+    while (pos < end) {
+      const op = bytes[pos]
+      // The caller consumes either local.set or the outer comparison.
+      if (op === 0x21 || (op === 0x49 && bytes[pos + 1] === 0x04 && bytes[pos + 2] === 0x40)) break
+      pos++
+      if (op === 0x05) {
+        require(branches > 0)
+        continue
+      }
+      if (op === 0x0b) {
+        require(branches > 0 && depths.length >= 3)
+        branches--
+        depths.push(1 + Math.max(depths.pop(), depths.pop(), depths.pop()))
+      } else {
+        require(++nodes <= 32768)
+        if (op === 0x04) {
+          expect(0x7f)
+          branches++
+          require(depths.length > 0 && branches < 512)
+        } else if (op === 0x20 || op === 0x41) {
+          if (op === 0x20) require(leb() < slots)
+          else leb(true)
+          depths.push(1)
+        } else {
+          require((op === 0x49 || op === 0x6a || op === 0x6c) && depths.length >= 2)
+          depths.push(1 + Math.max(depths.pop(), depths.pop()))
+        }
+      }
+      require(depths.at(-1) <= 512)
+    }
+    require(!branches && depths.length === 1)
   }
 
   function section(id) {
@@ -89,22 +129,23 @@ function preflight(bytes, readers, arity, output) {
   // A pipeline exports one immutable i32 byte offset. Verify the
   // declaration before using it, including offsets with the high bit set.
   if (stages) {
-    const end = section(6)
+    const globalEnd = section(6)
     require(leb() === 1)
     expect(0x7f, 0, 0x41)
     const address = leb(true) >>> 0
     expect(0x0b)
-    require(pos === end && output instanceof WebAssembly.Global && (output.value >>> 0) === address)
+    require(pos === globalEnd && output instanceof WebAssembly.Global && (output.value >>> 0) === address)
   } else require(output === undefined)
   pos = section(7)
   require(section(10) === bytes.length)
   require(leb() === count)
   const bodySize = leb()
-  const end = pos + bodySize
+  end = pos + bodySize
   require(stages ? end < bytes.length : end === bytes.length)
   const start = pos
   require(leb() === 1)
   const locals = leb()
+  require(arity + locals <= 4096)
   expect(0x7f)
   const top = readers === 1 ? 0 : arity + locals - 1
   if (readers > 1) {
@@ -129,17 +170,22 @@ function preflight(bytes, readers, arity, output) {
   expect(0x4b)
   exitIf(0)
 
+  let slots = arity + locals
+  if (stages) {
+    // After pricing, the wrapper reuses local arity for the handoff
+    // length. The reader maximum, when needed, remains the last local.
+    const shared = locals - (readers === 1 ? 1 : 2)
+    require(stages >= 2 && shared >= 0 && 4 * shared <= end - pos)
+    slots = arity
+    for (let i = 0; i < shared; i++) {
+      price(slots)
+      set(slots)
+      slots++
+    }
+  }
   for (const slot of [1, 2]) {
     get(slot)
-    // Lengths and word parameters both use local.get. Nested price
-    // comparisons use if (result i32), while the gate uses a void if.
-    // Walk instruction boundaries so LEB bytes cannot look like a gate.
-    while (bytes[pos] !== 0x49 || bytes[pos + 1] !== 0x04 || bytes[pos + 2] !== 0x40) {
-      const op = bytes[pos++]
-      if (op === 0x20 || op === 0x41) leb()
-      else if (op === 0x04) expect(0x7f)
-      else require([0x05, 0x0b, 0x49, 0x6a, 0x6c].includes(op))
-    }
+    price(slots)
     expect(0x49)
     exitIf(0)
   }
@@ -150,7 +196,6 @@ function preflight(bytes, readers, arity, output) {
   require(pos < end)
   const gateEnd = pos
   if (stages) {
-    require(locals === (readers === 1 ? 1 : 2))
     // Each helper consumes the previous length, the four grants, then
     // successive external lengths and word parameters in source order.
     const words = 4 + readers
@@ -188,13 +233,22 @@ function preflight(bytes, readers, arity, output) {
   if (stages && stages % 2 === 0) require(scratch % 4 === 0 && scratch >= base + 4 * limit)
   else require(scratch === base)
 
-  const signature = [0x60, ...sized(Array(arity).fill(0x7f)), 1, 0x7f]
-  const body = [...bytes.subarray(start, gateEnd), 0x41, 1, 0x0b]
-  const module = new WebAssembly.Module(Uint8Array.from([
-    ...bytes.subarray(0, 8), 1, ...sized([1, ...signature]), 3, 2, 1, 0,
+  // Keep the gate bytes packed. A long pipeline can have many prices.
+  const types = [1, 0x60, ...sizeBytes(arity), ...Array(arity).fill(0x7f), 1, 0x7f]
+  const gates = bytes.subarray(start, gateEnd)
+  const success = [0x41, 1, 0x0b]
+  const length = gates.length + success.length
+  const code = [1, ...sizeBytes(length)]
+  const header = [
+    ...bytes.subarray(0, 8), 1, ...sizeBytes(types.length), ...types, 3, 2, 1, 0,
     7, 6, 1, 2, 0x6f, 0x6b, 0, 0, // export function 0 as "ok"
-    10, ...sized([1, ...sized(body)])
-  ]))
+    10, ...sizeBytes(code.length + length), ...code
+  ]
+  const packed = new Uint8Array(header.length + length)
+  packed.set(header)
+  packed.set(gates, header.length)
+  packed.set(success, header.length + gates.length)
+  const module = new WebAssembly.Module(packed)
   return { limit, scratch, admitted: new WebAssembly.Instance(module).exports.ok }
 }
 

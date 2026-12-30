@@ -40,7 +40,7 @@ def Route.tally (steps cells frames calls : Word) : Route → Stream.Readers →
 
 def Image.tally (m : Image) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) : Cost :=
-  let g := Memory.gateMeter m.gate (initial rs args steps cells frames calls).env
+  let g := Memory.gateMeter m.gate (initial rs args steps cells frames calls).env m.saves
   if g.1 = some true then appendCost g.2 (m.route.tally steps cells frames calls rs args)
   else g.2
 

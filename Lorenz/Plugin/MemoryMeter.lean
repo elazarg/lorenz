@@ -131,7 +131,7 @@ private theorem billed_tally (p : Plan) (rs : Stream.Readers) (args : List Word)
   have c : s.env 2 = cells := by simp only [s,initial_env]; rfl
   have f : s.env 3 = frames := by simp only [s,initial_env]; rfl
   dsimp only [s] at n w c f
-  simp only [Plan.tally,gateMeter,n,w,c,f] at ok ⊢
+  simp only [Plan.tally,gateMeter,Saves.run,Saves.spent,n,w,c,f] at ok ⊢
   by_cases size : p.limit < span (sizes rs)
   · rw [ite_eq_left size,ite_eq_left size]
     rfl

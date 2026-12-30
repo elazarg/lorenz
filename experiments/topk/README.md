@@ -104,14 +104,14 @@ between the pinned control today and the original unpinned client then.
 
 | Readings | Pinned steps | Inferred steps | Pinned cells | Inferred cells | Pinned guest limit | Inferred guest limit |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 2,894,444 | 2,668 | 1,024 | 0 | 6,586,029 | 10,429 |
-| 4 | 2,895,404 | 3,868 | 1,028 | 12 | 6,588,761 | 13,733 |
-| 8 | 2,896,364 | 5,420 | 1,032 | 24 | 6,591,493 | 17,837 |
-| 256 | 2,955,884 | 789,100 | 1,280 | 768 | 6,760,877 | 1,834,685 |
-| 512 | 3,017,324 | 3,017,324 | 1,536 | 1,536 | 6,935,725 | 6,935,741 |
-| 4,096 | 3,877,484 | 3,877,484 | 5,120 | 5,120 | 9,383,597 | 9,383,613 |
+| 0 | 2,894,444 | 2,668 | 1,024 | 0 | 6,586,029 | 10,419 |
+| 4 | 2,895,404 | 3,868 | 1,028 | 12 | 6,588,761 | 13,723 |
+| 8 | 2,896,364 | 5,420 | 1,032 | 24 | 6,591,493 | 17,827 |
+| 256 | 2,955,884 | 789,100 | 1,280 | 768 | 6,760,877 | 1,834,675 |
+| 512 | 3,017,324 | 3,017,324 | 1,536 | 1,536 | 6,935,725 | 6,935,731 |
+| 4,096 | 3,877,484 | 3,877,484 | 5,120 | 5,120 | 9,383,597 | 9,383,603 |
 
-The new gate adds 49 bytes to the 790-byte binary and 16 guest
+The new gate adds 14 bytes to the 790-byte binary and six guest
 instructions on the funded four-word example. Both builds select
 `[4294967295,2,2]` from `[0,4294967295,2,2]` with `k=3` using 1,638
 source steps and ten cells. At 3,868 steps and 12 cells the pinned
@@ -137,25 +137,25 @@ which matters because its work grows quadratically.
 The [same script](bounds.py) compares 36 combinations of lengths and
 counts, including a count above the limit and the largest unsigned word.
 For 4,096 readings the original length-only grant stays at 3,877,484
-steps, 5,120 cells and 9,383,613 guest instructions. Both modules fit
-one page. The added gate increases the file from 839 to 935 bytes.
+steps, 5,120 cells and 9,383,603 guest instructions. Both modules fit
+one page. The added gate increases the file from 804 to 828 bytes.
 
 | Requested | Steps | Cells | Guest limit |
 | ---: | ---: | ---: | ---: |
-| 0 | 985,708 | 4,096 | 2,808,029 |
-| 1 | 985,735 | 4,098 | 2,808,097 |
-| 8 | 986,540 | 4,112 | 2,809,973 |
-| 64 | 1,031,788 | 4,224 | 2,913,181 |
-| 511 | 3,866,215 | 5,118 | 9,358,027 |
-| 512 | 3,877,484 | 5,120 | 9,383,645 |
+| 0 | 985,708 | 4,096 | 2,807,995 |
+| 1 | 985,735 | 4,098 | 2,808,063 |
+| 8 | 986,540 | 4,112 | 2,809,939 |
+| 64 | 1,031,788 | 4,224 | 2,913,147 |
+| 511 | 3,866,215 | 5,118 | 9,357,993 |
+| 512 | 3,877,484 | 5,120 | 9,383,611 |
 
 The script generates a permutation after both compilations and
 substitutes the unsigned maximum and a tied second place. At the
 eight-result grant the original denies before staging and spends
 no credit. The counted module makes one offer, matches the reference
-sort and uses 939,435 steps, 4,112 cells and 2,698,586 guest instructions.
+sort and uses 939,435 steps, 4,112 cells and 2,698,564 guest instructions.
 
-At 512 results the counted gate costs 32 more guest instructions in
+At 512 results the counted gate costs eight more guest instructions in
 the ceiling. If the count is unavailable or usually at capacity, the
 length-only client may fit a smaller deployment budget. A host using
 the cheaper eight-result quote must check the count before staging inputs.

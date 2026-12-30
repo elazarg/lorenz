@@ -37,29 +37,35 @@ private theorem terminal_le (flag calls : Word) : (terminal flag calls).Le (term
   unfold terminal Cost.Le
   split <;> (try split) <;> decide
 
-private theorem gate_path (p : Plan) (w : Env) :
-    let path := gateMeter p w
-    path.2.Le (if path.1 = some true then checks p else appendCost (checks p) ret) := by
-  let v := p.gateEnv w
-  have time := append_mono (.refl (inputTest p)) (price_mono (p.steps.spent_le v))
+private theorem gate_path (p : Plan) (w : Env) (saves : List Wasm.Expr) :
+    let path := gateMeter p w saves
+    path.2.Le (if path.1 = some true then checks p saves else appendCost (checks p saves) ret) := by
+  have saved := append_mono (.refl (inputTest p)) (Saves.spent_le (p.gateEnv w) p.arity saves)
+  have prep : (appendCost (inputTest p) (Saves.cost saves)).Le (checks p saves) :=
+    (before ..).trans ((before ..).trans (before ..))
+  unfold gateMeter
+  dsimp only
+  split
+  · exact append_mono ((before ..).trans prep) (.refl ret)
+  split
+  · exact (saved.trans prep).trans (before ..)
+  rename_i v _
+  have time := append_mono saved (price_mono (p.steps.spent_le v))
   have room := append_mono time (price_mono (p.cells.spent_le v))
   have depth := append_mono room (.refl wordTest)
   have space := (before ..).trans depth
   have work := (before ..).trans space
-  have start := (before ..).trans work
-  unfold gateMeter
-  dsimp only
-  split
-  · exact append_mono start (.refl ret)
-  split
-  · exact work.trans (before ..)
-  split
-  · exact append_mono work (.refl ret)
-  split
-  · exact space.trans (before ..)
-  split
-  · exact append_mono space (.refl ret)
-  split
+  by_cases final : w 3 = 0
+  all_goals
+    simp only [final, ite_true, ite_false]
+    split
+    · exact work.trans (before ..)
+    split
+    · exact append_mono work (.refl ret)
+    split
+    · exact space.trans (before ..)
+    split
+    · exact append_mono space (.refl ret)
   · exact append_mono depth (.refl ret)
   · exact depth
 
@@ -238,7 +244,7 @@ theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : W
     (len : span (sizes rs) < 2^32) (count : rs.length = c.readers) (arity : args.length = c.params)
     (priced : List Word) (agree : priced = [] ∨ priced = args) :
     (a.image.tally rs args steps cells frames calls).Le (a.boundAt (sizes rs) priced) := by
-  have gate := gate_path a.image.gate (initial rs args steps cells frames calls).env
+  have gate := gate_path a.image.gate (initial rs args steps cells frames calls).env a.image.saves
   dsimp only at gate
   simp only [Image.tally,boundAt]
   split

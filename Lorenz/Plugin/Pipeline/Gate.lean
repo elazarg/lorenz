@@ -15,44 +15,46 @@ theorem priced (ns : List Nat) (args : List Word) (steps cells frames calls : Wo
     let p := a.image.gate
     let w := Scalar.values (arguments ns args steps cells frames calls)
     let q := c.quote ns args
-    (∃ t, p.steps.eval (p.gateEnv w) = some t ∧ t.toNat = q.steps) ∧
-    (∃ t, p.cells.eval (p.gateEnv w) = some t ∧ t.toNat = q.cells) := by
+    ∃ v, Saves.run (p.gateEnv w) p.arity a.saves = some v ∧
+      (∃ t, p.steps.eval v = some t ∧ t.toNat = q.steps) ∧
+      (∃ t, p.cells.eval v = some t ∧ t.toNat = q.cells) := by
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
   have len := Nat.lt_of_le_of_lt valid a.first_lt
+  have locals : c.arity ≤ p.slots := Nat.le_add_right ..
   have lengths : p.lengths (p.gateEnv w) = ns := by
-    rw [p.lengths_gateEnv w (show 4 + c.readers ≤ c.arity from Nat.le_add_right ..)]
+    rw [p.lengths_gateEnv w (Nat.le_trans (Nat.le_add_right ..) locals)]
     exact p.lengths_arguments ns args steps cells frames calls len count
   obtain ⟨work,space⟩ := c.quote_le_capacity args a.sized count valid
   have capacity := Nat.lt_of_le_of_lt space a.room
   have words (i : Nat) (hi : i < c.params) :
       p.gateEnv w (4 + c.readers + i) = args[i]?.getD 0 := by
     have slot : 4 + c.readers + i < p.slots :=
-      Nat.add_lt_add_left hi (4 + c.readers)
+      Nat.lt_of_lt_of_le (Nat.add_lt_add_left hi (4 + c.readers)) locals
     rw [p.gateEnv_local w slot,← count]
     exact wordArgument ns args steps cells frames calls (by rw [count]; exact c.readers_pos) i
   have priced := prices_ok a.fees (p := p) rfl (p.gateEnv w) arity words a.sized
     (by rwa [lengths]) a.room
   rw [lengths] at priced
-  obtain ⟨⟨u,hu,vu⟩,v,hv,vv⟩ := priced
-  exact ⟨⟨u,hu,vu (Nat.lt_of_le_of_lt work a.clock)⟩,v,hv,vv capacity⟩
+  obtain ⟨v,saved,⟨u,hu,vu⟩,r,hr,vr⟩ := priced
+  exact ⟨v,saved,⟨u,hu,vu (Nat.lt_of_le_of_lt work a.clock)⟩,r,hr,vr capacity⟩
 
 theorem gates (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
     (len : span ns < 2^32) (count : ns.length = c.readers)
     (arity : args.length = c.params) :
-    a.image.gate.gates (Scalar.values (arguments ns args steps cells frames calls)) =
+    a.image.gate.gates (Scalar.values (arguments ns args steps cells frames calls)) a.saves =
       some (c.admitted ns args (allowance steps cells frames)) := by
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
-  change p.gates w = _
+  change p.gates w a.saves = _
   have top : ((p.gateEnv w) p.top).toNat = span ns := by
     rw [p.gateEnv_top w c.readers_pos,
       show p.lengths w = ns from p.lengths_arguments ns args steps cells frames calls len count]
   have limit : p.limit = c.limit := rfl
   by_cases valid : span ns ≤ c.limit
-  · obtain ⟨time,space⟩ := a.priced ns args steps cells frames calls valid count arity
+  · obtain ⟨_,saved,time,space⟩ := a.priced ns args steps cells frames calls valid count arity
     rw [admitted, ite_eq_left valid]
-    exact p.gates_quote w (c.quote ns args) (by rwa [top,limit]) time space rfl
+    exact p.gates_after w (c.quote ns args) (by rwa [top,limit]) saved time space rfl
   · simp [Plan.gates,top,limit,Nat.lt_of_not_ge valid,admitted,valid]
 
 variable (rs : Stream.Readers) (args : List Word)
@@ -60,9 +62,9 @@ variable (rs : Stream.Readers) (args : List Word)
 
 theorem gateMeter (len : span (sizes rs) < 2^32) (count : rs.length = c.readers)
     (arity : args.length = c.params) :
-    (Memory.gateMeter a.image.gate (initial rs args steps cells frames calls).env).1 =
+    (Memory.gateMeter a.image.gate (initial rs args steps cells frames calls).env a.image.saves).1 =
       some (c.admitted (sizes rs) args (allowance steps cells frames)) := by
-  rw [Memory.gateMeter_gates,initial_env]
+  rw [Memory.gateMeter_gates _ _ a.image.saves,initial_env]
   exact a.gates _ _ _ _ _ _ len (by simpa using count) arity
 
 end Lorenz.Plugin.Pipeline.Prepared

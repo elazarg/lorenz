@@ -1,5 +1,6 @@
 import Lorenz.Plugin.Pipeline.Extent
 import Lorenz.Plugin.Gate
+import Lorenz.Plugin.Pipeline.Shared
 
 /-!
 # Pricing every stage before the first pass
@@ -357,78 +358,143 @@ private theorem pairs_ok (t : Pipeline) {w a b n terms slots pairs'} {ns : List 
       rw [← checked_eq hp]
       exact Peaks.cons fit (Price.add p q) r
 
+/-- A constant or existing local is already in its cheapest form. -/
+private def cheap : Expr → Bool
+  | .const .. | .get .. => true
+  | _ => false
+
+private def remember (share : Bool) (slot : Nat) (e : Expr) : List Expr × Expr :=
+  if share && !cheap e then ([e],.get slot) else ([],e)
+
+private theorem remember_ok {w slots e n} (share : Bool)
+    (h : Stable w slots (fun v => Price.Computes v e n)) :
+    Builds w slots (remember share slots e).1
+      (fun v => Price.Computes v (remember share slots e).2 n) := by
+  unfold remember
+  split
+  · exact Builds.save h.now
+  · exact Builds.nil h
+
+/-- Compare live pairs on the way back up the chain. Each saved
+maximum leaves a single term for the preceding comparison. -/
+private def compact (share : Bool) (slot : Nat) (terms : List Expr) :
+    Option (List Expr × List Expr) := do
+  if share && terms.length > 1 then
+    let x ← checked slot (longest terms)
+    return ([x],[.get slot])
+  return ([],terms)
+
+private theorem compact_ok {w slots terms n share xs es}
+    (h : Stable w slots (fun v => Peaks v terms n)) (room : n < 2^32)
+    (ok : compact share slots terms = some (xs,es)) :
+    Builds w slots xs (fun v => Peaks v es n) := by
+  unfold compact at ok
+  split at ok
+  · simp only [bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Prod.mk.injEq] at ok
+    obtain ⟨x,hx,rfl,rfl⟩ := ok
+    rw [← checked_eq hx]
+    exact (Builds.save h.now.maximum).map fun _ => Peaks.single room
+  · cases ok
+    exact Builds.nil h
+
 private structure Fees where
+  saves : List Expr
   work : Expr
   first : Expr
   terms : List Expr
 
-/-- Forward a checked width without traversing it during substitution.
-Check the running work sum as it grows and delay the balanced maximum
-until we have all the surviving pairs. -/
-private def accumulate (slots : Nat) : Pipeline → List Expr → Nat → Option Fees
-  | .last e, xs, _ => do
+/-- Price widths from left to right, then peaks from right to left.
+The inline variant has the same schedule with no assignments.
+Each check sees only the arguments and earlier assignments. -/
+private def accumulate (share : Bool) : Pipeline → Nat → List Expr → Nat → Option Fees
+  | .last e, slots, xs, _ => do
     let a ← stage slots xs e.provider
-    return ⟨a.1,a.2,[a.2]⟩
-  | .more e t, xs, base => do
+    return ⟨[],a.1,a.2,[a.2]⟩
+  | .more e t, slots, xs, base => do
     let cut := e.provider.readers.length
     let a ← stage slots (xs.take cut) e.provider
     let width ← handoff slots base e a.2
-    let rest ← accumulate slots t (width :: xs.drop cut) (base + e.provider.params.length)
-    let work ← checked slots (.bin .add a.1 rest.work)
-    let terms ← pairs slots width rest.first rest.terms t
-    return ⟨work,width,terms⟩
+    let key := remember share slots width
+    let next := slots + key.1.length
+    let rest ← accumulate share t next (key.2 :: xs.drop cut) (base + e.provider.params.length)
+    let total := next + rest.saves.length
+    let work ← checked total (.bin .add a.1 rest.work)
+    let terms ← pairs total key.2 rest.first rest.terms t
+    let peak ← compact share total terms
+    return ⟨key.1 ++ (rest.saves ++ peak.1),work,key.2,peak.2⟩
 
-private theorem accumulate_ok (p : Plan) {w slots} (c : Pipeline) {xs vs base args fee}
-    (inputs : Inputs w xs vs) (arity : vs.length = c.readers)
-    (words : Words w base args) (count : args.length = c.params)
+private theorem accumulate_ok (p : Plan) {w slots share} (c : Pipeline) {xs vs base args fee}
+    (inputs : Stable w slots (fun v => Inputs v xs vs ∧ Words v base args))
+    (arity : vs.length = c.readers) (count : args.length = c.params)
     (sized : c.Sized) (valid : span (vs.map BitVec.toNat) ≤ c.limit)
     (capacity : c.lanes.1 + c.lanes.2 < 2^32)
-    (ok : accumulate slots c xs base = some fee) :
-    Price.Computes w fee.work (c.amounts (vs.map BitVec.toNat) args).1 ∧
-    Price.Computes w fee.first (c.amounts (vs.map BitVec.toNat) args).2.first ∧
-    Peaks w fee.terms (c.amounts (vs.map BitVec.toNat) args).2.peak := by
-  induction c generalizing xs vs base args fee with
+    (ok : accumulate share c slots xs base = some fee) :
+    Builds w slots fee.saves fun v =>
+    Price.Computes v fee.work (c.amounts (vs.map BitVec.toNat) args).1 ∧
+    Price.Computes v fee.first (c.amounts (vs.map BitVec.toNat) args).2.first ∧
+    Peaks v fee.terms (c.amounts (vs.map BitVec.toNat) args).2.peak := by
+  induction c generalizing w slots xs vs base args fee with
   | last e =>
     simp only [accumulate,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
     obtain ⟨⟨time,width⟩,pass,rfl⟩ := ok
-    obtain ⟨work,space⟩ := stage_ok p inputs arity pass
+    refine Builds.nil (inputs.map fun v given => ?_)
+    obtain ⟨work,space⟩ := stage_ok p given.1 arity pass
     exact ⟨work,space,Peaks.single (Nat.lt_of_le_of_lt
       ((last e).amounts_le args sized valid).2.2 capacity) space⟩
   | more e t ih =>
     simp only [accumulate,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
-    obtain ⟨⟨time,raw⟩,pass,width,cap,later,rest,_,ht,_,hp,rfl⟩ := ok
+    obtain ⟨⟨time,raw⟩,pass,width,cap,later,rest,_,ht,terms,hp,⟨extra,peaks⟩,peak,rfl⟩ := ok
     rw [← checked_eq ht]
     let cut := e.provider.readers.length
     have readersEq : (vs.take cut).length = e.provider.readers.length := by
       rw [List.length_take,arity,readers,Nat.min_eq_left (Nat.le_add_right ..)]
-    obtain ⟨work,ceiling⟩ := stage_ok p (inputs.take cut) readersEq pass
-    rw [List.map_take] at work ceiling
     have room := Nat.lt_of_le_of_lt ((more e t).amounts_le args sized valid).2.2 capacity
     have raw_le := e.provider.widthAt_le _ (span_le.mp (prefix_le (.more e t) valid))
     have raw_fits : e.provider.width e.limit < 2^32 := by simp only [lanes] at capacity; omega
     have enough : e.provider.params.length ≤ args.length := by rw [count,params]; omega
-    have space := handoff_ok words enough ceiling (Nat.lt_of_le_of_lt raw_le raw_fits) cap
+
     simp only [amounts] at room ⊢
     let middle := e.handoffWidth ((vs.map BitVec.toNat).take cut) args
     have fits : middle < 2^32 := Nat.lt_of_le_of_lt (Scratch.prepend ..).fit room
-    obtain ⟨value,ev,exactValue⟩ := space
-    have next : Inputs w (width :: xs.drop cut) (value :: vs.drop cut) := by
+    have head : Stable w slots (fun v =>
+        Price.Computes v time (e.provider.costAt ((vs.map BitVec.toNat).take cut)) ∧
+        Price.Computes v width middle) := by
+      refine inputs.map fun v given => ?_
+      obtain ⟨work,ceiling⟩ := stage_ok p (given.1.take cut) readersEq pass
+      rw [List.map_take] at work ceiling
+      exact ⟨work,handoff_ok given.2 enough ceiling (Nat.lt_of_le_of_lt raw_le raw_fits) cap⟩
+    let key := remember share slots width
+    let value := BitVec.ofNat 32 middle
+    have val : value.toNat = middle := by rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt fits]
+    refine (remember_ok share (head.map fun _ h => h.2)).thenDo fun u saved hu => ?_
+    have next : Stable u (slots + key.1.length) (fun v =>
+        Inputs v (key.2 :: xs.drop cut) (value :: vs.drop cut) ∧
+        Words v (base + e.provider.params.length) (args.drop e.provider.params.length)) := by
+      intro v eq
+      obtain ⟨ins,words⟩ := inputs.later saved v eq
+      obtain ⟨x,hx,ex⟩ := hu v eq
+      have ev : key.2.eval v = some value := hx.trans (congrArg some
+        (BitVec.toNat_eq.mpr ((ex fits).trans val.symm)))
+      refine ⟨?_,words.drop _⟩
       simp only [Inputs,List.map_cons,ev]
-      exact congrArg (some value :: ·) (inputs.drop cut)
+      exact congrArg (some value :: ·) (ins.drop cut)
     have size : (value :: vs.drop cut).length = t.readers := by
       have pos := t.readers_pos
       simp only [List.length_cons,List.length_drop,arity,readers,cut]
       omega
     have sizes : (value :: vs.drop cut).map BitVec.toNat =
         middle :: (vs.map BitVec.toNat).drop cut := by
-      rw [List.map_cons,List.map_drop,exactValue fits]
-    have tail := ih next size (words.drop e.provider.params.length)
-      (by rw [List.length_drop,count,params]; omega) sized.2
+      rw [List.map_cons,List.map_drop,val]
+    have tail := ih next size (by rw [List.length_drop,count,params]; omega) sized.2
       (by rw [sizes]; exact next_le sized valid (Nat.le_trans (e.handoffWidth_le _ args) raw_le))
       (by simp only [lanes] at capacity; omega) rest
     rw [sizes] at tail
-    have width_ok : Price.Computes w width middle := ⟨value,ev,exactValue⟩
-    exact ⟨Price.add work tail.1,width_ok,pairs_ok t width_ok tail.2.1 tail.2.2 room hp⟩
+    refine tail.thenDo fun v ran hv => ?_
+    have current := hu.later ran
+    have work := (head.later saved).later ran
+    have live := (current.and hv).map fun _ h => pairs_ok t h.1 h.2.2.1 h.2.2.2 room hp
+    have total := (work.and hv).map fun _ h => Price.add h.1.1 h.2.1
+    exact ((compact_ok live room peak).extend current).extend total
 
 /-- Keep the original left-associated sum when a single pair suffices. -/
 private def attach (base : Expr) : Expr → Expr
@@ -447,49 +513,74 @@ private theorem attach_ok {w base peak n m}
     · rfl
   simpa only [Price.Computes,eq] using Price.add a b
 
-/-- Add external inputs once to the greatest live pair. Check the
-expanded maximum before encoding, counting every shared occurrence. -/
-def prices (c : Pipeline) : Option (Expr × Expr) :=
+structure Schedule where
+  saves : List Expr
+  steps : Expr
+  cells : Expr
+
+/-- Add external inputs once to the greatest live pair. The inline
+and shared schedules obey the same expression and scoping limits. -/
+def prices (c : Pipeline) (share : Bool) : Option Schedule :=
   if c.readers > maxExprDepth || c.stages > maxExprDepth then none else do
-    let slots := c.arity
     let xs := (List.range c.readers).map fun i => Expr.get (lenSlot i)
-    let a ← accumulate slots c xs (4 + c.readers)
+    let a ← accumulate share c c.arity xs (4 + c.readers)
+    let slots := c.arity + a.saves.length
     let steps ← checked slots (.bin .add a.work (.const (BitVec.ofNat 32 (2 * c.stages + 2))))
     let cells ← checked slots (attach (inputSum (c.readers-1)) (longest a.terms))
-    return (steps,cells)
+    return ⟨a.saves,steps,cells⟩
 
 /-- Each width before narrowing fits in its physical lane. Both the
 comparison and the charge for the next stage see exact operands. -/
-theorem prices_ok {c : Pipeline} {x y : Expr} (ok : c.prices = some (x,y)) {p : Plan}
+theorem prices_ok {c : Pipeline} {saves : List Expr} {x y : Expr} {share : Bool}
+    (ok : c.prices share = some ⟨saves,x,y⟩) {p : Plan}
     (readers : p.readers = c.readers) (w : Env)
     {args : List Word} (count : args.length = c.params)
     (words : ∀ i < c.params, w (4 + c.readers + i) = args[i]?.getD 0)
     (sized : c.Sized) (valid : span (p.lengths w) ≤ c.limit)
     (room : c.footprint < 2^32) :
-    Price.Computes w x (c.quote (p.lengths w) args).steps ∧
-    Price.Computes w y (c.quote (p.lengths w) args).cells := by
+    ∃ v, Saves.run w c.arity saves = some v ∧
+    Price.Computes v x (c.quote (p.lengths w) args).steps ∧
+    Price.Computes v y (c.quote (p.lengths w) args).cells := by
   unfold prices at ok
   split at ok
   · contradiction
-  simp only [bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Prod.mk.injEq] at ok
-  obtain ⟨fee,passes,_,hx,_,hy,rfl,rfl⟩ := ok
+  simp only [bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Schedule.mk.injEq] at ok
+  obtain ⟨fee,passes,_,hx,_,hy,rfl,rfl,rfl⟩ := ok
   rw [← checked_eq hx,← checked_eq hy]
   let xs := (List.range c.readers).map fun i => Expr.get (lenSlot i)
   let vs := (List.range c.readers).map fun i => w (lenSlot i)
-  have exactInputs : Inputs w xs vs := by simp [Inputs,xs,vs,Expr.eval,Function.comp_def]
+  have same : Stable w c.arity (fun v =>
+      (List.range c.readers).map (fun i => v (lenSlot i)) = vs) := by
+    intro v eq
+    refine List.map_congr_left fun i hi => eq _ ?_
+    have := List.mem_range.mp hi
+    cases i <;> simp only [lenSlot,arity] <;> omega
+  have exactInputs : Stable w c.arity
+      (fun v => Inputs v xs vs ∧ Words v (4+c.readers) args) := by
+    intro v eq
+    constructor
+    · have h := same v eq
+      rw [← h]
+      simp [Inputs,xs,Expr.eval,Function.comp_def]
+    · intro i hi
+      rw [count] at hi
+      rw [eq _ (Nat.add_lt_add_left hi _),words i hi]
   have sizes : vs.map BitVec.toNat = p.lengths w := by
     simp [vs,Plan.lengths,readers,Function.comp_def]
-  have sum : Price.Computes w (inputSum (c.readers-1)) (p.lengths w).sum := by
-    have total := inputSum_ok (c.readers-1) w
+  have sum : Stable w c.arity (fun v =>
+      Price.Computes v (inputSum (c.readers-1)) (p.lengths w).sum) := by
+    refine same.map fun v eq => ?_
+    have total := inputSum_ok (c.readers-1) v
     rw [Nat.sub_add_cancel c.readers_pos] at total
-    rw [Plan.lengths,readers]
+    rw [← sizes,← eq,List.map_map]
     exact total
   have enough : c.lanes.1 + c.lanes.2 < 2^32 := by
     unfold footprint second at room
     omega
-  have both := accumulate_ok p c exactInputs (by simp [vs]) (args := args)
-    (fun i hi => words i (count ▸ hi)) count sized (by rwa [sizes]) enough passes
+  obtain ⟨v,ran,both⟩ := accumulate_ok p c exactInputs (by simp [vs]) count sized
+    (by rwa [sizes]) enough passes
   rw [sizes] at both
-  exact ⟨Price.add both.1 (Price.literal _),attach_ok sum both.2.2.maximum⟩
+  exact ⟨v,ran,Price.add both.now.1 (Price.literal _),
+    attach_ok (sum.later ran).now both.now.2.2.maximum⟩
 
 end Lorenz.Plugin.Pipeline

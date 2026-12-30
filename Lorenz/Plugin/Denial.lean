@@ -18,10 +18,11 @@ structure DenialOps where
   deriving DecidableEq, Repr
 
 /-- A longest-reader calculation and a four-op length test precede the
-price expressions. Each budget adds a three-op test and denial returns
-with two operations. The frame test needs no price expression. -/
-def Plan.denialOps (p : Plan) : DenialOps :=
-  let work := p.overhead + 9 + p.steps.cost.ops
+shared price calculations and individual expressions. Each budget adds
+a three-op test and denial returns with two operations. The frame test
+needs no price expression. -/
+def Plan.denialOps (p : Plan) (saves : List Wasm.Expr := []) : DenialOps :=
+  let work := p.overhead + 9 + (Saves.cost saves).ops + p.steps.cost.ops
   let space := work + 3 + p.cells.cost.ops
   ⟨work, space, space + 3⟩
 
@@ -31,21 +32,24 @@ def DenialOps.forBudget (d : DenialOps) (q grant : Budget) : Nat :=
   else if grant.cells < q.cells then d.cells else d.frames
 
 private theorem denied_gate (p : Plan) (w : Env) (q : Budget)
+    {saves : List Wasm.Expr} {env : Env}
     (size : (p.gateEnv w p.top).toNat ≤ p.limit)
-    (steps : ∃ t, p.steps.eval (p.gateEnv w) = some t ∧ t.toNat = q.steps)
-    (cells : ∃ t, p.cells.eval (p.gateEnv w) = some t ∧ t.toNat = q.cells)
+    (ready : Saves.run (p.gateEnv w) p.arity saves = some env)
+    (steps : ∃ t, p.steps.eval env = some t ∧ t.toNat = q.steps)
+    (cells : ∃ t, p.cells.eval env = some t ∧ t.toNat = q.cells)
     (frames : q.frames = 1)
     (denied : decide (q.steps ≤ (w 1).toNat ∧ q.cells ≤ (w 2).toNat ∧ q.frames ≤ (w 3).toNat) = false) :
-    let g := Memory.gateMeter p w
+    let g := Memory.gateMeter p w saves
     g.1 = some false ∧ g.2.ops ≤
-      p.denialOps.forBudget q (allowance (w 1) (w 2) (w 3)) := by
+      (p.denialOps saves).forBudget q (allowance (w 1) (w 2) (w 3)) := by
   constructor
-  · rw [Memory.gateMeter_gates, p.gates_quote w q size steps cells frames, denied]
+  · rw [Memory.gateMeter_gates p w saves, p.gates_after w q size ready steps cells frames, denied]
   obtain ⟨u,hu,vu⟩ := steps
   obtain ⟨v,hv,vv⟩ := cells
-  have ht := (p.steps.spent_le (p.gateEnv w)).1
-  have hc := (p.cells.spent_le (p.gateEnv w)).1
-  simp only [Memory.gateMeter, Nat.not_lt.mpr size, ite_false, hu, hv, BitVec.lt_def, vu, vv,
+  have hs := (Saves.spent_le (p.gateEnv w) p.arity saves).1
+  have ht := (p.steps.spent_le env).1
+  have hc := (p.cells.spent_le env).1
+  simp only [Memory.gateMeter, Nat.not_lt.mpr size, ite_false, ready, hu, hv, BitVec.lt_def, vu, vv,
     DenialOps.forBudget, allowance]
   repeat' split
   all_goals
@@ -87,7 +91,8 @@ theorem Certificate.denial_ops {e : Entry} {bytes : ByteArray} (c : Certificate 
       c.time c.space c.clock room
   rw [Entry.admitted, ite_eq_left valid] at denied
   obtain ⟨stop,cost⟩ := denied_gate c.plan w (e.quote ns)
-    (by rw [quote.size,c.limit]; exact valid) (quote.steps valid) (quote.cells valid) rfl denied
+    (saves := []) (env := c.plan.gateEnv w) (by rw [quote.size,c.limit]; exact valid)
+    rfl (quote.steps valid) (quote.cells valid) rfl denied
   refine stopped cost ?_
   rw [Memory.invokeMeter,c.decoded]
   conv =>
@@ -107,17 +112,17 @@ theorem Pipeline.Certificate.denial_ops {c : Pipeline} {bytes : ByteArray} (a : 
     let r := Pipeline.invokeMeter a.image bytes mem (ns.map (BitVec.ofNat 32))
       steps cells frames calls args host access
     r.1 = some ⟨0,none⟩ ∧ r.2.ops ≤
-      a.image.gate.denialOps.forBudget (c.quote ns args) (allowance steps cells frames) := by
+      (a.image.gate.denialOps a.saves).forBudget (c.quote ns args) (allowance steps cells frames) := by
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
   have len := Nat.lt_of_le_of_lt valid a.first_lt
   have top : ((p.gateEnv w) p.top).toNat = span ns := by
     rw [p.gateEnv_top w c.readers_pos,
       show p.lengths w = ns from p.lengths_arguments ns args steps cells frames calls len count]
-  obtain ⟨work,space⟩ := a.priced ns args steps cells frames calls valid count arity
+  obtain ⟨_,saved,work,space⟩ := a.priced ns args steps cells frames calls valid count arity
   rw [Pipeline.admitted, ite_eq_left valid] at denied
-  obtain ⟨stop,cost⟩ := denied_gate p w (c.quote ns args) (by rw [top]; exact valid)
-    work space rfl denied
+  obtain ⟨stop,cost⟩ := denied_gate p w (c.quote ns args) (saves := a.image.saves)
+    (by rw [top]; exact valid) saved work space rfl denied
   refine stopped cost ?_
   rw [Pipeline.invokeMeter,a.decoded]
   conv =>

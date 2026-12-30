@@ -30,6 +30,7 @@ def Route.locals : Route → Nat
 
 structure Image where
   gate : Plan
+  saves : List Wasm.Expr
   route : Route
   deriving DecidableEq, Repr
 

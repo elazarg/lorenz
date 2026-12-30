@@ -24,18 +24,23 @@ structure Selection (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : O
   within : toArtifact.bill.Fits (req.limit toArtifact.bill)
   request : toArtifact.opsAt ns priced ≤ ops.getD (toArtifact.opsAt ns priced)
 
-private def plans (c : Pipeline) (baseline : Bool) : List (Except String (Prepared c)) :=
-  (choices c baseline).map (·.bind prepare)
+private def plans (c : Pipeline) (baseline : Bool) : List (List (Except String (Prepared c))) :=
+  let helpers := choices c baseline
+  (schedules c baseline).map fun pr => helpers.map (·.bind (prepareWith pr))
 
-/-- Try the reference implementation first. Preserve its diagnostic if
-no sequence matches all instructions and wrapper call sites. -/
+/-- Keep one diagnosis per gate layout. A mismatch in the number of
+locals on one layout must not obscure a bad instruction on the other. -/
 def validate (c : Pipeline) (bytes : ByteArray) : Except String (Certificate c bytes) := do
-  let mut failure := none
-  for plan in plans c false do
-    match plan.bind (certify · bytes) with
-    | .ok checked => return checked
-    | .error msg => if failure.isNone then failure := some msg
-  throw (failure.getD "no plugin pipeline implementation")
+  let mut failures := []
+  for group in plans c false do
+    let mut failure := none
+    for plan in group do
+      match plan.bind (certify · bytes) with
+      | .ok checked => return checked
+      | .error msg => if failure.isNone then failure := some msg
+    if let some msg := failure then failures := msg :: failures
+  if failures.isEmpty then throw "no plugin pipeline implementation"
+  throw (String.intercalate "\n" failures.reverse.eraseDups)
 
 private def generate {c : Pipeline} (p : Prepared c) : Except String (Artifact c) := do
   let bytes := emit p.image
@@ -46,7 +51,7 @@ def select (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat
     Except String (Selection c req ns ops priced) := do
   let ⟨a,h,r⟩ ← Search.choose (Artifact.bill (c := c)) (fun a ns => a.opsAt ns priced)
     (fun bytes => return ⟨bytes,← validate c bytes⟩)
-    (fun baseline => (plans c baseline).map (·.bind generate))
+    (fun baseline => (plans c baseline).flatten.map (·.bind generate))
     req ns ops input extra
   return ⟨a,h,r⟩
 

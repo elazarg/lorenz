@@ -78,12 +78,13 @@ def Route.execute (middle : Nat) (host : List Word → Bool) :
 
 def Image.dispatch (m : Image) (before : Machine) (host : List Word → Bool) (w : Watch) :
     Option Outcome × Cost :=
-  let g := Memory.gateMeter m.gate before.env
+  let g := Memory.gateMeter m.gate before.env m.saves
   match g.1 with
   | none => (none,g.2)
   | some false => (some ⟨0,none⟩,g.2)
   | some true =>
-    let r := m.route.execute m.middle host (m.gate.gateEnv before.env) before.mem w
+    let v := Saves.values (m.gate.gateEnv before.env) m.gate.arity m.saves
+    let r := m.route.execute m.middle host v before.mem w
     (r.1,appendCost g.2 r.2)
 
 /-- Only the outcome component is meaningful on malformed bytes or a trap. -/
