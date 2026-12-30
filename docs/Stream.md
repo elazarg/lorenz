@@ -100,6 +100,12 @@ it and open the loop. Each attempt costs two steps to advance and test
 the private counter. A positive counter enters the body. A zero counter
 exits. At the static limit the loop ends without a further attempt.
 
+If every path through a repeat body ends in `break`, the checker
+reserves at most one attempt. Zero still skips the body. A break
+inside a nested loop cannot justify this reduction. The
+[exit proof](../Lorenz/Stream/ExitWidth.lean) shows that shortening
+the schedule preserves the exact charge and the entire stream state.
+
 The [word bound](../Lorenz/ScalarBound.lean) proves a maximum number
 of attempts. An unrestricted word can require 4,294,967,295. Write
 `min(count, 8)` to explicitly limit the count to eight. To reject larger

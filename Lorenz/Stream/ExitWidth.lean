@@ -5,7 +5,8 @@ import Lorenz.Stream.Sound
 
 If every visit which reaches the back edge is silent, at most one visit
 can increase the peak. This remains true for an empty input, a failed
-validation or a later rewind. Work is still charged for every visit.
+validation or a later rewind. A missing continuation also lets counted
+repetition reserve at most one attempt.
 -/
 namespace Lorenz.Stream
 
@@ -152,5 +153,75 @@ theorem Block.validWidthShape (b : Block) (rs : Readers) (len : Nat → Nat)
     · have loop := (visit.guarded b.exits).loop (s.visits rs)
       have full := loop.weaken (Nat.mul_le_mul_right _ le) (Nat.mul_le_mul_right _ le)
       exact (Valid.step (.enter (s.inputs rs))).seq (full.seq (Valid.step .leave))
+
+/-- A missing continuation proves more than silence. The first visit
+stops, so time and scratch both require at most one visit. -/
+private def once (n : Nat) (b : Block) : Nat :=
+  if b.exits && (writes b).isNone then min n 1 else n
+
+private theorem forced {b : Block} (exit : (writes b).isNone = true) (rs : Readers)
+    (f : Frame) (k : Nat) : ((b.code rs).run sem f k).1.stopped = true := by
+  apply Classical.byContradiction
+  intro bad
+  have live := Bool.eq_false_iff.mpr bad
+  obtain ⟨_,eq,_⟩ := writes_ok rs b f k (fun _ => live)
+  simp [eq] at exit
+
+private theorem counted_run (b : Block) (rs : Readers) (n : Nat) (f : Frame) (k : Nat) :
+    ((Block.scan (.times (once n b)) b).code rs).run sem f k =
+      ((Block.scan (.times n) b).code rs).run sem f k := by
+  unfold once
+  split
+  · rename_i test
+    obtain ⟨enabled,exit⟩ := Bool.and_eq_true_iff.mp test
+    cases n with
+    | zero => rfl
+    | succ n =>
+      let p : Code := .seq (.prim (.step (.advance (.times 1)))) (b.code rs)
+      let loop := (guardRunning b.exits p).run sem
+      have stops (s : Frame) (u : Nat) : (loop s u).1.stopped = true := by
+        simp only [loop, guardRunning_run]
+        split
+        · rename_i stopped
+          exact (Bool.and_eq_true_iff.mp stopped).2
+        · exact forced exit rs _ _
+      have same (s : Frame) (u : Nat) : Prog.iter loop (n+1) s u = Prog.iter loop 1 s u := by
+        simp only [Prog.iter, Prog.thenRun]
+        rw [show Prog.iter loop n (loop s u).1 _ = _ from
+          iter_stopped enabled (stops s u) p _ _]
+      rw [Nat.min_eq_right (Nat.succ_pos _)]
+      simp only [Block.code, Prog.run, Prog.thenRun, Scan.inputs, Scan.visits]
+      have eq : ((guardRunning b.exits (.seq (.prim (.step (.advance (.times (n+1)))))
+          (b.code rs))).run sem) = loop := by
+        funext s u
+        simp only [loop, guardRunning_run, p, Prog.run, Prog.thenRun, sem, Act.apply,
+          Act.cost, Scan.stepCost]
+        rfl
+      rw [eq, same]
+  · rfl
+
+/-- Reuse the exit check before synthesizing the source quote. Only
+the loop introduced for this count is shortened. Inner breaks still
+belong to their own loop. -/
+def Block.counted (key : String) (e : Scalar.Expr) (body : Block) : Block :=
+  match Block.repeatWord key e body with
+  | .scan (.times n) b => .scan (.times (once n b)) b
+  | .seq init (.scan (.times n) b) => .seq init (.scan (.times (once n b)) b)
+  | b => b
+
+/-- The schedule preserves the complete frame and exact charge, even
+for a computed zero, stale stop flag or nonempty enclosing cursor stack. -/
+theorem Block.counted_eq (key : String) (e : Scalar.Expr) (body : Block)
+    (rs : Readers) (f : Frame) (k : Nat) :
+    ((Block.counted key e body).code rs).run sem f k =
+      ((Block.repeatWord key e body).code rs).run sem f k := by
+  unfold counted
+  generalize repeatWord key e body = raw
+  split
+  · exact counted_run ..
+  · rename_i init n b
+    have eq := funext fun t => funext (counted_run b rs n t)
+    simp only [code.eq_3, Prog.run, Prog.thenRun, guardRunning_run, eq]
+  · rfl
 
 end Lorenz.Stream

@@ -103,9 +103,31 @@ def immediate_exit(tmp):
 }
 plugin huge upto 1 accept 1 publish with quota(Calls);
 """)
-    bill = check(tmp, source, 1, lambda n: (3800000015, n+1), lambda _, x: [x],
+    bill = check(tmp, source, 1, lambda n: (20, n+1), lambda _, x: [x],
                  [([], [MASK]), ([], [0])])
     assert bill["ops"] < 100 and bill["bytes"] < 400
+    # Both arms must stop. A break inside another repeat has no effect
+    # on the number of visits in its enclosing loop.
+    both = tmp / "paths.lor"
+    both.write_text("""stream paths(mut array dst, array a, word flag) steps infer {
+  repeat 4294967295 {
+    if flag { emit dst 4; break; }
+    else { emit dst 7; break; }
+  }
+  repeat 3 {
+    repeat 2 { break; }
+    emit dst 9;
+  }
+  repeat 3 {
+    if flag { break; }
+    emit dst 0;
+  }
+}
+plugin paths upto 2 accept 1 publish with quota(Calls);
+""")
+    check(tmp, both, 2, lambda n: (51, n+7),
+          lambda _, flag: [4, 9, 9, 9] if flag else [7, 9, 9, 9, 0, 0, 0],
+          [([], [1]), ([], [0])])
 
 
 def prices(tmp):
