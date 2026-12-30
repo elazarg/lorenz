@@ -613,7 +613,9 @@ The last two calls return `[4294967295,2,2]`. With 4,096 inputs and
 eight requested results, the grant falls to 986,540 steps and 4,112
 cells. The 935-byte module still fits one page. With 512 results the
 source grant is unchanged and the larger gate adds 32 guest instructions
-to the deployment ceiling.
+to the deployment ceiling. The [proof for these bytes](../Proofs/CountTopK.lean)
+shows that the two clients agree exactly when they make the same
+admission decision.
 
 Write `width <= arg(i)` immediately before `then`. Count only the
 producer's word arguments, starting at zero. This position stays

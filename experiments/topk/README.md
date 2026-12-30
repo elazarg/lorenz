@@ -123,3 +123,44 @@ one-way admission guarantee for the old **source** grant and exact
 peak usage on any funded input. An invalid count holds only the reader.
 Otherwise the peak is `n + 2*min(n,k)`. Deployment limits for guest
 operations and bytes need a new check. Both builds use one page.
+
+## Pricing a requested count
+
+The [counted client](../../examples/plugins/topk-count.lor) imports the
+same [two stages](../../lib/topk.lorlib). Its sole change is
+`width <= arg(0)` immediately before `then`. This requires the selector to
+prove that its peak scratch fits the requested count, even on failure.
+Use `m = min(n,512,k)` instead of `min(n,512)`. The first pass still costs
+at most `240n + 2655` steps. The second pass reads at most `m` words,
+which matters because its work grows quadratically.
+
+The [same script](bounds.py) compares 36 combinations of lengths and
+counts, including a count above the limit and the largest unsigned word.
+For 4,096 readings the original length-only grant stays at 3,877,484
+steps, 5,120 cells and 9,383,613 guest instructions. Both modules fit
+one page. The added gate increases the file from 839 to 935 bytes.
+
+| Requested | Steps | Cells | Guest limit |
+| ---: | ---: | ---: | ---: |
+| 0 | 985,708 | 4,096 | 2,808,029 |
+| 1 | 985,735 | 4,098 | 2,808,097 |
+| 8 | 986,540 | 4,112 | 2,809,973 |
+| 64 | 1,031,788 | 4,224 | 2,913,181 |
+| 511 | 3,866,215 | 5,118 | 9,358,027 |
+| 512 | 3,877,484 | 5,120 | 9,383,645 |
+
+The script generates a permutation after both compilations and
+substitutes the unsigned maximum and a tied second place. At the
+eight-result grant the original denies before staging and spends
+no credit. The counted module makes one offer, matches the reference
+sort and uses 939,435 steps, 4,112 cells and 2,698,586 guest instructions.
+
+At 512 results the counted gate costs 32 more guest instructions in
+the ceiling. If the count is unavailable or usually at capacity, the
+length-only client may fit a smaller deployment budget. A host using
+the cheaper eight-result quote must check the count before staging inputs.
+The [compiled proof](../../Proofs/CountTopK.lean) covers the exact offer
+and establishes agreement with the original client precisely when the
+admission decisions agree. [The host checks](../../tests/plugin_handoff.py)
+cover changed arguments, a short grant and a replacement that uses the
+wrong word.
