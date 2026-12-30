@@ -125,8 +125,28 @@ The checker pairs corresponding names, including reader lengths, parameters
 and loop variables, then compares their uses throughout the stage.
 [These tests](../tests/plugin_rename.py) exchange the names of two readers,
 preserving each use. Changing which reader supplies a length fails.
-Each name must have a consistent partner throughout the stage. Reusing
-a name for unrelated bindings in sibling scopes can stop the proof.
+Most slots need a consistent partner throughout the stage. The
+[loop check](../Lorenz/Stream/LocalScan.lean) also lets two ordinary
+`for x in reader` loops reuse `x` where a supplier uses two names.
+Each visit must overwrite the private slot before the body reads it.
+A later read outside the loop can observe an older value after an
+empty scan. The proof keeps that case separate.
+
+The checker can also recognize these changes in a supplier.
+
+- One implementation sets a private flag to one on a match and tests
+  for zero. Another clears a permission flag and tests for nonzero.
+  [The flag proof](../Lorenz/Stream/Polarity.lean) checks initialization
+  through branches and exits. Emitting the changed value would fail.
+- The [range check](../Lorenz/Stream/RangeChecks.lean) compares unsigned
+  bounds in a guard. `(x | y) > 65535` and `(x > 65535) | (y > 65535)`
+  agree because 65535 has all sixteen low bits set. A limit of 6 fails
+  this test. With `x = 4` and `y = 3`, only their bitwise OR exceeds 6.
+- A final `finish out valid` can discard private words just before
+  `return valid`. [The offer proof](../Lorenz/Plugin/Observable.lean)
+  requires the client to reject a zero result. An override such as
+  `accept 1` could expose the discarded words. A raw stream comparison
+  still observes the output even on failure.
 
 A branch can test a single flag with `if flags & 2` or
 `if (flags & 2) == 2`. The [one-bit lemma](../Lorenz/BitTest.lean)

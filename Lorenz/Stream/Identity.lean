@@ -1,11 +1,13 @@
 import Lorenz.BitTest
-import Lorenz.Stream.SlotPairs
+import Lorenz.Stream.LocalScan
+import Lorenz.Stream.Polarity
+import Lorenz.Stream.RangeChecks
 
 /-!
 # Reusing a stage up to slot renaming
 
-All nested visits use the same relation on the caller's frame. A resolved
-query gets a fresh private scope. The check compares its linked definition
+Try one slot relation for the whole frame, then a private scope for each
+visit. A resolved query gets a fresh private scope. The check compares its linked definition
 and actual arguments. Execution costs are allowed to differ.
 -/
 namespace Lorenz.Stream.Identity
@@ -252,13 +254,26 @@ private theorem condition_ok (e : Expr) (env : Env) :
     rw [flag_test,bne_comm]
   · rfl
 
+private def predicate (ns : Names) (a b : Expr) : Check (PLift (∀ l r, Matches ns l r →
+    (a.eval l != 0) = (b.eval r != 0))) :=
+  (do let ⟨e⟩ ← expr ns a b
+      return ⟨fun l r h => congrArg (· != 0) (e l r h)⟩) <|> RangeChecks.compare ns a b
+
+/-- A condition can be compared even when the underlying words differ. -/
+def sameCondition (ns : Names) (a b : Expr) : Check (PLift
+    (∀ l r, Matches ns l r → (a.eval l != 0) = (b.eval r != 0))) := do
+  let ⟨e⟩ ← predicate ns (condition a) (condition b)
+  return ⟨by
+    intro l r h
+    rw [condition_ok a,condition_ok b,e _ _ h]⟩
+
 private def test (ns : Names) : (a b : Test) → Check (PLift
     (∀ rs f g, Related ns f g → Choice ns (a.choose rs f) (b.choose rs g)))
   | .cond a, .cond b => do
-    let ⟨e⟩ ← expr ns (condition a) (condition b)
+    let ⟨e⟩ ← sameCondition ns a b
     return ⟨by
       intro rs f g h
-      rw [Test.choose,Test.choose,condition_ok a,condition_ok b,e _ _ h.env]
+      rw [Test.choose,Test.choose,e _ _ h.env]
       split <;> exact h⟩
   | .probe i a x, .probe j b y => do
     let ⟨reader⟩ ← atom i j
@@ -315,9 +330,8 @@ private theorem branch {a b : Test} (rs : Readers)
 private def Equal (ns : Names) (a b : Block) :=
   a.exits = b.exits ∧ ∀ rs, Same ns (a.code rs) (b.code rs)
 
-/-- The stream retains its slot correspondence across every loop iteration.
-Only actual arguments and the destination use it inside a query call. -/
-private def same (ns : Names) : (a b : Block) → Check (PLift (Equal ns a b))
+/-- Private scans extend the relation just for the nested body. -/
+private def same (localVisits : Bool) (ns : Names) : (a b : Block) → Check (PLift (Equal ns a b))
   | .skip, .skip => return ⟨rfl,fun _ _ _ _ _ h => h⟩
   | .step x, .step y => do
     let ⟨exit,act⟩ ← action ns x y
@@ -332,63 +346,95 @@ private def same (ns : Names) : (a b : Block) → Check (PLift (Equal ns a b))
       rw [ReadCall.apply,ReadCall.apply,reader]
       exact h.write dest (law _ _ _ h.env)⟩
   | .seq x y, .seq a b => do
-    let ⟨l⟩ ← same ns x a
-    let ⟨r⟩ ← same ns y b
+    let ⟨l⟩ ← same localVisits ns x a
+    let ⟨r⟩ ← same localVisits ns y b
     return ⟨by simp [Block.exits,l.1,r.1],by
       intro rs
       rw [Block.code,Block.code,l.1]
       exact (l.2 rs).seq ((r.2 rs).guard _)⟩
   | .branch p x y, .branch q a b => do
     let ⟨pick⟩ ← test ns p q
-    let ⟨l⟩ ← same ns x a
-    let ⟨r⟩ ← same ns y b
+    let ⟨l⟩ ← same localVisits ns x a
+    let ⟨r⟩ ← same localVisits ns y b
     return ⟨by simp [Block.exits,l.1,r.1],by
       intro rs
       rw [Block.code,Block.code]
       exact branch rs (pick rs) (l.2 rs) (r.2 rs)⟩
   | .scan p x, .scan q y => do
-    let ⟨walk⟩ ← scan ns p q
-    let ⟨r⟩ ← same ns x y
-    return ⟨rfl,by
-      intro rs
-      rw [Block.code,Block.code,walk.visits,walk.inputs,r.1]
-      apply Same.seq
-      · intro f g _ _ h
-        simp only [Prog.run,sem,Act.apply]
-        rw [h.cursors]
-        exact h.move _
-      apply Same.seq
-      · apply Same.loop
-        apply Same.guard
+    match localVisits, hp : p, hq : q with
+    | true, .each i a, .each j b =>
+      let ⟨reader⟩ ← atom i j
+      let ⟨fresh⟩ ← LocalScan.apart ns a b
+      let ⟨depth⟩ ← LocalScan.balanced x
+      let ⟨exits,law⟩ ← same true ((a,b)::ns) x y
+      return ⟨rfl, by subst j; rw [hp,hq]; exact LocalScan.run i fresh depth exits law⟩
+    | _,_,_ =>
+      let ⟨walk⟩ ← scan ns p q
+      let ⟨r⟩ ← same localVisits ns x y
+      return ⟨rfl,by
+        intro rs
+        rw [Block.code,Block.code,walk.visits,walk.inputs,r.1]
         apply Same.seq
-        · exact fun f g _ _ => walk.advance f g
-        · exact r.2 rs
-      · exact fun _ _ _ _ h => leave h⟩
+        · intro f g _ _ h
+          simp only [Prog.run,sem,Act.apply]
+          rw [h.cursors]
+          exact h.move _
+        apply Same.seq
+        · apply Same.loop
+          apply Same.guard
+          apply Same.seq
+          · exact fun f g _ _ => walk.advance f g
+          · exact r.2 rs
+        · exact fun _ _ _ _ h => leave h⟩
   | _, _ => failure
 
-private def verify (ns : Names) (a b : Func) : Check (PLift
+def result (f : Frame) : List Word × Word := (f.output.reverse,f.env "$result")
+
+/-- A comparison may first simplify the terminal block if it proves
+preservation of exactly the result observed by its caller. -/
+abbrev Normalize {α : Type} (observe : List Word × Word → α) :=
+  (b : Block) → Check {p : Block // ∀ rs f,
+    observe (result (((b.code rs).run sem f 0).1)) =
+    observe (result (((p.code rs).run sem f 0).1))}
+
+private def verify (localVisits : Bool) (ns : Names) (a b : Func) (observe : List Word × Word → α)
+    (normalize : Normalize observe) : Check (PLift
     (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
-      ∀ rs args, a.run rs args = b.run rs args)) := do
+      ∀ rs args, observe (a.run rs args) = observe (b.run rs args))) := do
   let ⟨count,arity,init⟩ ← start ns a b
-  let ⟨result⟩ ← lookup "$result" "$result" ns
-  let ⟨_,law⟩ ← same ns a.body b.body
+  let ⟨key⟩ ← lookup "$result" "$result" ns
+  let ⟨x,hx⟩ ← normalize a.body
+  let ⟨y,hy⟩ ← normalize b.body
+  let ⟨_,left,right,_,law⟩ ← Polarity.compare (same localVisits ns) x y
   return ⟨count,arity,by
     intro rs args
     have done := law rs _ _ 0 0 (init rs args)
+    refine (hx rs (a.start rs args)).trans (Eq.trans ?_ (hy rs (b.start rs args)).symm)
+    apply congrArg observe
+    change Polarity.result x rs (a.start rs args) 0 = Polarity.result y rs (b.start rs args) 0
+    rw [left rs _ _,right rs _ _]
     exact Prod.ext (congrArg (fun sink : Sink => sink.data.reverse) done.sink)
-      (done.env _ _ result)⟩
+      (done.env _ _ key)⟩
 
 /-- A syntax limit failure rules out even the ordinary transducer fallback.
 An inconclusive comparison still permits that separate proof. -/
-def compare (a b : Func) : Except Unit (Option (PLift
-    (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
-      ∀ rs args, a.run rs args = b.run rs args))) := do
+def compareBy (a b : Func) (observe : List Word × Word → α) (normalize : Normalize observe) :
+    Except Unit (Option (PLift
+      (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
+        ∀ rs args, observe (a.run rs args) = observe (b.run rs args)))) := do
   let some xs := bindings? a.body | throw ()
   let some ys := bindings? b.body | throw ()
   unless a.readers.length + a.params.length ≤ limit &&
       b.readers.length + b.params.length ≤ limit do throw ()
-  let law := do verify (← propose a b xs ys) a b
-  return (law.run limit).map Prod.fst
+  let some (ns,fuel) := (propose a b xs ys).run limit | return none
+  if let some (ok,_) := (verify false ns a b observe normalize).run fuel then return some ok
+  return ((verify true (LocalScan.hide a.body b.body ns) a b observe normalize).run fuel).map Prod.fst
+
+/-- Raw stream callers can inspect the output even for a zero return. -/
+def compare (a b : Func) : Except Unit (Option (PLift
+    (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
+      ∀ rs args, a.run rs args = b.run rs args))) :=
+  compareBy a b id (fun p => pure ⟨p,fun _ _ => rfl⟩)
 
 /-- Callers requiring literal equality of both headers keep that stronger result. -/
 def check? (a b : Func) : Option (PLift (a.readers = b.readers ∧ a.params = b.params ∧

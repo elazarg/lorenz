@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Agreement
+import Lorenz.Plugin.Observable
 import Lorenz.Plugin.Relink
 import Lorenz.Stream.Correspondence
 import Lorenz.Stream.Identity
@@ -21,6 +21,7 @@ def Entry.compare (a b : Entry) : Except String (PLift (a.service.Same b.service
     | throw "cannot prove matching offers within the stream comparison limit"
   if let some ⟨rd,words,run⟩ := law then
     return ⟨⟨rd,words,fun rs args _ _ => by simp only [service,offer,run]⟩⟩
+  if let some law := Observable.compare? a b then return law
   let x ← recognize a
   let y ← recognize b
   if p : a.provider.params.length = b.provider.params.length then

@@ -59,7 +59,7 @@ def main : IO Unit := do
     let report ← IO.Process.output {cmd := "lean", args := #[s!"examples/{file}.lean"]}
     unless report.exitCode == 0 do
       throw (IO.userError s!"{file} example failed\n{report.stdout}{report.stderr}")
-  for file in ["Gates", "Cut", "Owner", "Timing", "Plugin", "Wasm", "Affine", "Algebra", "CompilerProof", "GpuModel", "GpuElf", "GpuNative", "GpuProof", "Scalar", "Loan", "Transition", "Search", "Stream", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
+  for file in ["Gates", "Cut", "Owner", "Timing", "Plugin", "Wasm", "Affine", "Algebra", "CompilerProof", "GpuModel", "GpuElf", "GpuNative", "GpuProof", "Scalar", "Loan", "Transition", "Search", "Stream", "StreamIdentity", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
     let result ← IO.Process.output {cmd := "lean", args := #["--run", s!"tests/{file}.lean"]}
     IO.print result.stdout
     IO.eprint result.stderr
@@ -76,7 +76,8 @@ def main : IO Unit := do
       "plugin_varint.py", "plugin_byte_input_host.py",
       "plugin_repeat.py", "repeat_rows.py", "plugin_scans.py", "plugin_visits.py", "plugin_update.py", "plugin_files.py",
       "plugin_packed.py", "plugin_packed_host.py", "plugin_delta.py", "plugin_topk.py", "plugin_cap.py",
-      "plugin_same.py", "plugin_bit_conditions.py", "plugin_rename.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_queries.py", "plugin_caps.py", "plugin_telemetry.py", "plugin_infer.py",
+      "plugin_same.py", "plugin_bit_conditions.py", "plugin_rename.py", "plugin_ranges.py",
+      "plugin_polarity.py", "plugin_observable.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_queries.py", "plugin_caps.py", "plugin_telemetry.py", "plugin_infer.py",
       "plugin_frequencies.py", "plugin_choice.py", "plugin_objective.py",
       "plugin_handoff.py", "plugin_cascade.py", "plugin_alarms.py",
       "plugin_ports.py", "plugin_ports_host.py", "plugin_ports_meter.py",
