@@ -251,6 +251,35 @@ uses a literal count of four and an early break. It sends the ULEB128
 bytes `[229,142,38]`. The [comparison](../experiments/repeat/README.md)
 measures module size, source prices and guest instructions separately.
 
+### Count only possible visits
+
+A stream can write `repeat min(count, len(history))`. It takes a
+snapshot of the count. Changing `count` in the body cannot extend the
+scan. When the checker proves that the snapshot is bounded by a reader
+length, `steps infer` can charge for the input size even without a
+literal cap. Both arms of a branch must preserve the bound. An
+unconstrained reassignment before the snapshot loses that fact.
+
+For a body costing at most `b` steps per visit, a maximum reader
+length `n` and a static limit `k`, the [scan proof](../Lorenz/Stream/Countdown.lean)
+charges at most
+
+```text
+1 + b * min(n, k) + 2 * min(n + 1, k)
+```
+
+The first step enters the loop. A dynamic attempt spends two steps
+to advance and check the counter. A short scan can make one last
+attempt at zero. Reaching `k` leaves no attempt for that test.
+Evaluating and saving the count is separate. A literal repeat has
+no counter.
+
+The [inference rule](../Lorenz/Stream/ScanCost.lean) currently needs a
+constant cost bound for the repeated body. It keeps the structural
+price when the proof fails. A declared `budget steps` can still use
+that price. Pin the budget if the exact admission threshold matters
+across builds. A changed inferred price also changes the Wasm gate.
+
 ## Keep policy separate from the batch
 
 The [payout example](../examples/plugins/payout.lor) takes two inputs.
@@ -631,7 +660,7 @@ values in order of first appearance. This request offers `[7,9,3]`.
 ```sh
 win=examples/plugins/window.lor
 "$l" price "$win" 6 --words 1,4
-"$l" trace "$win" 5,7,9,7,3,2 6400 14 1 1 1 4
+"$l" trace "$win" 5,7,9,7,3,2 330 14 1 1 1 4
 ```
 
 At the command line, pass every word in stage order to `--words`.
@@ -650,13 +679,15 @@ uses the same two top-k stages to offer the largest rises. The value
 sensor=examples/plugins/cascade.lor
 "$l" compile "$sensor" "$dir/sensor.wasm" --pages 1 --bytes 2048
 "$l" certify "$sensor" "$dir/sensor.wasm" --lengths 10 --words 10,10,10,2,10,4 --quote-json
-node tools/plugin.mjs "$dir/sensor.wasm" 2,30,3,7,20,6,4294967295,9,31,7 25244 30 1 1 10 10 10 2 10 4
+node tools/plugin.mjs "$dir/sensor.wasm" 2,30,3,7,20,6,4294967295,9,31,7 6070 30 1 1 10 10 10 2 10 4
 ```
 
 The six words are the first three scan limits, the minimum rise,
 the number of averages to inspect and the requested number of results.
-Only two rises qualify. The host sees one offer of `[13,8]`. With
-29 cells the same request denies before reading the samples. The
+At length ten the four bounded scans reserve 125, 155, 207 and 267
+steps. The entire request needs a grant of 6,070 steps. With 6,069
+the gate declines before the first load. Only two rises qualify and
+the host sees one offer of `[13,8]`. With 29 cells the same request denies before reading the samples. The
 reservation must also cover inputs without missing readings.
 
 ## Zip or merge two inputs

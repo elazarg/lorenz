@@ -39,12 +39,47 @@ private theorem choose_ok {a b : Loan.Bound} {x y : Expr} {w : Env}
     exact Price.threshold_ok cut right left
   exact Price.larger_ok left right
 
+/-- Two linear terms saturating at adjacent integers have no input
+between their caps. One comparison covers both, including the extra
+counter test at the end of a short scan. -/
+private def sumPrice (a b : Loan.Bound) (x y : Expr) : Expr :=
+  match a, b with
+  | .mul (.lit u) (.capped k), .mul (.lit v) (.capped m) =>
+    if max k m ≤ min k m + 1 then
+      Price.threshold (max k m)
+        (.bin .mul (.const (BitVec.ofNat 32 (u+v))) (.get 0))
+        (.const (BitVec.ofNat 32 (u*k+v*m)))
+    else .bin .add x y
+  | _, _ => .bin .add x y
+
+private theorem sumPrice_ok {a b : Loan.Bound} {x y : Expr} {w : Env}
+    (left : Price.Computes w x (a.eval (w 0).toNat))
+    (right : Price.Computes w y (b.eval (w 0).toNat)) :
+    Price.Computes w (sumPrice a b x y) (a.eval (w 0).toNat + b.eval (w 0).toNat) := by
+  unfold sumPrice
+  split
+  · rename_i u k v m
+    split
+    · have input : Price.Computes w (.get 0) (w 0).toNat := ⟨_,rfl,fun _ => rfl⟩
+      have h := Price.threshold_ok (max k m) (Price.mul (Price.literal (u+v)) input)
+        (Price.literal (u*k+v*m))
+      simp only [Loan.Bound.eval]
+      split at h
+      · rw [Nat.min_eq_left (show (w 0).toNat ≤ k by omega),
+          Nat.min_eq_left (show (w 0).toNat ≤ m by omega), ← Nat.add_mul]
+        exact h
+      · rw [Nat.min_eq_right (show k ≤ (w 0).toNat by omega),
+          Nat.min_eq_right (show m ≤ (w 0).toNat by omega)]
+        exact h
+    exact Price.add left right
+  exact Price.add left right
+
 private def lowerPrice : Loan.Bound → Expr
   | .lit n => .const (BitVec.ofNat 32 n)
   | .size => .get 0
   | .depth => bitLength
   | .capped k => Price.threshold k (.get 0) (.const (BitVec.ofNat 32 k))
-  | .add a b => .bin .add (lowerPrice a) (lowerPrice b)
+  | .add a b => sumPrice a b (lowerPrice a) (lowerPrice b)
   | .mul a b => .bin .mul (lowerPrice a) (lowerPrice b)
   | .join a b => choose a b (lowerPrice a) (lowerPrice b)
 
@@ -60,7 +95,7 @@ private theorem lowerPrice_ok (b : Loan.Bound) (w : Env) :
     have h := Price.threshold_ok k early (Price.literal k)
     rw [show (if (w 0).toNat < k then (w 0).toNat else k) = min (w 0).toNat k by split <;> omega] at h
     exact h
-  | add a b ha hb => exact Price.add ha hb
+  | add a b ha hb => exact sumPrice_ok ha hb
   | mul a b ha hb => exact Price.mul ha hb
   | join a b ha hb => exact choose_ok ha hb
 

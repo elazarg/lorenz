@@ -2,6 +2,7 @@ import Lorenz.Loan.Price
 import Lorenz.Stream.ByReader
 import Lorenz.Stream.Width
 import Lorenz.Stream.ExitWidth
+import Lorenz.Stream.ScanCost
 
 /-!
 # Public prices by reader
@@ -107,13 +108,19 @@ private def uniform {b work arity p} (q : Checked b work arity p) :
 def steps (fn : String) (readers params : List String) (body : Block) (policy : StepPolicy Ceiling) :
     Except String ((q : Work readers params body) ×
       Option (RateQuote body true readers.length q.bill)) := do
-  let inferred := Work.structural readers params body
+  let raw := Work.structural readers params body
+  let inferred := (ScanCost.bySize readers params body).getD raw
   match policy with
   | .infer => return ⟨inferred, none⟩
   | .check (.common b) | .publish (.common b) =>
     if ok : inferred.bill.fits b = true then
       if let .publish _ := policy then return ⟨inferred.publish b ok, none⟩
       return ⟨inferred, none⟩
+    -- The two formulas are independent proofs. Retain any explicit
+    -- ceiling already justified by the original structural rule.
+    if ok : raw.bill.fits b = true then
+      if let .publish _ := policy then return ⟨raw.publish b ok, none⟩
+      return ⟨raw, none⟩
     throw s!"cannot prove '{fn}' pass step estimate {inferred.bill} ≤ {b}"
   | .check (.readers p) | .publish (.readers p) =>
     let proof ← check fn readers body true p

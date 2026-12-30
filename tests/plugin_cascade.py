@@ -20,6 +20,11 @@ def csv(xs):
     return ",".join(map(str, xs))
 
 
+def scan(n, cap, body, fixed):
+    # Each test costs two, including the zero probe if fuel remains.
+    return min(n, cap)*body + 2*min(n+1, cap) + fixed
+
+
 def sensor(data, words):
     recent, clean, smooth, floor, rises, requested = words
     # Quote each pass at the previous bound even when samples are missing.
@@ -28,7 +33,9 @@ def sensor(data, words):
     c = min(b, smooth, 256)
     d = min(c, rises, 160)
     k = min(d, requested, 512)
-    steps = 5645 + 5389 + 4879 + 4015 + 240*d + 2655 + k*(11*k + 16) + 7 + 14
+    steps = (scan(len(data), 512, 9, 13) + scan(a, 384, 12, 13)
+             + scan(b, 256, 17, 15) + scan(c, 160, 23, 15)
+             + 240*d + 2655 + k*(11*k + 16) + 7 + 14)
     price = (steps, len(data) + a + b, csv([a, b, c, d, k]))
 
     samples = [min(x, 65535) for x in data[::-1][:b] if x != MASK][:c]
@@ -66,7 +73,8 @@ def windows():
             else:
                 xs = xs[start:start+count]
         n = widths[-1]
-        price = (5*6173 + n*(10*n + 14) + 5 + 14, len(data) + sum(widths[:2]), csv(widths))
+        copy = sum(scan(m, 512, 10, 29) for m in [len(data), *widths[:-1]])
+        price = (copy + n*(10*n + 14) + 5 + 14, len(data) + sum(widths[:2]), csv(widths))
         yield data, words, price, None if xs is None else list(dict.fromkeys(xs))
 
 
@@ -127,13 +135,13 @@ def delay(tmp, wasm, case):
     eager.write_bytes(b[:start] + b[split:end] + b[start:split] + b[end:])
     data, words, (steps, cells, _), payload = case
     quotes = []
-    for image, missing, limit in ((eager, 126, 146), (wasm, 84, 104)):
+    for image, missing, limit in ((eager, 158, 178), (wasm, 116, 136)):
         q = json.loads(invoke("certify", CASCADE, image, "--lengths", len(data),
                               "--words", csv(words), "--quote-json"))
         assert q["guest"]["denialOps"].pop("steps") == limit
         quotes.append(q)
         meter = Module(image.read_bytes()) if WABT else None
-        for grant, ops in ((steps-1, missing), (steps, 4297)):
+        for grant, ops in ((steps-1, missing), (steps, 4329)):
             args = [grant, cells, 1, 1, *words]
             tag = 4 if grant == steps else 0
             run = invoke("trace", CASCADE, "--wasm", image, csv(data), *args)
@@ -226,7 +234,7 @@ if __name__ == "__main__":
         tmp = Path(folder)
         run(tmp, CASCADE, readings())
         # Compare a single inlined reference with five windows feeding the same consumer.
-        run(tmp, WINDOW, [([2, 1, 1], [0, 3], (6184 + 3*44, 9, 3), [2, 1])], shared=False)
+        run(tmp, WINDOW, [([2, 1, 1], [0, 3], (scan(3, 512, 10, 29) + 11 + 3*44, 9, 3), [2, 1])], shared=False)
         repeated = tmp / "windows.lor"
         stages = "then window width <= arg(1) "*4 + "then distinct"
         repeated.write_text(WINDOW.read_text().replace("then distinct", stages))

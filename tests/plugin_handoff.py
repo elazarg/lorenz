@@ -70,7 +70,10 @@ def several():
         for x, y in product((0, 2, 5, MASK), repeat=2):
             a = min(n, 7, x)
             b = min(max(a, p), 7, y)
-            price = (140 + 3*b, n + p + b + max(a, b), f"{a},{b}")
+            copies = 2*min(n, 7) + 2*min(n+1, 7) + 11
+            m = max(a, p)
+            suffix = 9*min(m, 7) + 2*min(m+1, 7) + 13
+            price = (copies + suffix + 11 + 3*b, n + p + b + max(a, b), f"{a},{b}")
             yield [[0]*n, [1]*p], [42, x, y], price, [42]*min(a, y)
 
 
@@ -112,7 +115,8 @@ def application(src):
                 if k <= 512:
                     out = sorted(data, reverse=True)[:k]
             else:
-                steps, args = 6184 + m*(10*m + 14), [start, k]
+                scan = 10*min(n, 512) + 2*min(n+1, 512) + 29
+                steps, args = scan + 11 + m*(10*m + 14), [start, k]
                 if k <= 512 and start + k <= n:
                     out = list(dict.fromkeys(data[start:start+k]))
             yield [data], args, (steps, n + 2*m, m), out

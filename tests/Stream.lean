@@ -6,6 +6,16 @@ open Lorenz
 open Scalar (Word)
 open Stream
 
+-- Only the actual reader length is bounded at entry. An arbitrary
+-- parameter with the same internal name must not inherit that fact.
+private def tracked : Block :=
+  .repeatWord "ctr" (.var "len(xs)") (.step (.emit (.lit 1)))
+
+#guard (ScanCost.bySize ["xs"] [] tracked).isSome
+#guard (ScanCost.bySize ["xs"] ["len(xs)"] tracked).isNone
+#guard (ScanCost.bySize ["xs"] [] (.repeatWord "ctr" (.var "len(xs)")
+  (.step (.assign "ctr" (.lit 1))))).isNone
+
 private def readStream (source : String) (helpers : List Scalar.Helper := []) :
     Except String (Func × List String) := do
   let "stream" :: rest ← Scalar.lex source | throw "expected stream"
