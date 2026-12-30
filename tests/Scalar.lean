@@ -45,8 +45,8 @@ def main : IO Unit := do
     let strict := if raw.all Char.isDigit then raw.toNat? else none
     unless Lorenz.decimal? raw == strict && Lorenz.decimal? raw (separators := true) == raw.toNat? do
       throw (IO.userError s!"decimal literal mismatch for '{raw}'")
-  let toks ← IO.ofExcept (lex "use \"sub/file.lor\"; // comment\r\na_1<<2 <= 0x34")
-  unless toks == ["use", "\"sub/file.lor\"", ";", "a_1", "<<", "2", "<=", "0x34"] do
+  let toks ← IO.ofExcept (lex "use \"sub/a&&b||c.lor\"; // comment\r\na_1<<2 <= 0x34")
+  unless toks == ["use", "\"sub/a&&b||c.lor\"", ";", "a_1", "<<", "2", "<=", "0x34"] do
     throw (IO.userError "lexer mismatch")
   let (e, rest) ← IO.ofExcept (parseExpr [] ["len(a)", "r.x"] (← IO.ofExcept (lex "len(a) - r.x in b")))
   unless rest == ["in", "b"] && e.cost == 3 && e.eval (bind ["len(a)", "r.x"] [8, 3]) == 5 do
@@ -57,6 +57,8 @@ def main : IO Unit := do
     ("7 / 0", 0), ("7 % 0", 7), ("0xFFFFFFFF / 2", 0x7FFFFFFF),
     ("0x80000000 >> 31", 1), ("1 << 0xffffffff", 0), ("3 << 1 + 2", 24),
     ("1 | 8 ^ (15 & 9)", 1), ("~0", 0xffffffff),
+    ("2 & 1", 0), ("(2 != 0) & (1 != 0)", 1),
+    ("2 | 1", 3), ("(2 != 0) | (1 != 0)", 1),
     ("select(!0, min(7,8), max(10,11))", 7), ("select(0, 10, max(10,11))", 11)
   ] do checkExpr src val
   for bad in ["4294967296", "0x", "0x7G", "1x", "min(0)", "unbound", "len(a)",

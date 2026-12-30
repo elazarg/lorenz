@@ -204,7 +204,15 @@ private def expr (helpers : List Helper) (names : List String) : Nat → Nat →
     let mut compared := false
     for _ in [:257] do
       let t :: rest ← get | return e
-      let some (op, p) := binary t | return e
+      let some (op, p) := binary t | do
+        -- Only diagnose infix word operators. Exit guards use '&&' legally.
+        if t == "&&" || t == "||" then
+          set rest
+          let bit := if t == "&&" then "&" else "|"
+          throw (s!"unsupported '{t}' in word expressions. " ++
+            s!"Bitwise '{bit}' evaluates both tests in '(x != 0) {bit} (y != 0)'. " ++
+            "Use 'if' statements to short-circuit")
+        return e
       if p < prec then return e
       if p == 2 then
         if compared then throw "parenthesize nested comparisons"

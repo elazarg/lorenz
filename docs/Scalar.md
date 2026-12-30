@@ -91,6 +91,10 @@ the selected path contribute to the measured steps.
   `x % 0` gives `x`.
 - Tests use nonzero for true. Comparisons and `!` produce zero or one.
   Right shifts insert zeros. Either shift by 32 or more produces zero.
+- To combine tests, use `(x != 0) & (y != 0)` or `(x != 0) | (y != 0)`.
+  Both sides run. On raw words `&` and `|` work bit by bit, so `2 & 1`
+  is zero even though both words are nonzero. Use nested `if` statements
+  to skip the second test. Word expressions reject `&&` and `||`.
 - From tightest to loosest, precedence is unary `-`, `~`, `!`, then
   `* / %`, then `+ -`, then `<< >>`, then `&`, `^`, `|`, then comparisons
   `== != < <= > >=`. Binary arithmetic associates to the left. Parenthesize

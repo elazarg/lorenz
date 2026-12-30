@@ -1,4 +1,4 @@
-"""Check that else-if has the scope, nesting cost and price of a braced conditional."""
+"""Check word tests and the scope, nesting cost and price of else-if."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +25,17 @@ def branches(path, header, limit, value, tail):
         for body in [prefix + "if i {}", prefix + nested + " if i {}"]:
             write(body)
             expect("unknown word 'i'", invoke("check", path, reject=True))
+
+    # A comparison spans lines so the error must identify the operator itself.
+    for op, bit in [("&&", "&"), ("||", "|")]:
+        write(f"if (x > 0\n    {op}\n    x < 8) {{}}")
+        error = invoke("check", path, reject=True)
+        expect(f":3: unsupported '{op}' in word expressions", error)
+        expect(f"Bitwise '{bit}' evaluates both tests", error)
+        expect(f"(x != 0) {bit} (y != 0)", error)
+        expect("'if' statements to short-circuit", error)
+        write(f"if (x > 0) {bit} (x < 8) {{}} // && and ||")
+        invoke("check", path)
 
     write("if x {}\nelse if x {}\nelse if missing\n{}")
     expect(":4: unknown word 'missing'", invoke("check", path, reject=True))
