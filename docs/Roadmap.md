@@ -57,11 +57,13 @@ an algorithm changes, and what work it takes to establish that guarantee.
    cuts the ceiling from 830 to 576 operations per candidate. This can
    still cost more than a short request. Test sharing work across
    candidates and account for installation separately.
-3. **Which language feature earns its cost?** Compare record scans with
-   the mutable table on repeated, grouped and distinct keys. Count
-   source complexity, proof obligations, memory, reserved work and
-   measured operations. Add a general building block only if it helps
-   a second application and preserves predictable failure.
+3. **Which language feature earns its cost?** A [grouping experiment](../experiments/review/grouping/README.md)
+   beats the C control on 256 distinct payees, loses on 16 cycling keys
+   and reserves 83,958 steps for a six-word message. The record scan
+   needs 577. Try pricing nested scans by the available records and
+   updating named fields on pending output. Require a benefit on the
+   device telemetry workload too. Compare proof effort, program size,
+   grants and measured instructions before choosing a default.
 
 ## What counts as evidence
 
