@@ -49,6 +49,9 @@ A caller can limit its requested output allocation with `upto`.
 - `update dst[i] as old = old + 1 into hit;` changes a single word
   of the unfinished segment. The unsigned index counts from the start
   of **this pass**, even after a `finish`. See [pending output](#pending-output).
+- `if index x = i in dst { ... }` reads one pending word. It takes
+  the optional `else` arm on a miss. The destination still cannot be
+  used as a general input array.
 - Expressions use the shared unsigned 32-bit scalar language, including
   previously defined word helpers and `len(reader)`.
 - `if condition { ... } else { ... }` takes the first branch on a nonzero
@@ -110,6 +113,22 @@ After emitting 7, committing it and emitting 11, only index 1 is
 writable. Discarding that second segment leaves no writable word.
 The next emission reuses index 1. The caller's existing destination
 and the input readers remain inaccessible to updates.
+
+Use `if index` to inspect the same unfinished segment. For example,
+after emitting `5`, keeping it and then emitting `8`, this reads
+the second word only if `i` is 1. The old word is in scope within
+the success arm. The miss leaves `answer` unchanged.
+
+```lorenz
+let answer = 99;
+if index x = i in dst { set answer = x; }
+```
+
+The [read proof](../Lorenz/Stream/RowAccess.lean) uses an update that
+puts back the same word. A hit leaves the segment unchanged. A miss
+cannot expose a committed word, a discarded word or an earlier request.
+For a record array, use [a named field](PluginRows.md) such as
+`if index prior = i in dst.payee { ... }`. The index then counts records.
 
 ## Reading prices
 

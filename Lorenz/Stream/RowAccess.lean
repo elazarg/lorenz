@@ -2,8 +2,19 @@ import Lorenz.Stream.Until
 
 /-! Checked word addressing for one named field. The private register is
 used only within one statement, before either user continuation runs. -/
-namespace Lorenz.Stream.RowAccess
+namespace Lorenz.Stream
 open Scalar Fold
+
+/-- Writing a pending word back to the same position preserves the
+entire sink, including its committed prefix and high-water mark. -/
+theorem Sink.put_pending {s : Sink} {i : Nat} {w : Word}
+    (found : s.pending? i = some w) : s.put i w = s := by
+  obtain ⟨lo,hi,atWord⟩ := (s.pending?_eq_some_iff i w).mp found
+  simp only [Sink.data,List.reverse_reverse,Array.getElem?_toList] at atWord
+  obtain ⟨h,rfl⟩ := Array.getElem?_eq_some_iff.mp atWord
+  simp [Sink.put,lo,hi,Array.set_getElem_self]
+
+namespace RowAccess
 
 /-- Word number in delivery order, computed without wrapping. -/
 def position (d k : Nat) (e : Expr) (f : Frame) : Nat :=
@@ -88,6 +99,19 @@ def probe (d k reader : Nat) (e : Expr) (x : String) (yes no : Block) : Block :=
     .seq (checked d k e (.branch g (flagBlock 1) (flagBlock 0)) (flagBlock 0))
       (.branch (.cond (.var "$ordinal")) yes no)
   else checked d k e (.branch g yes no) no
+
+-- A constant overflow removes the update and its binding of x. Drop
+-- the unreachable arm too, so its variable needs no target slot.
+private def onHit (d k : Nat) (e : Expr) (yes : Block) : Block :=
+  match e with
+  | .lit i => if i.toNat * d + k < 2^32 then yes else .skip
+  | _ => yes
+
+/-- Expose the old word in the success arm of a pending read. A plain
+word array has stride one and field zero. -/
+def pending (d k : Nat) (e : Expr) (x : String) (yes no : Block) : Block :=
+  .seq (update d k e x (.var x) "$found")
+    (.branch (.cond (.var "$found")) (onHit d k e yes) no)
 
 variable {d k : Nat} (field : k < d) (fits : d < 2^32)
 include field fits
@@ -210,4 +234,32 @@ theorem probe_exec (rs : Readers) (reader : Nat) (e : Expr) (x : String)
       cases (readAt rs reader)[position d k e f]? <;> rfl
     · rfl
 
-end Lorenz.Stream.RowAccess
+/-- A miss includes overflow, the committed prefix, and the uninitialized
+suffix. In both cases the continuation sees the original sink. -/
+theorem pending_exec (rs : Readers) (e : Expr) (x : String)
+    (yes no : Block) (f : Frame) :
+    let j := position d k e f
+    let s := staged d k e f
+    exec rs (pending d k e x yes no) f =
+      match if j < 2^32 then f.sink.pending? j else none with
+      | some w => exec rs yes ((s.write x w).write "$found" 1)
+      | none => exec rs no (s.write "$found" 0) := by
+  have stop : (update d k e x (.var x) "$found").exits = false := by
+    unfold update checked
+    split <;> split <;> rfl
+  simp only [pending,exec_seq,stop,Bool.false_and,Bool.false_eq_true,ite_false,
+    update_exec field fits]
+  by_cases h : position d k e f < 2^32
+  · rw [ite_eq_left h]
+    cases found : f.sink.pending? (position d k e f) with
+    | none => simp [exec_if,Expr.eval,Expr.run,Frame.env_write]
+    | some w =>
+      have same := (Sink.put_pending found).trans (staged_sink d k e f).symm
+      have arm : onHit d k e yes = yes := by
+        cases e <;> first | rfl | exact ite_eq_left h
+      simp [arm,exec_if,Expr.eval,Expr.run,Frame.env_write,same,-staged_sink]
+      rfl
+  · simp [h,exec_if,Expr.eval,Expr.run,Frame.env_write]
+
+end RowAccess
+end Lorenz.Stream

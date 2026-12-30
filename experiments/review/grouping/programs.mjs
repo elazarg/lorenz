@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 const example = name => readFileSync(new URL('../../../examples/plugins/' + name, import.meta.url), 'utf8')
 const rows = example('allowance-rows.lorlib')
 const report = rows.slice(rows.indexOf('stream reportAllowance'))
-export const variants = ['rows', 'last', 'two', 'marks', 'slots', 'suffix', 'hybrid', 'counted', 'namedSlots', 'named']
+export const variants = ['rows', 'last', 'two', 'marks', 'slots', 'suffix', 'hybrid', 'counted', 'namedSlots', 'named', 'table', 'boundedTable']
 
 // Index positions, never key bits. Tree leaves are eight scalar masks,
 // sufficient for every request admitted at the client's 512-word cap.
@@ -83,6 +83,29 @@ function suffix(pay, hybrid, counted) {
   if !aligned { set ${pay ? 'left = 1' : 'valid = 0'}; }`
 }
 
+// Search only the rows already emitted, then update a match or append
+// the next distinct key. The bounded variant first checks its 256-row cap.
+function table(pay, bounded) {
+  const j = bounded ? 'row & 255' : 'row'
+  const key = pay ? 'payee' : 'device'
+  return `let row = 0;
+  let found = 0;
+  repeat len(batch) / 2 {
+    if index prior = ${j} in dst.${key} {
+      if prior == p.${key} { set found = 1; break; }
+    } else { break; }
+    set row = row + 1;
+  }
+  if found {
+    ${pay ? `update dst[${j}].total as old = old + p.amount into found;`
+           : `update dst[${j}].count as old = old + 1 into found;
+              update dst[${j}].peak as old = max(old,p.value) into found;`}
+  } else {
+    ${pay ? 'emit dst {payee = p.payee, total = p.amount, limit = 0};'
+           : 'emit dst {device = p.device, count = 1, peak = p.value};'}
+  }`
+}
+
 export function program(pay, kind) {
   const counted = kind === 'counted'
   const marks = kind === 'marks', hybrid = kind === 'hybrid' || counted
@@ -106,6 +129,8 @@ export function program(pay, kind) {
   const id = 'p.' + key, x = pay ? 'p.amount' : 'p.value'
   const [init, body] = {
     rows: ['', scan],
+    table: ['', table(pay,false)],
+    boundedTable: ['', table(pay,true)],
     last: ['let a = 0;', `if (i == 0) | (p.${key} != a) {
       set a = p.${key}; ${scan}
     }`],
@@ -131,7 +156,7 @@ stream ${pay ? 'groupPayments' : 'summarize'}(mut array dst ${flat ? '' : fields
   ${pay ? '' : 'let valid = 1;'}
   ${raw ? suffix(pay,hybrid,counted) : `${init}
   for p at i in batch {
-    ${marks || kind === 'named' ? `if len(batch) > 512 { set ${pay ? 'left = 1' : 'valid = 0'}; break; }` : ''}
+    ${marks || kind === 'named' || kind === 'boundedTable' ? `if len(batch) > 512 { set ${pay ? 'left = 1' : 'valid = 0'}; break; }` : ''}
     ${pay ? `if (p.amount == 0) | (p.amount > left) { set left = 1; break; }
     set left = left - p.amount;` : ''}
     ${body}

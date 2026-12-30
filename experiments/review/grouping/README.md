@@ -27,6 +27,10 @@ as the baseline. The consumer stays unchanged.
 * `counted` uses `len(batch)/2` for the hybrid's visit bound.
 * `namedSlots` uses record fields for updates. `named` also uses
   record fields to probe a suffix, with a count bounded by the input.
+* `table` searches [pending records](../../../docs/Stream.md#pending-output)
+  in order, appending a new one only on a miss. `boundedTable` checks
+  the 256-pair limit and masks the row number with 255. The checker
+  can then omit the word-address overflow guard.
 
 The [driver](check.mjs) checks original and independently [metered](../policy-control/meter.mjs)
 one-page guests against a JS Map oracle. It checks status, ordered lookups,
@@ -82,3 +86,20 @@ Payment call reservations fall from 257 to four. At 256 distinct
 payees, counted executes 941,286 instructions versus hybrid's 940,767.
 This is an improvement in the short request's reservation. The scan
 still repeats work for each distinct payee.
+
+## Reusing pending records as a table
+
+| Payment variant | Grouped | Cycle of 16 | Distinct | Guest ceiling for 256 pairs | Steps for three pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rows | 753,130 | 286,978 | 2,874,538 | 3,396,780 | 577 |
+| Table | 44,376 | 131,638 | 1,627,558 | 3,201,192 | 597 |
+| Bounded table | 42,848 | 122,998 | 1,496,998 | 2,939,048 | 570 |
+
+In the telemetry case the bounded table takes 47,845 instructions
+on grouped devices and 1,465,673 on distinct devices. The original
+scan takes 752,299 and 2,845,513 respectively. All twelve variants
+agree on 146 requests in each application. A smaller ceiling does
+not imply a cheaper contract at every length. At one pair the bounded
+payment table needs 159 source steps and the scan needs 153. Both
+table variants fit the original payment client. Neither satisfies
+the tighter scan contract.

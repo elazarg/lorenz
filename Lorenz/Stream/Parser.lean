@@ -204,6 +204,10 @@ private def Scope.test (s : Scope) : Parser ((Block → Block → Block) × Scop
     expect "="
     let e ← s.expr
     expect "in"
+    if ← accept s.target then
+      if let some k ← fieldIndex s.target s.rows.output then
+        return (RowAccess.pending s.rows.output.length k e x,sx)
+      return (RowAccess.pending 1 0 e x,sx)
     let (i,reader) ← s.reader (allowRows := true)
     let fields := (s.rows.inputs.lookup i).getD []
     if let some k ← fieldIndex reader fields then

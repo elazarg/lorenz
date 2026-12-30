@@ -199,6 +199,62 @@ def field_access(folder):
         assert named.read_bytes() == raw.read_bytes()
 
 
+def pending_reads(folder):
+    # Zero is committed, one is pending and two holds a discarded word.
+    plain = """stream watch(mut array dst, array input, word i) returns word steps infer {
+  emit dst 5; finish dst 1;
+  emit dst 6; emit dst 7; finish dst 0; emit dst 8;
+  let answer = 99;
+  if index x = i in dst { set answer = x; }
+  emit dst answer;
+  return 1;
+}
+plugin watch upto 4 publish with quota(Calls);
+"""
+    # The literal overflow eliminates the whole impossible binding. The
+    # dynamic probe must also miss if its word address would wrap.
+    records = """stream probe(mut array dst {key,total,limit}, array input, word i) returns word steps infer {
+  emit dst {key = 7, total = 11, limit = 5};
+  emit dst {key = 8, total = 17, limit = 6};
+  let answer = 99;
+  if index x = i in dst.total { set answer = x; }
+  let bad = 0;
+  if index impossible = 0x55555555 in dst.total { set bad = impossible; }
+  else { set bad = 1; }
+  emit dst {key = i, total = answer, limit = bad};
+  return 1;
+}
+plugin probe upto 4 publish with quota(Calls);
+"""
+    src = folder / "pending.lor"
+    for old, new, why in [
+            ("in dst.total", "in dst", "requires a field name"),
+            ("in dst.total", "in dst.missing", "unknown field"),
+            ("set answer = x", "set x = 0", "not writable"),
+            ("let bad = 0", "let bad = x", "unknown word")]:
+        src.write_text(records.replace(old, new))
+        expect(why, invoke("check", src, reject=True))
+
+    for program, price in [(plain, (37, 5, None)), (records, (55, 9, None))]:
+        wasm = folder / ("words.wasm" if program == plain else "fields.wasm")
+        src.write_text(program)
+        meter, bill = compile_checked(src, wasm, 1, limit=4)
+        rows, replies = [], []
+        for i in (0, 1, 2, 0x55555555, 0xaaaaaaab, MASK):
+            if program == plain:
+                offset, writes = (1 if i == 1 else None), 5
+                out = [5, 8, 8 if i == 1 else 99]
+            else:
+                offset, writes = (3*i + 1 if i < 2 else None), 9
+                out = [7, 11, 5, 8, 17, 6, i, (11, 17)[i] if i < 2 else 99, 1]
+            loads = [] if offset is None else [(-1, 4*(4+offset))]
+            for r, seen in compare_single(src, wasm, (), meter, bill, rows, replies, [[]], [i],
+                                          price, out, full=i == 1, pending=True):
+                assert seen == loads and r.stores == writes + len(loads)
+        if NODE:
+            assert engine(wasm, rows) == replies
+
+
 def syntax(folder):
     decl = folder / "syntax.lorlib"
     simple = """export collect;
@@ -257,6 +313,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         syntax(Path(tmp))
         field_access(Path(tmp))
+        pending_reads(Path(tmp))
         paired(Path(tmp))
         payments(Path(tmp))
     print("Checked record fields, pending updates, grouped output, entry guards and nested record prices")

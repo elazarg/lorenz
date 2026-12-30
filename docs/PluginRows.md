@@ -139,6 +139,13 @@ A [pending output](Stream.md#pending-output) hit changes that field and sets
 `hit` to 1. A miss leaves the output alone and sets `hit` to 0.
 Here a missing payment or insufficient amount prevents publication.
 
+The reader can also be the unfinished portion of the destination.
+Use `if index x = i in dst.total { ... }` to read a total after earlier
+updates. The same ordinal convention applies, counting from the start
+of this pass. Committed and discarded records both miss. For a complete
+example, [the grouping experiment](../experiments/review/grouping/README.md)
+searches previously emitted records and changes the matching total.
+
 For a labeled array the field name is required. Each operation evaluates
 its ordinal once. If multiplying by the record width and adding the field
 offset would exceed `0xffffffff`, the operation misses before accessing
