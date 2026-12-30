@@ -63,6 +63,46 @@ particular, a consumer can return status 1 **after** a successful read.
 The simulator treats an unlisted key as missing. Use `733=abort` to
 simulate an interrupted call.
 
+## Compare lookup receipts for one message
+
+For a fixed message, scalar arguments and immutable table, try this
+comparison with a simulated host. Give each implementation its own
+source quote and full call allowance. Refuse every publication. Keep
+the source quote and the complete trace, including the replies and
+the order of attempted queries and destinations. If the message size
+exceeds a capacity, record only the denial.
+
+For example, give the [row policy](../examples/plugins/allowance-rows.lor)
+its quote of 577 steps, 24 cells and one frame. The three payments
+can need up to four credits, including publication.
+
+```sh
+"$LORENZ" run examples/plugins/allowance-rows.lor 501,2500,733,1200,501,700 \
+  577 24 1 4 4400 --lookup 501=3500,733=1200 --refuse
+```
+
+The run uses three credits and leaves one. At two credits the same
+ordered queries finish but the host never sees the report. With 576
+steps the guest is denied before either query.
+
+[The comparison theorem](../Lorenz/Plugin/Lookup/Probe.lean) proves that
+matching observations are equivalent to matching receipts for every
+source grant, credit balance and publication reply on that input and
+table. Refusal reveals the backup destinations that acceptance can hide.
+Comparing at one large common grant can also hide a changed denial.
+
+The [same trace](../Lorenz/Plugin/Lookup/Subsnapshot.lean) predicts any
+subset of the table and any interrupted keys. Stop at the first unpaid
+or failed query. A paid failure spends a credit. A different successful
+reply requires a new observation. In the
+[payment test](../tests/LookupProbe.lean), lowering 733's limit by one
+prevents publication.
+
+This is a test at one input. It does not replace `--same`, check import
+names, predict instruction counts or authorize a real host call. The
+[deployment result](../Lorenz/Plugin/Lookup/Prediction.lean) carries the
+prediction over to each certified image in the checked plan model.
+
 ## Change the grouping provider
 
 The [second provider](../examples/plugins/allowance-fast.lorlib)

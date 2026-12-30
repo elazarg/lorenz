@@ -5,7 +5,7 @@ import Lorenz.Plugin.Publication
 import Lorenz.Plugin.Delivery.Source
 import Lorenz.Plugin.Delivery.Single
 import Lorenz.Plugin.Delivery.Pipeline
-import Lorenz.Plugin.Lookup.Deployed
+import Lorenz.Plugin.Lookup.Prediction
 import Lorenz.Plugin.Lookup.Source
 import Lorenz.Plugin.Lookup.Usage
 import Lorenz.Plugin.Lookup.Relink
