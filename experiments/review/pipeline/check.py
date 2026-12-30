@@ -1,4 +1,4 @@
-"""Compare host chaining with one specialized plugin, using the same raw requests."""
+"""Compare host chaining, a two-pass plugin and hand fusion on the same requests."""
 import json
 from pathlib import Path
 import random
@@ -11,6 +11,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tests"))
 from plugin_readers import LENGTHS, ORIGINAL, REPLACEMENT, batches, payout, payout_price, wire as args
 from plugins import BASE, ENTRY, FAST, NODE, expect, invoke, report, wire
+
+FRAMED = ENTRY.with_name("framed-payout.lor")
+FUSED = HERE / "fused.lor"
+DECODER = ("--replace", BASE, FAST)
+PAYMENT = ("--replace", ORIGINAL, REPLACEMENT)
 
 
 def decode(xs):
@@ -72,17 +77,21 @@ def cases():
             yield raw, policy, control, 2, False, short
 
 
-def price(n, p, chain):
-    if chain:
+def price(n, p, design):
+    if design == "then":
+        return [21*n*n + 10*n*p + 45*n + 40, 3*n + p, 1]
+    if design == "host":
         steps, cells = payout_price(LENGTHS, n, p)
         return [8*n + 11 + steps, max(2*n, cells), 1]
+    assert design == "fused"
     return [19*n*n + 8*n*p + 65*n + 31, 2*n + p, 1]
 
 
-def oracle(case, chain):
+def oracle(case, design):
+    chain = design == "host"
     raw, policy, control, credits, occupied, short = case
     n, p = len(raw), len(policy)
-    grant = price(n, p, chain)
+    grant = price(n, p, design)
     reads, events = [0, 0], []
     effect = "old" if occupied else None
     if short is not None:
@@ -114,27 +123,28 @@ def oracle(case, chain):
 
 
 def build(tmp, source, swap=()):
-    name = swap[-1].stem if swap else source.stem
-    if swap:
+    name = source.stem + "".join("-" + path.stem for path in swap[2::3])
+    if len(swap) == 3:
         expect("identical admission gates", invoke("relink", source, *swap[1:]))
     wasm = tmp / (name + ".wasm")
     text = invoke("compile", source, wasm, *swap)
     assert text == invoke("certify", source, wasm, *swap)
     bill = report(text)
     assert bill["pages"] == 1
-    print(name, "bytes", bill["bytes"], "ops cap", bill["ops"])
+    print(name, "bytes", bill["bytes"], "ops cap", bill["ops"], "pages", bill["pages"])
     for n, p in [(0, 0), (6, 2), (4, 512), (512, 512)]:
         if source == ENTRY:
             lengths, grant = [n], [8*n + 11, 2*n]
+        elif source == LENGTHS:
+            lengths, grant = [n, p], payout_price(source, n, p)
         else:
-            lengths = [n, p]
-            grant = payout_price(source, n, p) if source == LENGTHS else price(n, p, False)[:2]
+            lengths, grant = [n, p], price(n, p, "fused" if source == FUSED else "then")
         expect(f"steps<={grant[0]} cells<={grant[1]} frames<=1", invoke("price", source, *lengths, *swap))
     return wasm
 
 
-def run(tmp, data, *modules):
-    answers = [oracle(case, len(modules) == 2) for case in data]
+def run(tmp, data, design, *modules):
+    answers = [oracle(case, design) for case in data]
     rows = [[*case[:5], answer[0]] for case, answer in zip(data, answers)]
     result = subprocess.run([NODE, HERE / "chain.mjs", tmp / "report", *modules],
                             input=json.dumps(rows), text=True, capture_output=True, timeout=30)
@@ -147,37 +157,54 @@ def run(tmp, data, *modules):
 
 def profiles():
     # Guest operations exclude copying, callbacks, file I/O and other host code.
-    def ops(source, arrays, grant, *extra):
+    def trace(source, arrays, grant, *extra):
         text = invoke("trace", source, *args(arrays), *grant, 1, *extra)
-        return int(re.search(r"ops=(\d+)", text)[1])
+        bill = {k: int(v) for k, v in re.findall(r"\b(work|cells|ops)=(\d+)", text)}
+        assert bill["work"] <= grant[0] and bill["cells"] <= grant[1]
+        return bill
 
-    print("input n p | steps chain, after decoding, fused | guest ops original, swapped, fused")
+    print("input n p | steps host, after decoding, fused, then | guest ops host, swapped, fused, then, swapped"
+          " | then unused steps/cells original, swapped")
     for label, (raw, table, control) in zip(["repeated", "unique", "tail-0", "tail-9"], examples()):
         n, p = len(raw), len(table)
         batch = decode(raw)
         dec = [8*n + 11, 2*n, 1]
-        chain, fused = price(n, p, True), price(n, p, False)
+        host, fused, pair = (price(n, p, d) for d in ("host", "fused", "then"))
         after = None if batch is None else dec[0] + payout_price(LENGTHS, len(batch), p)[0]
         counts = []
-        for left, right in [((), ()), (("--replace", BASE, FAST), ("--replace", ORIGINAL, REPLACEMENT))]:
-            work = ops(ENTRY, [raw], dec, *left)
+        for left, right in [((), ()), (DECODER, PAYMENT)]:
+            cost = trace(ENTRY, [raw], dec, *left)["ops"]
             if batch is not None:
-                work += ops(LENGTHS, [batch, table], [*payout_price(LENGTHS, n, p), 1], control, *right)
-            counts.append(work)
-        print(label, n, p, "|", chain[0], after, fused[0], "|", *counts,
-              ops(HERE / "fused.lor", [raw, table], fused, control))
+                grant = [*payout_price(LENGTHS, n, p), 1]
+                cost += trace(LENGTHS, [batch, table], grant, control, *right)["ops"]
+            counts.append(cost)
+        counts.append(trace(FUSED, [raw, table], fused, control)["ops"])
+        unused = []
+        for swaps in ((), DECODER + PAYMENT):
+            bill = trace(FRAMED, [raw, table], pair, control, *swaps)
+            counts.append(bill["ops"])
+            unused.append(f"{pair[0]-bill['work']}/{pair[1]-bill['cells']}")
+        print(label, n, p, "|", host[0], after, fused[0], pair[0], "|", *counts, "|", *unused)
 
 
 def main(tmp):
-    decoders = [build(tmp, ENTRY, opt) for opt in [(), ("--replace", BASE, FAST)]]
-    payments = [build(tmp, LENGTHS, opt) for opt in [(), ("--replace", ORIGINAL, REPLACEMENT)]]
-    fused = build(tmp, HERE / "fused.lor")
+    decoders = [build(tmp, ENTRY, opt) for opt in [(), DECODER]]
+    payments = [build(tmp, LENGTHS, opt) for opt in [(), PAYMENT]]
+    fused = build(tmp, FUSED)
+    pairs = [build(tmp, FRAMED, opt) for opt in ((), DECODER, PAYMENT, DECODER + PAYMENT)]
+    reverse = build(tmp, FRAMED, PAYMENT + DECODER)
+    assert reverse.read_bytes() == pairs[-1].read_bytes()
+
     data = list(cases())
     for start in decoders:
         for finish in payments:
-            run(tmp, data, start, finish)
-    run(tmp, data, fused)
-    print(len(data), "requests each for four host chains and one fused plugin")
+            run(tmp, data, "host", start, finish)
+    run(tmp, data, "fused", fused)
+    one = [(raw, policy, control, 1, False, None) for raw, policy, control in requests()]
+    for pair in pairs:
+        run(tmp, data + one, "then", pair)
+    print(len(data), "requests each for four host chains, four two-pass plugins and one fused plugin")
+    print(len(one), "additional requests at one credit per two-pass plugin")
     profiles()
 
 

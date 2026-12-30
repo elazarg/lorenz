@@ -1,10 +1,11 @@
 """Execute WABT's validated flat listing of a Lorenz publishing plugin.
 
-Count the instructions in the original function. A loop's back edge targets
+Count visits in the entry and its private functions. A loop's back edge targets
 the first instruction in the body. The implicit function label, delimiters, instance
 initialization, and host work are outside the measurements. The export and
 length guard determine the number and size of the immutable input regions.
-Only initialized bytes of those regions and the written scratch prefix exist.
+In a chain the producer's retained prefix becomes one more immutable reader.
+Only the consumer can publish.
 """
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -46,7 +47,9 @@ def _instruction(line):
             return op, int(memarg[1] or 0)
     if op in ("i32.const", "local.get", "local.set", "local.tee", "br", "br_if"):
         return op, int(arg)
-    if line == "call 0" or line in BINARY or line in ("else", "end", "i32.eqz", "select", "return"):
+    if line in ("call 0", "call 2", "call 3"):
+        return op, int(arg)
+    if line in BINARY or line in ("else", "end", "i32.eqz", "select", "return"):
         return op, 0
     raise ValueError(f"unsupported plugin instruction {line}")
 
@@ -82,8 +85,13 @@ class _Memory:
             raise ValueError("wrong number of input arrays")
         self.lengths = [args[0], *args[5:4+module.readers]]
         self.stride = 4 * module.input_limit
-        self.base = module.scratch
+        self.cut = module.cut
+        self.middle = module.readers * self.stride
+        self.scratch = module.scratch
+        self.base = self.middle
+        self.intermediate = None
         self.end = 65536 * module.pages
+        self.store_end = self.scratch if module.chain else self.end
         self.inputs = None
         self.output = bytearray()
 
@@ -96,16 +104,31 @@ class _Memory:
                     raise ValueError("uninitialized reader prefix")
                 self.inputs.append(struct.pack(f"<{n}I", *xs[:n]))
 
+    def seal(self, length):
+        # A rollback can leave words past the producer's returned length.
+        # Never make those words readable by the consumer.
+        if 4*length > len(self.output):
+            raise ValueError("intermediate length exceeds written prefix")
+        self.intermediate = self.output[:4*length]
+        self.output = bytearray()
+        self.base, self.store_end = self.scratch, self.end
+
     def load(self, address, offset, reads):
         # An effective address does not wrap at 32 bits. A cursor cannot
         # enter the next reader, even if both prefixes are completely full.
         if address + offset + 4 > self.end:
             raise struct.error("load outside linear memory")
         self.stage()
-        if not self.stride or offset >= self.base:
+        if offset < self.middle:
+            reader, disp = divmod(offset, self.stride)
+            if (reader < self.cut) != (self.intermediate is None):
+                raise ValueError("reader belongs to the other pass")
+            data = self.inputs[reader]
+        elif self.intermediate is not None and offset < self.scratch:
+            reader, disp = len(self.inputs), offset - self.middle
+            data = self.intermediate
+        else:
             raise ValueError("load outside input regions")
-        reader, disp = divmod(offset, self.stride)
-        data = self.inputs[reader]
         if address + disp + 4 > len(data):
             raise ValueError("load outside initialized reader prefix")
         if reads is not None:
@@ -115,15 +138,59 @@ class _Memory:
     def store(self, address, value):
         self.stage()
         pos = address - self.base
-        if address + 4 > self.end or not 0 <= pos <= len(self.output):
+        if address + 4 > self.store_end or not 0 <= pos <= len(self.output):
             raise ValueError("store outside scratch prefix")
         self.output[pos:pos+4] = struct.pack("<I", value)
 
     def publish(self, address, length):
         self.stage()
-        if address != self.base or 4*length > len(self.output):
+        if address != self.scratch or 4*length > len(self.output):
             raise ValueError("publication outside written scratch prefix")
         return list(struct.unpack_from(f"<{length}I", self.output))
+
+
+class _Function:
+    def __init__(self, arity, results):
+        self.arity = self.locals = arity
+        self.results = results
+        self.code, self.ends, self.alts = [], {}, {}
+        self.labels = []
+
+    def append(self, line):
+        pc = len(self.code)
+        op, arg = _instruction(line if line.endswith("(result i32)") else line.removesuffix(")"))
+        self.code.append((op, arg))
+        if op in OPEN:
+            self.labels.append(pc)
+        elif op == "else":
+            self.alts[self.labels[-1]] = pc
+        elif op == "end":
+            self.ends[self.labels.pop()] = pc
+
+
+def _chain_cut(gate, first, last, readers):
+    """Recover the reader partition from the wrapper's two argument lists."""
+    calls = [[i for op, i in f.code if op == "call"] for f in (gate, first, last)]
+    if (calls != [[2, 3], [], [0]] or first.arity + last.arity != gate.arity + 5 or
+            any(op in ("i32.load", "i32.store") for op, _ in gate.code)):
+        raise ValueError("invalid chain call structure")
+    pc = gate.code.index(("call", 2))
+    words = 4 + readers
+    # Lengths and grants precede all word parameters. Count those passed
+    # to the producer, including its first length in local zero.
+    cut = sum(slot < words for _, slot in gate.code[pc-first.arity:pc]) - 4
+    if not 1 <= cut <= readers:
+        raise ValueError("invalid chain reader partition")
+    split = words + first.arity - (4 + cut)
+    front = [*range(4 + cut), *range(words, split)]
+    back = [gate.arity, 1, 2, 3, 4, *range(4 + cut, words), *range(split, gate.arity)]
+    expected = ([("local.get", i) for i in front] +
+                [("call", 2), ("local.set", gate.arity), ("i32.eqz", 0), ("if", 0),
+                 ("i32.const", 1), ("return", 0), ("end", 0)] +
+                [("local.get", i) for i in back] + [("call", 3)])
+    if gate.code[pc-first.arity:] != expected:
+        raise ValueError("invalid chain forwarding")
+    return cut
 
 
 class Module:
@@ -135,9 +202,8 @@ class Module:
             raise ValueError(proc.stderr.decode())
         text = re.sub(r"\s*\(;.*?;\)|;;.*$", "", proc.stdout.decode(), flags=re.M)
         types, imports, exports, funcs = [], [], set(), []
-        self.code, self.ends, self.alts = [], {}, {}
-        labels = []
-        self.pages = self.locals = 0
+        scratch = None
+        self.pages = 0
         for raw in text.strip().removesuffix(")").splitlines():
             line = raw.strip()
             if line == "(module":
@@ -146,40 +212,56 @@ class Module:
                 types.append(line)
             elif imp := re.fullmatch(r'\(import "lorenz" "publish" \(func \(type (\d+)\)\)\)', line):
                 imports.append(types[int(imp[1])])
-            elif re.fullmatch(r"\(func \(type \d+\) \(param( i32){5,}\) \(result i32\)", line):
-                funcs.append(line.count("i32") - 1)
+            elif fn := re.fullmatch(r"\(func \(type \d+\) \(param((?: i32){5,})\) \(result( i32(?: i32)?)\)", line):
+                funcs.append(_Function(fn[1].count("i32"), fn[2].count("i32")))
             elif re.fullmatch(r"\(local( i32)+\)", line):
-                self.locals += line.count("i32")
+                funcs[-1].locals += line.count("i32")
+            elif loc := re.fullmatch(r"\(global i32 \(i32.const (-?\d+)\)\)", line):
+                if scratch is not None:
+                    raise ValueError("multiple scratch globals")
+                scratch = int(loc[1]) & MASK
             elif mem := re.fullmatch(r"\(memory (\d+) \1\)", line):
                 self.pages = int(mem[1])
             elif line.startswith("(export "):
                 exports.add(line)
+            elif funcs:
+                funcs[-1].append(line)
             else:
-                pc = len(self.code)
-                op, arg = _instruction(line if line.endswith("(result i32)") else line.removesuffix(")"))
-                self.code.append((op, arg))
-                if op in OPEN:
-                    labels.append(pc)
-                elif op == "else":
-                    self.alts[labels[-1]] = pc
-                elif op == "end":
-                    self.ends[labels.pop()] = pc
+                raise ValueError(f"unexpected plugin declaration {line}")
+        self.chain = scratch is not None
+        if self.chain:
+            if '(export "scratch" (global 0))' not in exports:
+                raise ValueError("missing chain scratch export")
+            exports.remove('(export "scratch" (global 0))')
         if len(exports) != 2 or '(export "memory" (memory 0))' not in exports:
             raise ValueError("expected plugin function and memory exports")
         exports.remove('(export "memory" (memory 0))')
         entry = re.fullmatch(r'\(export "run([1-9][0-9]*)?" \(func 1\)\)', exports.pop())
-        if (imports != ["(type (func (param i32 i32) (result i32)))"] or len(funcs) != 1 or
-                not self.pages or not entry or entry[1] == "1"):
+        results = [1, 2, 1] if self.chain else [1]
+        if (imports != ["(type (func (param i32 i32) (result i32)))"] or
+                [f.results for f in funcs] != results or not self.pages or not entry or entry[1] == "1"):
             raise ValueError("expected a Lorenz publishing plugin")
-        self.arity, = funcs
-        self.locals += self.arity
+        self.functions = funcs
+        gate = funcs[0]
+        self.code = gate.code
+        self.arity = gate.arity
+        # The wrapper stays live while its two helpers run sequentially.
+        self.locals = gate.locals + max((f.locals for f in funcs[1:]), default=0)
         self.readers = int(entry[1] or 1)
         if self.arity < self.readers + 4:
             raise ValueError("too few parameters for reader lengths and grants")
-        if self.readers > 1 and self.locals == self.arity:
+        if self.readers > 1 and gate.locals == self.arity:
             raise ValueError("missing local for reader maximum")
-        self.input_limit = _input_limit(self.code, self.readers, self.locals)
+        self.input_limit = _input_limit(self.code, self.readers, gate.locals)
         self.scratch = 4 * self.readers * self.input_limit
+        self.cut = self.readers
+        if self.chain:
+            self.cut = _chain_cut(*funcs, self.readers)
+            if scratch % 4 or scratch < self.scratch + 4 * self.input_limit:
+                raise ValueError("invalid chain scratch offset")
+            self.scratch = scratch
+        elif any(op == "call" and arg for op, arg in gate.code):
+            raise ValueError("unexpected helper call")
         if self.scratch > min(MASK, 65536 * self.pages):
             raise ValueError("input regions exceed memory")
 
@@ -187,73 +269,88 @@ class Module:
         """Use one flat vector or N vectors. Supply the raw guest arguments
         [length0, steps, cells, frames, calls, *other_lengths, *parameters].
         Pass a list as reads to record each (reader, byte offset within reader).
+        For a chain reader number self.readers denotes the intermediate.
         """
         if len(args) != self.arity or any(not isinstance(n, int) or not 0 <= n <= MASK for n in args):
             raise ValueError("expected unsigned plugin arguments")
-        slots = list(args) + [0] * (self.locals - self.arity)
         memory = _Memory(self, words, args)
-        stack, labels = [], []
         sent = None
-        pc = ops = peak = control = loads = stores = 0
-        while pc < len(self.code):
-            op, arg = self.code[pc]
-            if op in ("else", "end"):
-                start, _ = labels.pop()
-                pc = self.ends[start] + 1
-                continue
-            ops += 1
-            if limit is not None and ops > limit:
-                raise RuntimeError("measurement limit exceeded")
-            if op in OPEN:
-                take = op != "if" or stack.pop()
-                labels.append((pc, len(stack)))
-                control = max(control, len(labels))
-                if not take:
-                    pc = self.alts[pc] + 1 if pc in self.alts else self.ends[pc]
+        ops = peak = control = loads = stores = 0
+
+        def execute(fn, params):
+            nonlocal sent, ops, peak, control, loads, stores
+            slots = list(params) + [0] * (fn.locals - fn.arity)
+            stack, labels = [], []
+            pc = 0
+            while pc < len(fn.code):
+                op, arg = fn.code[pc]
+                if op in ("else", "end"):
+                    start, _ = labels.pop()
+                    pc = fn.ends[start] + 1
                     continue
-            elif op in ("br", "br_if"):
-                if op == "br" or stack.pop():
-                    if arg == len(labels):
-                        break  # branch to the implicit function label
-                    target = len(labels) - 1 - arg
-                    start, base = labels[target]
-                    kind, result = self.code[start]
-                    loop = kind == "loop"
-                    stack[base:] = [] if loop or not result else [stack[-1]]
-                    del labels[target + int(loop):]
-                    pc = start + 1 if loop else self.ends[start] + 1
-                    continue
-            elif op == "return":
-                break
-            elif op == "local.get":
-                stack.append(slots[arg])
-            elif op == "local.set":
-                slots[arg] = stack.pop()
-            elif op == "local.tee":
-                slots[arg] = stack[-1]
-            elif op == "i32.const":
-                stack.append(arg & MASK)
-            elif op == "i32.eqz":
-                stack[-1] = int(stack[-1] == 0)
-            elif op == "select":
-                cond, no, yes = stack.pop(), stack.pop(), stack.pop()
-                stack.append(yes if cond else no)
-            elif op == "i32.load":
-                loads += 1
-                stack[-1] = memory.load(stack[-1], arg, reads)
-            elif op == "i32.store":
-                stores += 1
-                value = stack.pop()
-                memory.store(stack.pop() + arg, value)
-            elif op == "call":
-                if sent is not None:
-                    raise ValueError("multiple publish calls")
-                length, offset = stack.pop(), stack.pop()
-                sent = memory.publish(offset, length)
-                stack.append(int(accept))
-            else:
-                b, a = stack.pop(), stack.pop()
-                stack.append(BINARY[op](a, b) & MASK)
-            peak = max(peak, len(stack))
-            pc += 1
-        return Result(stack[-1], sent, ops, peak, control, loads, stores)
+                ops += 1
+                if limit is not None and ops > limit:
+                    raise RuntimeError("measurement limit exceeded")
+                if op in OPEN:
+                    take = op != "if" or stack.pop()
+                    labels.append((pc, len(stack)))
+                    control = max(control, len(labels))
+                    if not take:
+                        pc = fn.alts[pc] + 1 if pc in fn.alts else fn.ends[pc]
+                        continue
+                elif op in ("br", "br_if"):
+                    if op == "br" or stack.pop():
+                        if arg == len(labels):
+                            break  # branch to the implicit function label
+                        target = len(labels) - 1 - arg
+                        start, base = labels[target]
+                        kind, result = fn.code[start]
+                        loop = kind == "loop"
+                        stack[base:] = [] if loop or not result else [stack[-1]]
+                        del labels[target + int(loop):]
+                        pc = start + 1 if loop else fn.ends[start] + 1
+                        continue
+                elif op == "return":
+                    break
+                elif op == "local.get":
+                    stack.append(slots[arg])
+                elif op == "local.set":
+                    slots[arg] = stack.pop()
+                elif op == "local.tee":
+                    slots[arg] = stack[-1]
+                elif op == "i32.const":
+                    stack.append(arg & MASK)
+                elif op == "i32.eqz":
+                    stack[-1] = int(stack[-1] == 0)
+                elif op == "select":
+                    cond, no, yes = stack.pop(), stack.pop(), stack.pop()
+                    stack.append(yes if cond else no)
+                elif op == "i32.load":
+                    loads += 1
+                    stack[-1] = memory.load(stack[-1], arg, reads)
+                elif op == "i32.store":
+                    stores += 1
+                    value = stack.pop()
+                    memory.store(stack.pop() + arg, value)
+                elif op == "call" and arg:
+                    helper = self.functions[arg-1]
+                    if labels or len(stack) != helper.arity:
+                        raise ValueError("unexpected stack at helper call")
+                    stack = execute(helper, stack)
+                    if arg == 2:
+                        memory.seal(stack[-1])
+                elif op == "call":
+                    if sent is not None:
+                        raise ValueError("multiple publish calls")
+                    length, offset = stack.pop(), stack.pop()
+                    sent = memory.publish(offset, length)
+                    stack.append(int(accept))
+                else:
+                    b, a = stack.pop(), stack.pop()
+                    stack.append(BINARY[op](a, b) & MASK)
+                peak = max(peak, len(stack))
+                pc += 1
+            return stack[-fn.results:]
+
+        status, = execute(self.functions[0], args)
+        return Result(status, sent, ops, peak, control, loads, stores)

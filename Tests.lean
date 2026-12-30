@@ -59,7 +59,7 @@ def main : IO Unit := do
       "extents.py", "drain.py", "duet.py", "named.py", "log.py", "pop.py", "graph.py",
       "profile.py", "quotas.py", "portable_outputs.py", "debits.py", "growth.py", "plugins.py",
       "plugin_csv.py", "plugin_records.py", "plugin_width.py", "plugin_readers.py", "plugin_lookup.py",
-      "plugin_search.py",
+      "plugin_search.py", "plugin_chain.py",
       "branches.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "review.py", "project_review.py", "laws.py", "comptime.py", "gpu.py", "wasm.py", "wasm_limits.py", "deployment.py", "receipt_budget.py", "feedback.py"] do
     let result ← IO.Process.output {cmd := "python3", args := #["-B", s!"tests/{file}"]}
     IO.print result.stdout

@@ -64,7 +64,7 @@ def price (b : Loan.Bound) : Option Expr :=
   let e := lowerPrice b
   if Kernel.fitsExpr 1 e then some e else none
 
-private theorem price_computes {b : Loan.Bound} {e : Expr}
+theorem price_computes {b : Loan.Bound} {e : Expr}
     (ok : price b = some e) (env : Env) :
     Price.Computes env e (b.eval (env 0).toNat) := by
   unfold price at ok

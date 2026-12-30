@@ -30,8 +30,7 @@ private theorem reader_end {rs : Stream.Readers} (size : span (sizes rs) ≤ p.l
     p.base reader + (Stream.readAt rs reader).length ≤ p.scratch := by
   have lt := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) size
   apply Nat.le_trans (Nat.add_le_add_left lt _)
-  simpa only [Plan.base,Plan.scratch,Nat.succ_mul] using
-    Nat.mul_le_mul_right p.limit (show reader + 1 ≤ p.readers from valid)
+  exact p.reader_end valid
 
 theorem Agrees.input {rs : Stream.Readers} (ok : Agrees p before s m)
     (loaded : Staged p before.mem rs) (size : span (sizes rs) ≤ p.limit) :
@@ -652,6 +651,41 @@ theorem run_sound (p : Plan) (rs : Stream.Readers) (args : List Word)
 
 /-- Discharge the layout obligations using preparation and a logical
 pass bound. These three readbacks feed the terminal decision and call. -/
+theorem placed_sound {e : Entry} (c : Prepared e)
+    (place : Placement) (pages : Nat)
+    (address : (c.plan.atSite place pages).scratch < 2^30)
+    (space : pages ≤ 65536 ∧ (c.plan.atSite place pages).scratch + e.provider.width e.limit ≤ pages * 16384)
+    (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) (mem : Words) {r : State}
+    (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
+    (arity : args.length = e.provider.params.length) (funded : span (sizes rs) ≤ e.limit)
+    (loaded : Staged (c.plan.atSite place pages) mem rs)
+    (logical : c.plan.body.eval rs (initial rs args steps cells frames calls) = some r)
+    (width : r.sink.high ≤ e.provider.width (span (sizes rs))) :
+    let before := start rs args steps cells frames calls mem
+    ∃ out, run (c.plan.atSite place pages) before = some out ∧ Result (c.plan.atSite place pages) before (sizes rs) r out
+      (c.plan.body.spent rs (initial rs args steps cells frames calls)) ∧
+      out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
+      slice out.mem ((BitVec.ofNat 32 (4 * (c.plan.atSite place pages).scratch)).toNat / 4) (out.env c.plan.slots).toNat =
+        r.output.reverse := by
+  have positive : 0 < c.plan.readers := by rw [c.readers]; exact e.positive
+  have params : 4 + c.plan.readers + args.length ≤ c.plan.slots := by
+    rw [c.readers,arity,← c.arity]
+    exact c.regs.1
+  have room : (c.plan.atSite place pages).scratch + r.sink.high ≤ pages * 16384 :=
+    Nat.le_trans (Nat.add_le_add_left
+      (Nat.le_trans width (e.provider.width_mono funded)) _) space.2
+  obtain ⟨out,run,ok⟩ := run_sound (c.plan.atSite place pages) rs args steps cells frames calls mem c.safe positive len
+    (count.trans c.readers.symm) params (by change _ ≤ c.plan.limit; rwa [c.limit])
+    address space.1 loaded logical room
+  have valid : c.plan.result < c.plan.slots := by
+    rw [c.slots]
+    exact slot_lt _ _ _ c.result
+  refine ⟨out,run,ok,ok.result valid,?_,ok.payload address⟩
+  rw [ok.header 4 (by change 4 < 4 + c.plan.readers; omega)]
+  simp only [start,initial_env]
+  rfl
+
 theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) {r : State}
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
@@ -664,22 +698,8 @@ theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args 
       (c.plan.body.spent rs (initial rs args steps cells frames calls)) ∧
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
       slice out.mem ((BitVec.ofNat 32 (4 * c.plan.scratch)).toNat / 4) (out.env c.plan.slots).toNat =
-        r.output.reverse := by
-  have positive : 0 < c.plan.readers := by rw [c.readers]; exact e.positive
-  have params : 4 + c.plan.readers + args.length ≤ c.plan.slots := by
-    rw [c.readers,arity,← c.arity]
-    exact c.regs.1
-  have space : c.plan.scratch + r.sink.high ≤ c.plan.pages * 16384 :=
-    Nat.le_trans (Nat.add_le_add_left
-      (Nat.le_trans width (e.provider.width_mono funded)) _) c.memory.2.2
-  obtain ⟨out,run,ok⟩ := run_sound c.plan rs args steps cells frames calls mem c.safe positive len
-    (count.trans c.readers.symm) params (by rwa [c.limit]) c.address c.memory.2.1 loaded logical space
-  have valid : c.plan.result < c.plan.slots := by
-    rw [c.slots]
-    exact slot_lt _ _ _ c.result
-  refine ⟨out,run,ok,ok.result valid,?_,ok.payload c.address⟩
-  rw [ok.header 4 (by omega)]
-  simp only [start,initial_env]
-  rfl
+        r.output.reverse :=
+  placed_sound c c.plan.placement c.plan.pages c.address c.memory.2 rs args steps cells frames calls
+    mem len count arity funded loaded logical width
 
 end Lorenz.Plugin.Memory

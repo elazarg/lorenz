@@ -25,6 +25,22 @@ def Plan.gates (p : Plan) (w : Env) : Option Bool := do
   if (w 2).toNat < room.toNat then return false
   return decide (0 < (w 3).toNat)
 
+/-- Both single-pass entries and composed wrappers use this gate. Prices
+need only be representable inside the tested length range. -/
+theorem Plan.gates_quote (p : Plan) (w : Env) (q : Budget)
+    (size : ((p.gateEnv w) p.top).toNat ≤ p.limit)
+    (steps : ∃ t, p.steps.eval (p.gateEnv w) = some t ∧ t.toNat = q.steps)
+    (cells : ∃ t, p.cells.eval (p.gateEnv w) = some t ∧ t.toNat = q.cells)
+    (frames : q.frames = 1) :
+    p.gates w = some (decide (q.steps ≤ (w 1).toNat ∧
+      q.cells ≤ (w 2).toNat ∧ q.frames ≤ (w 3).toNat)) := by
+  obtain ⟨u,hu,vu⟩ := steps
+  obtain ⟨v,hv,vv⟩ := cells
+  simp only [gates,Nat.not_lt.mpr size,ite_false,hu,hv,bind,Option.bind_some,vu,vv,frames,pure]
+  split <;> (try split) <;>
+    simp only [Option.some.injEq] <;> apply Bool.eq_iff_iff.mpr <;>
+    simp only [decide_eq_true_eq, Bool.false_eq_true, false_iff] <;> omega
+
 def Plan.finish (p : Plan) (r : State) (calls : Word) (host : List Word → Bool) : Outcome :=
   if r.env p.result = 0 then ⟨1,none⟩
   else if calls.toNat = 0 then ⟨2,none⟩
@@ -48,7 +64,8 @@ theorem gates (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.rea
       some (e.admitted (sizes rs) (allowance steps cells frames)) := by
   rw [initial_env]
   let w := Scalar.values (arguments (sizes rs) args steps cells frames calls)
-  have room : c.plan.scratch + e.provider.width e.limit ≤ 2^30 := by
+  have room : c.plan.readers * c.plan.limit + e.provider.width e.limit ≤ 2^30 := by
+    rw [show c.plan.readers * c.plan.limit = c.plan.scratch by rw [Plan.scratch, c.dense]]
     have := c.memory
     omega
   have quote : Prices c.plan e (sizes rs) (c.plan.gateEnv w) :=
@@ -56,16 +73,9 @@ theorem gates (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.rea
       c.time c.space c.clock room
   change c.plan.gates w = _
   by_cases le : span (sizes rs) ≤ e.limit
-  · obtain ⟨u,hu,vu⟩ := quote.steps le
-    obtain ⟨v,hv,vv⟩ := quote.cells le
-    have cost : w 1 = steps := rfl
-    have space : w 2 = cells := rfl
-    have depth : w 3 = frames := rfl
-    simp only [Plan.gates,quote.size,c.limit,Nat.not_lt.mpr le,ite_false,hu,hv,bind,
-      Option.bind_some,cost,space,depth,vu,vv,Entry.quote,pure]
-    split <;> (try split) <;>
-      simp only [Option.some.injEq] <;> apply Bool.eq_iff_iff.mpr <;>
-      simp only [Entry.admitted_iff, allowance, decide_eq_true_eq, Bool.false_eq_true, false_iff] <;> omega
+  · rw [Entry.admitted, ite_eq_left le]
+    exact c.plan.gates_quote w (e.quote (sizes rs))
+      (by rw [quote.size,c.limit]; exact le) (quote.steps le) (quote.cells le) rfl
   · simp [Plan.gates,quote.size,c.limit,Nat.lt_of_not_ge le,Entry.admitted,le]
 
 theorem pass (count : rs.length = e.provider.readers.length)

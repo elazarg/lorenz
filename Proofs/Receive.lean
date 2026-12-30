@@ -86,7 +86,7 @@ theorem receive (wire : List Word) (steps cells frames calls : Word)
       rw [show r.plan.readers = 1 from r.certificate.readers.trans d.readers] at hi
       have : i = 0 := by omega
       subst i
-      simpa [Plan.base,Stream.readAt] using staged ((d.admitted wire.length _).mp funded))
+      simpa [Plan.base,show r.plan.placement = .dense from r.certificate.dense,Stream.readAt] using staged ((d.admitted wire.length _).mp funded))
   simpa only [sizes,List.map_cons,List.map_nil,d.outcome,d.peak_eq] using proof
 
 end Decoder

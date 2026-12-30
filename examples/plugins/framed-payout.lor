@@ -1,0 +1,9 @@
+use "decode-frame.lorlib";
+use "summarize.lorlib";
+
+// The decoder supplies batch. The host supplies wire, policy and control.
+plugin decodeFrame upto 512 budget steps 8*n + 7 width n
+  then payout(batch, policy)
+    budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27
+    width len(batch)
+  publish with quota(Calls);

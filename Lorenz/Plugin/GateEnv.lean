@@ -100,7 +100,7 @@ theorem prices {p : Plan} {e : Entry} (ns : List Nat) (args : List Word)
     (regs : p.arity ≤ p.slots) (limit : p.limit = e.limit)
     (time : workPrice p e = some p.steps) (space : roomPrice p e = some p.cells)
     (clock : e.work.eval e.limit < 2^32)
-    (room : p.scratch + e.provider.width e.limit ≤ 2^30) :
+    (room : p.readers * p.limit + e.provider.width e.limit ≤ 2^30) :
     Prices p e ns (p.gateEnv (Scalar.values (arguments ns args steps cells frames calls))) := by
   let w := Scalar.values (arguments ns args steps cells frames calls)
   have positive : 0 < p.readers := readers.symm ▸ e.positive
@@ -121,8 +121,8 @@ theorem prices {p : Plan} {e : Entry} (ns : List Nat) (args : List Word)
   · intro le
     have ok := roomPrice_sound space readers (p.gateEnv w) top
     rw [lengths] at ok
-    have total : ns.sum ≤ p.scratch := by
-      rw [Plan.scratch,readers,← count,limit]
+    have total : ns.sum ≤ p.readers * p.limit := by
+      rw [readers,← count,limit]
       exact sum_le_regions le
     have fits := Nat.le_trans (Nat.add_le_add total (e.provider.widthAt_le ns (span_le.mp le))) room
     obtain ⟨c,ev,exactValue⟩ := ok

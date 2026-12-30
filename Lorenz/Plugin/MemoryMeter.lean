@@ -34,7 +34,7 @@ theorem prepared_meter {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args 
 
 /-- Both host replies execute the two arguments, call, if, constant and
 return. Work performed by the host is outside the guest instruction bill. -/
-private def terminal (flag calls : Word) : Cost :=
+def terminal (flag calls : Word) : Cost :=
   if flag = 0 then appendCost wordTest ret
   else
     let both := appendCost wordTest wordTest

@@ -22,6 +22,7 @@ def Code.scoped (readers slots : Nat) : Code → Bool
 
 structure Prepared (e : Entry) where
   plan : Plan
+  dense : plan.placement = .dense
   readers : plan.readers = e.provider.readers.length
   arity : plan.arity = 4 + e.provider.readers.length + e.provider.params.length
   limit : plan.limit = e.limit
@@ -69,7 +70,7 @@ private def prepareWith (e : Entry) (transform : Code → Code)
     | .ok p => pure (⟨p,ok⟩ : {p // lower (slot keys) f.body = .ok p})
   let layout : Plan :=
     ⟨f.readers.length,4+f.readers.length+f.params.length,keys.length+4,result,e.limit,pages,
-     .const 0,.const 0,transform body.val⟩
+     .const 0,.const 0,transform body.val,.dense⟩
   let ⟨steps,ts⟩ ← requireValue (workPrice layout e)
     "plugin step gate exceeds the expression size or depth limit"
   let ⟨cells,cs⟩ ← requireValue (roomPrice layout e)
@@ -79,7 +80,7 @@ private def prepareWith (e : Entry) (transform : Code → Code)
     s!"plugin requires {p.locals} locals (maximum {Wasm.maxLocals})"
   let ⟨safe⟩ ← requireProof (p.body.scoped p.readers p.slots = true) "invalid plugin local access"
   let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
-  return ⟨p,rfl,rfl,rfl,rfl,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
+  return ⟨p,rfl,rfl,rfl,rfl,rfl,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
     valid,ts,cs,clock,length,space⟩
 
 def prepare (e : Entry) : Except String (Prepared e) :=

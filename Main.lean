@@ -2,7 +2,7 @@ import Lorenz
 import Lorenz.Demo
 import Lorenz.Growth
 import Lorenz.Plugin.Command
-import Lorenz.Plugin.Relink
+import Lorenz.Plugin.Chain.Relink
 import Lorenz.Wasm.Command
 import Lorenz.Wasm.Source
 import Lorenz.Gpu.Command
@@ -18,7 +18,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz portable FILE [STEPS CELLS FRAMES]  cover all conforming procedure providers",
   "lorenz portable FILE --header              prove the entire pool header for every provider",
   "lorenz relink CLIENT OLD NEW               check a replacement and replay client promises",
-  "Use --replace OLD NEW with plugin commands to check a provider swap without editing the client.",
+  "Repeat --replace OLD NEW on plugin commands to check provider swaps in order.",
   "lorenz comptime FILE                       show staged values and interpreter steps",
   "lorenz next FILE HANDLE N                  quote resume and cancel at handle size N",
   "lorenz price FILE FN N                     quote a library function at length N",
@@ -35,6 +35,7 @@ private def usage : String := String.intercalate "\n" [
   "For plugin run and trace, replace CSV with --bytes PATH to supply a byte file.",
   "For trace, put --wasm MODULE before the plugin inputs to meter those checked bytes.",
   "Use --reader CSV or --reader-bytes PATH for each additional input.",
+  "For two streams, give readers and words in stage order. Omit the second stream's first reader.",
   "lorenz price FILE N [N ...]                quote a plugin at the given input lengths",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES --drops [CSV ...]",
@@ -493,7 +494,7 @@ private def against (path ref : String) : IO (Except String String) := do
     | .error e, _ | _, .error e => return .error e
 
 private abbrev UseRebuilt (α : Type) := ∀ {files provider key},
-  Named.Rebuilt files provider key → String → Except String α
+  Named.Rebuilt files provider key → List Modules.SourceFile → String → Except String α
 
 private def relinkGraphs {α : Type} (files provider : List Modules.SourceFile) (key : System.FilePath)
     (visit : UseRebuilt α) : Except String α := do
@@ -518,17 +519,23 @@ private def relinkGraphs {α : Type} (files provider : List Modules.SourceFile) 
             | some impl =>
               let ok ← compareLibraries impl spec
               visit ⟨client,candidate,same.2,entry,imports,plan,impl,spec,rest,orig,found,swap,
-                by rw [same.1]; exact rebuilt,supplied,ok.property⟩ ok.val
+                by rw [same.1]; exact rebuilt,supplied,ok.property⟩ plan.sources ok.val
           else throw s!"relink changed the client {client.tail.headD ""} source"
         | .ok [] => throw "empty dependency graph"
         | .error e => throw e
 
+private def swapGraph {α : Type} (files : List Modules.SourceFile) (old new : String)
+    (visit : UseRebuilt α) : IO (Except String α) := do
+  let key ← try IO.FS.realPath old catch _ => return .error "cannot resolve reference library"
+  match ← Modules.graph new with
+  | .error e => return .error e
+  | .ok provider => return relinkGraphs files provider key visit
+
 private def withSwap {α : Type} (client old new : String) (visit : UseRebuilt α) :
     IO (Except String α) := do
-  let key ← try IO.FS.realPath old catch _ => return .error "cannot resolve reference library"
-  match ← Modules.graph client, ← Modules.graph new with
-  | .error e, _ | _, .error e => return .error e
-  | .ok files, .ok provider => return relinkGraphs files provider key visit
+  match ← Modules.graph client with
+  | .error e => return .error e
+  | .ok files => swapGraph files old new visit
 
 private def relinkPool {files provider key} (s : Named.Rebuilt files provider key)
     (limits : Limits) : Except String { _msg : String // Named.Relinked files provider key } := do
@@ -542,11 +549,23 @@ private def relinkPool {files provider key} (s : Named.Rebuilt files provider ke
     let after ← (checkPool q []).mapError (s!"relinked client: {·}")
     return ⟨after.val,s.pool p q before.property after.property⟩
 
+/-- Check the effective plugin contracts, including both stages of a
+chain. The reverse comparison identifies unchanged admission gates. -/
+private def relinkPlugin {files provider key} (s : Named.Rebuilt files provider key) :
+    Except String Bool := do
+  match ← Plugin.parseAny s.client with
+  | .inl _ =>
+    let c ← Plugin.change s
+    return c.before.covers c.after
+  | .inr _ =>
+    let c ← Plugin.Chain.relink s
+    return c.before.covers c.after
+
 private def relink (client old new : String) (limits : Limits) : IO (Except String String) :=
-  withSwap client old new fun s msg => do
+  withSwap client old new fun s _ msg => do
     if s.client.tail.head? == some "plugin" then
-      let c ← Plugin.change s
-      let policy := if c.before.covers c.after then "identical admission gates"
+      let same ← relinkPlugin s
+      let policy := if same then "identical admission gates"
         else "admission preserved"
       let report ← Plugin.Command.source s.candidate "check" [] limits
       return s!"{msg}\nrelinked plugin ({policy})\n{report}"
@@ -578,22 +597,39 @@ private def located (path msg : String) :=
   if msg.startsWith (base ++ ":") then (path.dropEnd base.length).toString ++ msg
   else s!"{path}: {msg}"
 
-private def replacement (args : List String) :
-    Except String (List String × Option (String × String)) := do
-  let (first,rest) := args.span (· != "--replace")
-  if rest.isEmpty then return (args,none)
-  let _ :: old :: new :: tail := rest | throw "expected --replace OLD NEW"
-  if tail.contains "--replace" then throw "duplicate --replace"
-  return (first ++ tail,some (old,new))
+private abbrev Swaps := List (String × String)
 
-private def withProvider {α : Type} (path : String) (swap : Option (String × String))
+private def replacement : List String → Except String (List String × Swaps)
+  | [] => .ok ([],[])
+  | "--replace" :: old :: new :: rest => do
+    if old == "--replace" || new == "--replace" then throw "expected --replace OLD NEW"
+    let (args,more) ← replacement rest
+    return (args,(old,new) :: more)
+  | "--replace" :: _ => .error "expected --replace OLD NEW"
+  | arg :: rest => do
+    let (args,more) ← replacement rest
+    return (arg :: args,more)
+
+/-- Recheck each step against the graph of the previous step. Never
+reload an earlier client or silently drop a failed substitution. -/
+private def withProvider {α : Type} (path : String) (swaps : Swaps)
     (structural : Named.Program → Except String α) (named : Modules.Project → Except String α) :
-    IO (Except String α) :=
-  match swap with
-  | none => withSource path structural named
-  | some (old,new) => withSwap path old new fun s _ => do
+    IO (Except String α) := do
+  let ((last,target) :: earlier) := swaps.reverse | return ← withSource path structural named
+  let mut files ← match ← Modules.graph path with
+    | .error e => return .error e
+    | .ok sources => pure sources
+  for (old,new) in earlier.reverse do
+    let updated ← swapGraph files old new fun s next _ => do
+      unless s.client.tail.head? == some "plugin" do throw "--replace requires a plugin"
+      let _ ← relinkPlugin s
+      return next
+    match updated with
+    | .error e => return .error e
+    | .ok next => files := next
+  swapGraph files last target fun s _ _ => do
     unless s.client.tail.head? == some "plugin" do throw "--replace requires a plugin"
-    let _ ← Plugin.change s
+    let _ ← relinkPlugin s
     named s.candidate
 
 private def sourceCommand (mode path : String) (args : List String) (limits : Limits) :
@@ -614,9 +650,9 @@ private def sourceCommand (mode path : String) (args : List String) (limits : Li
     let file :: options := more | return .error "expected --bytes PATH"
     let need := Except.error "--bytes input requires a plugin"
     match ← withProvider path swap (fun _ => need)
-        (fun root => if root.tail.head? == some "plugin" then Plugin.parse root else need) with
+        (fun root => if root.tail.head? == some "plugin" then Plugin.parseAny root else need) with
     | .error msg => return .error msg
-    | .ok e => return ← Plugin.Command.file e (mode == "trace") file options limits bytes
+    | .ok e => return ← Plugin.Command.fileAny e (mode == "trace") file options limits bytes
   if bytes.isSome then
     let need := Except.error "--wasm requires a plugin"
     return ← withProvider path swap (fun _ => need) fun root =>
@@ -682,7 +718,7 @@ private def target (op path : String) (args : List String) (limits : Limits) :
     | .ok req => pure req
     | .error e => return .error e
   if req.word.isSome && limits.isSome then return .error "--allow requires a pool"
-  if req.word.isSome && swap.isSome then return .error "--replace requires a plugin target"
+  if req.word.isSome && !swap.isEmpty then return .error "--replace requires a plugin target"
   let mut bytes := none
   if op == "certify" then
     match ← (if file == "-" then Wasm.Command.readStdin else Wasm.Command.read file) with

@@ -184,7 +184,7 @@ theorem scratch (table keys : List Word) (steps cells frames calls : Word) (mem 
   have params : ([] : List Word).length = r.entry.provider.params.length := by simp [d.params]
   have offset : r.plan.scratch = 8192 := by
     unfold Plan.scratch
-    rw [show r.plan.readers = 2 from r.certificate.readers.trans d.readers,
+    rw [show r.plan.placement = .dense from r.certificate.dense, show r.plan.readers = 2 from r.certificate.readers.trans d.readers,
       show r.plan.limit = 4096 from r.certificate.limit.trans d.size]
   obtain ⟨state, src, output, _, buffer, width⟩ := r.certificate.pass
     [table,keys] [] steps cells frames calls readers params

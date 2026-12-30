@@ -21,7 +21,7 @@ private def sized (body : Parser Unit) : Parser Unit := do
   body
   need ((← get).pos == stop) "incorrect section or function body size"
 
-private def count (expected : Nat) : Parser Unit := do
+def count (expected : Nat) : Parser Unit := do
   let n ← unsigned
   if n != expected then reject s!"expected {expected}, found {n}"
 
@@ -30,12 +30,12 @@ private def name (expected : String) : Parser Unit := do
   count bytes.size
   need ((← slice bytes.size) == bytes) s!"expected name '{expected}'"
 
-private def signature (arity : Nat) : Parser Unit := do
+private def signature (arity results : Nat) : Parser Unit := do
   tag 0x60
   count arity
   for _ in [:arity] do tag 0x7f
-  count 1
-  tag 0x7f
+  count results
+  for _ in [:results] do tag 0x7f
 
 private def binary : Parser Wasm.Bin := do
   match ← byte with
@@ -49,8 +49,8 @@ private def constant (n : Nat) : Parser Unit := do
   tag 0x41
   need ((← signed).toNat == n) "incorrect i32 constant"
 
-private def localGet (i : Nat) : Parser Unit := do tag 0x20; count i
-private def localSet (i : Nat) : Parser Unit := do tag 0x21; count i
+def localGet (i : Nat) : Parser Unit := do tag 0x20; count i
+def localSet (i : Nat) : Parser Unit := do tag 0x21; count i
 
 private def expression : Wasm.Expr → Parser Unit
   | .const w => constant w.toNat
@@ -144,7 +144,7 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     count 0
     literal [0x0b,0x0b]
 
-private def returnIf (status : Nat) : Parser Unit := do
+def returnIf (status : Nat) : Parser Unit := do
   literal [0x04,0x40]
   constant status
   literal [0x0f,0x0b]
@@ -166,11 +166,14 @@ private def longest (p : Plan) : Parser Unit := do
     tag 0x0b
     localSet top
 
-private def function (p : Plan) : Parser Unit := do
+def prelude (p : Plan) : Parser Unit := do
   count 1
   count (p.locals - p.arity)
   tag 0x7f
   longest p
+
+def gates (p : Plan) : Parser Unit := do
+  prelude p
   localGet p.top
   constant p.limit
   tag 0x4b
@@ -186,7 +189,10 @@ private def function (p : Plan) : Parser Unit := do
   localGet 3
   tag 0x45
   returnIf 0
-  commands p p.first 0 p.body
+
+def runBody (p : Plan) := commands p p.first 0 p.body
+
+def settle (p : Plan) : Parser Unit := do
   localGet p.result
   tag 0x45
   returnIf 1
@@ -201,13 +207,22 @@ private def function (p : Plan) : Parser Unit := do
   constant 3
   literal [0x0f,0x0b]
 
-private def module (p : Plan) : Parser Unit := do
+structure Definition where
+  arity : Nat
+  results : Nat
+  code : Parser Unit
+
+/-- The plan fixes every count, including the private functions, the
+optional global and the export directory. Never loop on a submitted count. -/
+private def module (p : Plan) (entry : Parser Unit) (helpers : List Definition)
+    (scratch : Option Nat) : Parser Unit := do
+  let defs := ⟨p.arity,1,entry⟩ :: helpers
   literal [0,97,115,109,1,0,0,0]
   tag 1
   sized do
-    count 2
-    signature 2
-    signature p.arity
+    count (defs.length + 1)
+    signature 2 1
+    for f in defs do signature f.arity f.results
   tag 2
   sized do
     count 1
@@ -216,34 +231,52 @@ private def module (p : Plan) : Parser Unit := do
     tag 0
     count 0
   tag 3
-  sized do count 1; count 1
+  sized do
+    count defs.length
+    for i in [:defs.length] do count (i+1)
   tag 5
   sized do
     count 1
     tag 1
     count p.pages
     count p.pages
+  if let some offset := scratch then
+    tag 6
+    sized do
+      count 1
+      literal [0x7f,0]
+      constant offset
+      tag 0x0b
   tag 7
   sized do
-    count 2
+    count (if scratch.isSome then 3 else 2)
     name p.exportName
     tag 0
     count 1
     name "memory"
     tag 2
     count 0
+    if scratch.isSome then
+      name "scratch"
+      tag 3
+      count 0
   tag 10
   sized do
-    count 1
-    sized (function p)
+    count defs.length
+    for f in defs do sized f.code
   let r ← get
   need (r.pos == r.bytes.size) "trailing bytes"
+
+def checkModule (p : Plan) (entry : Parser Unit) (helpers : List Definition)
+    (scratch : Option Nat) (bytes : ByteArray) : Except String Unit :=
+  ((module p entry helpers scratch).run {bytes}).map Prod.fst
 
 end Binary
 
 /-- Check the entire binary against an independently supplied plan.
 Plan well-formedness is a separate obligation of the caller. -/
 def read (guide : Plan) (bytes : ByteArray) : Except String Unit :=
-  (Binary.module guide |>.run {bytes}).map Prod.fst
+  Binary.checkModule guide (Binary.gates guide *> Binary.runBody guide *> Binary.settle guide)
+    [] none bytes
 
 end Lorenz.Plugin

@@ -1,9 +1,9 @@
 # Run a plugin on new input
 
 A plugin gives a host one operation on one or more immutable arrays
-and optional word arguments. A [stream](Stream.md) decodes or transforms
-the data. A nonzero return value authorizes a single attempt to
-publish the output if the host supplied a `Calls` unit. All gates,
+and optional word arguments. One or two [streams](Stream.md) decode or
+transform the data. If every stage returns a nonzero word and the host
+supplied a `Calls` unit, the guest tries to publish the final output once. All gates,
 scans, loads, stores and the call run in WebAssembly.
 
 ## Try a framed message
@@ -249,6 +249,64 @@ use `--bytes PATH` and then `--reader-bytes PATH` for each additional
 file. Use a single input format per request. The host checks all file
 lengths and budgets before reading any payload.
 
+## Pass a decoded batch directly to a validator
+
+[Framed payout](../examples/plugins/framed-payout.lor) uses the existing
+decoder and payout providers unchanged. It passes the decoder's retained
+output to the **first reader** of the next stream. A malformed frame
+skips payout. A bad policy check skips publication. In either case the
+entire call allowance remains available.
+
+```lorenz
+use "decode-frame.lorlib";
+use "summarize.lorlib";
+plugin decodeFrame upto 512 budget steps 8*n + 7 width n
+  then payout(batch, policy)
+    budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27
+    width len(batch)
+  publish with quota(Calls);
+```
+
+Supply the first stage's readers followed by the second stage's remaining
+readers. Supply both sets of word arguments in stage order. The only
+external arrays here are `wire` and `policy`. The only word is `control`.
+
+```sh
+p=examples/plugins
+client="$p/framed-payout.lor"
+"$l" price "$client" 8 4
+"$l" compile "$client" "$dir/both.wasm" --pages 1 --lengths 8,4 --request-ops 3842
+"$l" trace "$client" --wasm "$dir/both.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2064 28 1 1 18
+node tools/plugin.mjs "$dir/both.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2064 28 1 1 18
+"$l" compile "$client" "$dir/swapped.wasm" --pages 1 \
+  --replace "$p/decode-frame.lorlib" "$p/decode-frame-fast.lorlib" \
+  --replace "$p/summarize.lorlib" "$p/summarize-once.lorlib"
+```
+
+The call attempts `[7,13,8,5]`. The original build executes 1,343 guest
+instructions. Lower the steps to 2,063 and the gate denies before any
+input load. Lower the first cap to 12 instead and the second pass
+rejects without spending a credit. Apply `--replace` in order. Each
+substitution must pass the library and client checks on the graph left
+by the preceding one. Use the same substitutions during certification.
+
+For wire length `n` and policy length `p`, the decoder promises at most
+`n` output words. The gate prices payout at that length and reserves
+`21*n*n + 10*n*p + 45*n + 40` steps and `3*n + p` cells. The first pass
+pays for dispatch and validation, the second for those and up to one
+quota split and call. The next pass reads the actual output length.
+If many words were escaped the reservation can exceed what the shorter
+batch needs. [The comparison](../experiments/review/pipeline/README.md)
+measures that gap against host chaining and a hand-fused implementation.
+
+[Source usage](../Lorenz/Plugin/Chain/Usage.lean) counts one reusable
+frame. The guest uses two live function activations, the entry wrapper
+and one helper. The target counts the wrapper's locals plus the larger
+helper's locals. [The deployment proof](../Lorenz/Plugin/Chain/Deployed.lean)
+checks the outcome, access restrictions and instruction charge for
+both functions in one memory. Only the last helper may call the host.
+The intermediate **is visible in exported memory** even after rejection.
+
 ## Read a table by index
 
 The [gather plugin](../examples/plugins/gather.lor) reads requested
@@ -486,8 +544,12 @@ Use `load(bytes)([batch, policy], [1369, 16, 1, 1, 4400], publish)` for
 the payout example.
 
 Reader `i` starts at byte `4 * i * limit` of the fixed, exported
-`memory`, counting from zero. Scratch starts at `4 * k * limit`. Only
-the initialized prefixes count toward the source bill. The target
+`memory`, counting from zero. Scratch starts at `4 * k * limit`. With
+two passes the first uses that address and the immutable i32 global
+`scratch` gives the byte offset of final output. Interpret it as unsigned.
+The intermediate region has room for the larger of the first provider's
+maximum width and the input stride. Only the initialized reader prefixes
+and the required scratch count toward the source reservation. The target
 page bill covers every reserved region in full. The only import
 is `lorenz.publish(byteOffset,wordCount) -> i32`. A zero reply refuses.
 The [Node host](../tools/plugin.mjs) runs a copy of the admission

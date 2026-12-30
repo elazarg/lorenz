@@ -1,4 +1,4 @@
-// Run either two ordinary plugins or the single hand-fused control.
+// Run a host chain, a two-pass plugin or the hand-fused control.
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { load } from '../../../tools/plugin.mjs'
 

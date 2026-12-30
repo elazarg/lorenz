@@ -35,7 +35,7 @@ function sized(bytes) {
 // Run just the four admission gates before accessing any input. Copy the
 // original instructions into a function with no memory or imports. This
 // keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
-function preflight(bytes, readers, arity) {
+function preflight(bytes, readers, arity, output) {
   let pos = 8
   function require(ok) {
     if (!ok) throw Error('unexpected Lorenz plugin header')
@@ -66,18 +66,30 @@ function preflight(bytes, readers, arity) {
     expect(0x0f, 0x0b)
   }
 
-  // The validated module has one defined function and one local group.
-  for (const section of [1, 2, 3, 5, 7]) {
-    expect(section)
+  function section(id) {
+    expect(id)
     const n = leb()
-    pos += n
+    return pos + n
   }
-  expect(10)
-  const codeSize = leb()
-  require(pos + codeSize === bytes.length)
-  require(leb() === 1)
+
+  // A chain exports one immutable i32 byte offset. Verify the declaration
+  // before using the value, including offsets with the high bit set.
+  for (const id of [1, 2, 3, 5]) pos = section(id)
+  const chain = bytes[pos] === 6
+  if (chain) {
+    const end = section(6)
+    require(leb() === 1)
+    expect(0x7f, 0, 0x41)
+    const address = leb(true) >>> 0
+    expect(0x0b)
+    require(pos === end && output instanceof WebAssembly.Global && (output.value >>> 0) === address)
+  } else require(output === undefined)
+  pos = section(7)
+  require(section(10) === bytes.length)
+  require(leb() === (chain ? 3 : 1))
   const bodySize = leb()
-  require(pos + bodySize === bytes.length)
+  const end = pos + bodySize
+  require(chain ? end < bytes.length : end === bytes.length)
   const start = pos
   require(leb() === 1)
   const locals = leb()
@@ -122,6 +134,13 @@ function preflight(bytes, readers, arity) {
   expect(0x45)
   deny()
 
+  require(pos < end)
+  // The first scratch region in a chain holds unpublished intermediate
+  // words. It is at least one input stride wide and can be larger.
+  const base = 4 * readers * limit
+  const scratch = chain ? output.value >>> 0 : base
+  require(!chain || (scratch % 4 === 0 && scratch >= base + 4 * limit))
+
   const signature = [0x60, ...sized(Array(arity).fill(0x7f)), 1, 0x7f]
   const body = [...bytes.subarray(start, pos), 0x41, 1, 0x0b]
   const module = new WebAssembly.Module(Uint8Array.from([
@@ -129,7 +148,7 @@ function preflight(bytes, readers, arity) {
     7, 6, 1, 2, 0x6f, 0x6b, 0, 0, // export function 0 as "ok"
     10, ...sized([1, ...sized(body)])
   ]))
-  return { limit, admitted: new WebAssembly.Instance(module).exports.ok }
+  return { limit, scratch, admitted: new WebAssembly.Instance(module).exports.ok }
 }
 
 function fileLength(path) {
@@ -206,8 +225,7 @@ function instantiate(bytes, check) {
   })
   const { memory, [match[0]]: run } = instance.exports
   if (readers + 4 > run.length) throw Error('plugin has too few parameters for its readers')
-  const { limit, admitted } = preflight(binary, readers, run.length)
-  const scratch = 4 * readers * limit
+  const { limit, scratch, admitted } = preflight(binary, readers, run.length, instance.exports.scratch)
   if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
 
   function invoke(inputs, args, publish = () => true, files = false) {

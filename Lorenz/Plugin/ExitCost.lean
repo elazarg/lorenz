@@ -198,9 +198,17 @@ theorem Code.ceilingAt_le (p : Code) (n : Nat) (ns : List Nat) :
     (p.ceilingAt n ns).Le (p.ceiling n) :=
   p.withPaths_le _ _
 
+/-- Reader lengths can be supplied as upper bounds when a preceding
+pass produces one of the inputs. -/
+theorem Code.spent_le_ceilingAt_of_le (rs : Stream.Readers) (p : Code) (s : State)
+    {n : Nat} {ns : List Nat} (le : span (sizes rs) ≤ n)
+    (bound : ∀ i, (Stream.readAt rs i).length ≤ ns[i]?.getD 0) :
+    (p.spent rs s).Le (p.ceilingAt n ns) :=
+  p.spent_le_withPaths rs s (p.spent_le_ceiling rs s le) bound
+
 theorem Code.spent_le_ceilingAt (rs : Stream.Readers) (p : Code) (s : State) {n : Nat}
     (le : span (sizes rs) ≤ n) : (p.spent rs s).Le (p.ceilingAt n (sizes rs)) := by
-  apply p.spent_le_withPaths rs s (p.spent_le_ceiling rs s le)
+  apply p.spent_le_ceilingAt_of_le rs s le
   intro i
   simp only [Stream.readAt, sizes, List.getElem?_map]
   cases rs[i]? <;> exact Nat.le_refl _

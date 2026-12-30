@@ -19,6 +19,15 @@ def Code.temps : Code → Nat
   | .probe _ _ _ y n => max 1 (max y.temps n.temps)
   | .scan _ _ b => b.temps + 1
 
+/-- A producer leaves space for the external readers of its consumer.
+The consumer reads the intermediate in slot zero and the remaining
+external readers in order. Its input limit may exceed their stride. -/
+inductive Placement where
+  | dense
+  | front (extra : Nat)
+  | back (prior stride : Nat)
+  deriving DecidableEq, Repr
+
 structure Plan where
   readers : Nat
   arity : Nat
@@ -29,14 +38,42 @@ structure Plan where
   steps : Wasm.Expr
   cells : Wasm.Expr
   body : Code
+  placement : Placement := .dense
   deriving DecidableEq, Repr
 
 /-- Index of the first scan cursor, after the output length and optional mark. -/
 def Plan.first (p : Plan) := p.slots + 1 + p.body.needsMark.toNat
 
+/-- Only the memory placement changes when reusing a pass inside a wrapper. -/
+def Plan.atSite (p : Plan) (place : Placement) (pages : Nat) : Plan :=
+  { p with placement := place, pages }
+
 /-- Word offsets in the fixed-size linear memory. -/
-def Plan.base (p : Plan) (r : Nat) := r * p.limit
-def Plan.scratch (p : Plan) := p.readers * p.limit
+def Plan.base (p : Plan) (r : Nat) :=
+  match p.placement with
+  | .dense | .front _ => r * p.limit
+  | .back prior stride =>
+    if r = 0 then (prior + (p.readers - 1)) * stride
+    else (prior + (r - 1)) * stride
+
+def Plan.scratch (p : Plan) :=
+  match p.placement with
+  | .dense => p.readers * p.limit
+  | .front extra => (p.readers + extra) * p.limit
+  | .back prior stride => (prior + (p.readers - 1)) * stride + p.limit
+
+theorem Plan.reader_end (p : Plan) {r : Nat} (ok : r < p.readers) :
+    p.base r + p.limit ≤ p.scratch := by
+  simp only [base, scratch]
+  cases p.placement with
+  | dense => simpa [Nat.succ_mul] using Nat.mul_le_mul_right p.limit (show r+1 ≤ p.readers from ok)
+  | front extra =>
+    simpa [Nat.succ_mul] using Nat.mul_le_mul_right p.limit (show r+1 ≤ p.readers+extra by omega)
+  | back prior stride =>
+    simp only
+    split
+    · exact Nat.le_refl _
+    · exact Nat.add_le_add_right (Nat.mul_le_mul_right stride (by omega)) _
 
 /-- Multiple inputs need a temporary for the maximum length before admission. -/
 def Plan.top (p : Plan) := if p.readers ≤ 1 then 0 else p.first + p.body.temps

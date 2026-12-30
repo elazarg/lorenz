@@ -36,42 +36,61 @@ private def generate {e : Entry} (p : Prepared e) : Except String (Image e) := d
   let bytes := Emit.module p.plan
   return ⟨bytes,← certify p bytes⟩
 
-private def choices (e : Entry) (baseline : Bool) (input : Option ByteArray)
-    (extra : List Wasm.Proposal) : Except String (List (Image e)) := do
-  if let some bytes := input then
-    -- Certification never substitutes different bytes for a submission.
-    return [⟨bytes,← validate e bytes⟩]
+namespace Search
+
+/-- Certification never substitutes another build for a submitted file.
+Explicit proposals must each validate before generated plans may compete.
+Keep the original order of ties, including the baseline comparison. -/
+private def choices {α : Type} (review : ByteArray → Except String α)
+    (generate : Bool → List (Except String α)) (baseline : Bool)
+    (input : Option ByteArray) (extra : List Wasm.Proposal) : Except String (List α) := do
+  if let some bytes := input then return [← review bytes]
   let mut images := []
   for candidate in extra do
-    let c ← (validate e candidate.bytes).mapError (fun msg => s!"{candidate.label} rejected: {msg}")
-    images := (⟨candidate.bytes,c⟩ : Image e) :: images
+    let a ← (review candidate.bytes).mapError (fun msg => s!"{candidate.label} rejected: {msg}")
+    images := a :: images
   let mut reason := "no checked plugin implementation"
-  for plan in implementations baseline do
-    match (plan e).bind generate with
+  for plan in generate baseline do
+    match plan with
     | .ok a => images := a :: images
     | .error msg => reason := msg
   if images.isEmpty then throw reason
   return images
 
-/-- Filter by both budgets before accepting the first ranked proposal.
+/-- The same two proof obligations govern one pass and a complete chain.
+Filter by both budgets before accepting the first ranked proposal.
 A miss only rules out the implementations that were checked. -/
-def select (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+def choose {α : Type} (bill : α → Wasm.Bill) (opsAt : α → List Nat → Nat)
+    (review : ByteArray → Except String α) (generate : Bool → List (Except String α))
+    (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
     (input : Option ByteArray) (extra : List Wasm.Proposal) :
-    Except String (Selection e req ns ops) := do
-  let images ← choices e req.baseline input extra
+    Except String {a : α // (bill a).Fits (req.limit (bill a)) ∧
+      opsAt a ns ≤ ops.getD (opsAt a ns)} := do
+  let images ← choices review generate req.baseline input extra
   let ordered := images.mergeSort fun a b =>
-    !(b.bill.rank req.minimize).lex (a.bill.rank req.minimize)
+    !((bill b).rank req.minimize).lex ((bill a).rank req.minimize)
   let mut least := none
   for a in ordered do
-    let cap := req.limit a.bill
-    if h : a.bill.Fits cap then
-      let n := a.opsAt ns
+    let cap := req.limit (bill a)
+    if h : (bill a).Fits cap then
+      let n := opsAt a ns
       if fits : n ≤ ops.getD n then return ⟨a,h,fits⟩
       least := some (min (least.getD n) n)
   if let some n := least then
     throw s!"request at lengths={ns} needs a ceiling of {n} guest operations among fitting builds, --request-ops allows {ops.getD n}"
   let limits := req.limits.map fun (key,value) => s!"{key.name}<={value}"
-  let bills := ordered.map fun a => s!"requires {a.bill.describe}"
+  let bills := ordered.map fun a => s!"requires {(bill a).describe}"
   throw (String.intercalate "\n" (s!"plugin exceeds target limits {String.intercalate " " limits}" :: bills.eraseDups))
+
+end Search
+
+def select (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+    (input : Option ByteArray) (extra : List Wasm.Proposal) :
+    Except String (Selection e req ns ops) := do
+  let ⟨a,h,r⟩ ← Search.choose (Image.bill (e := e)) Image.opsAt
+    (fun bytes => return ⟨bytes,← validate e bytes⟩)
+    (fun baseline => (implementations baseline).map fun plan => (plan e).bind generate)
+    req ns ops input extra
+  return ⟨a,h,r⟩
 
 end Lorenz.Plugin
