@@ -14,8 +14,9 @@ def readFooter (packet : List Word) : Option Observation :=
   let n := packet.length - 8
   decode (packet.take n) (packet.drop n)
 
-def Returns (wire : Option (List Word)) (expected : Option Observation) : Prop :=
-  wire.map readFooter = expected.map some
+def Returns (wire : Option (List Word)) (expected : Option Observation)
+    (read : List Word → Option Observation := readFooter) : Prop :=
+  wire.map read = expected.map some
 
 theorem readFooter_append (ys h : List Word) (n : h.length = 8) :
     readFooter (ys ++ h) = decode ys h := by

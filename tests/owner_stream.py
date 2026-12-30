@@ -1,4 +1,4 @@
-"""Compare allocating streams, reservation retries and complete rewrite receipts."""
+"""Check allocating streams and retry receipts, including retained input owners."""
 import argparse
 from pathlib import Path
 from shutil import copyfile
@@ -13,7 +13,7 @@ from plugins import NODE, ROOT, WABT, engine, invoke, report, wire
 
 FRAME = ROOT / "examples/owners/frame.lorlib"
 VARIANTS = """use "varint.lorlib";
-export crossings, starts, pack;
+export crossings, starts, pack, maybe, flipped;
 stream crossings(mut array dst, array src, word threshold) steps infer {
   let high = 0;
   for sample in src {
@@ -35,6 +35,28 @@ proc starts(array xs, word threshold) returns ((array | array) xs) {
   } else {
     drop dst;
     right xs array;
+  }
+}
+
+proc maybe(array xs) {
+  array dst;
+  call varint(dst, xs) upto 16 {
+    drop xs;
+    call move(dst) as (xs);
+  } else {
+    drop dst;
+  }
+}
+
+proc flipped(array xs) returns ((array | array) xs) {
+  array dst;
+  call varint(dst, xs) upto 16 {
+    drop xs;
+    call move(dst) as (xs);
+    right xs array;
+  } else {
+    drop dst;
+    left xs array;
   }
 }
 
@@ -102,6 +124,7 @@ def inputs(name):
         for threshold in (5, 0, MASK):
             yield [2, 6, 7, 3, 8, 9, 4, 4], [threshold]
         yield [], [1]
+        yield [5], [5]  # A fresh owner can equal the original element for element.
         yield [MASK, 0, MASK], [MASK]
         yield [1, 0]*4, [1]
         yield [1, 0]*4 + [1], [1]
@@ -137,13 +160,24 @@ def samples(name, limit):
             yield xs, [packet[-6], MASK, 2], packet
 
 
+def publication(xs, packet):
+    """Encode a checked logical result on the rewrite-v2 wire."""
+    # Only the right arm of these procedures keeps the original allocation.
+    # A fresh left still carries its own payload, even if equal or empty.
+    if packet[-8] == 2:
+        assert packet[:-8] == xs and packet[-7] == len(xs)
+        return [6, *packet[-7:]]
+    assert packet[-8] == 1
+    return packet
+
+
 def replay(wasm, meter, quotes, cases, upto):
     rows, replies, tried = [], [], set()
 
     def offer(xs, args, outer, packet, ack=True, short=None):
         calls = outer[3]
         status = 0 if short else 1 if packet is None else 2 if not calls else 4 if ack else 3
-        sent = packet if status >= 3 else None
+        sent = publication(xs, packet) if status >= 3 else None
         spent = int(sent is not None)
         rows.append((xs, outer + args, ack))
         replies.append(dict(status=status, sent=sent, spent=spent, remaining=calls-spent))
@@ -160,9 +194,12 @@ def replay(wasm, meter, quotes, cases, upto):
                 if short != "length":
                     assert got.ops <= guest["denialOps"][short]
             if spent:
-                # A declined reservation can overwrite speculative output.
-                # Logical denial can also leave private scratch words.
-                assert set(reads) == {(0, 4*i) for i in range(n)}
+                # Retaining the input must not require a second scan to copy it.
+                # Scratch may still contain speculative words after the footer.
+                if packet[-8] == 2:
+                    assert reads == [(0, 4*i) for i in range(n)]
+                else:
+                    assert set(reads) == {(0, 4*i) for i in range(n)}
                 assert set(writes) >= {meter.scratch + 4*i for i in range(len(sent))}
 
     axes = ("steps", "cells", "frames", "calls")
@@ -185,6 +222,35 @@ def replay(wasm, meter, quotes, cases, upto):
     return len(rows)
 
 
+def same_words(tmp, path):
+    """Five encodes as itself. Only the origin tells us which tag bit to use."""
+    groups = {}
+    for name, old, new in [("maybe", 0, 0), ("flipped", 1, 2)]:
+        wasm = tmp / f"{name}.wasm"
+        options = ("--owner", name, "--upto", 16, "--pages", 1)
+        invoke("compile", path, wasm, *options)
+        q = quote(path, wasm, options, 1)
+        assert q["ownerABI"] == "rewrite-v2"
+        outer = [q["source"][k] for k in ("steps", "cells", "frames", "calls")]
+        rows, expected = [], []
+        groups[name] = []
+        meter = Module(wasm.read_bytes()) if WABT else None
+        for steps, cells, tag, retain in [(23, 3, old, True), (38, 4, new, False)]:
+            args = [steps, cells, 2]
+            footer = [1, steps, 0, cells, cells-2, 2, 2]
+            groups[name].append(([5], args, [5, tag, *footer]))
+            sent = [4+tag, *footer] if retain else [5, tag, *footer]
+            rows.append(([5], outer + args, True))
+            expected.append(dict(status=4, sent=sent, spent=1, remaining=0))
+            if meter:
+                got = meter.run([5], [1, *outer, *args], True, limit=q["guest"]["ops"])
+                assert (got.status, got.sent) == (4, sent)
+        if NODE:
+            assert engine(wasm, rows) == expected
+    driver(path, groups)
+    return sum(map(len, groups.values()))
+
+
 def check(tmp):
     variant = tmp / "streams.lorlib"
     copyfile(ROOT / "lib/varint.lorlib", tmp / "varint.lorlib")
@@ -194,7 +260,7 @@ def check(tmp):
     clients = [(FRAME, [("frame", 4096, 4096)]),
                (DRIVER / "cases.lorlib", [("frame", 8, 8)]),
                (variant, [("starts", 4, 4096), ("pack", 16, 2048)])]
-    count = 0
+    count = same_words(tmp, variant)
     for path, specs in clients:
         groups = {name: list(samples(name, limit)) for name, limit, _ in specs}
         driver(path, groups)
@@ -210,7 +276,7 @@ def check(tmp):
             lengths = sorted({len(xs) for xs, _, _ in cases} | {upto})
             quotes = {n: quote(path, wasm, options, n) for n in lengths}
             for q in quotes.values():
-                assert q["ownerABI"] == "rewrite-v1" and q["wordCount"] == 3 + int(name == "starts")
+                assert q["ownerABI"] == "rewrite-v2" and q["wordCount"] == 3 + int(name == "starts")
                 assert q["guest"]["ops"] <= bill["ops"]
             count += replay(wasm, meter, quotes, cases, upto)
     print(f"Checked {count} owner stream requests (Node={bool(NODE)}, WABT meter={bool(WABT)})")

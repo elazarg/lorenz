@@ -40,19 +40,18 @@ def cases():
 
 
 def rewrite(xs, packet):
-    """Express the five-word report and the caller's retained data as rewrite-v1."""
+    """Translate the manual framer's checked report to the rewrite-v2 wire."""
     if packet is None:
         return None
     path, width, peak, debit, cells, *wire = packet
     if path < 2:
         assert not wire
-        data, tag = xs, 2
+        tag, cap = 6, len(xs)  # Retain the input owner. Only the footer crosses the boundary.
     else:
         assert len(wire) == width
-        data, tag = wire, 1
+        tag, cap = 1, width
     # Both results are dense. Both call frames are returned.
-    cap = len(data)
-    return [*data, tag, cap, peak, peak-debit, cells, cells-cap-1, 2, 2]
+    return [*wire, tag, cap, peak, peak-debit, cells, cells-cap-1, 2, 2]
 
 
 def run(folder, auto, requests, reports):
@@ -67,7 +66,7 @@ def run(folder, auto, requests, reports):
     meter = Module(wasm.read_bytes())
     assert bill["pages"] == meter.pages == 1 and meter.caps == [LIMIT]
     quotes = {n: quote(path, wasm, options, n) for n in sorted({len(xs) for xs, *_ in requests})}
-    abi = "rewrite-v1" if auto else None
+    abi = "rewrite-v2" if auto else None
     assert all(q["wordCount"] == 3 and q.get("ownerABI") == abi for q in quotes.values())
     rows, replies, results = [], [], []
     for (xs, *grant), packet in zip(requests, reports, strict=True):
@@ -83,6 +82,8 @@ def run(folder, auto, requests, reports):
         paid = packet is not None
         status, sent = (4 if paid else 1), (rewrite(xs, packet) if auto else packet)
         assert (got.status, got.sent) == (status, sent), (label, n, grant)
+        if auto and paid and packet[0] < 2:
+            assert got.loads == n, (label, n, grant, got.loads)
         rows.append((xs, args, True))
         replies.append(dict(status=status, sent=sent, spent=int(paid), remaining=int(not paid)))
         results.append(got)

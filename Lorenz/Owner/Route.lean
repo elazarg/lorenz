@@ -31,9 +31,9 @@ def Paths.route (n : Quantity) (prior : Charges) : Paths → Option Stream.Block
 /-- The register values and replacement that explain this path recover
 the exact source usage, including the work before entering the path. -/
 def Routed (xs : List Word) (s : Stream.Frame) (prior : Charges)
-    (paths : Paths) (code : Stream.Block) : Prop :=
+    (paths : Paths) (code : Stream.Block) (read : List Word → Option Observation := readFooter) : Prop :=
   ∃ v μ r, (∀ k, safeName k → v k = s.env k) ∧ paths.pick v xs μ = some r ∧
-    Returns (packet (exec [xs] code s)) (result (grant v) (prior.eval v) (r.eval xs v μ))
+    Returns (packet (exec [xs] code s)) (result (grant v) (prior.eval v) (r.eval xs v μ)) read
 
 variable {xs : List Word} {s : Stream.Frame} {n : Quantity}
     (len : ∀ v : Env, (∀ k, safeName k → v k = s.env k) → n.eval v = xs.length)

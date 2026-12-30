@@ -19,6 +19,13 @@ def Change.body : Change → Stream.Block
   | .direct b => b
   | .speculative a b => .seq a b
 
+def Change.retains : Change → Bool
+  | .direct _ => false
+  | .speculative .. => true
+
+def footer (retain : Bool) (xs : List Scalar.Word) :=
+  if retain then readChoice xs else readFooter
+
 def Change.width (readers params : List String) (c : Change) :
     Stream.Width readers params c.body :=
   match c with
@@ -36,7 +43,7 @@ theorem Paths.change_ok {xs : List Scalar.Word} {s : Stream.Frame} {n : Quantity
     (input : s.env "len(input)" = BitVec.ofNat 32 xs.length)
     (live : s.stopped = false) (start : s.output = []) (mark : s.sink.mark = 0)
     (paths : Paths) (prior : Charges) {c : Change} (ok : paths.change n prior = some c) :
-    Routed xs s prior paths c.body := by
+    Routed xs s prior paths c.body (footer c.retains xs) := by
   unfold change at ok
   split at ok
   · rename_i h
@@ -113,7 +120,8 @@ theorem Witness.offer_transform {α β : Type} {i : Account α} {j : Account β}
     (a : α) (packed : i.view a = .pair (bufferSize.view (.ofList xs)) (wordView args))
     (fuel space depth : Scalar.Word) :
     Returns ((transform b keys limit).offer [xs] (fuel::space::depth::args))
-      ((staged code xs.length a ⟨fuel.toNat,space.toNat,depth.toNat⟩).map (observeResult j)) := by
+      ((staged code xs.length a ⟨fuel.toNat,space.toNat,depth.toNat⟩).map (observeResult j))
+      (footer b.retains xs) := by
   let s := Stream.Frame.start ["input"] (params keys) [xs] (fuel::space::depth::args)
   obtain ⟨money,input,data⟩ := loaded xs fuel space depth unique arity
   have len (v : Env) (same : ∀ k, safeName k → v k = s.env k) :

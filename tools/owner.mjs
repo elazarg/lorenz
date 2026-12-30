@@ -53,19 +53,22 @@ export function dense(values) {
   return handle(words)
 }
 
-// The same eight report words precede an appended suffix or follow a
-// complete rewritten array. The certificate determines the layout.
-function decode(packet, length, rewrite) {
+// A rewrite-v2 return can retain the original input. These reports
+// contain just the eight metadata words and use tags 4 through 6.
+function decode(packet, prefix, abi) {
+  const rewrite = abi !== 'append-v1'
   const [code, capacity, s, sr, c, cr, f, fr] = rewrite ? packet.slice(-8) : packet
-  const words = rewrite ? packet.slice(0, -8) : packet.slice(8)
-  const initialized = rewrite ? words.length : length + words.length
-  if (packet.length < 8 || code > 2 || capacity < initialized) {
+  const retain = abi === 'rewrite-v2' && code >= 4
+  const arm = retain ? code - 4 : code
+  const words = retain ? prefix : Object.freeze(rewrite ? packet.slice(0, -8) : packet.slice(8))
+  const initialized = rewrite ? words.length : prefix.length + words.length
+  if (packet.length < 8 || arm > 2 || (retain && packet.length !== 8) || capacity < initialized) {
     throw Error('invalid owner report')
   }
   const gate = (peak, refund) => Object.freeze({peak, refund})
   const usage = Object.freeze({steps: gate(s, sr), cells: gate(c, cr), frames: gate(f, fr)})
-  const tag = ['array', 'left', 'right'][code]
-  return Object.freeze({tag, capacity, usage, [rewrite ? 'data' : 'suffix']: Object.freeze(words)})
+  const tag = ['array', 'left', 'right'][arm]
+  return Object.freeze({tag, capacity, usage, [rewrite ? 'data' : 'suffix']: words})
 }
 
 // Certify once for a fixed input length. The logical request is
@@ -75,10 +78,9 @@ export function loadOwner(bytes, source, {name, upto, length}) {
   const flags = ['--owner', name, '--upto', String(u32(upto))]
   const execute = loadCertified(bytes, source, [length], flags)
   const {quote} = execute
-  if (!Object.hasOwn(quote, 'ownerABI') || !['append-v1', 'rewrite-v1'].includes(quote.ownerABI)) {
-    throw Error('expected a certified owner procedure')
-  }
-  const rewrite = quote.ownerABI === 'rewrite-v1'
+  // loadCertified validates the ABI name when present.
+  if (!Object.hasOwn(quote, 'ownerABI')) throw Error('expected a certified owner procedure')
+  const rewrite = quote.ownerABI !== 'append-v1'
   let active = false
   function run(input, request, outer = quote.source, publish = () => true) {
     if (active) throw Error('cannot reenter this plugin instance')
@@ -89,7 +91,7 @@ export function loadOwner(bytes, source, {name, upto, length}) {
       const args = [outer.steps, outer.cells, outer.frames, outer.calls, ...request]
       let offer = null
       const receipt = execute(state.prefix, args, packet => {
-        offer = decode(packet, state.prefix.length, rewrite)
+        offer = decode(packet, state.prefix, quote.ownerABI)
         return publish(offer)
       })
       const owner = receipt.status === 4 ? handle(rewrite ? offer.data : state.prefix, offer) : null

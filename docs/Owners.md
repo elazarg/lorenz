@@ -185,8 +185,8 @@ The compiler [measures one pass](../Lorenz/Owner/Speculate.lean) in
 private scratch. [Reusing it](../Lorenz/Owner/Retry.lean) requires matching
 the reader, arguments, output, scalar result and work. Every attempt
 still pays its source price. A right return [discards the tentative
-output](../Lorenz/Owner/Rollback.lean) and copies the original before
-attaching its receipt. A denied call publishes neither.
+output](../Lorenz/Owner/Rollback.lean) and sends an eight-word receipt
+telling the host to retain its input. A denied call publishes neither.
 
 The [path simplifier](../Lorenz/Owner/Prune.lean) remembers comparison
 results during a retry. The width and wire limit are unchanged, so it
@@ -196,11 +196,11 @@ return paths falls from seven to four.
 
 The source caps the wire at 4,096 words. The transport must still fit
 the largest *tentative* output, including a width refusal. With `n`
-input words it needs `2*n + 2` tentative words and eight receipt words,
-or `n + 8` for the original and receipt. The [checkpoint
-proof](../Lorenz/Stream/Measured/Checkpoint.lean) allows those two paths
-to share scratch. Including the input, the page holds `3*n + 10` words
-at the worst case. At `n = 4096` that is 12,298 words.
+input words the bound allows `2*n + 2` tentative words and eight receipt
+words. A rollback reuses the same scratch for the receipt, as shown by
+the [checkpoint proof](../Lorenz/Stream/Measured/Checkpoint.lean).
+Including the input, the reservation is `3*n + 10` words. At `n = 4096`
+that is 12,298 words.
 
 ## Inspect the wire
 
@@ -235,6 +235,15 @@ followed by the same eight receipt words. The host exposes `offer.data`.
 A right return also carries the full array. Guest scratch can contain
 unpublished data if the logical grant fails. Denial at the transport
 gate precedes the input copy and every guest memory access.
+
+Allocating streams use `rewrite-v2`. They stage the same input and can
+also return the original with **only** the footer. Codes 4, 5 and 6
+mean retain the original as a plain, left or right result respectively.
+They require an eight-word packet and enough capacity for the input.
+Codes 0, 1 and 2 still mean replacement, even for a new empty array.
+In either case `offer.data` holds the complete initialized result.
+For the ten-cell example `reply.sent` is `[6,3,93,5,6,2,2,2]`. The
+host uses its immutable input and the guest reads each input word once.
 
 The distinction affects deployment. One 64 KiB page holds a maximum of
 8,188 input words for `encodeFrom`, an equally long output and the eight

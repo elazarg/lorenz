@@ -6,8 +6,7 @@ import Lorenz.Owner.Limits
 # Select the published buffer
 
 A returning procedure may keep the tentative stream output or return
-the original buffer. Both alternatives write the same eight-word footer
-after the chosen data. The logical gate may still deny publication.
+the original buffer. A tagged footer tells the host which data to use. The logical gate may still deny publication.
 -/
 namespace Lorenz.Owner.Emission
 open Scalar Stream.Fold
@@ -18,8 +17,8 @@ private def report (q : Emission) (n spare : Quantity) (tag : Tag) (u : Charges)
     let p ← record q.width spare [] tag u
     if p.fits then return p.improve.body else none
   | .words [] => do
-    let p ← record n spare [] tag u
-    if p.fits then rollback p else none
+    let p ← record n spare [] tag u true
+    if p.fits then return rollback p else none
   | _ => none
 
 def commit (q : Emission) (n : Quantity) (u : Charges) : Symbol → Option Stream.Block
@@ -38,21 +37,21 @@ private theorem report_ok (spare : Quantity) (tag : Tag) (u : Charges) (out : Sy
     Returns (packet (exec [xs] b t))
       (if (u.eval t.env).Fits (grant t.env) then
         some (tag.pack (.pair (.atom (spare.eval t.env)) (out.eval xs t.env μ)),u.eval t.env)
-       else none) := by
+       else none) (readChoice xs) := by
   unfold report at ok
   split at ok
   · simp only [Bind.bind,Option.bind_eq_some_iff,pure] at ok
     obtain ⟨p,hp,h⟩ := ok
     split at h
     · cases h
-      exact footer_ok t live sent paid.2.2 spare tag u hp
+      exact (footer_ok (xs := xs) t live sent paid.2.2 spare tag u hp).replaced xs
     · contradiction
-  · simp only [Bind.bind,Option.bind_eq_some_iff] at ok
+  · simp only [Bind.bind,Option.bind_eq_some_iff,pure] at ok
     obtain ⟨p,hp,h⟩ := ok
     split at h
-    · rw [rollback_ok xs t live mark p h]
+    · cases h
       simp only [Symbol.eval,show Runs.eval [] t.env = [] from rfl,List.append_nil]
-      exact receipt_ok len spare tag u hp
+      exact rollback_ok xs t live mark len spare tag u hp
     · contradiction
   · contradiction
 
@@ -60,7 +59,7 @@ theorem commit_ok (u : Charges) (out : Symbol) {b : Stream.Block}
     (ok : q.commit n u out = some b) :
     Returns (packet (exec [xs] b t))
       (if (u.eval t.env).Fits (grant t.env) then some (out.eval xs t.env μ,u.eval t.env)
-       else none) := by
+       else none) (readChoice xs) := by
   unfold commit at ok
   split at ok
   · exact report_ok paid live mark len sent _ .plain u _ ok

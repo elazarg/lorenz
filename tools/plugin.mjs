@@ -395,7 +395,7 @@ function certify(binary, check, required) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
   if (Object.hasOwn(quote, 'ownerABI') &&
-      (!['append-v1', 'rewrite-v1'].includes(quote.ownerABI) || !options.includes('--owner') ||
+      (!['append-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) || !options.includes('--owner') ||
        required.length !== 1 || !Number.isInteger(quote.wordCount) || quote.wordCount < 3)) {
     throw Error('invalid owner certificate')
   }

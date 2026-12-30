@@ -68,7 +68,8 @@ fit the CLI array limit, and each new request starts without spare cells.
 
 The [exported procedure](../../../examples/owners/frame.lorlib) allows
 4,096 words on the wire. [Compile the procedure directly](../../../docs/Owners.md#retry-a-frame-reservation)
-to receive the whole result and its eight-word footer. The compiler
+to receive the whole result. A replacement arrives with an eight-word
+footer. A retained input needs only that footer. The compiler
 can share a single measured pass across all attempts. The logical
 grant still pays for each plan and write.
 

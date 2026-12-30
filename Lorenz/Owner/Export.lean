@@ -24,16 +24,17 @@ def allowedResult : Fields → Bool
 
 inductive Format where
   | append
-  | rewrite
+  | rewrite (retains : Bool)
   deriving DecidableEq
 
 def Format.name : Format → String
   | .append => "append-v1"
-  | .rewrite => "rewrite-v1"
+  | .rewrite false => "rewrite-v1"
+  | .rewrite true => "rewrite-v2"
 
 def Format.read : Format → List Word → List Word → Option Observation
   | .append => decode
-  | .rewrite => fun _ => readFooter
+  | .rewrite retains => footer retains
 
 /-- Both implementations arise from the same projection. The choice also
 determines which input words the host has to place in guest memory. -/
@@ -51,7 +52,7 @@ def entry : Lowering p keys limit → Plugin.Entry
 
 def format : Lowering p keys limit → Format
   | .append .. => .append
-  | .rewrite .. => .rewrite
+  | .rewrite b .. => .rewrite b.retains
 
 theorem within (a : Lowering p keys limit) {n : Nat} {b : Budget}
     (paid : a.entry.admitted [n] b) : n ≤ limit := by

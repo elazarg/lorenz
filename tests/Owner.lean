@@ -1,5 +1,6 @@
 import Lorenz.Owner.Optimize
 import Lorenz.Owner.Prune
+import Lorenz.Owner.Rollback
 import Lorenz.Stream.Measured.Checkpoint
 import Lorenz.Stream.Measured.Instrument
 import Lorenz.Stream.Measured.Same
@@ -101,5 +102,14 @@ private def retry : Paths :=
 example : (match retry.prune with
   | .fork _ _ (.fork _ _ (.done ..) (.fork ..)) (.done ..) => true
   | _ => false) = true := by decide +kernel
+
+-- A fresh empty buffer is different from the retained original. A short
+-- capacity, a reserved tag and an extra payload on a retain must fail.
+example : (readChoice [9] [1,0,0,0,0,0,0,0]).isSome ∧
+    (readChoice [9] [5,1,0,0,0,0,0,0]).isSome ∧
+    (readChoice [9] [5,0,0,0,0,0,0,0]).isNone ∧
+    (readChoice [9] [3,1,0,0,0,0,0,0]).isNone ∧
+    (readChoice [9] [7,5,1,0,0,0,0,0,0]).isNone ∧
+    (decode [9] [1,1,0,0,0,0,0,0,8]).isNone := by decide +kernel
 
 def main : IO Unit := pure ()

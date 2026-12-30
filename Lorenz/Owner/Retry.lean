@@ -34,7 +34,8 @@ private theorem post_ok {xs : List Word} {t : Stream.Frame} {n : Quantity} {q : 
     (prior : Charges) (paths : Paths) {b : Stream.Block}
     (ok : paths.post q n prior = some b) :
     ∃ r, paths.pick t.env xs μ = some r ∧
-      Returns (packet (exec [xs] b t)) (result (grant t.env) (prior.eval t.env) (r.eval xs t.env μ)) := by
+      Returns (packet (exec [xs] b t)) (result (grant t.env) (prior.eval t.env) (r.eval xs t.env μ))
+        (readChoice xs) := by
   induction paths generalizing b with
   | unsupported | observe => contradiction
   | done out u =>
@@ -73,7 +74,7 @@ theorem retry_ok {xs : List Word} {s : Stream.Frame} {n : Quantity}
     (input : s.env "len(input)" = BitVec.ofNat 32 xs.length)
     (live : s.stopped = false) (start : s.output = []) (mark : s.sink.mark = 0)
     (paths : Paths) (prior : Charges) {a b : Stream.Block}
-    (ok : paths.retry n prior = some (a,b)) : Routed xs s prior paths (.seq a b) := by
+    (ok : paths.retry n prior = some (a,b)) : Routed xs s prior paths (.seq a b) (readChoice xs) := by
   simp only [retry,Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Prod.mk.injEq] at ok
   obtain ⟨q,_,a,ha,b,hb,rfl,rfl⟩ := ok
   have bound : xs.length ≤ n.high := by rw [← len s.env (fun _ _ => rfl)]; exact n.eval_le _

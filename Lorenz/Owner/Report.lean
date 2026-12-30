@@ -36,9 +36,11 @@ def decode (xs : List Word) : List Word → Option Observation
     let data := xs ++ suffix
     let out := Fact.Tree.pair (.atom (cap.toNat - data.length)) (.words data)
     let u : Usage := ⟨.ofGate s.toNat sr.toNat,.ofGate c.toNat cr.toNat,.ofGate f.toNat fr.toNat⟩
-    if tag = 0 then some (Tag.plain.pack out,u)
-    else if tag = 1 then some (Tag.left.pack out,u)
-    else if tag = 2 then some (Tag.right.pack out,u)
+    let accept := fun t : Tag =>
+      if data.length ≤ cap.toNat then some (t.pack out,u) else none
+    if tag = 0 then accept .plain
+    else if tag = 1 then accept .left
+    else if tag = 2 then accept .right
     else none
   | _ => none
 
@@ -104,13 +106,15 @@ theorem authorize_ok {u : Charges} (ok : u.safe) (yes : Script) (v : Env) :
   by_cases s : u.steps.need.eval v ≤ (v "$fuel").toNat <;>
     by_cases c : u.cells.need.eval v ≤ (v "$space").toNat <;> simp [s,c]
 
-def receipt (tag : Tag) (cap : Quantity) (u : Charges) (rs : Runs) : Script :=
-  .reply [.lit tag.code,cap.emit,u.steps.need.emit,u.steps.give.emit,
+def receipt (tag : Tag) (cap : Quantity) (u : Charges) (rs : Runs)
+    (retain : Bool := false) : Script :=
+  .reply [.lit (if retain then tag.code + 4 else tag.code),cap.emit,u.steps.need.emit,u.steps.give.emit,
     u.cells.need.emit,u.cells.give.emit,u.frames.need.emit,u.frames.give.emit] (Runs.emit rs)
 
-def record (n spare : Quantity) (rs : Runs) (tag : Tag) (u : Charges) : Option Script :=
+def record (n spare : Quantity) (rs : Runs) (tag : Tag) (u : Charges)
+    (retain : Bool := false) : Option Script :=
   let cap := (Runs.size n rs).add spare
-  if cap.safe && u.safe && Runs.safe rs then some (authorize u (receipt tag cap u rs))
+  if cap.safe && u.safe && Runs.safe rs then some (authorize u (receipt tag cap u rs retain))
   else none
 
 theorem record_ok {xs : List Word} {v : Env} {n : Quantity} (len : n.eval v = xs.length)
@@ -135,7 +139,8 @@ theorem record_ok {xs : List Word} {v : Env} {n : Quantity} (len : n.eval v = xs
       cases tag <;>
         simp only [decode,Quantity.emit_ok cap,Quantity.emit_ok a,Quantity.emit_ok b,
           Quantity.emit_ok c,Quantity.emit_ok d,Quantity.emit_ok e,Quantity.emit_ok f,
-          Quantity.eval_add,Runs.size_eval,len,List.length_append,Nat.add_sub_cancel_left]
+          Quantity.eval_add,Runs.size_eval,len,List.length_append,Nat.add_sub_cancel_left,
+          Nat.le_add_right,ite_true]
       all_goals rfl
     · rfl
   · contradiction

@@ -44,7 +44,7 @@ The guest cost is bounded at this input length and across the deployment. -/
 theorem deployed {bytes : ByteArray} (c : Certificate a.entry bytes)
     (steps cells frames calls : Word) (mem : Memory.Words) (host : List Word → Bool)
     (fits : xs.length < 2^32)
-    (loaded : a.format = .rewrite → a.entry.admitted [xs.length] (allowance steps cells frames) →
+    (loaded : a.format ≠ .append → a.entry.admitted [xs.length] (allowance steps cells frames) →
       Memory.Staged c.plan mem [xs]) :
     let words := fuel::space::depth::args
     let outer := allowance steps cells frames
@@ -71,7 +71,7 @@ theorem deployed {bytes : ByteArray} (c : Certificate a.entry bytes)
   | rewrite b _ _ =>
     let words := fuel::space::depth::args
     obtain ⟨plain,watch,_⟩ := c.deployed_meter [xs] words steps cells frames calls mem host
-      (by simpa [sizes,span] using fits) rfl count (loaded rfl)
+      (by simpa [sizes,span] using fits) rfl count (loaded (by simp [Lowering.format]))
     have bound := c.plan.tally_le_boundAt [xs] words steps cells frames calls
     simp only [Entry.run_publication] at plain watch
     exact ⟨_,plain,watch,bound,bound.trans (c.boundAt_le_deployment _ rfl)⟩
