@@ -237,6 +237,7 @@ source result for all four decoder and payout combinations.
 
 For `k` stages, add the stage prices, including any client tests, and
 `2*k + 2` steps for dispatches, flag tests, one split and one host call.
+Each [fallback destination](PluginDelivery.md) adds two steps.
 Price the first reader of each later stage at the preceding width ceiling.
 Add the external input lengths once. For scratch, reserve the largest
 sum of two consecutive width ceilings. A single pass needs only its

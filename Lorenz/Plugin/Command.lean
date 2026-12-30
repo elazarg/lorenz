@@ -4,6 +4,8 @@ import Lorenz.Plugin.Pipeline.Search
 import Lorenz.Plugin.Pipeline.Meter
 import Lorenz.Plugin.Pipeline.Usage
 import Lorenz.Plugin.Search
+import Lorenz.Plugin.Delivery.Source
+import Lorenz.Plugin.Delivery.Meter
 import Lorenz.Plugin.Denial
 import Lorenz.Wasm.Command
 
@@ -18,7 +20,10 @@ private def authorize (caps : Option Store.Spending) (grant : Nat) : Except Stri
 
 private def csv (ns : List Nat) := String.intercalate "," (ns.map toString)
 
-private def single (e : Entry) :=
+private def destinationText (ports : Ports) :=
+  if ports == {} then "" else s!" ports={String.intercalate "," ports.names}"
+
+private def single (ports : Ports) (e : Entry) :=
   let k := e.provider.readers.length
   let inputs := if k == 1 then "" else s!"readers={k} "
   let work := if e.provider.stepRates.isSome then s!"{e.provider.formula} + 4" else toString e.work
@@ -30,7 +35,7 @@ private def single (e : Entry) :=
     s!" lengths=({String.intercalate "," e.provider.readers})" else ""
   let capacities := if e.caps.isEmpty then "" else s!" capacities=({csv e.caps})"
   s!"plugin {e.provider.name} {inputs}input<={e.limit} words={e.provider.params.length} " ++
-    s!"steps<={work} cells<={room} frames<=1 Calls<=1{key}{labels}{capacities}"
+    s!"steps<={work} cells<={room} frames<=1 Calls<={ports.count}{key}{labels}{capacities}{destinationText ports}"
 
 private def stages : Pipeline → List Entry
   | .last e => [e]
@@ -63,20 +68,21 @@ private structure Host where
   run : Stream.Readers → List Word → Budget → Nat → (List Word → Bool) → Outcome
   usage : Stream.Readers → List Word → Budget → Nat → Usage
   intermediate : List Nat → List Word → List Nat
+  ports : Ports
 
-private def host : Entry ⊕ Pipeline → Host
+private def host (ports : Ports) : Entry ⊕ Pipeline → Host
   | .inl e => ⟨e.provider.name, e.provider.readers.length, e.provider.params.length, e.limit,
       e.provider.readers.zip e.caps, false, (fun ns _ => e.quote ns), (fun ns _ => e.admitted ns),
-      e.run, e.usage, fun _ _ => []⟩
+      e.run, e.usage, (fun _ _ => []), ports⟩
   | .inr c => ⟨String.intercalate " then " ((stages c).map (·.provider.name)), c.readers, c.params,
-      c.limit, (externalReaders c).zip c.caps, (stages c).any (·.wordIndex.isSome), c.quote, c.admitted, c.run, c.usage, widths c⟩
+      c.limit, (externalReaders c).zip c.caps, (stages c).any (·.wordIndex.isSome), c.quote, c.admitted, c.run, c.usage, widths c, ports⟩
 
 private def price (e : Host) (ns : List Nat) (args : List Word) :=
   let b := e.quote ns args
   let extra := match e.intermediate ns args with
     | [] => ""
     | ws => s!" intermediate<={csv ws}"
-  s!"steps<={b.steps} cells<={b.cells} frames<={b.frames} Calls<=1{extra}"
+  s!"steps<={b.steps} cells<={b.cells} frames<={b.frames} Calls<={e.ports.count}{extra}"
 
 private def stage (e : Entry) :=
   let f := e.provider
@@ -85,16 +91,16 @@ private def stage (e : Entry) :=
   s!"{f.name} lengths=({String.intercalate "," f.readers}) words=({String.intercalate "," f.params}) " ++
     s!"pass_steps<={f.formula} width<={f.widthFormula}{key}{narrow}"
 
-private def summary : Entry ⊕ Pipeline → String
-  | .inl e => single e
+private def summary (ports : Ports) : Entry ⊕ Pipeline → String
+  | .inl e => single ports e
   | .inr c =>
-    let e := host (.inr c)
+    let e := host ports (.inr c)
     let maxima := if c.caps.isEmpty then List.replicate e.readers e.limit else c.caps
     let maxPrice := price e maxima []
     let capacities := if c.caps.isEmpty then "" else s!" capacities=({csv c.caps})"
     let rest := (stages c).tail.map fun f =>
       s!"then {stage f} intermediate={f.provider.readers.headD ""}"
-    s!"plugin {e.name} readers={e.readers} input<={e.limit} words={e.params} {maxPrice}{capacities}\n" ++
+    s!"plugin {e.name} readers={e.readers} input<={e.limit} words={e.params} {maxPrice}{capacities}{destinationText ports}\n" ++
       String.intercalate "\n" (s!"first {stage c.first}" :: rest)
 
 /-- One byte offset per private handoff, in issue order. A later
@@ -115,20 +121,20 @@ private structure Build where
   layout : String
   packing : Packing
 
-private def select (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List Nat)
+private def select (ports : Ports) (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List Nat)
     (ops : Option Nat) (input : Option ByteArray) (extra : List Proposal) (priced : List Word := [])
     (packing : Packing := .words) :
     Except String Build := do
   match client with
   | .inl e =>
-    let a ← Plugin.selectWith packing e req ns ops input extra
+    let a ← Plugin.selectPorts ports packing e req ns ops input extra
     let p := a.checked.plan
     let suffix := if packing == .bytes then " element_bytes=1" else ""
     return ⟨p, {}, p.tally, a.bytes, a.bill, a.opsAt,
       s!"scratch_offset={packing.offset p.scratch}{suffix}", packing⟩
   | .inr c =>
     if packing == .bytes then throw "--packed requires a single-stage plugin"
-    let a ← Pipeline.select c req ns ops input extra priced
+    let a ← Pipeline.selectPorts ports c req ns ops input extra priced
     let m := a.checked.image
     let extra := match offsets m.route with
       | [] => ""
@@ -149,7 +155,7 @@ private structure Request where
   frames : Word
   calls : Word
   words : List Word
-  refuse : Bool
+  decline : List String
 
 private def request (e : Host) (args : List String) (caps : Option Store.Spending) :
     Except String Request := do
@@ -160,32 +166,48 @@ private def request (e : Host) (args : List String) (caps : Option Store.Spendin
   let frames ← CLI.parseWord depth
   let calls ← CLI.parseWord grant
   authorize caps calls.toNat
-  let refuse := rest.contains "--refuse"
-  let words ← (rest.erase "--refuse").mapM CLI.parseWord
+  let (before,opts) := rest.span (· != "--decline")
+  let (raw,decline) ← match opts with
+    | [] => pure (rest.erase "--refuse", if rest.contains "--refuse" then e.ports.names else [])
+    | _ :: csv :: after => do
+      let names := csv.splitOn ","
+      unless names.Nodup && names.all e.ports.names.contains do
+        throw "--decline requires distinct publication port names"
+      pure (before ++ after,names)
+    | _ => throw "expected CSV after --decline"
+  let words ← raw.mapM CLI.parseWord
   unless words.length == e.params do
     throw s!"expected {e.params} word arguments"
-  return ⟨steps,cells,frames,calls,words,refuse⟩
+  return ⟨steps,cells,frames,calls,words,decline⟩
 
-private def report (r : Outcome) (calls : Word) :=
+private def report (ports : Ports) (r : Delivery.Receipt) (calls : Word) :=
   let payload := match r.sent with
     | none => "none"
     | some out => CLI.words (.ofList out)
-  s!"{status r.status} status={r.status} sent={payload} " ++
-    s!"spent={r.spent} remaining={r.remaining calls.toNat}"
+  let code := match r.status with
+    | none => "aborted status=none"
+    | some n => s!"{status n} status={n}"
+  let log := if ports == {} then "" else
+    let events := r.attempts.map fun a => a.port ++ "=" ++ match a.reply with
+      | .accept => "accepted"
+      | .refuse => "refused"
+      | .abort => "aborted"
+    s!" attempts=[{String.intercalate "," events}]"
+  s!"{code} sent={payload} spent={r.spent} remaining={r.remaining calls.toNat}{log}"
 
 private def details (first : String) (u : Usage) (m : Cost) :=
   let charge := s!"work={u.steps.peak} cells={u.cells.peak} frames={u.frames.peak}"
   s!"{first}\n{charge}\nops={m.ops} stack={m.stack} control={m.control}"
 
 /-- Replay the specified bytes, or the same default build as `compile`. -/
-private def tracePlan (client : Entry ⊕ Pipeline) (trace : Bool) (input : Option ByteArray) :
+private def tracePlan (ports : Ports) (client : Entry ⊕ Pipeline) (trace : Bool) (input : Option ByteArray) :
     Except String (Option Build) := do
   unless trace do return none
-  match select client {} [] none input [] with
+  match select ports client {} [] none input [] with
   | .ok build => return some build
   | .error why =>
     if input.isSome && client.isLeft then
-      if let .ok build := select client {} [] none input [] [] .bytes then return some build
+      if let .ok build := select ports client {} [] none input [] [] .bytes then return some build
     throw why
 
 private def simulate (e : Host) (trace : Option Build) (rs : Stream.Readers) (q : Request) :
@@ -193,15 +215,20 @@ private def simulate (e : Host) (trace : Option Build) (rs : Stream.Readers) (q 
   let b := allowance q.steps q.cells q.frames
   if trace.any (·.packing == .bytes) && e.admitted (sizes rs) q.words b then
     if rs.any (·.any (fun x => x.toNat > 255)) then throw "packed input must fit a byte"
-  let first := report (e.run rs q.words b q.calls.toNat (fun _ => !q.refuse)) q.calls
-  let some p := trace | return first
-  let u := e.usage rs q.words b q.calls.toNat
-  return details first u (p.tally rs q.words q.steps q.cells q.frames q.calls)
+  let answer : Delivery.Host :=
+    fun port _ => if q.decline.contains port then .refuse else .accept
+  let primary := e.run rs q.words b q.calls.toNat (Delivery.primary e.ports answer)
+  let r := Delivery.resume e.ports primary q.calls.toNat answer
+  let line := report e.ports r q.calls
+  let some p := trace | return line
+  let u := Delivery.extendUsage (e.usage rs q.words b q.calls.toNat) r.extraSteps
+  let fee := p.tally rs q.words q.steps q.cells q.frames q.calls
+  return details line u {fee with ops := fee.ops + r.extraOps}
 
 /-- On denial there is no input to stage, even if the file exceeds
 the guest's memory. The trace still includes the failed gate. -/
-private def denied (trace : Option Build) (ns : List Nat) (q : Request) : Except String String := do
-  let first := report ⟨0,none⟩ q.calls
+private def denied (ports : Ports) (trace : Option Build) (ns : List Nat) (q : Request) : Except String String := do
+  let first := report ports ⟨some 0,none,[]⟩ q.calls
   let some p := trace | return first
   let env := Scalar.values (arguments ns q.words q.steps q.cells q.frames q.calls)
   let (some false,m) := Memory.gateMeter p.gate env p.saves | throw "source and guest admission gates disagree"
@@ -322,7 +349,7 @@ private def files (e : Host) (trace : Option Build)
   files := files.reverse
   let ns := files.map InputFile.length
   unless e.admitted ns q.words (allowance q.steps q.cells q.frames) do
-    return denied trace ns q
+    return denied e.ports trace ns q
   if trace.any (·.packing == .bytes) && files.any (fun f => f.format.width != 1) then
     return .error "packed plugins require byte files"
   let mut rs := []
@@ -334,12 +361,12 @@ private def files (e : Host) (trace : Option Build)
   return simulate e trace rs.reverse q
 
 def fileAny (client : Entry ⊕ Pipeline) (trace : Bool) (first : System.FilePath) (args : List String)
-    (caps : Option Store.Spending) (input : Option ByteArray := none) (format : FileFormat := .bytes) :
-    IO (Except String String) :=
-  let e := host client
+    (caps : Option Store.Spending) (input : Option ByteArray := none) (format : FileFormat := .bytes)
+    (ports : Ports := {}) : IO (Except String String) :=
+  let e := host ports client
   let parse := fun flag path => (FileFormat.reader flag).map (System.FilePath.mk path, ·)
   let paths := inputs e (first,format) "--reader-bytes or --reader-u32le" parse args caps
-  match paths, tracePlan client trace input with
+  match paths, tracePlan e.ports client trace input with
   | .error msg, _ | _, .error msg => pure (.error msg)
   | .ok (raw,q), .ok plan => files e plan raw q
 
@@ -368,8 +395,9 @@ private def quoteAt (e : Host) (ns : List Nat) (values : Option (List Word)) :
 
 def source (root : Modules.Project) (mode : String) (args : List String)
     (caps : Option Store.Spending) (input : Option ByteArray := none) : Except String String := do
-  let client ← parseProgram root
-  let e := host client
+  let service ← Delivery.parse root
+  let client := service.priced
+  let e := host service.ports client
   if mode == "run" || mode == "trace" then
     let csv :: rest := args | throw "expected INPUT_CSV, --bytes FILE or --u32le FILE"
     let parse := fun flag text => if flag == "--reader" then some text else none
@@ -378,8 +406,8 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     -- every word and let the same gate as file input deny oversized readers.
     let limit := if e.capacities.isEmpty then max 4096 e.limit else 2^32 - 1
     let rs ← raw.mapM fun item => return (← CLI.parseArrayUpTo limit item).data
-    return ← simulate e (← tracePlan client (mode == "trace") input) rs q
-  authorize caps 1
+    return ← simulate e (← tracePlan e.ports client (mode == "trace") input) rs q
+  authorize caps e.ports.count
   if mode == "price" then
     let (sizes,tail) := args.span (· != "--words")
     let values ← match tail with
@@ -390,19 +418,19 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     return s!"plugin {e.name} {← quoteAt e ns values}"
   unless args.isEmpty && (mode == "check" || mode == "portable" || mode == "interface") do
     throw "expected a plugin command"
-  return summary client
+  return summary e.ports client
 
 /-- Machine-readable limits for exactly the submitted bytes and lengths.
-Only fixed field names and natural numbers enter this format. Keep the
+Only identifiers, fixed field names and natural numbers enter this format. Keep the
 standalone checker independent of Lean's elaboration libraries. -/
-private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
+private def quoteJson (ports : Ports) (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
     (values : Option (List Word)) (owner : Option (Owner.Format × Owner.Origin)) : String :=
-  let src := (host client).quote ns (values.getD [])
+  let src := (host ports client).quote ns (values.getD [])
   let denied := a.gate.denialOps a.saves
   let depth := match client with | .inl _ => 1 | .inr _ => 2
   let fields := fun (items : List (String × Nat)) =>
     String.intercalate "," (items.map fun (name,n) => "\"" ++ name ++ "\":" ++ toString n)
-  let source := fields [("steps",src.steps),("cells",src.cells),("frames",src.frames),("calls",1)]
+  let source := fields [("steps",src.steps),("cells",src.cells),("frames",src.frames),("calls",ports.count)]
   let guest := fields [("ops",a.opsAt ns),("frames",depth),("pages",a.bill.pages),
     ("bytes",a.bill.bytes),("locals",a.bill.locals),("stack",a.bill.stack),("control",a.bill.control)]
   let denial := fields [("steps",denied.steps),("cells",denied.cells),("frames",denied.frames)]
@@ -417,18 +445,20 @@ private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
         | .resume n => ",\"ownerMaxSpare\":" ++ toString n
       ",\"ownerABI\":\"" ++ kind.name ++ "\"" ++ spare
   let memory := if a.packing == .bytes then ",\"elementBytes\":1" else ""
-  "{" ++ header ++ abi ++ memory ++ ",\"wordCount\":" ++ toString (host client).params ++ ",\"lengths\":[" ++
+  let routes := if ports == {} then "" else
+    ",\"ports\":[\"" ++ String.intercalate "\",\"" ports.names ++ "\"]"
+  "{" ++ header ++ abi ++ memory ++ routes ++ ",\"wordCount\":" ++ toString (host ports client).params ++ ",\"lengths\":[" ++
     csv ns ++ "],\"source\":{" ++ source ++
     "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
 
-private def targetEntry (client : Entry ⊕ Pipeline) (owner : Option (Owner.Format × Owner.Origin))
+private def targetEntry (ports : Ports) (client : Entry ⊕ Pipeline) (owner : Option (Owner.Format × Owner.Origin))
     (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result := do
   if opt.fromHeader || opt.search.receiptBytes.isSome then
     throw "--from-header and --receipt-bytes require a closed pool"
-  authorize caps 1
-  let e := host client
+  authorize caps ports.count
+  let e := host ports client
   let ns := (opt.invocation.map (·.lengths)).getD []
   let values := opt.invocation.bind (·.words)
   let json := opt.invocation.any (·.json)
@@ -443,24 +473,25 @@ private def targetEntry (client : Entry ⊕ Pipeline) (owner : Option (Owner.For
           throw s!"--words spare {spare.toNat} exceeds --resume limit {bound}"
       pure s!" spare<={bound}"
     | _ => pure ""
-  let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
+  let a ← select ports client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
     (if opt.packed then .bytes else .words)
-  if json then return ⟨quoteJson client a ns values owner,a.bytes⟩
+  if json then return ⟨quoteJson ports client a ns values owner,a.bytes⟩
   let detail := match quote with
     | none => ""
     | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"
-  return ⟨s!"certified {summary client}{resume}\n{a.bill.describe} input_offset=0 " ++
-    s!"{a.layout} import=lorenz.publish{detail}",a.bytes⟩
+  return ⟨s!"certified {summary ports client}{resume}\n{a.bill.describe} input_offset=0 " ++
+    s!"{a.layout} import=lorenz.{String.intercalate ",lorenz." ports.names}{detail}",a.bytes⟩
 
 def target (root : Modules.Project) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result := do
-  targetEntry (← parseProgram root) none opt caps input extra
+  let app ← Delivery.parse root
+  targetEntry app.ports app.priced none opt caps input extra
 
 /-- The certified entry itself decides whether staging can be elided. -/
 def owner {p limit origin} (a : Owner.Artifact p limit origin) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result :=
-  targetEntry (.inl a.entry) (some (a.format,origin)) opt caps input extra
+  targetEntry {} (.inl a.entry) (some (a.format,origin)) opt caps input extra
 
 end Lorenz.Plugin.Command

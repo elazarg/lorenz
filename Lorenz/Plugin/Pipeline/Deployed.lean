@@ -14,6 +14,13 @@ open Wasm (Word)
 open Lorenz.Stream (Readers)
 
 namespace Certificate
+
+/-- Keep the deployment bill abstract when the concrete certificate
+contains a large source graph and a complete module. -/
+theorem boundAt_le_bill {c bytes} (a : Certificate c bytes) (ns : List Nat)
+    (priced : List Word := []) : (a.boundAt ns priced).Le a.bill.toCost :=
+  a.boundAt_le ns priced
+
 variable {c : Pipeline} {bytes : ByteArray} (a : Certificate c bytes)
   (rs : Readers) (args : List Word) (steps cells frames calls : Word)
   (len : span (sizes rs) < 2^32) (count : rs.length = c.readers)
@@ -36,7 +43,7 @@ theorem deployed (mem : Memory.Words) (host : List Word → Bool)
   simp only [invokeMeter,a.decoded,Memory.fromWords_start]
   exact ⟨run [] len count arity loaded (fun _ => unrestricted _),
     run _ len count arity loaded (fun _ => restricted _),
-    a.tally_le rs args steps cells frames calls len count arity [] (Or.inl rfl),a.boundAt_le _⟩
+    a.tally_le rs args steps cells frames calls len count arity [] (Or.inl rfl),a.boundAt_le_bill _⟩
 
 end Certificate
 

@@ -6,14 +6,22 @@ import {
 } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-// The guest attempted publication and spent a credit without returning
-// a status. For nested calls, the cause may have its own receipt.
+function receipt(status, {sent, calls, spent, attempts}) {
+  const result = {status, sent, spent, remaining: calls - spent}
+  if (!attempts) return result
+  return Object.freeze({...result, attempts: Object.freeze(attempts)})
+}
+
+// Each publication attempt spends a credit, including one that throws.
+// For nested calls, the cause may have its own receipt.
 export class PublicationError extends Error {
-  constructor(cause, sent, calls) {
-    super('host publication failed after spending one call credit', { cause })
+  constructor(cause, sent, calls, attempts) {
+    const spent = attempts?.length ?? 1
+    const debit = spent === 1 ? 'one call credit' : spent + ' call credits'
+    super('host publication failed after spending ' + debit, { cause })
     this.name = 'PublicationError'
     Object.defineProperty(this, 'receipt', {
-      value: Object.freeze({ status: null, sent, spent: 1, remaining: calls - 1 }),
+      value: Object.freeze(receipt(null, {sent, calls, spent, attempts})),
       enumerable: true
     })
   }
@@ -36,7 +44,7 @@ function sizeBytes(n) {
 // Run just the four admission gates before accessing any input. Copy the
 // original instructions into a function with no memory or imports. This
 // keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
-function preflight(bytes, readers, arity, output, elementBytes) {
+function preflight(bytes, readers, arity, output, elementBytes, portCount) {
   let pos = 8, end = bytes.length
   function require(ok) {
     if (!ok) throw Error('unexpected Lorenz plugin header')
@@ -119,13 +127,30 @@ function preflight(bytes, readers, arity, output, elementBytes) {
     const n = leb()
     return pos + n
   }
+  function skipName() {
+    const n = leb()
+    pos += n
+  }
 
-  // The publication import and wrapper precede the private stages. Count
-  // functions, not types, since two helpers can share a signature.
-  pos = section(1)
-  const importsEnd = section(2)
+  // Every publication import uses type zero. The wrapper immediately
+  // follows the ports in function index order, then the private stages.
+  const typesEnd = section(1)
+  require(leb() > 0)
+  expect(0x60)
+  require(leb() === 2)
+  expect(0x7f, 0x7f)
   require(leb() === 1)
-  pos = importsEnd
+  expect(0x7f)
+  pos = typesEnd
+  const importsEnd = section(2)
+  require(leb() === portCount)
+  for (let i = 0; i < portCount; i++) {
+    skipName()
+    skipName()
+    expect(0)
+    require(leb() === 0)
+  }
+  require(pos === importsEnd)
   const functionsEnd = section(3)
   const count = leb()
   require(count > 0 && count <= functionsEnd - pos)
@@ -143,7 +168,15 @@ function preflight(bytes, readers, arity, output, elementBytes) {
     expect(0x0b)
     require(pos === globalEnd && output instanceof WebAssembly.Global && (output.value >>> 0) === address)
   } else require(output === undefined)
-  pos = section(7)
+  const exportsEnd = section(7)
+  const exports = leb()
+  require(exports === (stages ? 3 : 2))
+  for (let i = 0; i < exports; i++) {
+    skipName()
+    const kind = bytes[pos++]
+    require(leb() === (kind === 0 ? portCount : 0))
+  }
+  require(pos === exportsEnd)
   require(section(10) === bytes.length)
   require(leb() === count)
   const bodySize = leb()
@@ -238,7 +271,7 @@ function preflight(bytes, readers, arity, output, elementBytes) {
         }
       }
       expect(0x10)
-      require(leb() === i + 2)
+      require(leb() === portCount + 1 + i)
       if (i + 1 < stages) {
         set(arity)
         expect(0x45)
@@ -319,9 +352,9 @@ function stageFile(view, offset, { path, width }, length, elementBytes) {
   }
 }
 
-// One publication attempts one exclusive create, even for an empty
-// payload. A range error or an I/O failure refuses that same attempt.
-function writePayload(path, width, payload) {
+// A failed write may have already created a partial file. Named ports
+// must abort delivery. The original single sink reports a refusal.
+function writePayload(path, width, payload, named) {
   if (width === 1 && payload.some(x => x > 255)) return false
   try {
     const buffer = Buffer.allocUnsafe(Math.min(payload.length * width, chunkSize))
@@ -341,7 +374,8 @@ function writePayload(path, width, payload) {
     } finally {
       closeSync(fd)
     }
-  } catch {
+  } catch (error) {
+    if (named) throw error
     return false
   }
 }
@@ -365,6 +399,27 @@ function requestedWords(options) {
 function sameVector(actual, expected) {
   return Array.isArray(actual) && actual.length === expected.length &&
     expected.every((n, i) => n === actual[i])
+}
+
+const defaultPorts = ['publish']
+function validPorts(names) {
+  return Array.isArray(names) && names.length > 0 && names.length <= 16 &&
+    names.every(name => typeof name === 'string' && /^[A-Za-z_][A-Za-z_0-9]*$/.test(name)) &&
+    new Set(names).size === names.length
+}
+
+// Resolve the entire table once, before a reader or an earlier callback
+// can change a later destination. Never dispatch through a prototype.
+function handlers(ports, table) {
+  const keys = table && typeof table === 'object' ? Reflect.ownKeys(table) : []
+  if (keys.length !== ports.length || keys.some(k => !ports.includes(k))) {
+    throw TypeError('expected exactly these publication ports (' + ports.join(', ') + ')')
+  }
+  return ports.map(name => {
+    const f = Object.getOwnPropertyDescriptor(table, name)?.value
+    if (typeof f !== 'function') throw TypeError('expected an own function for port ' + name)
+    return f
+  })
 }
 
 const guestFields = ['ops', 'frames', 'pages', 'bytes', 'locals', 'stack', 'control']
@@ -394,7 +449,8 @@ function certify(binary, check, required) {
   if (quote?.schema !== schema || !sameVector(quote.lengths, required) ||
       quote.elementBytes !== (options.includes('--packed') ? 1 : undefined) ||
       (words === null ? quote.words !== undefined : !sameVector(quote.words, words)) ||
-      !fields(quote.source, [...limits, 'calls']) || quote.source.calls !== 1 ||
+      (quote.ports !== undefined && (!validPorts(quote.ports) || sameVector(quote.ports, defaultPorts))) ||
+      !fields(quote.source, [...limits, 'calls']) || quote.source.calls !== (quote.ports ?? defaultPorts).length ||
       !fields(quote.guest, guestFields) ||
       quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
     throw Error('invalid or unrepresentable certified plugin quote')
@@ -403,12 +459,13 @@ function certify(binary, check, required) {
     throw Error('invalid owner resume certificate')
   }
   if (Object.hasOwn(quote, 'ownerABI') &&
-      (quote.elementBytes === 1 || !['append-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) ||
+      (quote.ports || quote.elementBytes === 1 || !['append-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) ||
        !options.includes('--owner') || required.length !== 1 ||
        !Number.isInteger(quote.wordCount) || quote.wordCount < (maxSpare === undefined ? 3 : 4))) {
     throw Error('invalid owner certificate')
   }
   Object.freeze(quote.lengths)
+  if (quote.ports) Object.freeze(quote.ports)
   if (words !== null) Object.freeze(quote.words)
   Object.freeze(quote.source)
   Object.freeze(quote.guest.denialOps)
@@ -432,6 +489,15 @@ function instantiate({ binary, required, quote }) {
   // need the initialized prefix on every admitted call.
   const keepPrefix = quote && Object.hasOwn(quote, 'ownerABI') && quote.ownerABI === 'append-v1'
   const module = new WebAssembly.Module(binary)
+  const imports = WebAssembly.Module.imports(module)
+  const ports = imports.map(entry => entry.name)
+  if (!validPorts(ports) || imports.some(entry => entry.kind !== 'function' || entry.module !== 'lorenz')) {
+    throw Error('invalid plugin publication ports')
+  }
+  if (quote && !sameVector(ports, quote.ports ?? defaultPorts)) {
+    throw Error('certified ports differ from the plugin imports')
+  }
+  const named = !sameVector(ports, defaultPorts)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
   const match = names.length === 1 && /^run(Bytes)?([1-9][0-9]*)?$/.exec(names[0].name)
   if (!match || match[2] === '1') throw Error('expected run or runBytes with optional reader count')
@@ -441,34 +507,41 @@ function instantiate({ binary, required, quote }) {
     throw Error('certified reader count or element size differs from the plugin export')
   }
   let active
-  const instance = new WebAssembly.Instance(module, {
-    lorenz: {
-      publish(address, count) {
-        const offset = address >>> 0, size = count >>> 0
-        if (!active || active.spent || !active.calls) throw Error('unfunded host call')
-        active.spent = 1
-        const view = new DataView(memory.buffer)
-        if (offset !== scratch || offset + elementBytes * size > view.byteLength ||
-            active.input + size > active.cells) throw Error('invalid publication interval')
-        const payload = elementBytes === 1
-          ? Array.from(new Uint8Array(view.buffer, offset, size))
-          : Array.from({ length: size }, (_, i) => view.getUint32(offset + 4 * i, true))
-        active.sent = Object.freeze(payload)
-        const { calls, publish } = active
-        let ok
-        try {
-          ok = publish(payload)
-          if (typeof ok !== 'boolean') {
-            throw new TypeError('the host must return a synchronous Boolean reply')
-          }
-        } catch (cause) {
-          throw new PublicationError(cause, payload, calls)
-        }
-        active.status = ok ? 4 : 3
-        return Number(ok)
-      }
+  function deliver(i, address, count) {
+    if (!active || i !== active.spent || i >= active.calls || active.status !== undefined) {
+      throw Error('unexpected or unfunded publication port')
     }
-  })
+    const offset = address >>> 0, size = count >>> 0
+    const view = new DataView(memory.buffer)
+    if (offset !== scratch || offset + elementBytes * size > view.byteLength ||
+        active.input + size > active.cells) throw Error('invalid publication interval')
+    const payload = elementBytes === 1
+      ? Array.from(new Uint8Array(view.buffer, offset, size))
+      : Array.from({ length: size }, (_, j) => view.getUint32(offset + 4 * j, true))
+    // Give each named sink an independent copy. The receipt always
+    // describes the original offer, even when a sink edits its copy.
+    if (i === 0) active.sent = Object.freeze(named ? payload.slice() : payload)
+    else if (!sameVector(payload, active.sent)) throw Error('publication payload changed between ports')
+    const {calls, sent, attempts} = active
+    const publish = active.callbacks[i]
+    const port = ports[i]
+    active.spent++
+    let accepted
+    try {
+      accepted = publish(payload)
+      if (typeof accepted !== 'boolean') throw new TypeError('the host must return a synchronous Boolean reply')
+    } catch (cause) {
+      attempts?.push(Object.freeze({port, accepted: null}))
+      throw new PublicationError(cause, sent, calls, attempts)
+    }
+    attempts?.push(Object.freeze({port, accepted}))
+    if (accepted) active.status = 4
+    else if (active.spent === ports.length) active.status = 3
+    else if (active.spent === calls) active.status = 2
+    return Number(accepted)
+  }
+  const lorenz = Object.fromEntries(ports.map((name, i) => [name, (p, n) => deliver(i, p, n)]))
+  const instance = new WebAssembly.Instance(module, {lorenz})
   const { memory, [match[0]]: run } = instance.exports
   if (readers + 4 > run.length) throw Error('plugin has too few parameters for its readers')
   const params = run.length - readers - 4
@@ -477,7 +550,7 @@ function instantiate({ binary, required, quote }) {
     throw Error('certified word count differs from the plugin signature')
   }
   const { offsets, scratch, admitted } =
-    preflight(binary, readers, run.length, instance.exports.scratch, elementBytes)
+    preflight(binary, readers, run.length, instance.exports.scratch, elementBytes, ports.length)
   if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
 
   function invoke(inputs, args, publish = () => true, files = false) {
@@ -496,6 +569,8 @@ function instantiate({ binary, required, quote }) {
       if (quote?.ownerMaxSpare !== undefined && words[3] > quote.ownerMaxSpare) {
         throw Error('owner spare exceeds the certified resume limit')
       }
+      const callbacks = named ? handlers(ports, publish) : [publish]
+      const attempts = named ? [] : undefined
       const sources = Array.from({ length: readers }, (_, i) => inputs[i])
       const lengths = sources.map(input => files ? fileLength(input) : word(input.length))
       if (required && !sameVector(lengths, required)) {
@@ -504,7 +579,7 @@ function instantiate({ binary, required, quote }) {
       const params = [lengths[0], steps, cells, frames, calls, ...lengths.slice(1), ...words]
       if (!admitted(...params)) {
         if (run(...params) !== 0) throw Error('inconsistent plugin admission')
-        return { status: 0, sent: null, spent: 0, remaining: calls }
+        return receipt(0, {sent: null, calls, spent: 0, attempts})
       }
       if (!keepPrefix) {
         const view = new DataView(memory.buffer)
@@ -523,22 +598,22 @@ function instantiate({ binary, required, quote }) {
           }
         }
       }
-      active = { input: lengths.reduce((a, b) => a + b, 0), cells, calls, publish, spent: 0, sent: null }
+      active = {input: lengths.reduce((a, b) => a + b, 0), cells, calls, callbacks, attempts, spent: 0, sent: null}
       const status = run(...params)
-      const { sent, spent } = active
-      if ((spent && status !== active.status) || (!spent && status !== 1 && status !== 2)) {
+      if (active.spent ? status !== active.status : status !== 1 && !(status === 2 && !calls)) {
         throw Error('inconsistent plugin reply')
       }
-      return { status, sent, spent, remaining: calls - spent }
+      return receipt(status, active)
     } finally {
       active = undefined
     }
   }
-  return { readers, invoke, quote }
+  return { readers, invoke, quote, ports }
 }
 
 // One reader takes a flat vector as before. Multi-reader plugins take
 // one vector per reader, in the order of the stream signature.
+// Named ports take an object with one callback per imported name.
 // Asynchronous callbacks are unsupported. A throw or a non-Boolean reply
 // raises PublicationError with the debit for this invocation.
 function runner({ readers, invoke, quote }) {
@@ -601,10 +676,13 @@ export function selectCertified(candidates, lengths, args, limits = {}) {
   if (!sizes.length || grant.length < 4) throw Error('expected reader lengths and four grants')
   const words = grant.slice(4)
   const caps = guestLimits(limits)
-  let best = null, index
+  let best = null, index, ports
   for (const [i, item] of Array.from(candidates).entries()) {
     const prepared = candidate(item, sizes, words)
     const { source, guest } = prepared.quote
+    const names = prepared.quote.ports ?? defaultPorts
+    if (ports && !sameVector(names, ports)) throw Error('candidate publication ports differ')
+    ports = names
     if (source.steps > grant[0] || source.cells > grant[1] || source.frames > grant[2] ||
         caps.some(([name, value]) => guest[name] > value)) continue
     if (!best || guest.ops < best.quote.guest.ops) {
@@ -644,22 +722,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       inputs.push(args.shift())
     }
     if (!path || inputs.some(x => !x) || args.length < 4) {
-      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH | --write-u32le PATH] [--certify SOURCE [--packed] [--words CSV] [CAPS]]')
-    }
-    let publish
-    if (args.at(-1) === '--refuse') {
-      args.pop()
-      publish = () => false
-    } else if (args.at(-2) === '--write' || args.at(-2) === '--write-u32le') {
-      const [flag, destination] = args.splice(-2)
-      const width = flag === '--write' ? 1 : 4
-      publish = payload => writePayload(destination, width, payload)
+      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | [--decline CSV] [--write PATH | --write-u32le PATH]] [--certify SOURCE [--packed] [--words CSV] [CAPS]]')
     }
     const sources = files ? inputs.map((path, i) => ({ path, width: widths[i] }))
       : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))
-    const { invoke } = instantiate(prepare(readFileSync(path), check && {
+    const { invoke, ports } = instantiate(prepare(readFileSync(path), check && {
       source: check[0], lengths: sources.map(s => files ? fileLength(s) : s.length), options: check.slice(1)
     }))
+    const named = !sameVector(ports, defaultPorts)
+    const decline = args.indexOf('--decline')
+    let refused = []
+    if (decline >= 0) {
+      refused = args.splice(decline, 2)[1]?.split(',')
+      if (!validPorts(refused) || refused.some(name => !ports.includes(name))) {
+        throw Error('--decline requires distinct publication port names')
+      }
+    }
+    let send = () => true
+    if (args.at(-1) === '--refuse' && decline < 0) {
+      args.pop()
+      refused = ports
+    } else if (args.at(-2) === '--write' || args.at(-2) === '--write-u32le') {
+      const [flag, destination] = args.splice(-2)
+      const width = flag === '--write' ? 1 : 4
+      send = payload => writePayload(destination, width, payload, named)
+    }
+    const handler = name => refused.includes(name) ? () => false : send
+    const publish = named ? Object.fromEntries(ports.map(name => [name, handler(name)])) : handler('publish')
     console.log(JSON.stringify(invoke(sources, args.map(parse), publish, files)))
   } catch (error) {
     console.error(error.message)

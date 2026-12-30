@@ -6,7 +6,10 @@ import Lorenz.Proof
 namespace Lorenz.Library.Alarms
 open Plugin Scalar
 
-def source : Named.Source := .single (include_str "../examples/plugins/alarms.lor")
+def source : Named.Source :=
+  ⟨"alarms.lor", [
+    ("alarms.lorlib", include_str "../examples/plugins/alarms.lorlib"),
+    ("alarms.lor", include_str "../examples/plugins/alarms.lor")]⟩
 
 def cap : Wasm.Bill := ⟨⟨1120625,7,5⟩,29,1,605⟩
 

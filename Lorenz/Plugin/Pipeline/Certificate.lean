@@ -70,17 +70,24 @@ def prepare {c : Pipeline} (code : Lowered c) : Except String (Prepared c) :=
   let first := pricing c false
   prepareWith (if first.schedule.isSome then first else pricing c true) code
 
-structure Certificate (c : Pipeline) (bytes : ByteArray) extends Prepared c where
-  decoded : read toPrepared.image bytes = .ok ()
+structure Certificate (c : Pipeline) (bytes : ByteArray) (ports : Ports := {}) extends Prepared c where
+  parsedPorts : readPorts ports toPrepared.image bytes = .ok ()
 
-def certify {c : Pipeline} (a : Prepared c) (bytes : ByteArray) :
-    Except String (Certificate c bytes) :=
+theorem Certificate.decoded {c : Pipeline} {bytes : ByteArray} (a : Certificate c bytes) :
+    read a.image bytes = .ok () := a.parsedPorts
+
+def certifyPorts {c : Pipeline} (ports : Ports) (a : Prepared c) (bytes : ByteArray) :
+    Except String (Certificate c bytes ports) :=
   if bytes.size > Wasm.maxModuleBytes then .error "WebAssembly module too large" else
-  match ok : read a.image bytes with
+  match ok : readPorts ports a.image bytes with
   | .error why => .error why
   | .ok () => .ok ⟨a,ok⟩
 
-def Certificate.bill {c : Pipeline} {bytes : ByteArray} (a : Certificate c bytes) : Wasm.Bill :=
-  ⟨a.bound,a.image.gate.locals + a.image.route.locals,c.pages,bytes.size⟩
+def certify {c : Pipeline} (a : Prepared c) (bytes : ByteArray) :
+    Except String (Certificate c bytes) := certifyPorts {} a bytes
+
+def Certificate.bill {c : Pipeline} {bytes : ByteArray} {ports : Ports}
+    (a : Certificate c bytes ports) : Wasm.Bill :=
+  ⟨ports.meter a.bound,a.image.gate.locals + a.image.route.locals,c.pages,bytes.size⟩
 
 end Lorenz.Plugin.Pipeline

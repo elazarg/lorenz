@@ -1,9 +1,10 @@
 import Lorenz.Plugin.Packing
+import Lorenz.Plugin.Ports
 import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Encode
 
 /-!
-# Emit admission gates, one bounded pass and a terminal host call
+# Emit admission gates, one bounded pass and ordered publication calls
 
 The input regions and scratch space share one non-growing memory. Loop
 cursors are reset on every entry. The independent reader checks the
@@ -175,14 +176,22 @@ private def runBodyWith (k : Packing) (p : Plan) (out : ByteArray) :=
 
 def runBody (p : Plan) (out : ByteArray) := runBodyWith .words p out
 
-private def settleWith (k : Packing) (p : Plan) (out : ByteArray) :=
+private def offer (k : Packing) (p : Plan) (out : ByteArray) (index : Nat) :=
+  let args := getLocal (lit out (k.offset p.scratch)) p.slots
+  exitIf (putNat (args.push 0x10) index) 4
+
+/-- Each rejection advances to the next import if the original call grant
+covers that attempt. Every attempt sees the same pointer and length. -/
+def settlePorts (ports : Ports) (k : Packing) (p : Plan) (out : ByteArray) : ByteArray := Id.run do
   let valid := exitIf ((getLocal out p.result).push 0x45) 1
   let funded := exitIf ((getLocal valid 4).push 0x45) 2
-  let args := getLocal (lit funded (k.offset p.scratch)) p.slots
-  let reply := exitIf (args ++ ByteArray.mk #[0x10,0]) 4
-  lit reply 3 ++ ByteArray.mk #[0x0f,0x0b]
+  let mut reply := offer k p funded 0
+  for j in [1:ports.count] do
+    let short := (lit (getLocal reply 4) (j+1)).push 0x49
+    reply := offer k p (exitIf short 2) j
+  return lit reply 3 ++ ByteArray.mk #[0x0f,0x0b]
 
-def settle (p : Plan) (out : ByteArray) := settleWith .words p out
+def settle (p : Plan) (out : ByteArray) := settlePorts {} .words p out
 
 private def sized (out payload : ByteArray) := putNat out payload.size ++ payload
 private def putSection (out : ByteArray) (id : UInt8) (bs : ByteArray) := sized (out.push id) bs
@@ -195,17 +204,18 @@ structure Definition where
   results : Nat
   code : ByteArray
 
-/-- Function zero imports publication. Each definition gets its own type
-at the same index. Only function one is exported. When present, the immutable
-scratch global gives the byte offset of the final publication buffer. -/
-private def assembleWith (k : Packing) (p : Plan) (entry : ByteArray) (helpers : List Definition)
-    (scratch : Option Nat) : ByteArray :=
+/-- Publication imports share type zero. Definitions keep type indices
+starting at one, while their function indices follow all the imports.
+The optional scratch global gives the final buffer's byte offset. -/
+def assemblePorts (ports : Ports) (k : Packing) (p : Plan) (entry : ByteArray)
+    (helpers : List Definition) (scratch : Option Nat) : ByteArray :=
   let defs := ⟨p.arity,1,entry⟩ :: helpers
   let start := ByteArray.mk #[0,0x61,0x73,0x6d,1,0,0,0]
   let hostType := putNat .empty (defs.length + 1) ++ ByteArray.mk #[0x60,2,0x7f,0x7f,1,0x7f]
   let signatures := defs.foldl (fun out f => types (types (out.push 0x60) f.arity) f.results) hostType
-  let host := sized (sized (ByteArray.mk #[1]) "lorenz".toUTF8) "publish".toUTF8
-  let imports := putSection (putSection start 1 signatures) 2 (host ++ ByteArray.mk #[0,0])
+  let hosts := ports.names.foldl (fun out name =>
+    sized (sized out "lorenz".toUTF8) name.toUTF8 ++ ByteArray.mk #[0,0]) (putNat .empty ports.count)
+  let imports := putSection (putSection start 1 signatures) 2 hosts
   let count := putNat .empty defs.length
   let fn := putSection imports 3 ((List.range' 1 defs.length).foldl putNat count)
   let pages := k.pages p
@@ -214,19 +224,21 @@ private def assembleWith (k : Packing) (p : Plan) (entry : ByteArray) (helpers :
     | none => mem
     | some offset => putSection mem 6 ((lit (ByteArray.mk #[1,0x7f,0]) offset).push 0x0b)
   let n := putNat .empty (if scratch.isSome then 3 else 2)
-  let run := sized n (k.exportName p).toUTF8 ++ ByteArray.mk #[0,1]
+  let run := putNat ((sized n (k.exportName p).toUTF8).push 0) ports.count
   let exports := sized run "memory".toUTF8 ++ ByteArray.mk #[2,0]
   let names := if scratch.isSome then sized exports "scratch".toUTF8 ++ ByteArray.mk #[3,0] else exports
   putSection (putSection globals 7 names) 10 (defs.foldl (fun out f => sized out f.code) count)
 
 def assemble (p : Plan) (entry : ByteArray) (helpers : List Definition)
     (scratch : Option Nat) : ByteArray :=
-  assembleWith .words p entry helpers scratch
+  assemblePorts {} .words p entry helpers scratch
 
 /-- The single-pass ABI has no private helpers or scratch global. -/
-def moduleWith (k : Packing) (p : Plan) : ByteArray :=
-  let entry := settleWith k p (runBodyWith k p (gates p))
-  assembleWith k p entry [] none
+def modulePorts (ports : Ports) (k : Packing) (p : Plan) : ByteArray :=
+  let entry := settlePorts ports k p (runBodyWith k p (gates p))
+  assemblePorts ports k p entry [] none
+
+def moduleWith (k : Packing) (p : Plan) : ByteArray := modulePorts {} k p
 
 def module (p : Plan) : ByteArray := moduleWith .words p
 

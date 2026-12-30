@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Packing
+import Lorenz.Plugin.Ports
 import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Decode
 
@@ -327,22 +328,28 @@ private def runBodyWith (k : Packing) (p : Plan) := commands k p p.first 0 p.bod
 
 def runBody (p : Plan) := runBodyWith .words p
 
-private def settleWith (k : Packing) (p : Plan) : Parser Unit := do
+/-- Only the first attempt uses the zero test. Check the unsigned quota
+comparison, arguments and import index for each subsequent call. -/
+def settlePorts (ports : Ports) (k : Packing) (p : Plan) : Parser Unit := do
   localGet p.result
   tag 0x45
   returnIf 1
-  localGet 4
-  tag 0x45
-  returnIf 2
-  constant (k.offset p.scratch)
-  localGet p.slots
-  tag 0x10
-  count 0
-  returnIf 4
+  for j in [:ports.count] do
+    localGet 4
+    if j = 0 then tag 0x45
+    else
+      constant (j+1)
+      tag 0x49
+    returnIf 2
+    constant (k.offset p.scratch)
+    localGet p.slots
+    tag 0x10
+    count j
+    returnIf 4
   constant 3
   literal [0x0f,0x0b]
 
-def settle (p : Plan) := settleWith .words p
+def settle (p : Plan) := settlePorts {} .words p
 
 structure Definition where
   arity : Nat
@@ -351,8 +358,8 @@ structure Definition where
 
 /-- The plan fixes every count, including the private functions, the
 optional global and the export directory. Never loop on a submitted count. -/
-private def module (k : Packing) (p : Plan) (entry : Parser Unit) (helpers : List Definition)
-    (scratch : Option Nat) : Parser Unit := do
+private def module (ports : Ports) (k : Packing) (p : Plan) (entry : Parser Unit)
+    (helpers : List Definition) (scratch : Option Nat) : Parser Unit := do
   let defs := ⟨p.arity,1,entry⟩ :: helpers
   literal [0,97,115,109,1,0,0,0]
   tag 1
@@ -362,11 +369,12 @@ private def module (k : Packing) (p : Plan) (entry : Parser Unit) (helpers : Lis
     for f in defs do signature f.arity f.results
   tag 2
   sized do
-    count 1
-    name "lorenz"
-    name "publish"
-    tag 0
-    count 0
+    count ports.count
+    for port in ports.names do
+      name "lorenz"
+      name port
+      tag 0
+      count 0
   tag 3
   sized do
     count defs.length
@@ -389,7 +397,7 @@ private def module (k : Packing) (p : Plan) (entry : Parser Unit) (helpers : Lis
     count (if scratch.isSome then 3 else 2)
     name (k.exportName p)
     tag 0
-    count 1
+    count ports.count
     name "memory"
     tag 2
     count 0
@@ -404,21 +412,24 @@ private def module (k : Packing) (p : Plan) (entry : Parser Unit) (helpers : Lis
   let r ← get
   need (r.pos == r.bytes.size) "trailing bytes"
 
-private def checkModuleWith (k : Packing) (p : Plan) (entry : Parser Unit)
+def checkModulePorts (ports : Ports) (k : Packing) (p : Plan) (entry : Parser Unit)
     (helpers : List Definition) (scratch : Option Nat) (bytes : ByteArray) : Except String Unit :=
-  ((module k p entry helpers scratch).run {bytes}).map Prod.fst
+  ((module ports k p entry helpers scratch).run {bytes}).map Prod.fst
 
 def checkModule (p : Plan) (entry : Parser Unit) (helpers : List Definition)
     (scratch : Option Nat) (bytes : ByteArray) : Except String Unit :=
-  checkModuleWith .words p entry helpers scratch bytes
+  checkModulePorts {} .words p entry helpers scratch bytes
 
 end Binary
 
 /-- Check the entire binary against an independently supplied plan.
 Plan well-formedness is a separate obligation of the caller. -/
+def readPorts (ports : Ports) (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
+  let entry := Binary.gates p *> Binary.runBodyWith k p *> Binary.settlePorts ports k p
+  Binary.checkModulePorts ports k p entry [] none bytes
+
 def readWith (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
-  let entry := Binary.gates p *> Binary.runBodyWith k p *> Binary.settleWith k p
-  Binary.checkModuleWith k p entry [] none bytes
+  readPorts {} k p bytes
 
 def read (guide : Plan) (bytes : ByteArray) : Except String Unit :=
   readWith .words guide bytes

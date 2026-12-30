@@ -119,7 +119,7 @@ theorem execute :
     (by simpa [sizes,span]) count.symm arity.symm [floor,slots] (Or.inr rfl)
   refine ⟨plain,guarded,short,?_,bounds⟩
   rw [← congrArg Wasm.Bill.toCost deployed.price]
-  exact deployed.certificate.boundAt_le [xs.length] [floor,slots]
+  exact deployed.certificate.boundAt_le_bill [xs.length] [floor,slots]
 
 /-- The packet crosses the host boundary exactly when admission,
 validity and quota all succeed. The reply has no bearing on that fact. -/

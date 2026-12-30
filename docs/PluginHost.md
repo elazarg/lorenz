@@ -195,7 +195,8 @@ then picks the first remaining candidate with the smallest guest
 operation ceiling. An empty selection returns `null` before instantiation.
 Otherwise only the winner gets guest memory. Each `plan.run(input, publish)`
 uses a fresh copy of the original grant. Zero credits still permit
-validation. No guest reply or callback exception triggers another attempt.
+validation. The selector never retries another candidate. The winner can
+[try a backup](PluginDelivery.md) after a refusal if its source allows it.
 Certification, selection and host callbacks are outside the guest meter.
 
 ## The Wasm interface
@@ -221,7 +222,9 @@ at least one input stride for the first buffer. With a tuple either
 buffer can have zero width. Only the initialized reader prefixes
 and the required scratch count toward the source reservation. The target
 page bill covers every reserved region in full. The only import
-is `lorenz.publish(byteOffset,elementCount) -> i32`. A zero reply refuses.
+for the default route is `lorenz.publish(byteOffset,elementCount) -> i32`.
+[Named routes](PluginDelivery.md) import `lorenz.NAME` for each
+specified destination with the same signature. A zero reply refuses.
 
 [Packed modules](PluginFiles.md#pack-input-and-output-bytes) export
 `runBytes`, `runBytes2` and so on, with the same arguments. Each reader
@@ -245,16 +248,20 @@ passed to `publish` identifies the current attempted payload.
 
 ### Handle callback failures
 
-A callback must return a synchronous Boolean. Returning `false` gives
-status 3. Throwing or returning any other type aborts guest execution.
+A callback must return a synchronous Boolean. Returning `false` refuses
+the offer. The last refusal gives status 3. Earlier refusals on a
+[named route](PluginDelivery.md) allow the next attempt if funded.
+Throwing or returning any other type aborts guest execution.
 The Node API then throws a `PublicationError` with the original `cause`
 and a frozen `receipt` containing `status: null`, the attempted `sent`
-payload, `spent: 1` and the remaining credit count. A downstream error
+payload, the number of attempts spent and the remaining credit count. A downstream error
 can carry a separate receipt in the cause chain. The callback may have
 performed a side effect before throwing. Never treat the exception as
 evidence that it is safe to retry. Errors before a callback, such as a
 mismatched input length, have no such debit. Asynchronous callbacks
-are unsupported. The Lean host model assumes a total Boolean reply.
+are unsupported. The [delivery model](../Lorenz/Plugin/Delivery/Protocol.lean)
+distinguishes an aborted callback from a Boolean refusal. It bills the
+last guest status check conservatively on interruption.
 
 `load` assumes the caller already certified these exact bytes against
 the intended source and caps. For submitted bytes, use

@@ -11,20 +11,20 @@ module limits and an optional instruction limit for one request.
 -/
 namespace Lorenz.Plugin
 
-structure Image (e : Entry) (packing : Packing := .words) where
+structure Image (e : Entry) (packing : Packing := .words) (ports : Ports := {}) where
   bytes : ByteArray
-  checked : Certificate e bytes packing
+  checked : Certificate e bytes packing ports
 
-def Image.bill {e packing} (a : Image e packing) := a.checked.deployment
-def Image.opsAt {e packing} (a : Image e packing) (ns : List Nat) := (a.checked.plan.boundAt ns).ops
+def Image.bill {e packing ports} (a : Image e packing ports) := a.checked.deployment
+def Image.opsAt {e packing ports} (a : Image e packing ports) (ns : List Nat) := (ports.meter (a.checked.plan.boundAt ns)).ops
 
 /-- The request price uses only the length slots available at this arity. -/
-theorem Image.opsAt_le {e packing} (a : Image e packing) (ns : List Nat)
+theorem Image.opsAt_le {e packing ports} (a : Image e packing ports) (ns : List Nat)
     (count : ns.length = e.provider.readers.length) : a.opsAt ns ≤ a.bill.ops :=
-  (a.checked.boundAt_le_deployment ns count).1
+  (a.checked.request_le_deployment ns count).1
 
 structure Selection (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
-    (packing : Packing := .words) extends Image e packing where
+    (packing : Packing := .words) (ports : Ports := {}) extends Image e packing ports where
   within : toImage.bill.Fits (req.limit toImage.bill)
   request : toImage.opsAt ns ≤ ops.getD (toImage.opsAt ns)
 
@@ -37,9 +37,10 @@ theorem Selection.covers {e req ns k packing} (a : Selection e req ns (some k) p
   subst ns
   exact Nat.le_trans (a.checked.plan.tally_le_boundAt rs args steps cells frames calls).1 a.request
 
-private def generate {e : Entry} (k : Packing) (p : Prepared e) : Except String (Image e k) := do
-  let bytes := Emit.moduleWith k p.plan
-  return ⟨bytes,← certifyWith k p bytes⟩
+private def generate {e : Entry} (ports : Ports) (k : Packing) (p : Prepared e) :
+    Except String (Image e k ports) := do
+  let bytes := Emit.modulePorts ports k p.plan
+  return ⟨bytes,← certifyPorts ports k p bytes⟩
 
 namespace Search
 
@@ -111,14 +112,19 @@ def choose {α : Type} (bill : α → Wasm.Bill) (opsAt : α → List Nat → Na
 
 end Search
 
-def selectWith (k : Packing) (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+def selectPorts (ports : Ports) (k : Packing) (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
     (input : Option ByteArray) (extra : List Wasm.Proposal) :
-    Except String (Selection e req ns ops k) := do
-  let ⟨a,h,r⟩ ← Search.choose (Image.bill (e := e) (packing := k)) Image.opsAt
-    (fun bytes => return ⟨bytes,← validateWith k e bytes⟩)
-    (fun baseline => (implementations baseline e.provider.body).map fun plan => (plan e).bind (generate k))
+    Except String (Selection e req ns ops k ports) := do
+  let ⟨a,h,r⟩ ← Search.choose (Image.bill (e := e) (packing := k) (ports := ports)) Image.opsAt
+    (fun bytes => return ⟨bytes,← validatePorts ports k e bytes⟩)
+    (fun baseline => (implementations baseline e.provider.body).map fun plan => (plan e).bind (generate ports k))
     req ns ops input extra
   return ⟨a,h,r⟩
+
+def selectWith (k : Packing) (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+    (input : Option ByteArray) (extra : List Wasm.Proposal) :
+    Except String (Selection e req ns ops k) :=
+  selectPorts {} k e req ns ops input extra
 
 def select (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
     (input : Option ByteArray) (extra : List Wasm.Proposal) :

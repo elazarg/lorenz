@@ -38,12 +38,18 @@ private def stagesFrom (lib : Modules.Library) (e : Entry) (fuel : Nat) :
     let next ← Syntax.stage f names limit caps
     return .more here (← stagesFrom lib next.val fuel)
 
+private def checkedStages (root : Modules.Project) (e : Entry) : Parser {c : Pipeline // c.Sized} := do
+  let c ← stagesFrom root.lib e (stageLimit - 1)
+  Syntax.checkArity e.caps c.readers
+  if sized : c.Sized then return ⟨c,sized⟩
+  throw "invalid intermediate reader capacities"
+
+def readStages (root : Modules.Project) (terminal : {c : Pipeline // c.Sized} → Parser α) :
+    Except String α :=
+  Syntax.readWith root (checkedStages root) terminal
+
 private def parseStages (root : Modules.Project) : Except String {c : Pipeline // c.Sized} :=
-  Syntax.read root fun e => do
-    let c ← stagesFrom root.lib e (stageLimit - 1)
-    Syntax.checkArity e.caps c.readers
-    if sized : c.Sized then return ⟨c,sized⟩
-    throw "invalid intermediate reader capacities"
+  readStages root pure
 
 end Pipeline
 

@@ -146,12 +146,24 @@ def execute (p : Plan) (bytes : ByteArray) (rs : Stream.Readers) (args : List Wo
   | .ok () => p.execute rs args steps cells frames calls host
   | .error _ => none
 
-structure Certificate (e : Entry) (bytes : ByteArray) (k : Packing := .words) extends Prepared e where
-  parsed : readWith k plan bytes = .ok ()
+/-- The prefix already covers the first attempt. Further alternatives
+only increase the instruction count. -/
+def Ports.meter (ports : Ports) (c : Cost) : Cost :=
+  {c with ops := c.ops + ports.overhead}
+
+theorem Ports.meter_mono (ports : Ports) {a b : Cost} (h : a.Le b) :
+    (ports.meter a).Le (ports.meter b) :=
+  ⟨Nat.add_le_add_right h.1 _,h.2⟩
+
+structure Certificate (e : Entry) (bytes : ByteArray) (k : Packing := .words)
+    (ports : Ports := {}) extends Prepared e where
+  parsedPorts : readPorts ports k plan bytes = .ok ()
   writable : k = .bytes → Packed.Write.check plan.slots [] plan.body
 
 namespace Certificate
 variable {e : Entry} {bytes : ByteArray} {k : Packing}
+
+theorem parsed (c : Certificate e bytes k) : readWith k c.plan bytes = .ok () := c.parsedPorts
 
 theorem decoded (c : Certificate e bytes) : read c.plan bytes = .ok () := c.parsed
 
@@ -162,8 +174,15 @@ def bill (c : Certificate e bytes) : Bill := c.plan.bill bytes.size
 /-- A selected module has a fixed reader arity. This permits using every
 length slot in its deployment ceiling, including the extra lengths that
 would overlap word arguments in a malformed invocation. -/
-def deployment (c : Certificate e bytes k) : Bill :=
-  ⟨c.plan.boundFor c.plan.limit c.plan.readers,c.plan.locals,k.pages c.plan,bytes.size⟩
+def deployment {ports : Ports} (c : Certificate e bytes k ports) : Bill :=
+  ⟨ports.meter (c.plan.boundFor c.plan.limit c.plan.readers),c.plan.locals,k.pages c.plan,bytes.size⟩
+
+theorem request_le_deployment {ports : Ports} (c : Certificate e bytes k ports)
+    (ns : List Nat) (count : ns.length = e.provider.readers.length) :
+    (ports.meter (c.plan.boundAt ns)).Le c.deployment.toCost := by
+  have h := c.plan.boundAt_le_for ns
+  rw [count, ← c.readers] at h
+  exact ports.meter_mono h
 
 theorem boundAt_le_deployment (c : Certificate e bytes k) (ns : List Nat)
     (count : ns.length = e.provider.readers.length) :
@@ -195,10 +214,10 @@ theorem checked (c : Certificate e bytes) (rs : Stream.Readers) (args : List Wor
 
 end Certificate
 
-def certifyWith {e : Entry} (k : Packing) (c : Prepared e) (bytes : ByteArray) :
-    Except String (Certificate e bytes k) :=
+def certifyPorts {e : Entry} (ports : Ports) (k : Packing) (c : Prepared e) (bytes : ByteArray) :
+    Except String (Certificate e bytes k ports) :=
   if bytes.size > Wasm.maxModuleBytes then .error "WebAssembly module too large" else
-  match ok : readWith k c.plan bytes with
+  match ok : readPorts ports k c.plan bytes with
   | .error msg => .error msg
   | .ok () =>
     match k with
@@ -207,20 +226,27 @@ def certifyWith {e : Entry} (k : Packing) (c : Prepared e) (bytes : ByteArray) :
       if safe : Packed.Write.check c.plan.slots [] c.plan.body then .ok ⟨c,ok,fun _ => safe⟩
       else .error "--packed cannot prove that every scratch write fits a byte"
 
+def certifyWith {e : Entry} (k : Packing) (c : Prepared e) (bytes : ByteArray) :
+    Except String (Certificate e bytes k) := certifyPorts {} k c bytes
+
 def certify {e : Entry} (c : Prepared e) (bytes : ByteArray) : Except String (Certificate e bytes) :=
   certifyWith .words c bytes
 
 /-- Discover the implementation from the submitted bytes. Accept only
 a complete match and preserve the first diagnostic if all plans fail. -/
-def validateWith (k : Packing) (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes k) := do
+def validatePorts (ports : Ports) (k : Packing) (e : Entry) (bytes : ByteArray) :
+    Except String (Certificate e bytes k ports) := do
   let mut failure := none
   let body := e.provider.body
   let past := if hasQuery body then implementations false body false else []
   for plan in implementations false body ++ past do
-    match (plan e).bind (certifyWith k · bytes) with
+    match (plan e).bind (certifyPorts ports k · bytes) with
     | .ok c => return c
     | .error msg => if failure.isNone then failure := some msg
   throw (failure.getD "no plugin implementation")
+
+def validateWith (k : Packing) (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes k) :=
+  validatePorts {} k e bytes
 
 def validate (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes) :=
   validateWith .words e bytes

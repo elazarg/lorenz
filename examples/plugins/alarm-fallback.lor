@@ -1,0 +1,4 @@
+use "alarms.lorlib";
+
+plugin alarms upto (16128) width <= arg(1)
+  publish to primary else backup with quota(Calls);

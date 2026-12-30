@@ -15,18 +15,20 @@ private def calls (middle : Nat) : Route → Nat → ByteArray → ByteArray
     let result := localSet (call out a index) middle
     calls middle tail (index+1) (exitIf (result.push 0x45) 1)
 
-private def helpers : Route → List Definition
+private def helpers (ports : Ports) : Route → List Definition
   | .last a =>
     let p := a.plan
-    [⟨p.arity,1,Emit.settle p (runBody p (prelude p))⟩]
+    [⟨p.arity,1,Emit.settlePorts ports .words p (runBody p (prelude p))⟩]
   | .more a tail =>
     let p := a.plan
     let out := runBody p (prelude p)
     let body := (getLocal (getLocal out p.result) p.slots).push 0x0b
-    ⟨p.arity,2,body⟩ :: helpers tail
+    ⟨p.arity,2,body⟩ :: helpers ports tail
 
-def emit (m : Image) : ByteArray :=
-  let wrapper := calls m.middle m.route 2 (gates m.gate m.saves)
-  assemble m.gate wrapper (helpers m.route) (some (4 * m.last.scratch))
+def emitPorts (ports : Ports) (m : Image) : ByteArray :=
+  let wrapper := calls m.middle m.route (ports.count + 1) (gates m.gate m.saves)
+  assemblePorts ports .words m.gate wrapper (helpers ports m.route) (some (4 * m.last.scratch))
+
+def emit (m : Image) : ByteArray := emitPorts {} m
 
 end Lorenz.Plugin.Pipeline

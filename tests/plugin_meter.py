@@ -8,7 +8,8 @@ The runBytes ABI uses one byte per element in a single pass. Its scalar
 arguments, locals, length counters and arithmetic remain unsigned i32.
 Each private call can read its own external prefixes and the retained output
 of its predecessor. Scratch alternates between two regions and is initially
-unwritten on every visit. Only the last helper can publish.
+unwritten on every visit. Only the last helper can publish. After refusal
+the same initialized payload can be offered to the next port.
 """
 from bisect import bisect_right
 from collections.abc import Sequence
@@ -317,10 +318,11 @@ def _chain_prices(gate, readers, pc, stop):
         raise ValueError("invalid chain frame guard")
 
 
-def _chain_cuts(gate, helpers, readers, prices):
+def _chain_cuts(gate, helpers, readers, prices, ports):
     """Check every call and recover the cumulative external reader counts."""
     sites = [(pc, arg) for pc, (op, arg) in enumerate(gate.code) if op == "call"]
-    if ([i for _, i in sites] != list(range(2, 2 + len(helpers))) or
+    first = ports + 1  # the wrapper follows the publication imports
+    if ([i for _, i in sites] != list(range(first, first + len(helpers))) or
             any(op in ("i32.load", "i32.store") for op, _ in gate.code)):
         raise ValueError("invalid chain call structure")
 
@@ -332,13 +334,14 @@ def _chain_cuts(gate, helpers, readers, prices):
     start = sites[0][0] - helpers[0].arity
     expected = []
     for (pc, i), fn in zip(sites, helpers):
-        last = i == len(helpers) + 1
-        if [arg for op, arg in fn.code if op == "call"] != ([0] if last else []):
+        last = i == ports + len(helpers)
+        calls = [arg for op, arg in fn.code if op == "call"]
+        if calls != (list(range(ports)) if last else []):
             raise ValueError("invalid chain call structure")
         extra = gate.code[pc-fn.arity+5:pc]
         n = sum(slot < words for _, slot in extra)
         k = fn.arity - 5 - n
-        args = [0 if i == 2 else gate.arity, 1, 2, 3, 4,
+        args = [0 if i == first else gate.arity, 1, 2, 3, 4,
                 *range(length, length+n), *range(word, word+k)]
         expected.extend(("local.get", slot) for slot in args)
         expected.append(("call", i))
@@ -396,8 +399,11 @@ class Module:
                 continue
             if line.startswith("(type "):
                 types.append(line)
-            elif imp := re.fullmatch(r'\(import "lorenz" "publish" \(func \(type (\d+)\)\)\)', line):
-                imports.append(types[int(imp[1])])
+            elif imp := re.fullmatch(
+                    r'\(import "lorenz" "([A-Za-z_][A-Za-z0-9_]*)" \(func \(type (\d+)\)\)\)', line):
+                if imp[2] != "0" or types[0] != "(type (func (param i32 i32) (result i32)))":
+                    raise ValueError("invalid publication signature")
+                imports.append(imp[1])
             elif fn := re.fullmatch(r"\(func \(type \d+\) \(param((?: i32){5,})\) \(result( i32(?: i32)?)\)", line):
                 funcs.append(_Function(fn[1].count("i32"), fn[2].count("i32")))
             elif re.fullmatch(r"\(local( i32)+\)", line):
@@ -422,13 +428,15 @@ class Module:
         if len(exports) != 2 or '(export "memory" (memory 0))' not in exports:
             raise ValueError("expected plugin function and memory exports")
         exports.remove('(export "memory" (memory 0))')
-        entry = re.fullmatch(r'\(export "run(Bytes)?([1-9][0-9]*)?" \(func 1\)\)', exports.pop())
+        entry = re.fullmatch(r'\(export "run(Bytes)?([1-9][0-9]*)?" \(func (\d+)\)\)', exports.pop())
         if self.chain and len(funcs) < 2:
             raise ValueError("expected a private helper")
         results = [1] + [2] * (len(funcs)-2) + [1] if self.chain else [1]
-        if (imports != ["(type (func (param i32 i32) (result i32)))"] or
-                [f.results for f in funcs] != results or not self.pages or not entry or entry[2] == "1"):
+        if (not 1 <= len(imports) <= 16 or len(set(imports)) != len(imports) or
+                not entry or entry[2] == "1" or int(entry[3]) != len(imports) or
+                [f.results for f in funcs] != results or not self.pages):
             raise ValueError("expected a Lorenz publishing plugin")
+        self.ports = imports
         self.packed = bool(entry[1])
         if self.packed and self.chain:
             raise ValueError("packed plugins require a single pass")
@@ -456,10 +464,12 @@ class Module:
         if max(low, self.scratch) > min(MASK, end):
             raise ValueError("input regions exceed memory")
         if self.chain:
-            self.cuts = _chain_cuts(gate, funcs[1:], self.readers, prices)
+            self.cuts = _chain_cuts(gate, funcs[1:], self.readers, prices, len(imports))
         else:
-            if any(op == "call" and arg for op, arg in gate.code):
-                raise ValueError("unexpected helper call")
+            calls = [arg for op, arg in gate.code if op == "call"]
+            # The original control-only fixtures have one unused import.
+            if (calls or len(imports) > 1) and calls != list(range(len(imports))):
+                raise ValueError("invalid publication call order")
             self.cuts = (self.readers,)
         self.cut = self.cuts[0]
         # A scalar reserves at least one input stride below the upper
@@ -481,9 +491,12 @@ class Module:
                         raise ValueError("invalid pipeline scratch offset")
                 start = stop
 
-    def run(self, words, args, accept=True, *, limit=None, reads=None, writes=None, pending=False):
+    def run(self, words, args, accept=True, *, limit=None, reads=None, writes=None,
+            pending=False, attempts=None):
         """Use one flat vector or N vectors. Supply the raw guest arguments
         [length0, steps, cells, frames, calls, *other_lengths, *parameters].
+        Supply a single boolean or a list of booleans in self.ports order.
+        Pass a list as attempts to record each (port name, accepted) in order.
         Pass a list as reads to record each (reader, byte offset within reader).
         Reader self.readers + i denotes the retained output of helper i
         (numbered from zero), regardless of physical buffer reuse.
@@ -493,12 +506,18 @@ class Module:
         """
         if len(args) != self.arity or any(not isinstance(n, int) or not 0 <= n <= MASK for n in args):
             raise ValueError("expected unsigned plugin arguments")
+        ports = len(self.ports)
+        replies = [accept] * ports if isinstance(accept, bool) else accept
+        if (not isinstance(replies, list) or len(replies) != ports or
+                not all(isinstance(b, bool) for b in replies)):
+            raise ValueError("expected one boolean reply per publication port")
         memory = _Memory(self, words, args)
         sent = None
+        next_port = 0
         ops = peak = control = loads = stores = 0
 
         def execute(fn, params):
-            nonlocal sent, ops, peak, control, loads, stores
+            nonlocal sent, next_port, ops, peak, control, loads, stores
             slots = list(params) + [0] * (fn.locals - fn.arity)
             stack, labels = [], []
             writeback = None
@@ -560,6 +579,8 @@ class Module:
                     else:
                         stack[-1] = memory.load(stack[-1], arg, reads)
                 elif op in ("i32.store", "i32.store8"):
+                    if sent is not None:
+                        raise ValueError("store after publication attempt")
                     stores += 1
                     value, address = stack.pop(), stack.pop()
                     if writeback is not None:
@@ -571,19 +592,27 @@ class Module:
                     memory.store(address + arg, value)
                     if writes is not None:
                         writes.append(address + arg)
-                elif op == "call" and arg:
-                    helper = self.functions[arg-1]
+                elif op == "call" and arg >= ports:
+                    helper = self.functions[arg-ports]
                     if labels or len(stack) != helper.arity:
                         raise ValueError("unexpected stack at helper call")
                     stack = execute(helper, stack)
                     if helper.results == 2:
                         memory.seal(stack[-1])
                 elif op == "call":
-                    if sent is not None:
-                        raise ValueError("multiple publish calls")
+                    if arg != next_port or (arg and replies[arg-1]):
+                        raise ValueError("unexpected publication attempt")
+                    if ports > 1 and arg >= args[4]:
+                        raise ValueError("unfunded publication attempt")
                     length, offset = stack.pop(), stack.pop()
-                    sent = memory.publish(offset, length)
-                    stack.append(int(accept))
+                    if sent is None:
+                        sent = memory.publish(offset, length)
+                    elif offset != memory.scratch or length != len(sent):
+                        raise ValueError("publication payload changed")
+                    if attempts is not None:
+                        attempts.append((self.ports[arg], replies[arg]))
+                    next_port += 1
+                    stack.append(int(replies[arg]))
                 else:
                     b, a = stack.pop(), stack.pop()
                     stack.append(BINARY[op](a, b) & MASK)

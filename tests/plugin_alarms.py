@@ -115,7 +115,7 @@ def pipeline(tmp):
     # Two reader lengths precede the words. Each stage uses its own second word.
     src, lib = tmp / "report.lor", tmp / "alarms.lorlib"
     (tmp / "copies.lorlib").write_text(COPIES.replace("array xs,", "array xs, array spare,"))
-    body = "export alarms;\n" + SOURCE.read_text().split("plugin alarms")[0]
+    body = SOURCE.with_suffix(".lorlib").read_text()
     lib.write_text(body)
     src.write_text('''use "copies.lorlib";
 use "alarms.lorlib";

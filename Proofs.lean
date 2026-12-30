@@ -11,6 +11,7 @@ import Proofs.SearchPrice
 import Proofs.RangesBytes
 import Proofs.TelemetryBytes
 import Proofs.Alarms
+import Proofs.AlarmFallback
 import Proofs.Receive
 import Proofs.GatherFrame
 import Proofs.FrequenciesBytes

@@ -323,13 +323,21 @@ roots = ["Proofs.FrequenciesReplay"]
 needs = ["frequencyClient", "rescanClient"]
 
 [[input_file]]
+name = "alarmsStream"
+path = "examples/plugins/alarms.lorlib"
+
+[[input_file]]
 name = "alarmsClient"
 path = "examples/plugins/alarms.lor"
 
+[[input_file]]
+name = "alarmFallback"
+path = "examples/plugins/alarm-fallback.lor"
+
 [[lean_lib]]
 name = "AlarmSources"
-roots = ["Proofs.AlarmsBytes"]
-needs = ["alarmsClient"]
+roots = ["Proofs.AlarmsBytes", "Proofs.AlarmFallback"]
+needs = ["alarmsStream", "alarmsClient", "alarmFallback"]
 
 [[input_file]]
 name = "ownerFrame"

@@ -179,7 +179,7 @@ theorem execute :
     (by simpa [sizes,span]) count.symm arity.symm [p] (Or.inr rfl)
   refine ⟨plain,guarded,short,?_,uniform⟩
   rw [← congrArg Wasm.Bill.toCost deployed.price]
-  exact deployed.certificate.boundAt_le [xs.length] [p]
+  exact deployed.certificate.boundAt_le_bill [xs.length] [p]
 
 /-- A zero count still offers an empty list. An oversized count never
 makes a call. A host refusal still represents an attempted publication. -/

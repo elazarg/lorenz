@@ -201,7 +201,8 @@ def stage (f : Stream.Func) (readers : List String) (limit : Nat) (caps : List N
     else throw s!"'{f.name}' must return a validity word or use 'accept 1'"
   else throw s!"'{f.name}' must have at least one input array"
 
-private def source (lib : Modules.Library) (next : Entry → Parser α) : Parser α := do
+private def source (lib : Modules.Library) (next : Entry → Parser α)
+    (afterPublish : α → Parser β) : Parser β := do
   expect "plugin"
   let (f,readers) ← header lib
   expect "upto"
@@ -209,17 +210,24 @@ private def source (lib : Modules.Library) (next : Entry → Parser α) : Parser
   let first ← stage f readers limit caps
   let client ← next first.val
   expect "publish"
+  let service ← afterPublish client
   expect "with"
   expect "quota"
   let token ← Named.quotaLabel
   unless token == "Calls" do throw "publish consumes quota(Calls)"
   expect ";"
-  return client
+  return service
 
-def read (root : Modules.Project) (next : Entry → Parser α) : Except String α := do
-  let (e,rest) ← (source root.lib next).run root.tail root.site.report
+/-- A terminal extension can change delivery without changing the
+grammar of stream signatures, budgets, capacities or predicates. -/
+def readWith (root : Modules.Project) (next : Entry → Parser α)
+    (afterPublish : α → Parser β) : Except String β := do
+  let (e,rest) ← (source root.lib next afterPublish).run root.tail root.site.report
   unless rest.isEmpty do throw (root.site.report rest "unexpected tokens after plugin entry")
   return e
+
+def read (root : Modules.Project) (next : Entry → Parser α) : Except String α :=
+  readWith root next pure
 
 end Syntax
 

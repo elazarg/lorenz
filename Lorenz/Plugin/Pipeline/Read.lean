@@ -2,7 +2,7 @@ import Lorenz.Plugin.Pipeline.Image
 import Lorenz.Plugin.Read
 
 /-! Check every argument, call index and invalid exit against the route.
-Only the last helper can invoke the publication import. -/
+Only the last helper can invoke the publication imports. -/
 namespace Lorenz.Plugin.Pipeline
 open Wasm.Read Binary
 
@@ -22,10 +22,10 @@ private def calls (middle : Nat) : Route → Nat → Parser Unit
     returnIf 1
     calls middle tail (index+1)
 
-private def helpers : Route → List Definition
+private def helpers (ports : Ports) : Route → List Definition
   | .last a =>
     let p := a.plan
-    [⟨p.arity,1,prelude p *> runBody p *> Binary.settle p⟩]
+    [⟨p.arity,1,prelude p *> runBody p *> Binary.settlePorts ports .words p⟩]
   | .more a tail =>
     let p := a.plan
     let body := do
@@ -34,10 +34,14 @@ private def helpers : Route → List Definition
       localGet p.result
       localGet p.slots
       tag 0x0b
-    ⟨p.arity,2,body⟩ :: helpers tail
+    ⟨p.arity,2,body⟩ :: helpers ports tail
+
+def readPorts (ports : Ports) (m : Image) (bytes : ByteArray) : Except String Unit :=
+  let wrapper := gates m.gate m.saves *> calls m.middle m.route (ports.count + 1)
+  checkModulePorts ports .words m.gate wrapper (helpers ports m.route)
+    (some (4 * m.last.scratch)) bytes
 
 def read (m : Image) (bytes : ByteArray) : Except String Unit :=
-  let wrapper := gates m.gate m.saves *> calls m.middle m.route 2
-  checkModule m.gate wrapper (helpers m.route) (some (4 * m.last.scratch)) bytes
+  readPorts {} m bytes
 
 end Lorenz.Plugin.Pipeline

@@ -32,6 +32,13 @@ run_bundled "$node" tools/plugin.mjs paths.wasm --bytes names 317 24 1 1 7782695
   --write selected --certify "$packed" --packed --pages 1
 printf 'a.csv\0' | cmp - selected
 
+alarm=examples/plugins/alarm-fallback.lor
+run_bundled ./lorenz compile "$alarm" alarm.wasm --pages 1
+run_bundled "$node" tools/plugin.mjs alarm.wasm 24,104,17,99 3992 8 1 2 80 4 \
+  --decline primary --write alerts --certify "$alarm" --words 80,4 --pages 1 > delivery.json
+printf '\000\001\003' | cmp - alerts
+grep -q '"spent":2' delivery.json
+
 run_bundled ./lorenz check experiments/review/request/packet.lor
 run_bundled ./lorenz compile experiments/review/owners/cases.lorlib insert.wasm --owner insort_right --upto 4096
 run_bundled ./lorenz compile examples/log/direct.lorlib append.wasm --owner appendSamples --upto 4096 --resume 2
