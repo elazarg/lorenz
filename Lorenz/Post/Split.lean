@@ -94,10 +94,12 @@ structure Gap where
 def Gap.explain (gap : Gap) : String :=
   let why := match numeric gap.observation, gap.clause.bound with
     | .opaquePath, _ | .here .unknown, _ => "the result path is unknown"
-    | _, .contents p _ =>
+    | _, .contents p _ ps =>
       match origin gap.observation with
-      | some s => if s.source = Origin.input p then "the appended words differ on this exit"
-        else "the sequence comes from a different input"
+      | some s =>
+        if s.source = Origin.input p ps then "the appended words differ on this exit"
+        else if ps.isEmpty then "the sequence comes from a different input"
+        else "the input sequences or their order differ on this exit"
       | none => "no equality of initialized words is known on this exit"
     | _, .tag => "the analysis still allows another exit"
     | _, .exclude => "the analysis still allows this exit"

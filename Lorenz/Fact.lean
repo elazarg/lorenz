@@ -6,7 +6,7 @@ import Lorenz.Sort
 
 A concrete observation has the shape of the owner's products and sums.
 Leaves carry an amount or a sequence of initialized words. A sequence
-has a length and may retain an input and an exact suffix. A mark describes
+has a length and may retain ordered inputs and an exact suffix. A mark describes
 one possible shape using symbolic facts rooted in that input.
 Unknown parts are always safe to forget. A list represents alternatives.
 -/
@@ -42,7 +42,7 @@ structure Guard where
 inductive Bound where
   | tag
   | exclude
-  | contents (source : Path) (suffix : List Term := [])
+  | contents (source : Path) (suffix : List Term := []) (more : List Path := [])
   | lower (t : Term)
   | upper (t : Term)
   deriving Repr, DecidableEq
@@ -188,10 +188,10 @@ theorem covers_cap {xs : List Term} {t : Term}
 
 end Upper
 
-/-- A base is an input field or some number of copies of a block.
+/-- A base is a concatenation of inputs or some number of copies of a block.
 Copies of the empty block describe precisely the empty buffer. -/
 inductive Origin where
-  | input (source : Path)
+  | input (source : Path) (more : List Path := [])
   | copies (block : List Term)
   deriving Repr, DecidableEq
 
@@ -218,8 +218,18 @@ def copiesOf {α : Type} (xs : List α) (n : Nat) : List α :=
 @[simp] theorem copiesOf_nil {α : Type} (n : Nat) : copiesOf ([] : List α) n = [] := by
   induction n <;> simp_all [copiesOf,List.replicate_succ]
 
+/-- A nonempty chain of input sequences, in order. Every referenced
+path has to exist even when its contribution is empty. -/
+def Sequence.inputs (root : Tree) (xs : List (BitVec 32)) (p : Path) : List Path → Prop
+  | [] => locate root p = some (.words xs)
+  | q :: qs => ∃ ys zs, locate root p = some (.words ys) ∧
+      inputs root zs q qs ∧ xs = ys ++ zs
+
+@[simp] theorem Sequence.inputs_nil (root : Tree) (xs : List (BitVec 32)) (p : Path) :
+    inputs root xs p [] ↔ locate root p = some (.words xs) := Iff.rfl
+
 def Sequence.start (root : Tree) (xs : List (BitVec 32)) : Origin → Prop
-  | .input p => locate root p = some (.words xs)
+  | .input p ps => inputs root xs p ps
   | .copies ts => fitsWords root ts ∧ ∃ n, xs = copiesOf (evalWords root ts) n
 
 def Sequence.matchesAt (s : Sequence) (root v : Tree) : Prop :=
@@ -263,16 +273,23 @@ def Term.inFirst : Term → Term
   cases t <;> rfl
 
 def Origin.inFirst : Origin → Origin
-  | .input p => .input (.fst :: p)
+  | .input p ps => .input (.fst :: p) (ps.map (.fst :: ·))
   | .copies ts => .copies (ts.map Term.inFirst)
 
 def Sequence.inFirst (s : Sequence) : Sequence :=
   ⟨s.source.inFirst,s.suffix.map Term.inFirst⟩
 
+@[simp] theorem Sequence.inputs_inFirst (root extra : Tree) (xs : List (BitVec 32))
+    (p : Path) (ps : List Path) :
+    inputs (.pair root extra) xs (.fst :: p) (ps.map (.fst :: ·)) ↔ inputs root xs p ps := by
+  induction ps generalizing p xs with
+  | nil => rfl
+  | cons q qs ih => simp [inputs,locate,ih]
+
 @[simp] theorem Sequence.matchesAt_inFirst (s : Sequence) (root extra v : Tree) :
     s.inFirst.matchesAt (.pair root extra) v ↔ s.matchesAt root v := by
-  rcases s with ⟨p|ps, ts⟩ <;>
-    simp [inFirst,Origin.inFirst,matchesAt,start,locate,evalWords,fitsWords,Function.comp_def]
+  rcases s with ⟨⟨p,ps⟩|block, ts⟩ <;>
+    simp [inFirst,Origin.inFirst,matchesAt,start,evalWords,fitsWords,Function.comp_def]
 
 /-- Keep the old references, including sequence origins and differences,
 separate from the fresh variables used to check a loop. -/

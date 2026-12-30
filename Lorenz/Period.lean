@@ -82,7 +82,7 @@ theorem Tracks.period (h : Tracks root s xs) : Tracks root (Sequence.period s) x
   cases s with
   | none => exact untracked _ _
   | some a =>
-    rcases a with ⟨p|block,ts⟩
+    rcases a with ⟨⟨_,_⟩|block,ts⟩
     · exact untracked _ _
     cases block with
     | nil =>
@@ -104,7 +104,7 @@ private theorem copiesOf_add {α : Type} (ys : List α) (m n : Nat) :
 /-- One transfer may append several copies, as happens when a
 procedure returns a batch. Retain any short leftover suffix. -/
 private def absorb : Origin → List Term → Option Sequence
-  | .input _, _ => none
+  | .input .., _ => none
   | .copies block, ts =>
     if block.isEmpty then none else
     let count := ts.length / block.length

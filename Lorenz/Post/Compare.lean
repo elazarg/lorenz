@@ -47,7 +47,8 @@ def Clause.covers (actual required : Clause) : Bool :=
     decide (actual.path = required.path ∧ actual.result = required.result) &&
     match actual.bound, required.bound with
     | .tag, .tag | .exclude, .exclude => true
-    | .contents a xs, .contents b ys => decide (a = b ∧ xs = ys ∧ actual.input = required.input)
+    | .contents a xs ps, .contents b ys qs =>
+      decide (a = b ∧ ps = qs ∧ xs = ys ∧ actual.input = required.input)
     | .lower a, .lower b => namedLe b a required.input actual.input
     | .upper a, .upper b => namedLe a b actual.input required.input
     | _, _ => false
@@ -71,7 +72,7 @@ theorem Clause.covers_sound {a b : Clause} {x y : Tree}
   · exact h
   · exact h
   · simp only [decide_eq_true_eq] at valid
-    rw [← valid.1, ← valid.2.1]
+    rw [← valid.1, ← valid.2.1, ← valid.2.2.1]
     exact h
   · exact fun present => Nat.le_trans (Term.le_sound valid.1 x) (h present)
   · exact fun present => Nat.le_trans (h present) (Term.le_sound valid.1 x)

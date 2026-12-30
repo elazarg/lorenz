@@ -128,11 +128,17 @@ def check(tmp, name, bound):
     return replay(wasm, quotes, cases)
 
 
+def loose_append():
+    # Exercise the original resource-only replacement policy in isolation.
+    return APPEND.read_text().replace(
+        "    ensures dst.left.contents == dst.contents ++ src.contents\n", "")
+
+
 def replacement(tmp):
     # The public signature pins the same gate even when a provider changes
     # the suffix. Strict replacement must still inspect each emitted word.
     path, old, alias, changed = (tmp / f"{f}.lorlib" for f in ("client", "base", "alias", "changed"))
-    stream, proc = APPEND.read_text().split("proc appendAll", 1)
+    stream, proc = loose_append().split("proc appendAll", 1)
     path.write_text('use "base.lorlib";\nexport appendAll;\nproc appendAll' + proc)
     body = stream.replace("export appendAll;", "export copyWords;")
     old.write_text(body)
@@ -155,7 +161,7 @@ def replacement(tmp):
 def retained(tmp):
     # A valid two-array procedure still needs to preserve the source.
     path = tmp / "different.lorlib"
-    body = APPEND.read_text().replace("    ensures src.contents == src.contents\n", "")
+    body = loose_append().replace("    ensures src.contents == src.contents\n", "")
     path.write_text(body.replace("copyWords(dst, src)", "copyWords(dst, dst)"))
     expect("aliases the mutable target", invoke("check", path, reject=True))
     for changed in (body.replace("copyWords(dst, src)", "copyWords(src, dst)"),

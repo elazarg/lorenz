@@ -129,9 +129,7 @@ private theorem recover_ok {root t : Tree} {m : Mark} (h : Holds root m t) :
         have empty := Transfer.ceiling_ok h.1 eq
         have same : xs = [] := by simpa using empty
         subst xs
-        intro seq track
-        cases track
-        exact ⟨[],⟨by simp [fitsWords],0,rfl⟩,rfl,by simp [fitsWords]⟩
+        exact Tracks.empty _
       · exact h.2
   | pair a b ha hb =>
     cases t <;> try contradiction

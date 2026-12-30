@@ -27,7 +27,8 @@ def Clause.Guarantee (c : Clause) (input output : Tree) : Prop :=
   match c.bound with
   | .tag => (locate output c.path).isSome = true
   | .exclude => locate output c.path = none
-  | .contents p ts => ∀ v, locate output c.path = some v → (Sequence.mk (.input p) ts).matchesAt input v
+  | .contents p ts ps =>
+    ∀ v, locate output c.path = some v → (Sequence.mk (.input p ps) ts).matchesAt input v
   | .lower t => (locate output c.path).isSome = true → t.eval input ≤ output.get c.path
   | .upper t => (locate output c.path).isSome = true → output.get c.path ≤ t.eval input
 
@@ -38,6 +39,28 @@ def Clause.Holds (c : Clause) (input output : Tree) : Prop :=
 def Satisfies (cs : List Clause) (input output : Tree) : Prop :=
   ∀ c ∈ cs, c.Holds input output
 
+private theorem inputs_eq {root : Tree} {xs ys : List (BitVec 32)} {p : Path} {ps : List Path}
+    (a : Sequence.inputs root xs p ps) (b : Sequence.inputs root ys p ps) : xs = ys := by
+  induction ps generalizing p xs ys with
+  | nil =>
+    rw [Sequence.inputs] at a b
+    exact Tree.words.inj (Option.some.inj (a.symm.trans b))
+  | cons q qs ih =>
+    obtain ⟨_,_,u,h,rfl⟩ := a
+    obtain ⟨_,_,v,k,rfl⟩ := b
+    rw [Tree.words.inj (Option.some.inj (u.symm.trans v)), ih h k]
+
+/-- Read a public concatenation in the declared order, followed by
+the suffix evaluated on the original arguments. -/
+theorem Satisfies.concat_eq {cs : List Clause} {input output : Tree}
+    {p q : Path} {qs : List Path} {ts : List Term} {result arg : String} {xs ys : List (BitVec 32)}
+    (sat : Satisfies cs input output)
+    (declared : ⟨p, .contents q ts qs, result, arg, []⟩ ∈ cs)
+    (before : Sequence.inputs input xs q qs)
+    (after : locate output p = some (.words ys)) : ys = xs ++ evalWords input ts := by
+  obtain ⟨_,src,eq,_⟩ := sat _ declared (by simp [Guard.Met]) _ after
+  exact (inputs_eq src before) ▸ Tree.words.inj eq
+
 /-- Append a specific ordered suffix whenever the output path is reached. -/
 theorem Satisfies.append_eq {cs : List Clause} {input output : Tree}
     {p q : Path} {ts : List Term} {result arg : String} {xs ys : List (BitVec 32)}
@@ -45,9 +68,7 @@ theorem Satisfies.append_eq {cs : List Clause} {input output : Tree}
     (declared : ⟨p, .contents q ts, result, arg, []⟩ ∈ cs)
     (before : locate input q = some (.words xs))
     (after : locate output p = some (.words ys)) : ys = xs ++ evalWords input ts := by
-  obtain ⟨_,src,eq,_⟩ := sat _ declared (by simp [Guard.Met]) _ after
-  have := Tree.words.inj (Option.some.inj (src.symm.trans before))
-  exact this ▸ Tree.words.inj eq
+  exact sat.concat_eq declared before after
 
 /-- Eliminate a public sequence clause on a reached result path. The
 conclusion is equality of lists, independent of the two capacities. -/
@@ -207,7 +228,7 @@ def proves (m : Mark) (c : Clause) : Bool :=
   match c.bound with
   | .tag => present r
   | .exclude => absent r
-  | .contents p ts => absent r || decide (origin r = some ⟨.input p,ts⟩)
+  | .contents p ts ps => absent r || decide (origin r = some ⟨.input p ps,ts⟩)
   | .lower t => absent r || t.amount.le (lower r)
   | .upper t => absent r || (uppers r).any (·.le t)
 
@@ -217,7 +238,7 @@ theorem proves_sound {c : Clause} (ok : Holds root m x) (yes : proves m c = true
   cases h : c.bound with
   | tag => rw [h] at yes; exact present_sound ok yes
   | exclude => rw [h] at yes; exact absent_sound ok yes
-  | contents p ts =>
+  | contents p ts ps =>
     intro v here
     have has : (locate x c.path).isSome = true := by simp [here]
     simp only [h, not_absent ok has, Bool.false_or, decide_eq_true_eq] at yes

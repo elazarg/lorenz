@@ -199,7 +199,6 @@ private def exitGuards (ts : Types) (params : Fields) : Parser (List Fact.Guard)
 /-- A suffix refers only to word arguments and constants. Normalize
 literal spellings so that 0xff and 255 have the same public form. -/
 private def suffix (params : Fields) : Parser (List Fact.Term × String) := do
-  unless ← accept "++" do return ([],"")
   expect "["
   if ← accept "]" then return ([],"")
   let mut terms := []
@@ -220,6 +219,25 @@ private def suffix (params : Fields) : Parser (List Fact.Term × String) := do
     expect ","
   throw s!"more than {Fact.Sequence.limit} words in a sequence suffix"
 
+/-- One or more input sequences in order, then at most one word suffix.
+The input paths and the suffix have separate limits. -/
+private def sequenceBound (ts : Types) (params : Fields) : Parser (Fact.Bound × String) := do
+  let (src,input) ← inputObservation ts params (← name) false .sequence
+  let mut more := []
+  let mut labels := [input]
+  for i in [:Fact.Sequence.limit] do
+    unless ← accept "++" do break
+    unless (← get).head?.any Scalar.isName do
+      let (words,extra) ← suffix params
+      if ← accept "++" then throw "a word suffix must come last in a sequence"
+      return (.contents src words more.reverse, String.intercalate " ++ " labels.reverse ++ extra)
+    if i + 1 == Fact.Sequence.limit then
+      throw s!"more than {Fact.Sequence.limit} input sequences"
+    let (path,label) ← inputObservation ts params (← name) false .sequence
+    more := path :: more
+    labels := label :: labels
+  return (.contents src [] more.reverse, String.intercalate " ++ " labels.reverse)
+
 /-- Exact amounts expand into two ordinary inequalities. They share the
 same resolved result path and input expression. -/
 private def clause (ts : Types) (params results : Fields) : Parser (List Fact.Clause) := do
@@ -238,12 +256,11 @@ private def clause (ts : Types) (params results : Fields) : Parser (List Fact.Cl
   if negated then throw "only an exit tag can be excluded with '!'"
   if p.observation == .sequence then
     unless eq && op.isNone do throw s!"expected '==' and an input sequence after '{label}'"
-    let (src,input) ← inputObservation ts params (← name) false .sequence
-    let (ts,extra) ← suffix params
+    let (bound,input) ← sequenceBound ts params
     let next := (← get).head?
     if next == some "+" || next == some "-" then throw "arithmetic is unavailable on sequences"
     if next == some "when" then throw "only an exit tag can have a 'when' guard"
-    return [⟨base ++ p.path, .contents src ts, label, input ++ extra, []⟩]
+    return [⟨base ++ p.path, bound, label, input, []⟩]
   unless op.isSome || eq do throw s!"expected '>=', '<=' or '==' after '{label}'"
   if op.isSome && eq then throw s!"multiple comparisons after '{label}'"
   let (term,input) ← boundTerm ts params

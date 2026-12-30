@@ -2,6 +2,7 @@ import Lorenz.Replace
 import Lorenz.Scope
 import Lorenz.Owner.Produce
 import Lorenz.Stream.Fast
+import Lorenz.Stream.Copy
 import Lorenz.Loan
 import Lorenz.Loan.Meter
 import Lorenz.Stream.Meter
@@ -406,30 +407,124 @@ def commit (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs)
     change pendingSize.size p + (layout xs).measure.size v + 0 ≤ n at size
     exact streamCost_ok f rs v (unpack args table) (by omega) h.fst.snd)) (.second (.first (.prim .write))))
 
+private def rawStream (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
+    (args : Scalar.Args) (limit : Nat) :
+    Code (Packet xs) (.sum (.pair .word (Packet xs)) (Packet xs)) :=
+  Block.call (.seq (plan f xs key rs args limit)
+    (.branch (.seq (.first (.prim (.request limit))) (.seq .dist
+      (.branch (.seq (commit f xs key rs args) .inl) .inr))) .inr))
+
+private theorem produced (f : Stream.Func) (xs : Fields) (key : String) (r : Reader xs)
+    (args : Scalar.Args) (limit : Nat) (b : Buffer) (v : Value xs) (space : Nat)
+    (providers : Providers) :
+    let ws := arguments xs key args b v
+    let out := f.run [r.read v] ws
+    let work := args.cost + (f.pass [r.read v] ws).2.steps.peak
+    let result := ((rawStream f xs key [r] args limit).link providers).run sem (b,v) space
+    Owner.Plan.produce b.data b.spare ((layout xs).measure.view v) out limit (.tick work) space =
+      ((Kind.sum (.pair .word (Packet xs)) (Packet xs)).measure.view result.1, result.2) := by
+  refine Owner.Plan.produce_eq (layout xs).measure b v _ _ _ space
+    (plan f xs key [r] args limit).code (commit f xs key [r] args).code ?_ ?_
+  · rw [← Usage.tick_seq]
+    rfl
+  · intro p saved s
+    let ws := arguments xs key args p.buf v
+    let out := f.run [r.read v] ws
+    let work := (f.pass [r.read v] ws).2.steps.peak
+    change ((out.2, write p (fun j => out.1.toArray[j]?.getD 0), v),
+      (Usage.tick args.cost).seq ((Usage.tick work).seq .zero)) = _
+    simp only [Usage.seq_zero (Usage.valid_tick _), Usage.tick_seq, out, work, ws, arguments, saved]
+
+section Copy
+open Fact
+
+/-- Project the resolved reader position through the same products as
+`Owner.Plan.read`. A missing field supplies no contents fact. -/
+private def readerOrigin : Nat → Mark → Option Sequence
+  | 0, m => match m with
+    | .pair (.pair _ (.words _ s)) _ => s
+    | _ => none
+  | k+1, m => match m with
+    | .pair _ tail => readerOrigin k tail
+    | _ => none
+
+private theorem readerOrigin_ok {root t : Tree} {m : Mark} (h : Holds root m t) (pos : Nat) :
+    Tracks root (readerOrigin pos m) (Owner.Plan.read pos t) := by
+  induction pos generalizing t m with
+  | zero =>
+    unfold readerOrigin
+    split
+    · cases t <;> try contradiction
+      rename_i x y
+      cases x <;> try exact False.elim h.1
+      rename_i a b
+      cases b <;> try exact False.elim h.1.2
+      exact h.1.2.2
+    · exact untracked _ _
+  | succ k ih =>
+    unfold readerOrigin
+    split
+    · cases t <;> try contradiction
+      exact ih h.2
+    · exact untracked _ _
+
+/-- Keep the existing reservation and length facts. The copy proof
+strengthens only the successful destination's initialized words. -/
+private def recordCopy (s : Option Sequence) : Mark → Mark
+  | .inl (.pair flag (.pair (.pair spare (.words len _)) rest)) =>
+    .inl (.pair flag (.pair (.pair spare (.words len s)) rest))
+  | m => m
+
+private theorem recordCopy_ok {root rest : Tree} {m : Mark} {s : Option Sequence}
+    {target : List Word} {spare limit space : Nat} {out : List Word × Word} {pass : Usage}
+    (tracked : Tracks root s (target ++ out.1))
+    (h : Holds root m (Owner.Plan.produce target spare rest out limit pass space).1) :
+    Holds root (recordCopy s m) (Owner.Plan.produce target spare rest out limit pass space).1 := by
+  rw [recordCopy.eq_def]
+  split
+  · simp only [Owner.Plan.produce] at h ⊢
+    split <;> (try split) <;> (try split) <;>
+      simp_all only [ite_true,ite_false,Holds,and_true]
+  · exact h
+
+private def streamSummary {xs : Fields} (f : Stream.Func) (rs : List (Reader xs))
+    (summary : Analysis) (n : Nat) (m : Mark) : List Mark :=
+  match rs, f.copy? with
+  | [r], some _ =>
+    let s := Sequence.join m.fst.snd.origin (readerOrigin r.pos m.snd)
+    (summary n m).map (recordCopy s)
+  | _, _ => summary n m
+
+end Copy
+
 def stream (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
     (args : Scalar.Args) (limit : Nat) :
     Code (Packet xs) (.sum (.pair .word (Packet xs)) (Packet xs)) :=
-  let op := Block.call (.seq (plan f xs key rs args limit)
-    (.branch (.seq (.first (.prim (.request limit))) (.seq .dist
-      (.branch (.seq (commit f xs key rs args) .inl) .inr))) .inr))
-  { op with owner? := match h : rs with
-    | [r] => some ⟨.stream f xs key r.pos args limit, by
-      subst rs
-      rintro ⟨(b : Buffer),v⟩ space
-      change (Owner.Plan.stream f xs key r.pos args limit).eval
-        (.pair (.pair (.atom b.spare) (.words b.data)) ((layout xs).measure.view v)) space = _
-      simp only [Owner.Plan.eval, owner_env, r.exposes, ← arguments_eq, Usage.tick_seq]
-      refine congrArg some (Owner.Plan.produce_eq (layout xs).measure b v _ _ _ space
-        (plan f xs key [r] args limit).code (commit f xs key [r] args).code ?_ ?_)
-      · rw [← Usage.tick_seq]
-        rfl
-      · intro p saved s
-        let ws := arguments xs key args p.buf v
-        let out := f.run [r.read v] ws
-        let work := (f.pass [r.read v] ws).2.steps.peak
-        change ((out.2, write p (fun j => out.1.toArray[j]?.getD 0), v),
-          (Usage.tick args.cost).seq ((Usage.tick work).seq .zero)) = _
-        simp only [Usage.seq_zero (Usage.valid_tick _), Usage.tick_seq, out, work, ws, arguments, saved]⟩
-    | _ => none }
+  let op := rawStream f xs key rs args limit
+  { op with
+    summarize := streamSummary f rs op.summarize
+    covers := by
+      rintro env n ⟨(b : Buffer),v⟩ space root m h
+      obtain ⟨o,mem,ok⟩ := op.covers env n (b,v) space root m h
+      simp only [op,streamSummary] at mem ok ⊢
+      split
+      · rename_i r copy check
+        refine ⟨_,List.mem_map_of_mem mem,?_⟩
+        have run := congrArg Prod.fst (produced f xs key r args limit b v space env)
+        dsimp only at run
+        rw [← run] at ok ⊢
+        apply recordCopy_ok _ ok
+        rw [copy.down,← r.exposes]
+        exact h.fst.snd.origin.join (readerOrigin_ok h.snd _)
+      · exact ⟨o,mem,ok⟩
+    owner? := match h : rs with
+      | [r] => some ⟨.stream f xs key r.pos args limit, by
+        subst rs
+        rintro ⟨(b : Buffer),v⟩ space
+        change (Owner.Plan.stream f xs key r.pos args limit).eval
+          (.pair (.pair (.atom b.spare) (.words b.data)) ((layout xs).measure.view v)) space = _
+        simp only [Owner.Plan.eval, owner_env, r.exposes, ← arguments_eq, Usage.tick_seq]
+        exact congrArg some (produced f xs key r args limit b v space .original)⟩
+      | _ => none }
 
 end Lorenz.Named

@@ -628,8 +628,12 @@ into a lower and an upper bound. A sequence clause compares initialized
 words directly. [Satisfies.append_eq](../Lorenz/Post/Path.lean) gives
 the exact input prefix and ordered suffix on a reached result path.
 `Satisfies.contents_eq` specializes this to preservation.
-[Post.rebase_sound](../Lorenz/Post.lean) transports that input path through
-a call and substitutes the word arguments. Each term must be exact.
+`Satisfies.concat_eq` covers multiple input sequences. [`Tracks.join`](../Lorenz/Sequence.lean)
+preserves their order, including repeated paths. [`Func.copy?`](../Lorenz/Stream/Copy.lean)
+proves the identity of the emitted sequence for a direct reader copy.
+[Stream calls](../Lorenz/Borrow.lean) use it to refine the successful
+write. [`Post.rebase_sound`](../Lorenz/Post.lean) transports the paths
+through a call and substitutes the word arguments. Each term must be exact.
 [Tracks.pop](../Lorenz/Sequence.lean) recovers both the predecessor and
 the final word in a known nonempty suffix. `fitsWords` prevents a
 larger natural from being mistaken for that 32-bit word.

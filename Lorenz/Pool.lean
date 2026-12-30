@@ -693,6 +693,28 @@ private def resultHint (ts : Types) (actual outputs : Fields) : String := Id.run
     return s!"\nTo return '{tag}', add 'seal {key} as {tag};' at the end of the procedure."
   return ""
 
+/-- The release analysis recovers exact empty sequences, so it can
+track words pushed into a fresh local buffer. Project away the trace
+and keep its ordinary, unconditional storage semantics. -/
+private def withContents {i j : Kind} (p : Code i j) : Code i j :=
+  { p with
+    summarize := fun fuel m =>
+      (p.releases.analysis .published fuel (.pair m .unknown)).map Fact.Mark.fst
+    covers := by
+      intro env fuel a s root m h
+      obtain ⟨out,mem,ok⟩ := p.releases.sound .published env fuel a s (.atom 0)
+        root (.pair m .unknown) ⟨h,trivial⟩
+      exact ⟨_,List.mem_map.mpr ⟨out,mem,rfl⟩,ok.fst⟩ }
+
+/-- Keep the numeric loop analysis independent of literal suffixes.
+Only retry a failed contents proof, checking every clause again. -/
+private def postAnalysis {i j : Kind} (p : Code i j) (cs : List Fact.Clause) : Code i j :=
+  if cs.any (fun c => match c.bound with | .contents .. => true | _ => false) &&
+      !Fact.check i p.flow cs then
+    let exactWords := withContents p
+    if Fact.check i exactWords.flow cs then exactWords else p
+  else p
+
 /-- Report an actual unproved clause, including for multi-clause contracts. -/
 def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []) (ts : Types := {}) (site : Site := {}) :
     Except String (List Procedure × Tokens) := do
@@ -710,6 +732,7 @@ def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []
         p := ⟨next, .seq before.code erase, before.ops, before.growth⟩
     let finish ← (p.to outputs).mapError fun msg =>
       site.report input s!"in '{key}', {msg}{resultHint ts p.ys outputs}"
+    let finish := postAnalysis finish clauses
     let inferred := Bill.cached finish
     let proc ← if hInternal : finish.internal = true then
       match yes : Fact.failure (layout params) finish.flow clauses with

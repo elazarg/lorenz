@@ -128,6 +128,14 @@ info: ∀ (env : Static.Providers) (dst : Saved) (value : BitVec 32) (free : Nat
 def differentWord := vproc "setWord" from
   "proc setWord(saved dst, word value) returns (saved dst) { set dst = 0; }"
 
+-- Force the kernel to compare two different checked bodies. A timeout or
+-- missing export must not count as evidence that the fallback was rejected.
+set_option maxHeartbeats 400000 in
+set_option maxRecDepth 4096 in
+/-- error: (kernel) declaration type mismatch -/
+#guard_msgs (substring := true) in
+#lorenz_cases copyWord using [differentWord]
+
 def written : Saved × Word × Unit → Nat → Saved × Unit → Prop :=
   fun (_, w, _) _ (dst, _) => dst.value = w
 
@@ -136,7 +144,6 @@ example {env : Static.Providers} (ok : setWord.assumes env written) :
     (copyWord.body.linked env).realizes written := by
   refine copyWord.certifyLinked ?_
   rintro ⟨dst,w,⟨⟩⟩ s
-  fail_if_success lorenz_cases using [differentWord]
   lorenz_cases using [setWord]
   refine setWord.useLaw (law := written) ok ?_
   rintro ⟨_, _⟩ _ _ h

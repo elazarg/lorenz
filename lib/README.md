@@ -87,8 +87,10 @@ lookups may compress a path, so they still require write access.
 ## Append a whole array
 
 [`appendAll(dst, src)`](append.lorlib) returns the source unchanged.
-A left result owns the enlarged destination. A right result owns the
-original destination, including its spare capacity. Try the
+The [public contract](../docs/Postconditions.md#joining-arrays)
+requires the left result to contain the old destination followed by
+every source word. A right result owns the original destination,
+including its spare capacity. Try the
 [client](../examples/append.lor) with one cell less than it needs and
 then with enough space.
 

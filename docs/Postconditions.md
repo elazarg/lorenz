@@ -137,6 +137,38 @@ ensures job.left.sent == job.sent ++ [message]
 ensures job.right.sent == job.sent
 ```
 
+### Joining arrays
+
+An input sequence can also follow another one. These clauses come
+from [`appendAll`](../lib/append.lorlib).
+
+```v
+ensures src.contents == src.contents
+ensures dst.left.contents == dst.contents ++ src.contents
+ensures dst.right.contents == dst.contents
+ensures dst.right.spare == dst.spare
+```
+
+The success clause determines every word, including the old prefix.
+A replacement that writes zeros can meet the same price and preserve
+both arrays on refusal. It fails the success clause. The
+[replacement test](../tests/owner_contents.py) checks this with and
+without the clause. A promise about the contents of an exit only
+applies if the procedure takes it. See [promising an exit](#promising-an-exit)
+for the stronger claim.
+
+A caller can join several sequences in order and finish with a list
+of words, as in `dst.contents ++ first.contents ++ second.contents ++ [marker]`.
+The checker tracks at most 64 input sequence paths and 64 trailing
+word terms. The paths describe whole inputs of arbitrary length. A
+word list between two paths is outside this form.
+
+For a borrowed stream, the checker recognizes a direct copy such as
+`for x in src { emit dst x; }`. It proves that the output is the
+complete reader sequence. It can then extend the destination's
+known contents on a successful write. The caller of a procedure still
+needs the procedure to publish that promise.
+
 ## Promising an exit
 
 Place any clauses after the signature and optional `budget`, before
@@ -341,7 +373,7 @@ every pair of values in the operand ranges gives the same answer.
 A strictly positive lower bound suffices to prove a true word test.
 With zero and a positive value both possible, it keeps both branches.
 
-The checker tracks the input sequence and an exact suffix. Moves,
+The checker tracks an ordered list of input sequences and an exact suffix. Moves,
 reads, reservation and cancellation preserve this information. A
 known push or constant fill extends it. A zero-width fill needs no
 information about the value. Trimming within the suffix undoes a push.

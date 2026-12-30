@@ -46,12 +46,11 @@ theorem resolve_sound {root x : Tree} {m : Mark} (ok : Holds root m x) (t : Term
     rw [resolve, Amount.eval_shift, Term.eval]
     exact Nat.add_le_add_right (Nat.sub_le_sub_right (lower_sound ok p) take) give
 
-/-- Equality of initialized words also transports the exact length. The
-converse would be unsound even when capacity is preserved as well. -/
+/-- The length of a single input and a suffix fits in one term. -/
 private def termAt (dir : Direction) (p : Path) (c : Clause) : Option Term :=
   if c.path = p then
     match c.bound, dir with
-    | .contents src ts, _ => some (.ref src 0 ts.length)
+    | .contents src ts [], _ => some (.ref src 0 ts.length)
     | .lower t, .lower | .upper t, .upper => some t
     | _, _ => none
   else none
@@ -63,14 +62,63 @@ private theorem termAt_sound {dir : Direction} {p : Path} {c : Clause} {x y v : 
   split at yes
   · rename_i eq
     simp only [Clause.Guarantee, eq] at ok
-    cases h : c.bound <;> rw [h] at ok yes <;> cases dir <;>
-      simp [here, locate_get here, Direction.holds] at ok yes ⊢ <;> try contradiction
-    all_goals subst t
-    all_goals try exact ok
-    all_goals
-      obtain ⟨xs,loc,rfl,_⟩ := ok
-      simp [Term.eval, locate_get loc, Tree.get, evalWords]
+    cases h : c.bound <;> rw [h] at ok yes
+    case contents src ts ps =>
+      obtain ⟨xs,base,rfl,_⟩ := ok _ here
+      cases ps with
+      | nil =>
+        change locate x src = some (.words xs) at base
+        cases dir <;> cases yes <;>
+          simp [Direction.holds, Term.eval, locate_get base, Tree.get, evalWords]
+      | cons => cases dir <;> contradiction
+    all_goals cases dir <;> simp [here, locate_get here, Direction.holds] at ok yes ⊢ <;> try contradiction
+    all_goals subst t; exact ok
   · contradiction
+
+private def inputSize (m : Mark) (p : Path) : Mark :=
+  let r := inspect m p
+  .atom (lower r) (uppers r)
+
+/-- A concatenation adds each input length and the suffix length. The
+ordinary interval addition retains every lower contribution and shifts
+upper bounds only when the remaining contribution has a ceiling. -/
+private def lengths (m : Mark) (extra : Nat) (p : Path) : List Path → Mark
+  | [] => Static.Transfer.changeBy (inputSize m p) 0 extra extra
+  | q :: qs => Static.Transfer.add (inputSize m p) (lengths m extra q qs)
+
+private theorem lengths_sound {root x : Tree} {m : Mark} {p : Path} {ps : List Path}
+    {xs : List (BitVec 32)} (ok : Holds root m x) (sat : Sequence.inputs x xs p ps) (extra : Nat) :
+    Holds root (lengths m extra p ps) (.atom (xs.length + extra)) := by
+  have one {q : Path} {ys : List (BitVec 32)} (h : locate x q = some (.words ys)) :
+      Holds root (inputSize m q) (.atom ys.length) := by
+    have size := bounds_sound ok q
+    rw [locate_get h] at size
+    exact size
+  induction ps generalizing p xs with
+  | nil => exact Static.Transfer.changeBy_ok (one sat) 0 extra extra (by simp) (by simp)
+  | cons q qs ih =>
+    obtain ⟨ys,zs,src,rest,rfl⟩ := sat
+    rw [List.length_append,Nat.add_assoc]
+    exact Static.Transfer.add_ok (one src) (ih rest)
+
+private def combined (input : Mark) (p : Path) (c : Clause) : Option Mark :=
+  match c.bound with
+  | .contents src ts (q :: qs) =>
+    if c.path = p then some (lengths input ts.length src (q :: qs)) else none
+  | _ => none
+
+private theorem combined_sound {root x y v : Tree} {m n : Mark} {p : Path} {c : Clause}
+    (ok : Holds root m x) (sat : c.Guarantee x y) (here : locate y p = some v)
+    (yes : combined m p c = some n) : Holds root n (.atom (v.get [])) := by
+  unfold combined at yes
+  split at yes <;> try contradiction
+  rename_i src ts q qs h
+  split at yes <;> try contradiction
+  rename_i eq
+  cases yes
+  simp only [Clause.Guarantee,h,eq] at sat
+  obtain ⟨xs,base,rfl,_⟩ := sat _ here
+  simpa [Tree.get,evalWords] using lengths_sound ok base ts.length
 
 /-- Combine the guarantees on each output leaf after rebasing them onto
 the caller's input. The result keeps the floor and all independent references. -/
@@ -80,7 +128,10 @@ def amount (input : Mark) (p : Path) : List Clause → Amount
     let rest := amount input p cs
     match termAt .lower p c with
     | some t => rest.join (resolve input t)
-    | none => rest
+    | none =>
+      match combined input p c with
+      | some n => rest.join (Static.Transfer.lower n)
+      | none => rest
 
 theorem amount_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds root m x)
     (sat : ∀ c ∈ cs, c.Guarantee x y) (p : Path) (v : Tree) (here : locate y p = some v) :
@@ -95,7 +146,12 @@ theorem amount_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds
       rw [Amount.eval_join]
       exact Nat.max_le.mpr ⟨rest, Nat.le_trans (resolve_sound ok t)
         (termAt_sound (sat c List.mem_cons_self) here yes)⟩
-    · exact rest
+    · split
+      · rename_i n yes
+        rw [Amount.eval_join]
+        exact Nat.max_le.mpr ⟨rest, Static.Transfer.lower_ok
+          (combined_sound ok (sat c List.mem_cons_self) here yes)⟩
+      · exact rest
 
 /-- Each known upper bound remains valid after the same monotone shift.
 An unbounded input supplies no upper bound, even after subtraction. -/
@@ -136,15 +192,20 @@ theorem length_upperCandidates (input : Mark) (ts : List Term) :
 
 /-- Different declared inputs can refer to the same caller observation. -/
 def upperBounds (input : Mark) (p : Path) (cs : List Clause) : List Term :=
-  Upper.cap (upperCandidates input (ceilings p cs))
+  let sums := (cs.filterMap (combined input p)).flatMap Static.Transfer.uppers
+  Upper.cap (upperCandidates input (ceilings p cs) ++ sums)
 
 theorem upperBounds_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds root m x)
     (sat : ∀ c ∈ cs, c.Guarantee x y) (p : Path) (v : Tree) (here : locate y p = some v) :
     ∀ u ∈ upperBounds m p cs, v.get [] ≤ u.eval root := by
   intro u hu
-  obtain ⟨t, ht, mem⟩ := List.mem_flatMap.mp (Upper.mem_cap hu)
-  obtain ⟨c, hc, eq⟩ := List.mem_filterMap.mp (Upper.mem_cap ht)
-  exact Nat.le_trans (termAt_sound (sat c hc) here eq) (resolveUpper_sound ok _ (Upper.mem_cap mem))
+  rcases List.mem_append.mp (Upper.mem_cap hu) with single | many
+  · obtain ⟨t, ht, mem⟩ := List.mem_flatMap.mp single
+    obtain ⟨c, hc, eq⟩ := List.mem_filterMap.mp (Upper.mem_cap ht)
+    exact Nat.le_trans (termAt_sound (sat c hc) here eq) (resolveUpper_sound ok _ (Upper.mem_cap mem))
+  · obtain ⟨n, hn, mem⟩ := List.mem_flatMap.mp many
+    obtain ⟨c, hc, eq⟩ := List.mem_filterMap.mp hn
+    exact Static.Transfer.uppers_ok (combined_sound ok (sat c hc) here eq) u mem
 
 /-- A word in a suffix must be known exactly. The usual numerical
 substitution supplies both inequalities for the same value. -/
@@ -176,32 +237,44 @@ private theorem resolveWords_sound {root x : Tree} {m : Mark} {ts us : List Term
     simp [evalWords,resolveExact_sound ok head,data,fitsWords,bound]
     exact fits
 
-private def substitute (input : Mark) (q : Path) (ts : List Term) : Option Sequence := do
-  let base ← origin (inspect input q)
-  let us ← ts.mapM (resolveExact input)
-  Sequence.extend (some base) us
+/-- Substitute every input path in declaration order. Joining from the
+right lets the final input carry a suffix of its own. -/
+private def sources (input : Mark) (p : Path) : List Path → Option Sequence
+  | [] => origin (inspect input p)
+  | q :: qs => Sequence.join (origin (inspect input p)) (sources input q qs)
 
-private theorem substitute_sound {root x : Tree} {m : Mark} {q : Path} {ts : List Term}
-    {xs : List (BitVec 32)} (ok : Holds root m x)
-    (sat : (Sequence.mk (.input q) ts).matchesAt x (.words xs)) :
-    Tracks root (substitute m q ts) xs := by
-  obtain ⟨ys,src,data,valid⟩ := sat
-  have old : Tracks root (origin (inspect m q)) ys := by
+private theorem sources_sound {root x : Tree} {m : Mark} {p : Path} {ps : List Path}
+    {xs : List (BitVec 32)} (ok : Holds root m x) (sat : Sequence.inputs x xs p ps) :
+    Tracks root (sources m p ps) xs := by
+  have one {q : Path} {ys : List (BitVec 32)} (src : locate x q = some (.words ys)) :
+      Tracks root (origin (inspect m q)) ys := by
     intro s known
     obtain ⟨ws,here,orig⟩ := origin_sound ok known
     exact Option.some.inj (here.symm.trans src) ▸ orig
-  cases base : origin (inspect m q) with
-  | none => simp [substitute,base,Tracks]
-  | some s =>
-    rw [base] at old
-    cases words : ts.mapM (resolveExact m) with
-    | none => simp [substitute,base,words,Tracks]
-    | some us =>
-      obtain ⟨valEq,fits⟩ := resolveWords_sound ok words valid
-      have extended := old.extend fits
-      rw [valEq] at extended
-      simpa only [substitute,base,words,Option.bind_eq_bind,Option.bind_some,
-        Tree.words.inj data] using extended
+  induction ps generalizing p xs with
+  | nil => exact one sat
+  | cons q qs ih =>
+    obtain ⟨ys,zs,src,rest,rfl⟩ := sat
+    exact (one src).join (ih rest)
+
+private def substitute (input : Mark) (q : Path) (qs : List Path) (ts : List Term) :
+    Option Sequence := do
+  let us ← ts.mapM (resolveExact input)
+  Sequence.extend (sources input q qs) us
+
+private theorem substitute_sound {root x : Tree} {m : Mark} {q : Path} {qs : List Path}
+    {ts : List Term} {xs : List (BitVec 32)} (ok : Holds root m x)
+    (sat : (Sequence.mk (.input q qs) ts).matchesAt x (.words xs)) :
+    Tracks root (substitute m q qs ts) xs := by
+  obtain ⟨ys,src,data,valid⟩ := sat
+  cases words : ts.mapM (resolveExact m) with
+  | none => simp [substitute,words,Tracks]
+  | some us =>
+    obtain ⟨valEq,fits⟩ := resolveWords_sound ok words valid
+    have extended := (sources_sound ok src).extend fits
+    rw [valEq] at extended
+    simpa only [substitute,words,Option.bind_eq_bind,Option.bind_some,Tree.words.inj data]
+      using extended
 
 /-- Rebase the public sequence equality onto the caller's original input.
 A result that only promises the right length has no known origin. -/
@@ -209,7 +282,7 @@ def rebase (input : Mark) (p : Path) : List Clause → Option Sequence
   | [] => none
   | c :: cs =>
     match c.bound with
-    | .contents q ts => if c.path = p then substitute input q ts else rebase input p cs
+    | .contents q ts qs => if c.path = p then substitute input q qs ts else rebase input p cs
     | _ => rebase input p cs
 
 theorem rebase_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds root m x)
@@ -221,7 +294,7 @@ theorem rebase_sound {root x y : Tree} {m : Mark} {cs : List Clause} (ok : Holds
     have rest := ih (fun d hd => sat d (List.mem_cons_of_mem _ hd))
     simp only [rebase]
     split
-    · rename_i q ts h
+    · rename_i q ts qs h
       split
       · rename_i yes
         have assertion := sat c List.mem_cons_self
