@@ -124,7 +124,7 @@ function demonstrate(provider) {
   }
 }
 
-const providers = installBatch()
+const providers = installBatch({slots:true})
 process.env.LORENZ = 'unavailable-after-installation'
 for (const provider of providers) demonstrate(provider)
 exhaustive()

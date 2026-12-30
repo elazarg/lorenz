@@ -63,6 +63,11 @@ function readings() {
   const at = once(install)
   for (let i = 0; i <= 4; i++) compare(at, i, loadCertified(bytes,src,[i],flags))
   assert(at.guest.ops > at(4).quote.guest.ops)
+  for (let n = 0; n <= 4; n++) {
+    assert.deepEqual(at.price(n), at(n).quote)
+    assert(Object.isFrozen(at.price(n).source))
+  }
+  assert.throws(() => at.price(5), RangeError)
   const before = launches
   for (const n of [5,-1,1.1,'3',NaN]) assert.throws(() => at(n), RangeError)
   for (const n of [65537,-1,0.5]) assert.throws(() => installCertified(bytes,src,n), RangeError)

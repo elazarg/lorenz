@@ -39,17 +39,21 @@ whole service a client can certify from interfaces alone.
 | Question | Evidence | Boundary |
 | --- | --- | --- |
 | Can it handle real binary data? | The [codec proof](../Proofs/VarintRoundTrip.lean) covers round trips through emitted modules. A [second program](PluginRows.md) turns RGB triples into RGBA pixels up to the last byte of a Wasm page. | One page per module in these deployments. |
-| Do calls compose? | The [compiled worker](../experiments/review/batch/README.md) matches a conventional model in 173 cases for each of three policies. [Another engine](../experiments/compiler/talos/README.md) replays 42 requests per policy. | The host stages messages, owns the snapshot, accepts private transfers and implements the sink. |
+| Do calls compose? | The [compiled worker](../experiments/review/batch/README.md) matches a conventional model in 173 cases for each of four policies. [Another engine](../experiments/compiler/talos/README.md) replays 42 requests per policy. | The host stages messages, owns the snapshot, accepts private transfers and implements the sink. |
 | Can a replacement silently corrupt an append? | The [interface](../lib/append.lorlib) requires the old prefix followed by the source in order. A provider copying zeros fails the contract. | This covers the specified append. An arbitrary price-compatible stream can still compute a different function. |
-| Can the host decide before reading the payload? | [The account](../Proofs/BatchAccount.lean) bounds the request, including failed queries, and proves when a funded request publishes. The [planner](../Proofs/BatchChoices.lean) minimizes the guest operation ceiling under installation and request limits. | Three checked policies. Their [functional contract](../Proofs/AllowanceContract.lean) is a Lean proof separate from the ordinary replacement check. |
+| Can the host decide before reading the payload? | [The account](../Proofs/BatchAccount.lean) bounds the request, including failed queries, and proves when a funded request publishes. The [planner](../Proofs/BatchChoices.lean) minimizes the guest operation ceiling under installation and request limits. | Three candidates suffice for this objective. A fourth has [provably higher or equal costs](../Proofs/BatchSlots.lean). Their [functional contract](../Proofs/AllowanceContract.lean) is a Lean proof separate from the ordinary replacement check. |
 
 [A metered C implementation](../experiments/review/policy-control/README.md)
-matches all three policies on 150 requests. Its mutable table uses
-fewer Wasm instructions on all six measured workloads. It can also
-reserve enough visits before any import. In all four guests an external
-instruction cutoff can trap after publication. The useful distinction
-to test is whether a caller can rely on the same advance decision after
-an algorithm changes, and what work it takes to establish that guarantee.
+matches all four policies on 150 requests. Its mutable table uses fewer
+instructions than Lorenz on three of six workloads. The
+[two-slot provider](../experiments/review/batch/README.md#when-two-payees-dominate)
+wins on the other three. On 256 alternating payments, changing only the
+last payee reverses the winner while the advance quotes stay fixed.
+
+C can reserve enough visits before any import too. In all five guests
+an external instruction cutoff can trap after publication. Test whether
+a caller can rely on the same advance decision after an algorithm
+changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 

@@ -44,7 +44,7 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B experiments/compil
 ```
 
 The runner starts [the Node comparison](../../review/batch/check.mjs)
-with `--replay` and repeats it with `--replay --fast` and `--replay --rows`. Its ordinary
+with `--replay` and repeats it with `--fast`, `--rows` and `--slots`. Its ordinary
 JavaScript model predicts charges, queries,
 packets, external offers and the retained audit. The optional second
 argument to `openBatch`, a capture object initialized to `{}`,
@@ -71,6 +71,7 @@ produce the report `[624485,256,4,31,3,17]`.
 | Original allowance | 6 | 3 | 1,209 / 2,234 |
 | Fast allowance | 6 | 3 | 1,013 / 2,090 |
 | Record allowance | 6 | 3 | 994 / 1,267 |
+| Two-slot allowance | 6 | 3 | 655 / 1,317 |
 | Fresh `appendAll` up to 4,096 words | 6 | 1 | 500 / 500 |
 
 One refusal writes a nine-word candidate ending in 99. The right arm
@@ -79,6 +80,11 @@ word stays in scratch at byte 16,416. Only the footer reaches the host,
 which declines it without contacting the external sink. Other cases
 cover short grants at each stage, exhausted shared credits, retries,
 missing policy entries, compaction, exact fill and overflow.
+
+Two additional policy calls exercise a write to the second total,
+a repeated third payee and a shorter request on the same instance.
+The independent model predicts which pending totals may be read or
+changed before either policy lookup or publication.
 
 The external replay covers synchronous Boolean replies. Run the ordinary
 Node comparison for callback exceptions, its 128 generated requests and
@@ -870,11 +876,12 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 2,649 calls check
+## What the 2,742 calls check
 
 The script runs 1,163 calls on the reference builds and repeats them on
-the selected builds. Another 50 calls compare the counted loops and
-273 replay the worker with its three policy images.
+the selected builds. Another 50 calls compare the counted loops,
+364 replay the worker with its four policy images and two exercise
+the two-slot policy directly.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
 certified for those reader lengths. The counted top-k, window, cascade,

@@ -99,7 +99,7 @@ With 47 steps offered it grants 19 of 20 cells. One payee fits.
 Two get a storage refusal with nine steps returned. At 66 steps
 [both writes fit](experiments/review/batch/README.md#choose-a-grant-that-guarantees-a-reply).
 
-[Try three grouping algorithms](experiments/review/batch/README.md#replace-the-policy-under-a-target-limit)
+[Compare the planner’s three providers](experiments/review/batch/README.md#replace-the-policy-under-a-target-limit)
 with the same client. An early exit lowers the reserve to 3,262 steps.
 [Named records](docs/PluginRows.md) bring it to 2,434 steps and 48 cells
 but need deeper control flow. The [planner](Proofs/BatchChoices.lean)
@@ -107,6 +107,8 @@ finds the lowest certified operation ceiling that fits both the host
 and the request. A [compiled Lorenz function](examples/compiler/batch-quote.lorlib) calculates
 the grant from the two lengths. [A separate proof](Proofs/BatchPolicy.lean) checks
 the same queries, reports and refusals whenever the policy gates agree.
+A [fourth provider](experiments/review/batch/README.md#when-two-payees-dominate)
+can be faster when two payees dominate. It has a higher worst-case price.
 
 ```sh
 LORENZ="$lorenz" node experiments/review/batch/providers.mjs

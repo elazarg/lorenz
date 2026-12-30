@@ -896,15 +896,18 @@ export function installCertified(bytes, source, upto, options = []) {
   // Check the signature, preflight code and host imports at installation.
   // Drop the instance used for this check. No runner is retained here.
   const {image} = instantiate({binary, required: base.lengths, quote: base})
-  function at(length) {
+  function price(length) {
     if (!natural(length) || length > upto) throw RangeError('length outside the installed range')
     const [steps, cells, frames, calls, ops] = rows[length]
-    const quote = length === upto ? base : freezeQuote({
+    return length === upto ? base : freezeQuote({
       ...base, lengths: [length], source: {steps, cells, frames, calls}, guest: {...base.guest, ops}
     })
+  }
+  function at(length) {
+    const quote = price(length)
     return runner(instantiate({image, required: quote.lengths, quote}))
   }
-  return Object.freeze(Object.assign(at, {guest}))
+  return Object.freeze(Object.assign(at, {guest, price}))
 }
 
 function guestLimits(limits) {

@@ -1,0 +1,50 @@
+export groupPayments, reportAllowance;
+
+// Keep running totals for the first two distinct keys. Their triples
+// always start at rows zero and one. For later keys, compute the
+// complete total on first appearance, as in allowance-rows.
+stream groupPayments(mut array dst {payee,total,limit}, array batch {payee,amount},
+                     word control) returns word steps infer {
+  let left = control;
+  let a = 0;
+  let b = 0;
+  for p at i in batch {
+    if (p.amount == 0) | (p.amount > left) { set left = 1; break; }
+    set left = left - p.amount;
+    if i == 0 {
+      set a = p.payee;
+      set b = a;
+      emit dst {payee = p.payee, total = p.amount, limit = 0};
+    } else if p.payee == a {
+      let hit = 0;
+      update dst[0].total as old = old + p.amount into hit;
+    } else if b == a {
+      set b = p.payee;
+      emit dst {payee = p.payee, total = p.amount, limit = 0};
+    } else if p.payee == b {
+      let hit = 0;
+      update dst[1].total as old = old + p.amount into hit;
+    } else {
+      let first = 1;
+      let total = 0;
+      for q at j in batch {
+        if q.payee == p.payee {
+          if j < i { set first = 0; break; }
+          set total = total + q.amount;
+        }
+      }
+      if first { emit dst {payee = p.payee, total = total, limit = 0}; }
+    }
+  }
+  return left == 0;
+}
+
+stream reportAllowance(mut array dst {payee,total,remaining},
+                       array rows {payee,total,limit}) returns word steps infer {
+  let valid = 1;
+  for r in rows {
+    if r.total > r.limit { set valid = 0; break; }
+    emit dst {payee = r.payee, total = r.total, remaining = r.limit - r.total};
+  }
+  return valid;
+}

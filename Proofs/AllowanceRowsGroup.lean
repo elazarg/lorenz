@@ -89,11 +89,11 @@ private theorem outer (batch : List Word) {xs : List (Word × Word)}
   have u : p.env "p.amount" = x := by simp [p,bindRow,keys,fields,Frame.env_write]
   have v : p.env "valid" = a.valid := by simp [p,bindRow,keys,fields,Frame.env_write,valid]
   have run : p.stopped = false := live
-  rw [visit_exec batch p run,u,l]
+  rw [visit_exec batch p run,u,l,inner]
   simp only [step]
   split
   · obtain ⟨first,total,sink,cursors,done,keep⟩ :=
-      inner_scan batch (prep p) j fit packed inside
+      inner_scanAt 14 (by decide +kernel) batch (prep p) j fit packed inside
         (by simp [prep,p,bindRow,keys,fields,Frame.env_write]) live
         (by simp [prep,Frame.env_write]) rfl
     have read : (prep p).env "p.payee" = key := by simp [prep,p,bindRow,keys,fields,Frame.env_write]
@@ -136,7 +136,7 @@ private theorem pairs (batch : List Word) (xs : List (Word × Word)) (j : Nat) (
     · simp [settle,flag]
 
 /-- The shape guard rejects the same dangling word as the original model. -/
-private theorem shape (batch xs : List Word) :
+theorem shape (batch xs : List Word) :
     if xs.length % 2 = 0 then ∃ ps : List (Word × Word), xs = ps.flatMap fields
     else ∀ i left, groupFrom batch i left xs = none := by
   match xs with

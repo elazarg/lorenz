@@ -754,6 +754,9 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
                     if source == ALLOWANCE or source.name == "priced-window.lor":
                         names = {Path(x).name for x in extra}
                         assert q["source"] == lookup_price(source, lengths[0], words, names)
+                        if "allowance-slots.lorlib" in names:
+                            r = lengths[0] // 2
+                            assert q["guest"]["ops"] == limit == 51*r*r + 226*r + 180, key
                     assert q["guest"]["ops"] <= limit
                 else:
                     assert q["guest"]["ops"] == limit and q["source"]["calls"] == len(meter.ports)
@@ -2095,9 +2098,10 @@ PRICES = dict(name="prices", stride=2, key=1, slot=0, limit=2)
 def lookup_price(source, n, words, libraries=()):
     # Credits and source steps both follow the number of complete
     # records in the handoff. The window has a second delivery port.
-    if source == ALLOWANCE and "allowance-rows.lorlib" in libraries:
+    slots = "allowance-slots.lorlib" in libraries
+    if source == ALLOWANCE and (slots or "allowance-rows.lorlib" in libraries):
         r = n // 2
-        steps, cells, rows, ports = 32*r*r + 80*r + 36, n + 6*r, min(256, r), 1
+        steps, cells, rows, ports = 32*r*r + (93 if slots else 80)*r + 36, n + 6*r, min(256, r), 1
     elif source == ALLOWANCE:
         fast = "allowance-fast.lorlib" in libraries
         steps, cells, rows, ports = (13 if fast else 21)*n*n + 48*n + 40, 5*n, min(256, 2*n//3), 1
@@ -2108,7 +2112,7 @@ def lookup_price(source, n, words, libraries=()):
                 frames=1, calls=rows + ports)
 
 
-def lookup_case(source, xs, words, table, credits, route):
+def lookup_case(source, xs, words, table, credits, route, *, libraries=()):
     # Compute the producer's report with ordinary arithmetic. The group
     # totals fit a word on success, but even invalid scratch is observed.
     n = len(xs)
@@ -2126,7 +2130,7 @@ def lookup_case(source, xs, words, table, credits, route):
         start, count = words
         valid = count <= 512 and start + count <= n
         rows = xs[start:start+count] if valid else []
-    price = lookup_price(source, n, words)
+    price = lookup_price(source, n, words, libraries)
     args = [price["steps"], price["cells"], 1, credits, *words]
     case = Case(f"{xs}, {words}, {table}, credits {credits}, {route}", [xs], args, 1, scratch=[], intermediate=rows,
                 handoff=[int(valid), len(rows)], route=route, table=table)
@@ -2297,6 +2301,91 @@ def check_ports(folder, baseline):
     check(*built, [*offers(row, ports), *extra])
 
 
+def slot_access(sample, meter):
+    """Predict the running totals, in-place lookup and consumer, including rejected prefixes."""
+    assert meter.lookup == LIMITS and meter.offsets == [0] and meter.output_size == 4
+    if not sample.status:
+        return replace(sample, reads=[], writes=[], intermediate=[], handoff=[], scratch=[])
+    xs, = sample.readers
+    credits, left = sample.args[3:]
+    base = meter.buffers[0][0]
+    reads, writes, rows, queries, out = [], [], [], [], []
+
+    def emit(dst, start, *words):
+        for word in words:
+            writes.append((start + 4*len(dst), word))
+            dst.append(word)
+
+    valid = len(xs) % 2 == 0
+    if valid:
+        keys, amounts = xs[::2], xs[1::2]
+        for i, (key, x) in enumerate(zip(keys, amounts, strict=True)):
+            reads.extend((8*i, 8*i + 4))
+            if not x or x > left:
+                valid = False
+                break
+            left -= x
+            # Only totals in triples already emitted on this call may be read.
+            cached = rows[:6:3]
+            if key in cached:
+                slot = cached.index(key)*3 + 1
+                reads.append(base + 4*slot)
+                rows[slot] += x
+                writes.append((base + 4*slot, rows[slot]))
+                continue
+            if len(rows) >= 6:
+                # The fallback reads through the earliest prior match or
+                # the entire batch, including any later invalid payments.
+                first = keys.index(key)
+                reads.extend(range(0, 8*(first+1 if first < i else len(keys)), 4))
+                if first < i:
+                    continue
+                x = sum(y for k, y in zip(keys, amounts) if k == key) & MASK
+            emit(rows, base, key, x, 0)
+
+    valid = valid and not left
+    if valid:
+        for j in range(0, len(rows), 3):
+            if len(queries) == credits:
+                break
+            reads.append(base + 4*j)
+            value = sample.table.get(rows[j])
+            queries.append((rows[j], value))
+            if value is None:
+                break
+            rows[j+2] = value
+            writes.append((base + 4*(j+2), value))
+        else:
+            for j in range(0, len(rows), 3):
+                reads.extend(range(base + 4*j, base + 4*j + 12, 4))
+                key, total, limit = rows[j:j+3]
+                if total > limit:
+                    break
+                emit(out, meter.scratch, key, total, limit-total)
+    assert queries == list(sample.queries), sample.name
+    if sample.scratch is not None:
+        assert (rows, out) == (sample.intermediate, sample.scratch), sample.name
+    return replace(sample, reads=reads, writes=writes, intermediate=rows,
+                   handoff=[int(valid), len(rows)], scratch=out)
+
+
+def check_slots(built, samples):
+    # The worker's fixed wire vector repeats only its first payee.
+    # Also hit slot two, revisit an uncached key, then reuse the same
+    # instance for a shorter batch with the previous second payee first.
+    def probe(xs):
+        control = sum(xs[1::2])
+        table = dict.fromkeys(xs[::2], MASK)
+        return lookup_case(ALLOWANCE, xs, [control], table, len(table)+1, {"publish": True},
+                           libraries={"allowance-slots.lorlib"})
+
+    extra = [probe([0, 2, MASK, 3, MASK, 4, 0, 5, 7, 6, 7, 7]), probe([MASK, 1, MASK, 8])]
+    visits = []
+    check(*built, [slot_access(s, built.meter) for s in samples + extra], pending=True,
+          observations=visits)
+    return visits[:len(samples)]
+
+
 def batch_case(row, i, xs, credits, base):
     """Use the observed upstream result as input. The oracle supplies expectations."""
     stage = row["receipt"]["stages"][i]
@@ -2367,8 +2456,11 @@ def check_batch(folder, provider="original"):
         if name == "append":
             assert all(q["ownerABI"] == "extend-v1" and q["ownerLimit"] == 4096 for q in quotes.values())
         samples = [batch_case(row, i, xs, credits, b.meter.scratch) for row, xs, credits in active]
-        visits = []
-        check(*b, samples, observations=visits, owner_quotes=quotes if name == "append" else None)
+        if name == "allowance" and provider == "slots":
+            visits = check_slots(b, samples)
+        else:
+            visits = []
+            check(*b, samples, observations=visits, owner_quotes=quotes if name == "append" else None)
         onward = []
         for (row, xs, credits), visit in zip(active, visits, strict=True):
             row["visits"].append(visit)
@@ -2458,6 +2550,7 @@ if __name__ == "__main__":
             check_batch(Path(folder))
             check_batch(Path(folder), "fast")
             check_batch(Path(folder), "rows")
+            check_batch(Path(folder), "slots")
     if full or args.owners_only:
         print("compiled owners, baseline and selected")
         with TemporaryDirectory() as folder:

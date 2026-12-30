@@ -362,6 +362,15 @@ roots = ["Proofs.AllowanceFastSource"]
 needs = ["fastAllowanceStream"]
 
 [[input_file]]
+name = "slotAllowanceStream"
+path = "examples/plugins/allowance-slots.lorlib"
+
+[[lean_lib]]
+name = "SlotAllowanceSources"
+roots = ["Proofs.AllowanceSlotsSource"]
+needs = ["slotAllowanceStream"]
+
+[[input_file]]
 name = "rowAllowanceStream"
 path = "examples/plugins/allowance-rows.lorlib"
 

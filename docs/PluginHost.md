@@ -114,15 +114,17 @@ import {installCertified} from './tools/plugin.mjs'
 
 const at = installCertified(readFileSync(process.argv[2]), process.argv[3],
   13104, ['--byte-input', '--pages', '1'])
+const {steps, cells, frames, calls} = at.price(3).source
 const run = at(3)
-const {steps, cells, frames, calls} = run.quote.source
 console.log(at.guest.ops, run.quote.guest.ops,
   run([229,142,38], [steps, cells, frames, calls]).sent)
 JS
 ```
 
 Expect `760081 223 [ 624485 ]`. The first number caps any invocation
-of this binary. The second covers a three-byte request. Use `--ops`
+of this binary. The second covers a three-byte request. `at.price(n)`
+reads the same frozen quote as `at(n).quote` without creating a Wasm
+instance. It works for every installed length, including zero. Use `--ops`
 for a deployment limit. Check `run.quote.guest.ops` against a request
 limit before reading the data. Word-dependent bounds require the same
 `--words` as an individual quote. For multiple readers, use

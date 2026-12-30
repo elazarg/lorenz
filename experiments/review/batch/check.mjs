@@ -8,7 +8,8 @@ const max = 0xffffffff
 // The external interpreters take synchronous replies and have a step cap.
 // In replay mode emit one JSON stream with the fixed cases they can run.
 const replay = process.argv.includes('--replay') ? {sessions:[]} : null
-const provider = process.argv.includes('--rows') ? 'rows' :
+const provider = process.argv.includes('--slots') ? 'slots' :
+                 process.argv.includes('--rows') ? 'rows' :
                  process.argv.includes('--fast') ? 'fast' : 'original'
 const defaultGrant = [100000,16384,2]
 function encode(words) {
@@ -45,9 +46,9 @@ function decode(bytes) {
 function price(name, n) {
   const reads = Math.min(256, Math.floor(2*n / 3))
   if (name === 'decode') return {steps:42*n + 13, cells:2*n, frames:1, calls:1}
-  if (name === 'allowance' && provider === 'rows') {
+  if (name === 'allowance' && (provider === 'rows' || provider === 'slots')) {
     const r = Math.floor(n/2)
-    return {steps:32*r*r + 80*r + 37 + 4*Math.min(256, r),
+    return {steps:32*r*r + (provider === 'slots' ? 93 : 80)*r + 37 + 4*Math.min(256, r),
       cells:n + 6*r, frames:1, calls:Math.min(256, r) + 1}
   }
   if (name === 'allowance') return {

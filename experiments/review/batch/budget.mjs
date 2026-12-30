@@ -1,7 +1,7 @@
 // Reserve for a complete request before touching the bytes or taking the
 // policy snapshot. The ordinary driver also supports smaller, staged grants.
 import {compileChecked} from './deploy.mjs'
-import {openBatch, policies, fittingPolicies} from './driver.mjs'
+import {openBatch, policies, fittingPolicies, policyPrice} from './driver.mjs'
 
 function natural(n) {
   if (!Number.isSafeInteger(n) || n < 0) throw RangeError('expected a nonnegative integer')
@@ -40,16 +40,34 @@ export function responseOwner(bytes, audit, offer) {
   return grant ? {steps, cells:grant, frames:2} : null
 }
 
-// Install all five worker images and both quotation functions. Later
+// Install the five default images, optional policy and both quotation functions. Later
 // requests need neither the compiler nor source files, even if they
 // select another policy or have a previously unseen length.
-export function installBatch() {
+export function installBatch({slots = false} = {}) {
   installedQuote ??= loadQuote()
   installedWindow ??= loadWindow()
-  return Object.freeze([...fittingPolicies()])
+  const active = [...fittingPolicies()]
+  if (slots) {
+    policyPrice('slots',0)
+    active.push('slots')
+  }
+  return Object.freeze(active)
 }
 
 export function quoteBatch(bytes, audit = 0, provider = 'original') {
+  // This provider has a higher ceiling than rows wherever it can run,
+  // so only an explicit caller selects it. The two price changes come
+  // from installed certificates at the maximum decoded length.
+  if (provider === 'slots') {
+    const q = quoteBatch(bytes,audit,'rows')
+    if (bytes <= 2560) {
+      const n = Math.min(bytes,512)
+      const before = policyPrice('rows',n), after = policyPrice('slots',n)
+      q.source.steps += after.source.steps - before.source.steps
+      q.guestOps += after.guest.ops - before.guest.ops
+    }
+    return q
+  }
   const key = policies.indexOf(provider)
   if (key < 0) throw RangeError('unknown policy provider')
   if (natural(bytes) > 13104 || natural(audit) > 4096) throw RangeError('batch size outside deployment')

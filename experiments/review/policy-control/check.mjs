@@ -111,7 +111,8 @@ function replacement(kind) {
 }
 
 const bytes = build(), c = raw(bytes, true), count = raw(metered(bytes), true)
-const original = policy([]), replacements = {fast:replacement('fast'), rows:replacement('rows')}
+const original = policy([])
+const replacements = {fast:replacement('fast'), rows:replacement('rows'), slots:replacement('slots')}
 const guests = {original, ...replacements}
 const providers = Object.values(guests)
 const order = ['C', ...Object.keys(guests)].join(', ')
@@ -202,10 +203,20 @@ for (let m=0; m<=256; ++m) {
 }
 console.log('Tight upfront bound on distinct keys at every size from 0 through 256 pairs')
 
+// Separate sensitivity check. Change only the last payee in the
+// alternating batch. The third distinct key needs a scan in slots.
+const lastNew = {...alternating, batch:alternating.batch.slice()}
+lastNew.batch[lastNew.batch.length - 2] = 2
 for (const [name,r] of Object.entries({sample, single:full(1), alternating, grouped,
-    cyclic:full(16), distinct:full(256)})) {
+    cyclic:full(16), distinct:full(256), lastNew})) {
   const want = original.run(r)
   const a = c(r, [bound(r),UPFRONT])
+  assert.deepEqual(a.receipt, want)
+  assert.equal(a.visits, predict(r, want))
+  if (r === lastNew) {
+    assert.equal(want.queries.length, 3)
+    for (const g of Object.values(replacements)) assert.deepEqual(g.run(r), want)
+  }
   const results = [count(r, [bound(r),UPFRONT]), ...providers.map(g => g.measure(r))]
   for (const result of results) assert.deepEqual(result.receipt, want)
   console.log(name, `pairs, payees, visits, bound, ops (${order})`,
@@ -247,4 +258,4 @@ for (const run of [fuel => count(sample,[10,UPFRONT],fuel),
   assert.deepEqual(run(ops).receipt, expected)
   assert.deepEqual(run(ops-1).receipt, {...expected,status:'trap'})
 }
-console.log('All four one-tick-short traps occurred after the publication callback.')
+console.log('All', 1 + providers.length, 'one-tick-short traps occurred after the publication callback.')

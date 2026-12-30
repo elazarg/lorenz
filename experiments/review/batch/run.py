@@ -37,7 +37,7 @@ def main():
         assert window.read_bytes() == image("BatchWindowBytes"), "different owner grant helper"
     check = Path(__file__).with_name("check.mjs")
     for proof, flags in (("AllowanceBytes", []), ("AllowanceFastBytes", ["--fast"]),
-                         ("AllowanceRowsBytes", ["--rows"])):
+                         ("AllowanceRowsBytes", ["--rows"]), ("AllowanceSlotsBytes", ["--slots"])):
         replay = json.loads(subprocess.check_output(
             [node, check, "--replay", *flags], env=env, cwd=ROOT, timeout=120))
         expected = {"decode": image("VarintBytes", "decoderBytes"),
@@ -48,7 +48,7 @@ def main():
         print("Matched all three batch images to the deployed-byte proofs with", proof)
         subprocess.run([node, check, *flags], env=env, cwd=ROOT, check=True, timeout=120)
     for script in ("retained.mjs", "funded.mjs", "providers.mjs", "replacement.mjs", "installed.mjs",
-                   "window.mjs"):
+                   "window.mjs", "slots.mjs"):
         subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
                        check=True, timeout=120)
 

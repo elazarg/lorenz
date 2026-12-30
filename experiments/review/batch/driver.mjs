@@ -18,7 +18,7 @@ export const policies = Object.freeze(['rows','fast','original'])
 // Keep the common images across provider changes. Each worker keeps
 // its own instances keyed by the certified lengths.
 function imagesFor(provider) {
-  if (!policies.includes(provider)) throw RangeError('unknown policy provider')
+  if (provider !== 'slots' && !policies.includes(provider)) throw RangeError('unknown policy provider')
   return Object.fromEntries(Object.entries(specs).map(([stage, [file, ...options]]) => {
     const key = stage === 'allowance' ? provider : stage
     if (!compiled.has(key)) {
@@ -36,6 +36,11 @@ function imagesFor(provider) {
     }
     return [stage,compiled.get(key)]
   }))
+}
+
+// Query a row of the certified table without creating a guest instance.
+export function policyPrice(provider, length) {
+  return imagesFor(provider).allowance.bind.price(length)
 }
 
 // Filter using module-wide limits certified at installation. The

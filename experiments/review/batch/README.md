@@ -28,7 +28,7 @@ arithmetic, length formulas and a separate decoder.
 
 Run `node experiments/review/batch/installed.mjs` with the same `LORENZ`.
 [The example](installed.mjs) calls `installBatch()` before accepting
-requests. It installs the decoder, all three policy choices, the owner
+requests. It installs the decoder, the three automatic choices, the owner
 and both [grant calculations](#choose-a-grant-that-guarantees-a-reply). After that,
 plans, fresh workers and changes of policy need no subprocess. The test
 makes the checker unavailable, then tries 257 batches. For each it checks
@@ -265,6 +265,28 @@ then preserves the receipt for every input and prior memory whenever
 the policy gates agree. Paying 813 steps on the six-word batch admits
 Fast and denies Original after the decoder spends one credit.
 
+## When two payees dominate
+
+Run `LORENZ=./lorenz node experiments/review/batch/slots.mjs` in a
+download. A [fourth provider](../../../examples/plugins/allowance-slots.lorlib)
+keeps the first two payees in locals. Repeated payments update their
+totals in pending output. Other keys use a scan. Request it explicitly
+with `installBatch({slots:true})` and `openFunded([], 'slots')`.
+
+For the same twelve-byte request and three audit words this reserves
+2,512 steps, 48 cells and 4,893 guest operations. The policy alone
+needs 616 steps on six words. [The proof](../../../Proofs/BatchSlots.lean)
+shows the planner loses no feasible request by omitting this candidate.
+Where the policy can run, its source price rises by 13 steps per possible
+pair over Rows. Its operation ceiling rises by 14 per pair plus eight.
+The worker reads these differences from installed price tables.
+
+The [comparison with C](../policy-control/README.md) shows why it can
+still be useful. With 256 alternating payments to two payees this policy
+takes 22,162 Wasm instructions against 59,583 for Rows and 26,722 for C.
+Change the final payee alone to a third key and the two-slot policy takes
+33,315 against 26,802 for C. Its reservation stays the same.
+
 ## Try a cheaper incorrect policy
 
 Run `node experiments/review/batch/replacement.mjs` with `LORENZ` set
@@ -293,7 +315,8 @@ against its certificate. It does not predict instruction counts.
 
 [Replay the same binaries](../../compiler/talos/README.md) over 42
 fixed requests per provider in Node, Talos and WABT. This part runs
-in a checkout and checks 273 actual guest calls. The maximum-size case and JavaScript
+in a checkout and checks 364 guest calls plus two additional probes of
+the two-slot policy. The maximum-size case and JavaScript
 exceptions stay in the Node run.
 
 ## What is proved

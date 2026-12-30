@@ -2,11 +2,12 @@
 
 This isolates the [batch worker's](../batch/README.md) policy stage. The
 [freestanding C guest](policy.c) groups synthetic payments in a mutable
-table of up to 256 rows. The three streams use the same client with the
+table of up to 256 rows. The four streams use the same client with the
 [original](../../../examples/plugins/allowance.lorlib),
-[early exit](../../../examples/plugins/allowance-fast.lorlib) and
-[record](../../../examples/plugins/allowance-rows.lorlib) providers.
-All four guests use a single Wasm page. They issue one synchronous lookup per
+[early exit](../../../examples/plugins/allowance-fast.lorlib),
+[record](../../../examples/plugins/allowance-rows.lorlib) and
+[two-slot](../../../examples/plugins/allowance-slots.lorlib) providers.
+All five guests use a single Wasm page. They issue one synchronous lookup per
 distinct payee in first-appearance order, then offer the complete report
 if allowed. No money moves.
 
@@ -49,14 +50,14 @@ modes deliver the same report at their sufficient grant.
 The last rule replaces `m` by the actual group count in the remaining
 `min(m,c)+1` visits. It can save a large reservation for repeated keys.
 It still has to read and group the batch. The Lorenz guests admit the
-sample at 1,101 source steps for the original, 813 for early exit and
-577 for records. All three deny one step short without imports. C visits
-and Lorenz steps have different units.
+sample at 1,101 source steps for the original, 813 for early exit,
+577 for records and 616 for two slots. All four deny one step short
+without imports. C visits and Lorenz steps have different units.
 
-The record producer reserves three words per complete pair. Earlier
-providers reserve two words per input word. This cuts the six-word
+The record and two-slot producers reserve three words per complete pair.
+Earlier providers reserve two words per input word. This cuts the six-word
 sample's intermediate width from 12 to 9, its total cell grant from
-30 to 24 and its call bound from five to four. At 512 words all three
+30 to 24 and its call bound from five to four. At 512 words all four
 are capped at 257 calls. The following bounds cover every batch of
 that length.
 
@@ -65,29 +66,30 @@ that length.
 | Original | 5,530,665 | 2,560 | 8,983,956 |
 | Early exit | 3,433,513 | 2,560 | 7,935,380 |
 | Records | 2,118,693 | 2,048 | 3,396,780 |
+| Two slots | 2,122,021 | 2,048 | 3,400,372 |
 
 ## Count the same Wasm instructions
 
-The [test meter](meter.mjs) adds a counter to copies of the four guests
+The [test meter](meter.mjs) adds a counter to copies of the five guests
 using WABT's flat listing. A tick precedes each executed instruction in
 `run` and its helpers, including control entries and calls. Delimiters
 `else` and `end`, instrumentation, input staging and host work cost zero.
 The table uses upfront C admission. Full batches use amount one. These
 are observed counts, independent of the visit budget.
 
-| Batch | Payees | C visits used / bound | C ticks | Original ticks | Early exit ticks | Record ticks |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Sample | 2 | 8 / 10 | 522 | 1,209 | 1,013 | 994 |
-| 256 identical | 1 | 513 / 33,153 | 22,959 | 4,016,941 | 38,427 | 43,018 |
-| 256 alternating | 2 | 641 / 33,153 | 26,722 | 3,853,256 | 56,948 | 59,583 |
-| 256 grouped | 2 | 641 / 33,153 | 26,722 | 3,853,256 | 831,140 | 753,130 |
-| 256 cycling | 16 | 2,433 / 33,153 | 79,404 | 3,712,066 | 311,202 | 286,978 |
-| 256 distinct | 256 | 33,153 / 33,153 | 982,524 | 3,730,066 | 3,206,802 | 2,874,538 |
+| Batch | Payees | C visits used / bound | C ticks | Original ticks | Early exit ticks | Record ticks | Two-slot ticks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sample | 2 | 8 / 10 | 522 | 1,209 | 1,013 | 994 | 655 |
+| 256 identical | 1 | 513 / 33,153 | 22,959 | 4,016,941 | 38,427 | 43,018 | 21,027 |
+| 256 alternating | 2 | 641 / 33,153 | 26,722 | 3,853,256 | 56,948 | 59,583 | 22,162 |
+| 256 grouped | 2 | 641 / 33,153 | 26,722 | 3,853,256 | 831,140 | 753,130 | 22,162 |
+| 256 cycling | 16 | 2,433 / 33,153 | 79,404 | 3,712,066 | 311,202 | 286,978 | 266,245 |
+| 256 distinct | 256 | 33,153 / 33,153 | 982,524 | 3,730,066 | 3,206,802 | 2,874,538 | 2,856,040 |
 
 The two-payee batches have identical reports and callbacks. Alternating
 0 and 1 puts the first 1 at index 1. Grouping all zeros first puts it at
-index 128. In both early-exiting providers, each of 127 later payments
-to 1 now scans 127 more nonmatches. The 16,129 extra comparisons cost
+index 128. In the early exit and record loops, each of 127 later
+payments to 1 now scans 127 more nonmatches. The 16,129 extra comparisons cost
 exactly 48 ticks each for the word loop and 43 for the record loop.
 
 Why do records lose on short scans? In the emitted code an earlier
@@ -97,14 +99,24 @@ and computes the row index before comparing IDs. On a nonmatch it saves
 the separate iteration and field tracking for the amount. This explains
 the change in ranking with order alone.
 
-C used fewer ticks on all six batches. Its guest was 948 bytes with
-clang 21 at `-O2`. The original, early exit and record guests were
-881, 894 and 1,043 bytes before instrumentation. The direct table avoids
-repeated scans of the full batch. Compiler versions can change the
-counts. The comparison measures neither native time nor the rest of
-the worker.
+The two-slot provider keeps the first two payee IDs in locals and updates
+their totals in place. It used fewer ticks than C on the three full
+batches with at most two payees. C used fewer ticks on the sample and on
+the batches with 16 or 256 payees. The record provider still has the
+lower certified ceiling of the two Lorenz record-based implementations.
 
-At one tick below each observed sample count, **all four copies trapped
+A separate sensitivity check changes only the final payee in the
+alternating batch from 1 to 2. Its first appearance triggers a full
+scan in the two-slot provider. The extra lookup also applies to C.
+The two-slot guest goes from 22,162 to **33,315** ticks and C goes from
+26,722 to **26,802**. Neither upfront reservation changes.
+
+The C guest was 948 bytes with clang 21 at `-O2`. The original, early
+exit, record and two-slot guests were 881, 894, 1,043 and 1,317 bytes
+before instrumentation. Compiler versions can change the counts.
+The comparison measures neither native time nor the rest of the worker.
+
+At one tick below each observed sample count, **all five copies trapped
 after the host had accepted the report**. The counter uses a deliberately
 short external limit. It models a runtime cutoff, independent of each
 guest's own grant. The Lorenz certificates apply to the unmodified guests.
