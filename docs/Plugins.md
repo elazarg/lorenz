@@ -298,6 +298,9 @@ quota split and call. The next pass reads the actual output length.
 If many words were escaped the reservation can exceed what the shorter
 batch needs. [The comparison](../experiments/review/pipeline/README.md)
 measures that gap against host chaining and a hand-fused implementation.
+A [second experiment](../experiments/review/pipeline/RESERVATIONS.md)
+finds that a late affordability check can spend steps before refusing
+a request that the current gate denies for free.
 
 [Source usage](../Lorenz/Plugin/Chain/Usage.lean) counts one reusable
 frame. The guest uses two live function activations, the entry wrapper
@@ -306,6 +309,17 @@ helper's locals. [The deployment proof](../Lorenz/Plugin/Chain/Deployed.lean)
 checks the outcome, access restrictions and instruction charge for
 both functions in one memory. Only the last helper may call the host.
 The intermediate **is visible in exported memory** even after rejection.
+
+For the four [checked binaries](../Proofs/FramedBytes.lean),
+[the application proof](../Proofs/FramedPayout.lean) establishes when
+a payload reaches the host. The entire wire must frame one valid batch,
+the request must be funded and at least one credit must be available.
+The attempted report preserves the natural total and respects the first
+cap for each payee, even if the host refuses it. Replacing either or
+both providers preserves status and attempted words for every request.
+The proof allows different bills and different old scratch contents.
+An arbitrary replacement that passes `relink` needs its own proof about
+the data.
 
 ## Read a table by index
 

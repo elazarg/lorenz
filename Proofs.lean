@@ -7,7 +7,7 @@ import Proofs.Search
 import Proofs.SearchPrice
 import Proofs.Receive
 import Proofs.Gather
-import Proofs.Payout
+import Proofs.FramedPayout
 import Proofs.Merge
 import Proofs.Interfaces
 import Proofs.Encoder

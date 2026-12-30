@@ -34,6 +34,19 @@ def Contains (mem : Words) (base : Nat) (xs : List Word) : Prop :=
 def Staged (p : Plan) (mem : Words) (rs : Stream.Readers) : Prop :=
   ∀ r, r < p.readers → Contains mem (p.base r) (Stream.readAt rs r)
 
+/-- A dense reader pair leaves a full stride after the first input,
+even when only a short prefix of that region is initialized. -/
+theorem staged_pair {p : Plan} {xs ys : List Word} {mem : Words} {stride : Nat}
+    (count : p.readers = 2) (limit : p.limit = stride) (layout : p.placement = .dense)
+    (left : Contains mem 0 xs) (right : Contains mem stride ys) :
+    Staged p mem [xs,ys] := by
+  intro i hi
+  rw [count] at hi
+  have : i = 0 ∨ i = 1 := by omega
+  rcases this with rfl | rfl
+  · simpa [Plan.base, layout, Stream.readAt] using left
+  · simpa [Plan.base, layout, Stream.readAt, limit] using right
+
 def slice (mem : Words) (base count : Nat) : List Word :=
   (List.range count).map fun i => mem (base + i)
 

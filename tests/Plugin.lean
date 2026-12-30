@@ -1,7 +1,7 @@
 import Lorenz.Plugin
 import Proofs.Receive
 import Proofs.Gather
-import Proofs.Payout
+import Proofs.FramedPayout
 
 /-! Replay actual stream providers through the plugin machine. -/
 open Lorenz Lorenz.Library.Frames Lorenz.Plugin
@@ -209,7 +209,32 @@ private def payout : IO Unit := do
   check (decide (Library.Payout.Natural.expected [3,0xffffffff,3,2] [3,1] 1 = none))
     "payout reference wrapped a natural sum"
 
+private def framed : IO Unit := do
+  let wire : List Scalar.Word := [7,10,8,5,7,3,0,1]
+  let policy : List Scalar.Word := [7,20,8,5]
+  let mem : Memory.Words := fun i =>
+    if i < 512 then wire[i]?.getD 99 else policy[i-512]?.getD 99
+  let blocked : Memory.Access := ⟨fun _ => false,fun _ => false⟩
+  let payload : List Scalar.Word := [7,13,8,5]
+  for fast in [false,true] do
+    for once in [false,true] do
+      let r := Library.FramedPayout.deployed fast once
+      let choice ← IO.ofExcept (Chain.select r.client.parsed {} [] none none [])
+      check (choice.bytes.data == (Library.FramedPayout.bytes fast once).data)
+        "two-stage solver and verified bytes differ"
+      check (decide (choice.bill = Library.FramedPayout.cap fast once))
+        "two-stage deployment price changed"
+      let invoke := fun n steps mask => r.invoke mem [n,4] steps 28 1 1 [18] (· == payload) mask
+      check (decide (invoke 8 2063 ⟨blocked,blocked⟩ = some ⟨0,none⟩)) "denial used a helper"
+      check (decide (invoke 7 2064 ⟨{},blocked⟩ = some ⟨1,none⟩)) "truncated frame reached payout"
+      let first := Memory.regions r.plan.first [8] 6
+      let last := fun k => Memory.regions r.plan.last [k,4] 4
+      check (decide (invoke 8 2064 ⟨first,last 6⟩ = some ⟨4,some payload⟩))
+        "framed payout read beyond the six retained words"
+      check (invoke 8 2064 ⟨first,last 5⟩).isNone "missing intermediate word was ignored"
+
 def main : IO Unit := do
+  framed
   payout
   reductions
   lookup

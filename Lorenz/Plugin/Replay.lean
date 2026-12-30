@@ -77,15 +77,9 @@ when only a short prefix of that region is initialized. -/
 theorem staged_pair {xs ys : List Word} {mem : Memory.Words} {stride : Nat}
     (count : r.entry.provider.readers.length = 2) (limit : r.entry.limit = stride)
     (left : Memory.Contains mem 0 xs) (right : Memory.Contains mem stride ys) :
-    Memory.Staged r.plan mem [xs,ys] := by
-  intro i hi
-  rw [show r.plan.readers = 2 from r.certificate.readers.trans count] at hi
-  have : i = 0 ∨ i = 1 := by omega
-  have layout : r.plan.placement = .dense := r.certificate.dense
-  rcases this with rfl | rfl
-  · simpa [Plan.base, layout, Stream.readAt] using left
-  · have len : r.plan.limit = stride := r.certificate.limit.trans limit
-    simpa [Plan.base, layout, Stream.readAt, len] using right
+    Memory.Staged r.plan mem [xs,ys] :=
+  Memory.staged_pair (r.certificate.readers.trans count) (r.certificate.limit.trans limit)
+    r.certificate.dense left right
 
 /-- A request has the same outcome and charge with a watch on every
 access. The path fits both the request's ceiling and the module caps. -/

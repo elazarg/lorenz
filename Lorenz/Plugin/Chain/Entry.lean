@@ -53,5 +53,23 @@ def run (rs : Stream.Readers) (args : List Word) (b : Budget) (calls : Nat)
       settle z.1 z.2 calls host
   else ⟨0,none⟩
 
+/-- Passing a valid empty list differs from declining to pass any result. -/
+def offer (rs : Stream.Readers) (args : List Word) : Option (List Word) :=
+  (c.first.offer (rs.take c.cut) (args.take c.splitAt)).bind fun xs =>
+    c.last.offer (xs :: rs.drop c.cut) (args.drop c.splitAt)
+
+def publication (rs : Stream.Readers) (args : List Word) (b : Budget) : Publication :=
+  if c.admitted (sizes rs) b then ((c.offer rs args).map Publication.offer).getD .invalid
+  else .denied
+
+theorem run_publication (rs : Stream.Readers) (args : List Word) (b : Budget)
+    (calls : Nat) (host : List Word → Bool) :
+    c.run rs args b calls host = (c.publication rs args b).finish calls host := by
+  let a := c.first.provider.run (rs.take c.cut) (args.take c.splitAt)
+  let z := c.last.provider.run (a.1 :: rs.drop c.cut) (args.drop c.splitAt)
+  by_cases h : a.2 = 0#32 <;> by_cases k : z.2 = 0#32 <;> cases g : c.admitted (sizes rs) b <;>
+    dsimp only [z,a] at h k <;>
+    simp [run, publication, offer, Entry.offer, g, h, k, settle_eq, Publication.finish]
+
 end Chain
 end Lorenz.Plugin

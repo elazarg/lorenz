@@ -102,6 +102,10 @@ name = "gatherSource"
 path = "examples/plugins/gather.lor"
 
 [[input_file]]
+name = "framedPayout"
+path = "examples/plugins/framed-payout.lor"
+
+[[input_file]]
 name = "payoutClient"
 path = "examples/plugins/payout-lengths.lor"
 
@@ -119,4 +123,4 @@ needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoder
   "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
   "pairClient", "stockSource", "receiptSource", "searchSource",
   "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource",
-  "payoutClient", "payoutSource", "payoutReplacement"]
+  "payoutClient", "payoutSource", "payoutReplacement", "framedPayout"]
