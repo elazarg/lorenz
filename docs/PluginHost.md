@@ -1,0 +1,256 @@
+# Host a certified plugin
+
+Check submitted bytes before instantiation, [read a quote](#read-a-quote)
+and [reserve enough work for a queue](#serve-a-queue). The
+[payout example](PluginPipelines.md#keep-policy-separate-from-the-batch)
+takes a batch, a policy and an expected total. The host can accept
+or refuse the resulting report.
+
+Run the blocks in order from the root of the [download or checkout](../README.md).
+Keep one shell open and use Node.js for host commands. Proofs, tests and
+measurements are in the source checkout. See [plugin basics](Plugins.md)
+for grants and [status codes](Plugins.md#read-the-receipt).
+
+```sh
+if [ -f ./lorenz ]; then
+  l=./lorenz
+else
+  l=.lake/build/bin/lorenz
+  [ -x "$l" ] || lake build lorenz
+fi
+dir=$(mktemp -d)
+export LORENZ="$l"
+p=examples/plugins
+```
+
+## Check the guest budget for one request
+
+The source price controls admission. A host can also require a limit on
+the **Wasm instructions** the guest can execute. Use the same certified
+module for every request, and pass lengths in reader order.
+
+```sh
+client="$p/payout-lengths.lor"
+"$l" compile "$client" "$dir/by-length.wasm" --pages 1
+"$l" certify "$client" "$dir/by-length.wasm" --lengths 4,128 --request-ops 13000
+"$l" target "$client" --lengths 128,4
+"$l" target "$client" --lengths 4,128 \
+  --replace "$p/summarize.lorlib" "$p/summarize-once.lorlib"
+```
+
+The first check succeeds with `guest_ops<=12177`. Swapping the lengths
+raises the ceiling to 577,369. The replacement needs a ceiling of 12,173
+at the original lengths. At a limit of 12,175 the host can certify only
+the replacement despite identical source gates. The [comparison](../experiments/review/OPTIMIZE.md)
+also shows why the reference builds give a different answer. A failed
+check means the bound is too high to certify. Many paths cost less.
+
+`--ops` still limits the whole deployment (14,715,993 for this client).
+`--request-ops` checks a bound for the given lengths. The compiler can
+use it to select a fitting implementation. `certify` always checks the
+exact submitted bytes. There is no extra runtime gate. Match the actual
+lengths and binary to the ones certified. Both counts exclude the cost
+of the host callback.
+
+See [build selection](PluginCompiler.md#minimize-the-cost-of-one-request)
+to compare instruction ceilings before choosing the bytes.
+
+## Bind a module to input lengths
+
+The sample host can bind the certificate to a private copy of the module
+and the actual lengths before instantiation. Pass `--certify` and the
+trusted source after the usual arguments. Put all compiler caps and
+any `--replace OLD NEW` after that. For this six-word by four-word
+request the ceiling is 2,261.
+
+```sh
+LORENZ="$l" node tools/plugin.mjs "$dir/by-length.wasm" 501,2500,733,1200,501,700 \
+  --reader 501,3200,733,1200 1249 16 1 1 4400 \
+  --certify "$client" --pages 1 --request-ops 2261
+```
+
+Lower the last number to 2,260 and the host refuses to load the module.
+A certification error occurs before any guest status or call. The host
+uses the `lorenz` executable on `PATH` unless `LORENZ` points to another
+copy. The command `lorenz certify SOURCE -` reads the submitted bytes
+from standard input, so the engine consumes the same bytes checked by
+the compiler even if the file is replaced.
+
+For repeated calls from JavaScript, use a trusted source path and bind
+the lengths once. The returned function checks the lengths on each call,
+before accessing the elements. Other data of the same lengths are fine.
+
+```sh
+node --input-type=module - "$dir/by-length.wasm" <<'JS'
+import {readFileSync} from 'node:fs'
+import {loadCertified} from './tools/plugin.mjs'
+
+const bytes = readFileSync(process.argv[2])
+const publish = words => words.length <= 6
+const run = loadCertified(bytes, 'examples/plugins/payout-lengths.lor',
+  [6, 4], ['--pages', '1', '--request-ops', '2261'])
+const {source, guest} = run.quote
+const reply = run([[501,2500,733,1200,501,700], [501,3200,733,1200]],
+  [source.steps, source.cells, source.frames, source.calls, 4400], publish)
+console.log(guest.ops, reply)
+JS
+```
+
+This host accepts up to six output words. Expect a ceiling of 2,261
+and an accepted report of `[501,3200,733,1200]`.
+
+## Read a quote
+
+`run.quote` is frozen. The host obtains it in the same certification
+that checks the bytes. The unchecked `load` helper has no quote.
+Other hosts can read the same record from standard output.
+
+```sh
+"$l" certify "$client" "$dir/by-length.wasm" --lengths 6,4 --quote-json
+```
+
+The `lorenz.plugin.v1` record includes the ordered `lengths`, the number
+of scalar parameters (`wordCount`) and two sets of bounds. For these
+lengths `source` reserves 1,249 steps, 16 cells, one frame and at most
+one call. `guest.ops` is the instruction ceiling
+for **this request shape**. The other guest fields include the program's
+`bytes`, fixed `pages`, `locals`, `stack`, `control` and live guest `frames`.
+
+For a [client with `width <= arg(i)`](PluginWidth.md), supply `--words` with `--quote-json`.
+This produces a `lorenz.plugin.v2` record that also binds the ordered
+`words`. Use the prediction about the first failed gate only for
+these exact values and lengths. Other clients can opt into the same format. Without
+`--words` they keep `v1`.
+
+```sh
+counted=examples/plugins/topk-count.lor
+"$l" compile "$counted" "$dir/top-count.wasm" --pages 1
+"$l" certify "$counted" "$dir/top-count.wasm" --lengths 4 --words 3 --quote-json
+```
+
+In Node, use `loadCertified(bytes, source, [4], ['--words', '3'])`.
+The runner checks the words as well as the lengths before staging
+data, even for grants that cannot pay for execution.
+
+## Serve a queue
+
+When serving a queue, reserve steps and instructions **before** running
+the guest. The same cells, frame slots and memory page can serve the next
+request. Debit calls by `reply.spent`, including refusals. A throwing
+callback has already spent a credit. Keep the work reservation and use
+the `PublicationError` receipt for its call debit. A reply alone cannot
+tell you how much work to refund. Two invalid requests with the same
+reply may have taken different paths.
+
+A source budget denial charges zero source steps and no credit. The
+guest still runs the gate. For a matching certified request, take the first
+insufficient grant in order and reserve `guest.denialOps.steps`,
+`guest.denialOps.cells` or `guest.denialOps.frames`. All three are
+[instruction ceilings](../Lorenz/Plugin/Denial.lean). A shortage of
+call credits is handled after validation and needs the ordinary
+instruction reservation. See the [queue test](../tests/plugin_quote.mjs)
+for a worked example. The separate host preflight, staging and callback
+costs remain outside these figures.
+
+## Choose an algorithm under both grants
+
+A host can offer interchangeable algorithms with different resource
+needs. The [frequency study](../experiments/review/FREQUENCIES.md)
+compares building a histogram with scanning the events once per query.
+At 64 events and two queries the histogram has the lower source price.
+Only the rescan fits a ceiling of 3,000 guest operations.
+
+```sh
+for name in frequencies frequencies-scan
+do
+  "$l" compile "examples/plugins/$name.lor" "$dir/$name.wasm" --pages 1
+done
+LORENZ="$l" node --input-type=module - "$dir" <<'JS'
+import {readFileSync} from 'node:fs'
+import {selectCertified} from './tools/plugin.mjs'
+const choices = ['frequencies', 'frequencies-scan'].map(name => ({
+  source: 'examples/plugins/' + name + '.lor',
+  bytes: readFileSync(process.argv[2] + '/' + name + '.wasm')
+}))
+const plan = selectCertified(choices, [64, 2], [1185, 132, 1, 1], {ops: 3000, pages: 1})
+if (!plan) throw Error('no algorithm fits')
+const events = Array.from({length: 64}, (_, i) => i % 3)
+console.log(plan.index, plan.quote.guest.ops, plan.run([events, [0, 2]]))
+JS
+```
+
+This selects index 1 with a ceiling of 2,965 and sends `[22,21]`.
+`selectCertified` takes candidates, reader lengths, the four grants
+followed by any scalar words, and optional guest limits. Limits can
+name `ops`, `pages`, `bytes`, `locals`, `stack`, `control` and guest
+`frames`. Each candidate may include an `options` array of checker
+arguments. The host supplies trusted sources and options. It must also
+establish that these algorithms are interchangeable for its application.
+Matching signatures alone cannot establish that property.
+
+The host certifies every candidate against its source. An invalid
+certificate or incompatible signature throws. For these lengths and
+words it filters by steps, cells, source frames and the guest limits,
+then picks the first remaining candidate with the smallest guest
+operation ceiling. An empty selection returns `null` before instantiation.
+Otherwise only the winner gets guest memory. Each `plan.run(input, publish)`
+uses a fresh copy of the original grant. Zero credits still permit
+validation. No guest reply or callback exception triggers another attempt.
+Certification, selection and host callbacks are outside the guest meter.
+
+## The Wasm interface
+
+All parameters and results use unsigned 32-bit words. One reader
+keeps the original `run(n,steps,cells,frames,calls,...words) -> i32`.
+A module with `k` readers for `k > 1` exports `run` followed by its count,
+such as `run2(n0,steps,cells,frames,calls,n1,...words)`. Extra lengths
+come before all word parameters. The JavaScript `load` wrapper accepts
+a flat vector for one reader and an array of vectors for more than one.
+Use `load(bytes)([batch, policy], [1369, 16, 1, 1, 4400], publish)` for
+the payout example.
+
+Each reader starts at four times the sum of all preceding capacities
+in the fixed, exported `memory`. Scratch follows the last reservation.
+For a common limit, reader `i` starts at byte `4 * i * limit`, counting
+from zero, and scratch starts at `4 * k * limit`. With multiple passes,
+the immutable i32 global `scratch` gives the byte offset of final output.
+Interpret it as unsigned. The two buffers fit the largest odd-numbered
+and even-numbered outputs respectively. The scalar layout also reserves
+at least one input stride for the first buffer. With a tuple either
+buffer can have zero width. Only the initialized reader prefixes
+and the required scratch count toward the source reservation. The target
+page bill covers every reserved region in full. The only import
+is `lorenz.publish(byteOffset,wordCount) -> i32`. A zero reply refuses.
+The [Node host](../tools/plugin.mjs) runs a copy of the admission
+instructions in a separate Wasm function without memory or imports
+before staging data. This extra work belongs to the host. The actual
+guest checks its own gates on every invocation, including denial.
+The host checks the output interval, spends a credit before invoking
+the synchronous callback and prevents reentry on the same instance.
+Reuse the instance by staging each new input explicitly. Unused memory
+can retain old data.
+The trusted host can see scratch on invalid input. Only the length
+passed to `publish` identifies the current attempted payload.
+
+### Handle callback failures
+
+A callback must return a synchronous Boolean. Returning `false` gives
+status 3. Throwing or returning any other type aborts guest execution.
+The Node API then throws a `PublicationError` with the original `cause`
+and a frozen `receipt` containing `status: null`, the attempted `sent`
+payload, `spent: 1` and the remaining credit count. A downstream error
+can carry a separate receipt in the cause chain. The callback may have
+performed a side effect before throwing. Never treat the exception as
+evidence that it is safe to retry. Errors before a callback, such as a
+mismatched input length, have no such debit. Asynchronous callbacks
+are unsupported. The Lean host model assumes a total Boolean reply.
+
+`load` assumes the caller already certified these exact bytes against
+the intended source and caps. For submitted bytes, use
+[`loadCertified`](#bind-a-module-to-input-lengths). Bounds cover guest instructions, memory pages,
+locals and stack resources. They exclude input staging, compilation,
+instantiation, host work and scheduling. A call credit limits attempts.
+A host that needs a deadline must enforce its own.
+
+See [compiler limits and proofs](PluginCompiler.md#boundary-and-current-limits)
+for the checked instruction set and memory guarantees.

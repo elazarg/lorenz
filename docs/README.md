@@ -10,7 +10,7 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 | Guide | What it covers |
 | --- | --- |
 | [Tour](Tour.md) | Every major feature with commands and expected output |
-| [Plugins](Plugins.md) | Open input, metered host calls and checked WebAssembly loops |
+| [Plugins](Plugins.md) | Write a filter and run it with new data, then [pick a guide by task](Plugins.md#choose-a-guide) |
 | [Owning procedures](Owners.md) | Keep or transfer an array, retry a reservation and check the exact receipt |
 | [Pool](Pool.md) | Named pools, linear types and procedures |
 | [Scalar](Scalar.md) | Word helpers and exact result promises |
@@ -37,6 +37,8 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 
 | Guide | What it covers |
 | --- | --- |
+| [Plugin host](PluginHost.md) | Run certified bytes with request budgets, file inputs and callbacks |
+| [Plugin compiler](PluginCompiler.md) | Select and trace a WebAssembly build under target limits |
 | [Compiler](Compiler.md) | Target budgets, certified WebAssembly and its assumptions |
 | [Compiler proof](CompilerProof.md) | Proving a receipt for fixed source files and 153 bytes of WebAssembly |
 | [LLVM](LLVM.md) | Using an external optimizer to prove a tighter result bound |

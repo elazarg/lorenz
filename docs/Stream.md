@@ -71,11 +71,11 @@ The caller's `upto` still limits the requested output allocation.
   by comparing the two heads. Nonzero picks the left. Once a reader is
   exhausted, the other supplies the remaining words. The head names are
   visible only in the comparison. See `examples/merge.lor` or try
-  [both traversals in WebAssembly](Plugins.md#zip-or-merge-two-inputs).
+  [both traversals in WebAssembly](PluginScans.md#zip-or-merge-two-inputs).
 - `if index x = i in table { emit dst x; } else { set misses = misses + 1; }`
   binds the word at the zero-based index in the success branch. An invalid
   index follows the else branch. See `examples/gather.lor` or the
-  [compiled lookup example](Plugins.md#read-a-table-by-index).
+  [compiled lookup example](PluginQueries.md#read-a-table-by-index).
 
 New bindings last until the end of their block. Active bindings cannot be
 shadowed. The parser allows 64 parameters after the destination, 16 block
@@ -168,7 +168,7 @@ inside this minimum.
 
 The term `bits(len(a))` is the number of binary digits in the reader
 length, with zero digits for an empty reader. A [batch of interval
-queries](Plugins.md#call-a-read-only-array-function) uses
+queries](PluginQueries.md#call-a-read-only-array-function) uses
 `min(len(lows),len(highs))*bits(len(times))`. The number of visits
 depends on the two query readers. The search depth depends on the
 separate timestamp table.
@@ -204,7 +204,7 @@ conditionals add one to the expression price. A checked lookup
 adds two. An emission contributes one to the width. All other primitives
 contribute zero. An emission still counts when a later `finish` discards
 it. The inferred width bounds the largest scratch prefix written. This
-can exceed the final length, as in the [record filters](Plugins.md#filter-records-in-one-scan).
+can exceed the final length, as in the [record filters](PluginFiles.md#filter-records-in-one-scan).
 
 | Example | One pass, steps | Emitted words |
 | --- | ---: | ---: |

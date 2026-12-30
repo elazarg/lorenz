@@ -266,7 +266,7 @@ the other 1,344. It also checks a positive control with renamed slots
 and the two additions reversed. The compiled bytes differ, and all
 1,364 responses match.
 
-The [optional check](../../docs/Plugins.md#require-identical-behavior-on-every-input)
+The [optional check](../../docs/PluginReplacement.md#require-identical-behavior-on-every-input)
 proves the positive control for all inputs, even with unequal seeds,
 and refuses to certify the stale state. It compares the next state as
 well as the emitted word. Clients can still buy a cheaper gate or

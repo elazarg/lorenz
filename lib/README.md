@@ -65,7 +65,7 @@ lookups may compress a path, so they still require write access.
 
 - **Codec.** Supply the preceding sample for adjacent differences. The
   double transforms use a zero baseline. Arithmetic wraps at 32 bits.
-  The single passes also [run on new inputs](../docs/Plugins.md#reuse-an-in-place-scan-on-new-data)
+  The single passes also [run on new inputs](../docs/PluginScans.md#reuse-an-in-place-scan-on-new-data)
   from the command line or a WebAssembly host.
 - **Sort and search.** Sort unsigned words in ascending order before
   searching. For exact counts, keep the length below 2³². The two bisections

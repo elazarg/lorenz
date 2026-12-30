@@ -43,7 +43,7 @@ trace against execution of WABT's listing in the independent meter.
 
 ## What is reserved?
 
-The sample is the [two-payee example](../../../docs/Plugins.md#keep-policy-separate-from-the-batch).
+The sample is the [two-payee example](../../../docs/PluginPipelines.md#keep-policy-separate-from-the-batch).
 Other rows give the number of payments and policy rows. For 32/1 all
 payments go to one payee. For 32/32 each goes to a different payee.
 Each cell of the table gives **steps / cells**.
