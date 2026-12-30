@@ -104,6 +104,13 @@ At eight and above it publishes `[17,7,42]`. The procedure's
 [public price](../docs/Portable.md#growth-from-input-size) scales
 with the total length of the two arrays.
 
+In the source checkout, [the Lean proof](../Proofs/Append.lean)
+shows exactly when the operation succeeds. The source length must fit
+in a 32-bit word. If the destination has enough spare capacity, no
+extra cells are needed. Otherwise the caller must afford the new
+allocation while the old one is still live. A replacement that proves
+the same law preserves that cutoff and both returned owners.
+
 ## Sorted insertion
 
 [insert](insert.lorlib) exports `insort_right`. It takes ownership of an

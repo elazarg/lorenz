@@ -53,6 +53,15 @@ roots = ["Proofs.InsertControl", "Proofs.InsertProof"]
 needs = ["appendControl", "insertSource"]
 
 [[input_file]]
+name = "appendSource"
+path = "lib/append.lorlib"
+
+[[lean_lib]]
+name = "AppendSources"
+roots = ["Proofs.Append"]
+needs = ["appendSource"]
+
+[[input_file]]
 name = "stackSource"
 path = "lib/stack.lorlib"
 
