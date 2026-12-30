@@ -190,11 +190,13 @@ def check_payout(tmp, extra=()):
     print(f"Checked {len(rows)} framed payouts for {wasm.name}")
 
 
+STAMP_SCANS = """  for i in xs { emit dst i; emit dst i; }
+  for j in ys { emit dst j; }
+"""
+
 EXPAND = """stream stamp(mut array dst, array xs, array ys, word a, word b) returns word steps infer {
   emit dst a;
-  for i in xs { emit dst i; emit dst i; }
-  for j in ys { emit dst j; }
-  emit dst b;
+""" + STAMP_SCANS + """  emit dst b;
   return a;
 }
 stream join(mut array dst, array m, array zs, word c, word d) returns word steps infer {
@@ -208,28 +210,36 @@ plugin stamp upto 4 then join publish with quota(Calls);
 """
 
 
-def check_expansion(tmp):
-    src, wasm = tmp / "expand.lor", tmp / "expand.wasm"
-    src.write_text(EXPAND)
-    meter, bill = compile_checked(src, wasm, 3, 2, 11, 4, 14)
+def check_expansion(tmp, expand):
+    # The second stage has two independent limits, [14, 4] or [2, 4].
+    # Charging both at the larger length used to inflate the deployment cap.
+    tag, extent = ("expand", 14) if expand else ("shrink", 2)
+    src, wasm = tmp / (tag + ".lor"), tmp / (tag + ".wasm")
+    src.write_text(EXPAND if expand else EXPAND.replace(STAMP_SCANS, ""))
+    # The guest layout still uses the uniform stride.
+    meter, bill = compile_checked(src, wasm, 3, 2, 11, 4, max(extent, 4))
+    cap = request_ops(src, wasm, [4, 4, 4])
+    assert cap == bill["ops"]
+    invoke("certify", src, wasm, "--ops", cap)
+    expect("exceeds target limits", invoke("certify", src, wasm, "--ops", cap-1, reject=True))
     rows, replies = [], []
     for x, y, z in [([5]*4, [6]*4, [7]*4), ([], [], [8]*4), ([9], [10, 11], [12, 13, 14])]:
         n = max(len(x), len(y))
-        bound = 3*n + 2
+        bound = 3*n + 2 if expand else 2
         longest = max(bound, len(z))
         cells = len(x) + len(y) + len(z) + bound + 2*longest + 3
-        price = (8*n + 6*longest + 24, cells, bound)
+        price = ((8*n + 24 if expand else 22) + 6*longest, cells, bound)
         for a, b, c, d in [(10, 20, 30, MASK), (0, 20, 30, 40), (10, 20, 0, 40)]:
-            middle = [a, *(v for v in x for _ in range(2)), *y, b]
+            middle = [a, *(v for v in x for _ in range(2)), *y, b] if expand else [a, b]
             payload = [len(middle), c, *middle, *z, d] if a and c else None
             for r, reads in compare(src, wasm, (), meter, bill, rows, replies, [x, y, z], [a, b, c, d],
                                     price, payload, full=bool(a and c)):
-                streams = [(0, x), (1, y)] + ([(3, middle), (2, z)] if a else [])
+                streams = ([(0, x), (1, y)] if expand else []) + ([(3, middle), (2, z)] if a else [])
                 assert reads == [(k, 4*j) for k, data in streams for j in range(len(data))]
                 assert r.stores == len(middle) + (len(middle) + len(z) + 3 if a else 0)
     if NODE:
         assert engine(wasm, rows) == replies
-    print("Checked three external readers, four word arguments and an expanded intermediate")
+    print(f"Checked three external readers, four word arguments and an intermediate of up to {extent} words")
 
 
 PROBE = """stream compact(mut array dst, array xs) returns word steps infer {
@@ -406,6 +416,7 @@ if __name__ == "__main__":
         paired_search(tmp)
         paired_swaps(tmp)
         check_probe(tmp)
-        check_expansion(tmp)
+        check_expansion(tmp, True)
+        check_expansion(tmp, False)
         for extra in ((), SWAP, PAYOUT_SWAP):
             check_payout(tmp, extra)

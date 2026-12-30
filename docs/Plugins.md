@@ -597,6 +597,14 @@ exact submitted bytes. There is no extra runtime gate. Match the actual
 lengths and binary to the ones certified. Both counts exclude the cost
 of the host callback.
 
+For two stages the deployment ceiling follows each reader separately.
+If stage one can emit at most two words and stage two also reads a
+four-word policy, the two scans cost at most two and four visits.
+If stage one can expand to 14 words, the policy scan still needs only
+four visits. The [bound](../Lorenz/Plugin/Chain/Certificate.lean) uses
+the producer's promised width even when the memory layout reserves a
+larger stride. The [test](../tests/plugin_chain.py) checks both directions.
+
 The sample host can bind the certificate to a private copy of the module
 and the actual lengths before instantiation. Pass `--certify` and the
 trusted source after the usual arguments. Put all compiler caps and

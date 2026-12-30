@@ -240,16 +240,16 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (len : Nat
 
 end Paths
 
-/-- Retain the stack and label bounds while tightening the instruction
-count for paths through the supplied reader lengths. -/
-private def Code.withPaths (p : Code) (len : Nat → Nat) (c : Cost) : Cost :=
+/-- Refine the instruction count using upper bounds for each reader.
+Keep the existing stack and label bounds. -/
+def Code.withPaths (p : Code) (len : Nat → Nat) (c : Cost) : Cost :=
   { c with ops := min c.ops ((Paths.price len p).bill 0) }
 
-private theorem Code.withPaths_le (p : Code) (len : Nat → Nat) (c : Cost) :
+theorem Code.withPaths_le (p : Code) (len : Nat → Nat) (c : Cost) :
     (p.withPaths len c).Le c :=
   ⟨Nat.min_le_left .., Nat.le_refl _, Nat.le_refl _⟩
 
-private theorem Code.spent_le_withPaths (rs : Stream.Readers) (p : Code) (s : State)
+theorem Code.spent_le_withPaths (rs : Stream.Readers) (p : Code) (s : State)
     {len : Nat → Nat} {c : Cost} (basic : (p.spent rs s).Le c)
     (le : ∀ i, (Stream.readAt rs i).length ≤ len i) :
     (p.spent rs s).Le (p.withPaths len c) := by

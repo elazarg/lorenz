@@ -12,13 +12,21 @@ namespace Lorenz.Plugin.Chain
 open Wasm (Word)
 open Lorenz.Stream (Readers)
 
-private theorem spent_cons (p : Code) (s : State) (xs : List Word) (rs : Readers)
-    {limit n : Nat} (size : xs.length ≤ n) (fit : span (n :: sizes rs) ≤ limit) :
-    (p.spent (xs :: rs) s).Le (p.ceilingAt limit (n :: sizes rs)) := by
-  have actual : span (sizes (xs :: rs)) ≤ limit := by
-    simp only [span,sizes,List.map_cons,List.foldr_cons,Nat.max_le] at *
-    exact ⟨Nat.le_trans size fit.1,fit.2⟩
-  apply p.spent_le_ceilingAt_of_le _ _ actual
+private theorem spent_cons {c : Chain} (p : Code) (s : State) (xs : List Word) (rs : Readers)
+    {n : Nat} (size : xs.length ≤ n) (head : n ≤ c.first.provider.width c.limit)
+    (tail : span (sizes rs) ≤ c.limit) :
+    (p.spent (xs :: rs) s).Le
+      (p.withPaths (fun i => (n :: sizes rs)[i]?.getD 0)
+        (p.withPaths c.consumerLimit (p.ceiling c.last.limit))) := by
+  have actual : span (sizes (xs :: rs)) ≤ c.last.limit := by
+    simp only [span,sizes,List.map_cons,List.foldr_cons,Nat.max_le]
+    exact ⟨Nat.le_trans size (Nat.le_trans head c.width_le), Nat.le_trans tail c.limit_le⟩
+  apply p.spent_le_withPaths
+  · apply p.spent_le_withPaths _ _ (p.spent_le_ceiling _ _ actual)
+    intro i
+    cases i with
+    | zero => exact Nat.le_trans size head
+    | succ i => exact Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) tail
   intro i
   cases i with
   | zero => exact size
@@ -62,11 +70,12 @@ theorem tally_le :
     simp only [Code.meter_eval,result,Option.getD_some,out]
     apply a.image.finishFee_le w hg time
     have hi := (c.first.pass_priced left xs).2
-    have fit := c.suffix_le valid (c.middle_le valid)
+    have head := c.first.provider.widthAt_le _ (span_le.mp (c.prefix_le valid))
+    have tail : span ((sizes rs).drop c.cut) ≤ c.limit :=
+      span_le.mpr fun k h => span_le.mp valid _ (List.mem_of_mem_drop h)
     rw [show sizes left = (sizes rs).take c.cut from List.map_take] at hi
-    rw [show (sizes rs).drop c.cut = sizes (rs.drop c.cut) from List.map_drop.symm] at fit
-    rw [show (sizes rs).drop c.cut = sizes (rs.drop c.cut) from List.map_drop.symm]
-    apply spent_cons _ _ _ _ _ fit
+    rw [show (sizes rs).drop c.cut = sizes (rs.drop c.cut) from List.map_drop.symm] at tail ⊢
+    apply spent_cons (c := c) _ _ _ _ _ head tail
     dsimp only [Stream.Func.run, Stream.Frame.output]
     rw [List.length_reverse, Stream.Sink.length_eq]
     exact Nat.le_trans (Stream.Sink.bounded _) hi

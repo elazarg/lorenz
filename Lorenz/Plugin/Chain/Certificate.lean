@@ -35,13 +35,28 @@ def certify {c : Chain} (a : Prepared c) (bytes : ByteArray) :
   | .error why => .error why
   | .ok () => .ok ⟨a,ok⟩
 
+/-- Reader zero holds the producer's output. All others are external. -/
+def consumerLimit (c : Chain) : Nat → Nat
+  | 0 => c.first.provider.width c.limit
+  | _+1 => c.limit
+
 namespace Certificate
 variable {c : Chain} {bytes : ByteArray} (a : Certificate c bytes)
 
+/-- Price each consumer scan at the limit for its own reader. -/
+def lastCeiling : Cost :=
+  a.image.last.body.withPaths c.consumerLimit (a.image.last.body.ceiling c.last.limit)
+
 def bill : Bill :=
   let m := a.image
-  ⟨m.bound (m.first.body.ceiling c.limit) (m.last.body.ceiling c.last.limit),
+  ⟨m.bound (m.first.body.ceiling c.limit) a.lastCeiling,
     m.gate.locals + max m.first.locals m.last.locals,c.pages,bytes.size⟩
+
+/-- Any cost cap established using the uniform consumer limit still suffices. -/
+theorem bill_le_uniform :
+    a.bill.toCost.Le (a.image.bound (a.image.first.body.ceiling c.limit)
+      (a.image.last.body.ceiling c.last.limit)) :=
+  a.image.bound_mono (.refl _) (Code.withPaths_le ..)
 
 /-- The producer need not fill its whole buffer. Price all possible
 consumer paths at the promised width for these input lengths. -/
@@ -49,10 +64,10 @@ def boundAt (ns : List Nat) : Cost :=
   let left := ns.take c.cut
   let right := c.first.provider.widthAt left :: ns.drop c.cut
   a.image.bound (a.image.first.body.ceilingAt c.limit left)
-    (a.image.last.body.ceilingAt c.last.limit right)
+    (a.image.last.body.withPaths (fun i => right[i]?.getD 0) a.lastCeiling)
 
 theorem boundAt_le (ns : List Nat) : (a.boundAt ns).Le a.bill.toCost :=
-  a.image.bound_mono (Code.ceilingAt_le ..) (Code.ceilingAt_le ..)
+  a.image.bound_mono (Code.ceilingAt_le ..) (Code.withPaths_le ..)
 
 end Certificate
 end Lorenz.Plugin.Chain
