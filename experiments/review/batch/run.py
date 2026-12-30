@@ -13,8 +13,9 @@ def main():
         print("Skipping batch worker because Node is unavailable")
         return
     env = dict(os.environ, LORENZ=str(ROOT / ".lake/build/bin/lorenz"))
-    subprocess.run([node, Path(__file__).with_name("check.mjs")], env=env, cwd=ROOT,
-                   check=True, timeout=120)
+    for script in ("check.mjs", "retained.mjs"):
+        subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
+                       check=True, timeout=120)
 
 
 if __name__ == "__main__":

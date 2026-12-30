@@ -198,8 +198,10 @@ first would discard both spare words and require 13 cells for growth.
 `--resume 2` allows between zero and two spare words at the bound
 length. `loadOwner` obtains the actual count from the handle. With
 `--resume 0` a returned owner must be full and still skips staging.
-A fresh `dense` handle always requires a fresh entry. To start over
-from a returned handle, `compact()` consumes it and makes a dense one.
+A fresh `dense` handle can enter a fresh build directly. To stage it
+alongside a returned handle, use [`prepareOwners`](OwnerAppend.md#keep-the-destination-and-change-the-source)
+and pass the resulting handles to a resumed build. To start over from a
+returned handle, `compact()` consumes it and makes a dense one.
 
 Only status 4 provides `regrant` and a new handle. To combine the
 procedure usage of two consecutive accepted calls, use `composeUsage`.
@@ -468,4 +470,5 @@ python3 -B tests/owner_resume.py
 python3 -B tests/owner_resume_host.py
 python3 -B tests/owner_extend.py
 python3 -B tests/owner_extend_host.py
+python3 -B tests/owner_handoff.py
 ```

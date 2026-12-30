@@ -21,7 +21,9 @@ dir=$(mktemp -d)
   --owner appendAll --upto 4096 --lengths 2 --pages 1
 "$LORENZ" compile examples/owners/extend.lorlib "$dir/filter.wasm" \
   --owner filterAppend --upto 4096 --lengths 2 --pages 1 --resume 1
-node examples/owners/extend.mjs "$dir/append.wasm" "$dir/filter.wasm"
+"$LORENZ" compile lib/append.lorlib "$dir/next.wasm" \
+  --owner appendAll --upto 4096 --lengths 1 --pages 1 --resume 1
+node examples/owners/extend.mjs "$dir/append.wasm" "$dir/filter.wasm" "$dir/next.wasm"
 ```
 
 ## Predict what one more cell does
@@ -70,6 +72,37 @@ bound applies to each owner's spare separately. To share one grant
 across calls, keep both owners and use `regrant`. The
 [composition proof](../Lorenz/Owner/Carry.lean) computes the footprint
 of the whole result, including each live header exactly once.
+
+## Keep the destination and change the source
+
+The example repeats the successful append with 67 steps. This time it
+releases `[7,8]` and stages `[9]`. The new reading fits in the spare slot.
+Here `next` is the resumed build checked for one input word.
+
+```js
+const step = prepareOwners([first.owner, dense([9])], first.regrant, [first.source])
+if (step === null) throw Error('handoff denied')
+const last = next(step.owners, step.regrant)
+const total = [first.offer.usage, step.usage, last.offer.usage].reduce(composeUsage)
+```
+
+Release costs one step. Staging a fresh array costs its length plus three
+steps. This handoff costs five steps, takes no frames or call credits
+and moves from ten live cells to nine. The resumed append costs 13 steps.
+The combined receipt gives 52 steps, 13 peak cells and two frames.
+The destination holds `[1,2,3,7,8,9]` and the caller has 15 steps left.
+
+Pass **all** owners sharing the grant. Put what you keep and any fresh
+inputs in the first list. Put discarded resident owners in the third
+list. Each handle may occur only once. The host cannot detect an omitted
+owner. The [handoff proof](../Lorenz/Owner/Handoff.lean) counts capacity
+plus one header per resident array. Releasing first makes the required
+peak the larger of the initial and final occupancies.
+
+A short grant returns `null` and moves nothing. Success consumes every
+listed handle, including the discarded ones. The returned handles are
+ready for a `--resume` build. The grant and usage cover the logical
+operation. JavaScript storage, copying and callbacks are host costs.
 
 ## What crosses the Wasm boundary
 

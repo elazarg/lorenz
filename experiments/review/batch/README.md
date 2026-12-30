@@ -78,3 +78,29 @@ bytes, takes a snapshot of the whole policy map, caches instances and
 copies payloads. The grants do not bound this host work, the sink's
 runtime, or any external effects before a sink throws. A single
 verified budget for the whole request remains an open goal.
+
+## Keep spare capacity for the next report
+
+With the same build and environment, run
+`node experiments/review/batch/retained.mjs`. This compares two ways
+of appending the same eight reports to an initially empty buffer. Both
+finish with the same 39 words.
+
+| Owner path | Logical steps | Peak cells | Sum of transport step quotes | Sum of guest operation ceilings |
+| --- | ---: | ---: | ---: | ---: |
+| Compact and start fresh | 690 | 113 | 1,477 | 3,793 |
+| Keep spare capacity | 434 | 80 | 1,685 | 4,457 |
+
+The [second path](retained.mjs) uses a single owner grant of
+`[434,80,2]`. It includes staging and all eight source releases. The
+destination capacities are 6, 12, 12, 24, 48, 48, 48, 48. Nine spare
+slots remain. Resuming avoids repeated allocation in the source model
+but adds work to check the extra input metadata in the guest.
+
+The two columns on the right cover the append transports only. The
+reference path leaves compaction and disposal to JavaScript. The
+resumed path takes the reports from that run and replays their appends
+with [explicit handoffs](../../../docs/OwnerAppend.md#keep-the-destination-and-change-the-source).
+The script also accepts a space refusal at 19 cells, keeps both owners
+and retries at 20. This differs from the reference driver's choice to
+decline the refusal and leave the original audit in place.

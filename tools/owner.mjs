@@ -2,12 +2,18 @@
 import {loadCertified} from './plugin.mjs'
 
 const owners = new WeakMap()
+let preparing = false
 
-function current(handle) {
+function available(handle) {
   const state = owners.get(handle)
   if (!state) throw Error('invalid or moved owner')
   if (state.busy) throw Error('cannot reenter an owner operation')
   return state
+}
+
+function current(handle) {
+  if (preparing) throw Error('cannot reenter an owner operation')
+  return available(handle)
 }
 
 // Append shares immutable chunks. A read, compaction or admitted rewrite
@@ -73,9 +79,64 @@ const gate = (peak, refund) => Object.freeze({peak, refund})
 
 // The next procedure shares the total cell budget. Its own entry
 // charges the capacity it receives. Only accepted calls can continue.
-function regrant(args, usage) {
+function regrant(steps, cells, frames, usage) {
   const remaining = (n, g) => n - g.peak + g.refund
-  return Object.freeze([remaining(args[4], usage.steps), args[5], remaining(args[6], usage.frames)])
+  return Object.freeze([remaining(steps, usage.steps), cells, remaining(frames, usage.frames)])
+}
+
+// Release drop before staging fresh inputs. Include every other owner
+// sharing this grant in inputs. Denial leaves all handles live. Success
+// moves their immutable chunks without reading any words and returns
+// handles ready for resume. See Owner.Handoff.usage_eq.
+export function prepareOwners(inputs, grant, drop = []) {
+  // A proxy can run code even while exposing the first handle. Exclude
+  // nested owner operations until every argument has been captured.
+  if (preparing) throw Error('cannot reenter an owner operation')
+  preparing = true
+  try {
+    const used = new Set(), keep = []
+    let initial = 0n, final = 0n, steps = 0n
+    function collect(list, release) {
+      if (!Array.isArray(list)) throw TypeError('expected an array of owners')
+      const count = u32(list.length)
+      for (let i = 0; i < count; i++) {
+        const owner = Object.getOwnPropertyDescriptor(list, i)?.value
+        if (used.has(owner)) throw Error('owner handles must be distinct')
+        const state = available(owner)
+        used.add(owner)
+        const size = BigInt(state.capacity) + 1n
+        if (state.fresh) {
+          if (release) throw Error('cannot drop a fresh owner')
+          steps += BigInt(state.data.length) + 3n
+        } else initial += size
+        if (release) steps++
+        else {
+          final += size
+          keep.push(state)
+        }
+      }
+    }
+    collect(inputs, false)
+    collect(drop, true)
+    if ((!Array.isArray(grant) && !ArrayBuffer.isView(grant)) || grant.length !== 3) {
+      throw TypeError('expected an owner grant of three words')
+    }
+    const fuel = u32(grant[0]), cells = u32(grant[1]), frames = u32(grant[2])
+    const peak = initial > final ? initial : final
+    if (steps > fuel || peak > cells) return null
+    // The grant bounds all conversions to Number.
+    const usage = Object.freeze({
+      steps: gate(Number(steps), 0),
+      cells: gate(Number(peak), Number(peak - final)),
+      frames: gate(0, 0)
+    })
+    const next = Object.freeze(keep.map(s => handle(s.data, s.capacity)))
+    const result = Object.freeze({owners: next, usage, regrant: regrant(fuel, cells, frames, usage)})
+    for (const owner of used) owners.delete(owner)
+    return result
+  } finally {
+    preparing = false
+  }
 }
 
 // Combine the procedure receipts of consecutive accepted calls. Cells
@@ -189,7 +250,7 @@ export function loadOwner(bytes, source, {name, upto, length, resume, replace = 
         const data = offer.suffix ? chunk(offer.suffix, dst.data) : chunk(offer.data)
         result.owner = handle(data, offer.capacity)
         if (src) result.source = handle(src.data, src.capacity)
-        result.regrant = regrant(args, offer.usage)
+        result.regrant = regrant(args[4], args[5], args[6], offer.usage)
         for (const owner of inputs) owners.delete(owner)
       }
       return Object.freeze(result)

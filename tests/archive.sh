@@ -99,7 +99,10 @@ JS
 run_bundled ./lorenz compile lib/append.lorlib join.wasm --owner appendAll --upto 4096 --pages 1
 run_bundled ./lorenz compile examples/owners/extend.lorlib filter.wasm \
   --owner filterAppend --upto 4096 --pages 1 --resume 1
-run_bundled "$node" examples/owners/extend.mjs join.wasm filter.wasm > pair.txt
+run_bundled ./lorenz compile lib/append.lorlib next.wasm \
+  --owner appendAll --upto 4096 --pages 1 --resume 1
+run_bundled "$node" examples/owners/extend.mjs join.wasm filter.wasm next.wasm > pair.txt
 grep -Fq '"cells":12,"status":4,"tag":"right","used":22,"credits":1' pair.txt
 grep -Fq '"cells":13,"status":1,"credits":0' pair.txt
 grep -Fq '"dst":[1,2,3,7,8,8],"src":[7,8],"remaining":[0,13,2]' pair.txt
+grep -Fq '"dst":[1,2,3,7,8,9],"src":[9],"remaining":[15,13,2]' pair.txt
