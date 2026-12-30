@@ -75,6 +75,30 @@ This is why a one-byte increase from 2,560 to 2,561 lowers the reservation
 from 9,150,511 operations to 148,587. For an upper bound on length alone,
 the shorter, more expensive case must still be covered.
 
+## How the host gets a quote
+
+[The planner](budget.mjs) runs a [Lorenz word function](../../../examples/compiler/batch-quote.lorlib)
+compiled to a 635-byte module. It asks for eight numbers per candidate,
+three transport dimensions, three owner dimensions, calls and guest
+operations. The host checks ranges before converting arguments to
+words. [The byte proof](../../../Proofs/BatchQuote.lean) covers every
+wire length from 0 to 13,104 and audit length from 0 to 4,096 for all
+three candidates. The [arithmetic proof](../../../Lorenz/Proof/Natural.lean)
+rules out wraparound in the price calculation on those inputs.
+
+One complete quote costs at most 1,248 source steps and 1,008 guest
+operations. Count this separately from execution. Planning across three
+eligible candidates can take three quotes. The worker checks its own
+quote again when called. Compilation, certification, module loading and
+the JavaScript comparisons are host work.
+
+From a checkout with WABT, `python3 -B experiments/review/batch/meter_quote.py`
+counts the instructions in eight calls for each of 150 quotes. Both
+binaries agree with the host. On the 12-byte request with Rows, the
+default module uses 808 operations. Restricting the compiler to four
+locals changes the code. It uses 550 operations for this request while
+its one-call ceiling rises from 126 to 130.
+
 ## Predict the next call
 
 Start with the audit `[777,1,0]`. Decode the bytes
@@ -147,6 +171,21 @@ policy is funded. [The worker](../../../Proofs/BatchPolicy.lean)
 then preserves the receipt for every input and prior memory whenever
 the policy gates agree. Paying 813 steps on the six-word batch admits
 Fast and denies Original after the decoder spends one credit.
+
+## Try a cheaper incorrect policy
+
+Run `node experiments/review/batch/replacement.mjs` with `LORENZ` set
+as above. The script changes the remaining balance to zero. It passes
+the ordinary interface check and costs 571 steps at six words, six
+fewer than Rows. A direct call offers `[501,3200,0,733,1200,0]`.
+The correct third word is 300.
+
+[The deployment check](deploy.mjs) rejects this image. It compares
+SHA-256 checksums of the compiled modules with the known builds before
+use. [Tests](run.py) compare the actual images byte for byte with
+the inputs to the proofs. This assumes a trusted installation, including
+the checksum list. A new correct implementation also needs its proof
+and a new entry. A price alone gives no such data guarantee.
 
 ## What the check covers
 

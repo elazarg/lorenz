@@ -1,10 +1,8 @@
 // LORENZ=.lake/build/bin/lorenz node experiments/review/batch/driver.mjs
-// This is host orchestration. Each certificate ends at one plugin boundary.
-import {execFileSync, spawnSync} from 'node:child_process'
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
-import {tmpdir} from 'node:os'
-import {join} from 'node:path'
-import {fileURLToPath, pathToFileURL} from 'node:url'
+// The deployment checks pin the guests. JavaScript implements the modeled handoffs.
+import {spawnSync} from 'node:child_process'
+import {pathToFileURL} from 'node:url'
+import {compileChecked} from './deploy.mjs'
 import {loadCertified, LookupError, PublicationError} from '../../../tools/plugin.mjs'
 import {dense, loadOwner} from '../../../tools/owner.mjs'
 
@@ -17,33 +15,21 @@ const specs = {
 const axes = ['steps','cells','frames']
 const compiled = new Map()
 export const policies = Object.freeze(['rows','fast','original'])
-const fromRoot = path => fileURLToPath(new URL('../../../' + path, import.meta.url))
 
-function compile(provider) {
-  const dir = mkdtempSync(join(tmpdir(), 'lorenz-batch-'))
-  try {
-    return Object.fromEntries(Object.entries(specs).map(([name, [file, ...options]]) => {
-      const src = fromRoot(file)
-      if (name === 'allowance' && provider !== 'original') {
-        options.push('--replace','examples/plugins/allowance.lorlib',
-          'examples/plugins/allowance-' + provider + '.lorlib')
-      }
-      const flags = options.map(x => x.endsWith('.lorlib') ? fromRoot(x) : x)
-      const wasm = join(dir, name + '.wasm')
-      execFileSync(process.env.LORENZ || 'lorenz', ['compile', src, wasm, ...flags])
-      return [name, {src, bytes:readFileSync(wasm), flags, options}]
-    }))
-  } finally {
-    rmSync(dir, {recursive:true, force:true})
-  }
-}
-
-// Reuse the compiled bytes across sessions. Each session keeps at most
-// eight certified instances per stage, keyed by exact input length.
+// Keep the common images across provider changes. Each worker keeps
+// its own instances keyed by the certified lengths.
 function imagesFor(provider) {
   if (!policies.includes(provider)) throw RangeError('unknown policy provider')
-  if (!compiled.has(provider)) compiled.set(provider, compile(provider))
-  return compiled.get(provider)
+  return Object.fromEntries(Object.entries(specs).map(([stage, [file, ...options]]) => {
+    const key = stage === 'allowance' ? provider : stage
+    if (!compiled.has(key)) {
+      if (stage === 'allowance' && provider !== 'original')
+        options.push('--replace','examples/plugins/allowance.lorlib',
+          'examples/plugins/allowance-' + provider + '.lorlib')
+      compiled.set(key, compileChecked(key, file, options))
+    }
+    return [stage,compiled.get(key)]
+  }))
 }
 
 // Check candidate bytes in order of increasing worst-case work. The

@@ -92,7 +92,8 @@ with the same client. An early exit lowers the reserve to 3,262 steps.
 [Named records](docs/PluginRows.md) bring it to 2,434 steps and 48 cells
 but need deeper control flow. The [planner](Proofs/BatchChoices.lean)
 finds the lowest certified operation ceiling that fits both the host
-and the request. [A separate proof](Proofs/BatchPolicy.lean) checks
+and the request. A [compiled Lorenz function](examples/compiler/batch-quote.lorlib) calculates
+the grant from the two lengths. [A separate proof](Proofs/BatchPolicy.lean) checks
 the same queries, reports and refusals whenever the policy gates agree.
 
 ```sh

@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -18,6 +19,13 @@ def main():
         print("Skipping batch worker because Node is unavailable")
         return
     env = dict(os.environ, LORENZ=str(ROOT / ".lake/build/bin/lorenz"))
+    with TemporaryDirectory() as tmp:
+        price = Path(tmp) / "quote.wasm"
+        src = "examples/compiler/batch-quote.lorlib"
+        for op in ("compile", "certify"):
+            subprocess.run([env["LORENZ"], op, src, price, "--word", "quote",
+                            "--ops", "126", "--pages", "0"], cwd=ROOT, check=True, timeout=30)
+        assert price.read_bytes() == image("BatchQuoteBytes"), "different quote helper"
     check = Path(__file__).with_name("check.mjs")
     for proof, flags in (("AllowanceBytes", []), ("AllowanceFastBytes", ["--fast"]),
                          ("AllowanceRowsBytes", ["--rows"])):
@@ -30,7 +38,7 @@ def main():
         assert actual == expected, f"worker images differ from the deployment with {proof}"
         print("Matched all three batch images to the deployed-byte proofs with", proof)
         subprocess.run([node, check, *flags], env=env, cwd=ROOT, check=True, timeout=120)
-    for script in ("retained.mjs", "funded.mjs", "providers.mjs"):
+    for script in ("retained.mjs", "funded.mjs", "providers.mjs", "replacement.mjs"):
         subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
                        check=True, timeout=120)
 

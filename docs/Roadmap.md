@@ -46,15 +46,16 @@ an algorithm changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 
-1. **Can someone else use the contract?** Freeze inputs and scoring
-   first. Give a fresh author a pinned download, a short guide and a
-   change to make. Record initial predictions, time to a working change,
-   failures and counterexamples. Repeat with a second workload.
-2. **Can the checker do more of the host's work?** Remove handwritten
-   copies of the pricing rules from admission. Make the connection
-   between a certified policy image, its guarantees and the chosen
-   request budget independently checkable. Test a cheaper candidate
-   with incorrect behavior.
+1. **Can someone else use the contract?** The [author pilot](../experiments/review/reproduction/README.md)
+   fixes tasks and scoring before independent submissions. Check a byte
+   feed and a dispatch client from one pinned download. Report first
+   predictions, failures, corrections and elapsed time.
+2. **Can admission itself be cheap and predictable?** The worker now
+   runs [compiled prices](../Proofs/BatchQuote.lean) and checks the
+   [deployment](../experiments/review/batch/README.md#try-a-cheaper-incorrect-policy).
+   The quote costs up to 1,008 operations per candidate, a large cost
+   on short messages. Compare a single pass and shared calculations
+   across candidates. Account for installation separately.
 3. **Which language feature earns its cost?** Compare record scans with
    the mutable table on repeated, grouped and distinct keys. Count
    source complexity, proof obligations, memory, reserved work and

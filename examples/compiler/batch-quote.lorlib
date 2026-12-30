@@ -1,0 +1,37 @@
+export quote;
+
+// Reserve for a payment request before reading the payload. Providers
+// 0, 1, 2 are the record, early-exit and original scans respectively.
+// b is a byte count up to 13104. d is the audit size up to 4096 words.
+fn quote(word provider, word b, word d, word axis) returns word steps infer {
+  let n = min(512,b);
+  let keys = n / 2;
+  let report = 3 * keys;
+  let t = min(report,4096-d);
+  let grow = select(t == 0,0,max(d+t,2*d));
+  let calls = min(256,2*n / 3);
+  let rows = provider == 0;
+  let fast = provider == 1;
+  let usePolicy = b <= 2560;
+  let work = select(rows,
+      (32*keys+80)*keys + 37 + 4*min(256,keys),
+      n*(select(fast,13,21)*n+48) + 41 + 4*calls);
+  let cells = select(rows,n+6*keys,5*n);
+  let guest = select(rows,
+      51*keys*keys + 212*keys + 172,
+      select(fast,30,34)*n*n + 123*n + 148 + 31*calls);
+
+  // The first three fields are the transport grant. Longer wires can
+  // reach only the decoder. Even 512 five-byte words fit in 2560 bytes.
+  if axis == 0 { return select(usePolicy,42*b+13+work+(3*report+170),42*b+13); }
+  if axis == 1 { return select(usePolicy,max(2*b,max(cells,2*report+8)),2*b); }
+  if axis == 2 { return 1; }
+
+  // The next three fields pay the owner for the largest append which
+  // fits. The final two fields cover callbacks and guest instructions.
+  if axis == 3 { return select(usePolicy,select(t == 0,d+12,2*d+8*t+12),0); }
+  if axis == 4 { return select(usePolicy,d+t+2+grow,0); }
+  if axis == 5 { return select(usePolicy,2,0); }
+  if axis == 6 { return select(usePolicy,keys+3,1); }
+  return select(usePolicy,58*b+49+guest+(23*report+362),58*b+49);
+}

@@ -13,7 +13,7 @@ cp -R lib examples docs README.md LICENSE "$dest/"
 cp tools/{run,plugin,owner}.mjs "$dest/tools/"
 # Ship the runnable worker alongside the comparison clients used by the guides.
 mkdir -p "$dest/experiments/review/"{owners,request,batch}
-cp experiments/review/batch/{README.md,driver.mjs,check.mjs,budget.mjs,funded.mjs,retained.mjs,providers.mjs} \
+cp experiments/review/batch/{README.md,driver.mjs,deploy.mjs,check.mjs,budget.mjs,funded.mjs,retained.mjs,providers.mjs,replacement.mjs} \
   "$dest/experiments/review/batch/"
 cp experiments/review/owners/cases.lorlib "$dest/experiments/review/owners/"
 cp experiments/review/request/packet.lor "$dest/experiments/review/request/"
