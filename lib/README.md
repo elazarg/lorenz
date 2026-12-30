@@ -149,6 +149,9 @@ The checker proves the declared resource and owner contracts. The
 [library tests](../tests/library.py) check prices and concrete data.
 The [merge proof](../Proofs/Merge.lean) identifies the words emitted in
 one pass with Lean's `List.merge`. It covers arbitrary input lengths
-and proves the result is sorted when both inputs are sorted. See
+and proves the result is sorted when both inputs are sorted. The
+[compiled merge proof](../Proofs/MergePlugin.lean) extends the output
+law to the [open plugin](../examples/plugins/merge.lor), including
+the admission and publication conditions. See
 [Lorenz libraries in Lean](../docs/Lean.md) for the distinction between
 data laws and ordinary replacement checks.

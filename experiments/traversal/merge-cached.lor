@@ -1,0 +1,33 @@
+// Cache both heads and refresh just the consumed side. The scans also load every word.
+stream mergeSorted(mut array dst, array a, array b)
+    budget steps 20*len(a) + 24*len(b) + 20 width len(a) + len(b) {
+  let i = 0;
+  let j = 0;
+  let x = 0;
+  let y = 0;
+  if index u = 0 in a { set x = u; }
+  if index v = 0 in b { set y = v; }
+  for unused in a {
+    if (j == len(b)) | (x <= y) {
+      emit dst x;
+      set i = i + 1;
+      if index u = i in a { set x = u; }
+    } else {
+      emit dst y;
+      set j = j + 1;
+      if index v = j in b { set y = v; }
+    }
+  }
+  for unused in b {
+    if (j == len(b)) | ((i < len(a)) & (x <= y)) {
+      emit dst x;
+      set i = i + 1;
+      if index u = i in a { set x = u; }
+    } else {
+      emit dst y;
+      set j = j + 1;
+      if index v = j in b { set y = v; }
+    }
+  }
+}
+plugin mergeSorted upto 4096 accept 1 publish with quota(Calls);

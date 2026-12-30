@@ -215,6 +215,21 @@ private theorem seq_ok (rs : Stream.Readers) (s : State) (a b : Code) :
   · rfl
   · rfl
 
+/-- Simplify the merge comparison in its shadowed environment. Keep both
+head bindings and the chosen item even for a constant comparison. -/
+private def traversal : Traversal → Traversal
+  | .merge a b x y e i => .merge a b x y (scalar e) i
+  | t => t
+
+private theorem visits_ok (t : Traversal) (body : State → Option State)
+    (n : Nat) (rest : Tails) (s : State) :
+    visits (traversal t) body n rest s = visits t body n rest s := by
+  have step (r : Tails) (u : State) : (traversal t).advance r u = t.advance r u := by
+    cases t <;> simp only [traversal, Traversal.advance, scalar_ok]
+  induction n generalizing rest s with
+  | zero => rfl
+  | succ _ ih => simp only [visits, step, ih]
+
 end Optimize
 
 open Optimize
@@ -231,7 +246,7 @@ def Code.optimize : Code → Code
   | .seq a b => Optimize.seq a.optimize b.optimize
   | .branch t y n => choose Optimize.branch (scalar t) y.optimize n.optimize
   | .probe r i x y n => .probe r i (scalar x) y.optimize n.optimize
-  | .scan r i b => .scan r i b.optimize
+  | .loop t b => .loop (traversal t) b.optimize
 
 /-- Equality includes traps, locals, pending writes, high water and stop state. -/
 theorem Code.optimize_correct (p : Code) (rs : Stream.Readers) (s : State) :
@@ -241,7 +256,9 @@ theorem Code.optimize_correct (p : Code) (rs : Stream.Readers) (s : State) :
     rw [optimize, choose_ok s.env (fun a => Code.eval rs a s) Optimize.branch (branch_ok rs s),
       scalar_ok, iy, ineg]
     rfl
-  | scan r i b ih => rw [optimize, eval, eval, funext ih]
+  | loop t b ih =>
+    rw [optimize, eval, eval, funext ih, visits_ok]
+    cases t <;> rfl
   | _ => simp_all only [optimize, seq_ok, eval, scalar_ok]
 
 namespace Optimize
@@ -315,13 +332,13 @@ def Code.predicate : Code → Code
   | .seq a b => chain a.predicate b.predicate
   | .branch t y n => predicateBranch t y.predicate n.predicate
   | .probe r i x y n => .probe r i x y.predicate n.predicate
-  | .scan r i b => .scan r i b.predicate
+  | .loop t b => .loop t b.predicate
   | p => p
 
 theorem Code.predicate_correct (p : Code) (rs : Stream.Readers) (s : State) :
     p.predicate.eval rs s = p.eval rs s := by
   induction p generalizing s with
-  | scan r i b ih => rw [predicate, eval, eval, funext ih]
+  | loop t b ih => rw [predicate, eval, eval, funext ih]
   | _ => simp_all only [predicate, predicateBranch_ok, chain_ok, eval]
 
 end Lorenz.Plugin

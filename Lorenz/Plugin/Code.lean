@@ -52,6 +52,65 @@ def initial (rs : Stream.Readers) (args : List Wasm.Word)
   funext i
   simp [initial,State.env]
 
+/-- The two unread suffixes of an input traversal. -/
+abbrev Tails := List Wasm.Word × List Wasm.Word
+
+/-- Logical cursor protocol of one loop. The merge comparison binds two
+temporary heads. Only the chosen item is visible in the body. -/
+inductive Traversal where
+  | each (reader i : Nat)
+  | zip (a b x y : Nat)
+  | merge (a b x y : Nat) (prefer : Wasm.Expr) (item : Nat)
+  | times (n : Nat)
+  deriving DecidableEq, Repr
+
+namespace Traversal
+
+def inputs (rs : Stream.Readers) : Traversal → Tails
+  | .each r _ => (Stream.readAt rs r, [])
+  | .zip a b .. | .merge a b .. => (Stream.readAt rs a, Stream.readAt rs b)
+  | .times _ => ([],[])
+
+def count (t : Traversal) (a b : Nat) : Nat :=
+  match t with
+  | .each .. => a
+  | .zip .. => min a b
+  | .merge .. => a + b
+  | .times n => n
+
+def trips (len : Nat → Nat) : Traversal → Nat
+  | .each r _ => len r
+  | .zip a b .. => min (len a) (len b)
+  | .merge a b .. => len a + len b
+  | .times n => n
+
+def visits (t : Traversal) (rs : Stream.Readers) : Nat :=
+  let u := t.inputs rs
+  t.count u.1.length u.2.length
+
+def temps : Traversal → Nat
+  | .merge .. => 4
+  | .zip .. => 2
+  | _ => 1
+
+def advance (t : Traversal) (rest : Tails) (s : State) : Option (Tails × State) :=
+  let l := rest.1
+  let r := rest.2
+  match t with
+  | .each _ i => some ((l.tail,[]),s.write i (l.headD 0))
+  | .zip _ _ x y => some ((l.tail,r.tail),(s.write x (l.headD 0)).write y (r.headD 0))
+  | .merge _ _ x y prefer item => do
+    let left := ((l.tail,r),s.write item (l.headD 0))
+    let right := ((l,r.tail),s.write item (r.headD 0))
+    if r.isEmpty then return left
+    if l.isEmpty then return right
+    let env := Wasm.store (Wasm.store s.env x (l.headD 0)) y (r.headD 0)
+    let pick ← prefer.eval env
+    return if pick = 0 then right else left
+  | .times _ => some (rest,s)
+
+end Traversal
+
 inductive Code where
   | skip
   | stop
@@ -61,27 +120,34 @@ inductive Code where
   | seq (first second : Code)
   | branch (test : Wasm.Expr) (yes no : Code)
   | probe (reader i : Nat) (index : Wasm.Expr) (yes no : Code)
-  | scan (reader i : Nat) (body : Code)
+  | loop (t : Traversal) (body : Code)
   deriving DecidableEq, Repr
+
+abbrev Code.scan (reader i : Nat) (body : Code) := Code.loop (.each reader i) body
 
 /-- Reserve a checkpoint local only for a pass that can finish a segment. -/
 def Code.needsMark : Code → Bool
   | .skip | .stop | .set .. | .emit .. => false
   | .finish .. => true
   | .seq a b | .branch _ a b | .probe _ _ _ a b => a.needsMark || b.needsMark
-  | .scan _ _ b => b.needsMark
+  | .loop _ b => b.needsMark
 
 /-- An exit in a nested scan ends that scan alone. -/
 def Code.exits : Code → Bool
   | .stop => true
   | .seq a b | .branch _ a b | .probe _ _ _ a b => a.exits || b.exits
-  | .skip | .set .. | .emit .. | .finish .. | .scan .. => false
+  | .skip | .set .. | .emit .. | .finish .. | .loop .. => false
 
-def visits (i : Nat) (body : State → Option State) :
-    List Wasm.Word → State → Option State
-  | [], s => some s
-  | x :: xs, s => (body (s.write i x)).bind fun t =>
-    if t.stopped then some { t with stopped := false } else visits i body xs t
+/-- Fuel measures the number of visits, independently of the changing
+position of either head. A stop exits this loop alone. -/
+def visits (t : Traversal) (body : State → Option State) :
+    Nat → Tails → State → Option State
+  | 0, _, s => some s
+  | k+1, rest, s => do
+    let (next,u) ← t.advance rest s
+    let v ← body u
+    if v.stopped then return {v with stopped := false}
+    visits t body k next v
 
 def Code.eval (rs : Stream.Readers) : Code → State → Option State
   | .skip, s => some s
@@ -98,6 +164,6 @@ def Code.eval (rs : Stream.Readers) : Code → State → Option State
     match (Stream.readAt rs reader)[k.toNat]? with
     | some v => y.eval rs (s.write i v)
     | none => n.eval rs s
-  | .scan reader i body, s => visits i (body.eval rs) (Stream.readAt rs reader) s
+  | .loop t b, s => visits t (b.eval rs) (t.visits rs) (t.inputs rs) s
 
 end Lorenz.Plugin

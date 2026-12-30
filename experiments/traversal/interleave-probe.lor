@@ -1,0 +1,13 @@
+// Stop as soon as the next sample has no partner.
+stream interleave(mut array dst, array left, array right)
+    budget steps 12*len(left) + 3 width 2*len(left) {
+  let i = 0;
+  for l in left {
+    if index r = i in right {
+      emit dst l;
+      emit dst r;
+      set i = i + 1;
+    } else { break; }
+  }
+}
+plugin interleave upto 4096 accept 1 publish with quota(Calls);

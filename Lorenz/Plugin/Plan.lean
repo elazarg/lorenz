@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Code
+import Lorenz.Plugin.Traversal
 
 /-!
 # The open module's ABI
@@ -7,17 +7,17 @@ Reader `r` starts at byte `4 * r * limit`. Scratch follows the last reader.
 Local 0 is the number of initialized input words. Locals 1 through 4
 are step, cell, frame and call allowances. Further input lengths
 precede the word parameters. Local `slots` holds the output length. Passes with checkpoints
-use the next local for the mark. Each active scan has one cursor.
+use the next local for the mark. Active traversals keep their own cursors and temporary heads.
 -/
 namespace Lorenz.Plugin
 
-/-- A scan keeps its cursor through its body. A checked index frees
+/-- A traversal keeps its temporaries through its body. A checked index frees
 its temporary before entering either arm, so both arms can reuse it. -/
 def Code.temps : Code → Nat
   | .skip | .stop | .set .. | .emit .. | .finish .. => 0
   | .seq a b | .branch _ a b => max a.temps b.temps
   | .probe _ _ _ y n => max 1 (max y.temps n.temps)
-  | .scan _ _ b => b.temps + 1
+  | .loop t b => t.temps + b.temps
 
 /-- A producer leaves space for the external readers of its consumer.
 The consumer reads the intermediate in slot zero and the remaining

@@ -195,7 +195,7 @@ private theorem Keeps.refl (m : Machine) : Keeps p cur m m := fun _ _ _ => rfl
 private theorem Keeps.trans (h : Keeps p cur m t) (g : Keeps p cur t u) :
     Keeps p cur m u := fun j hi out => (g j hi out).trans (h j hi out)
 
-private theorem Keeps.down (h : Keeps p (cur+1) m t) : Keeps p cur m t :=
+private theorem Keeps.down {n : Nat} (h : Keeps p (cur+n) m t) : Keeps p cur m t :=
   fun j hi out => h j hi (by omega)
 
 private theorem Keeps.set (m : Machine) (i : Nat) (v : Word)
@@ -259,21 +259,9 @@ private theorem spent_eq {slots : Nat} {e : Wasm.Expr} (safe : readsBelow slots 
     obtain ⟨a,b⟩ := Bool.and_eq_true_iff.mp ab
     rw [Wasm.Expr.spent,Wasm.Expr.spent,hx a,hy b,hz c] <;> rw [eval_eq a same]
 
-/-- The logical meter reserves the final test on entry. Moving that test
-across one visit leaves both high-water marks unchanged. -/
-private theorem test_visit (c b : Cost) :
-    test (visit c b) = appendCost (test c) ⟨14+b.ops,b.stack,b.control+2⟩ := by
-  simp only [test,visit,throughBody,appendCost]
-  congr 1 <;> omega
-
 private theorem store_cost (c : Cost) :
     storeCost c = ⟨c.ops + 8,max 2 (1+c.stack),c.control⟩ := by
   simp only [storeCost,appendCost]
-  congr 1 <;> omega
-
-private theorem body_cost (c b : Cost) :
-    throughBody c b = appendCost (test c) ⟨5+b.ops,b.stack,b.control+2⟩ := by
-  simp only [test,throughBody,appendCost]
   congr 1 <;> omega
 
 /-- One witness covers the words, branch outcome, price and safety of
@@ -291,96 +279,422 @@ private def Position (d : Setup) (reader cur : Nat) (rest : List Word) (m : Mach
   (m.env cur).toNat + rest.length = (Stream.readAt d.rs reader).length ∧
     (Stream.readAt d.rs reader).drop (m.env cur).toNat = rest
 
-private theorem visits_sound {reader i : Nat} {b : Code}
-    (high : d.p.first ≤ cur) (inside : cur < d.p.locals) (valid : reader < d.p.readers)
-    (binding : 4 + d.p.readers ≤ i ∧ i < d.p.slots)
-    (body : Sim d (cur+1) (b.meter d.rs) (fun a => executeMeter d.p a b (cur+1)))
-    (rest : List Word) (acc : Cost) :
-    Sim d cur (fun s => meterVisits i (b.meter d.rs) rest s (test acc))
-      (fun a m => loopMeter d.p a reader cur i (executeMeter d.p a b (cur+1)) rest.length m acc)
-      (Position d reader cur rest) := by
-  induction rest generalizing acc with
-  | nil =>
+private theorem Position.hit {r : Nat} {xs : List Word}
+    (pos : Position d r cur xs m) (live : 0 < xs.length) :
+    (Stream.readAt d.rs r)[(m.env cur).toNat]? = some (xs.headD 0) := by
+  rw [← List.head?_drop,pos.2]
+  cases xs with
+  | nil => simp at live
+  | cons => rfl
+
+private theorem Position.same {r : Nat} {xs : List Word}
+    (pos : Position d r cur xs m) (eq : t.env cur = m.env cur) :
+    Position d r cur xs t := by
+  unfold Position
+  rw [eq]
+  exact pos
+
+private theorem Position.inc {r : Nat} {xs : List Word}
+    (pos : Position d r cur xs m) (valid : r < d.p.readers) (live : 0 < xs.length)
+    (eq : t.env cur = m.env cur) : Position d r cur xs.tail (t.inc cur) := by
+  have size := pos.1
+  have small : (m.env cur).toNat < 2^30 := by
+    have := reader_end d.size valid
+    have := d.address
+    omega
+  have next : ((t.inc cur).env cur).toNat = (m.env cur).toNat + 1 := by
+    simp only [Machine.inc,Machine.set,Wasm.store,ite_true,eq,increment_exact small]
+  unfold Position
+  rw [next,← List.tail_drop,pos.2,List.length_tail]
+  exact ⟨by omega,rfl⟩
+
+/-- The number of outstanding visits is tied to the unconsumed suffixes.
+Zip shares one position and keeps the shorter length in a second local.
+Merge maintains two positions, even when both readers are the same. -/
+private def Progress (d : Setup) (tr : Traversal) (cur k : Nat) (rest : Tails) (m : Machine) : Prop :=
+  match tr with
+  | .each r _ => Position d r cur rest.1 m ∧ k = rest.1.length
+  | .zip r q .. => Position d r cur rest.1 m ∧ Position d q cur rest.2 m ∧
+    k = min rest.1.length rest.2.length ∧
+      (m.env (cur+1)).toNat = min (Stream.readAt d.rs r).length (Stream.readAt d.rs q).length
+  | .merge r q .. => Position d r cur rest.1 m ∧ Position d q (cur+1) rest.2 m ∧
+    k = rest.1.length + rest.2.length
+  | .times n => (m.env cur).toNat + k = n
+
+variable {tr : Traversal} {k : Nat} {rest : Tails}
+
+private theorem trips_eq (safe : tr.scoped d.p.readers d.p.slots = true)
+    (ok : Agrees d.p d.before s m) :
+    tr.trips (fun r => (m.env (lenSlot r)).toNat) = tr.visits d.rs := by
+  cases tr <;> simp only [Traversal.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
+  · exact length_eq ok safe.1
+  · simp [Traversal.trips,Traversal.visits,Traversal.inputs,Traversal.count,length_eq ok safe.1,
+      length_eq ok safe.2.1]
+  · simp [Traversal.trips,Traversal.visits,Traversal.inputs,Traversal.count,length_eq ok safe.1.1,
+      length_eq ok safe.1.2.1]
+  · rfl
+
+private theorem Progress.done (pos : Progress d tr cur k rest m)
+    (safe : tr.scoped d.p.readers d.p.slots = true) (ok : Agrees d.p d.before s m) :
+    m.done tr cur = decide (k = 0) := by
+  apply Bool.eq_iff_iff.mpr
+  cases tr <;> simp only [Progress,Position,Traversal.scoped,Bool.and_eq_true,
+    decide_eq_true_eq] at pos safe
+  · simp [Machine.done,length_eq ok safe.1]
+    omega
+  · simp [Machine.done]
+    omega
+  · simp [Machine.done,length_eq ok safe.1.1,length_eq ok safe.1.2.1]
+    omega
+  · simp [Machine.done,BitVec.toNat_ofNat,Nat.mod_eq_of_lt safe]
+    omega
+
+private theorem Progress.resume (pos : Progress d tr cur k rest (m.next tr cur))
+    (high : d.p.first ≤ cur) (kept : Keeps d.p (cur+tr.temps) m t) :
+    Progress d tr cur k rest (t.next tr cur) := by
+  have same := kept cur high (.inl (by cases tr <;> simp [Traversal.temps]))
+  cases tr with
+  | merge =>
+    have other := kept (cur+1) (by omega) (.inl (by simp [Traversal.temps]))
+    exact ⟨pos.1.same same,pos.2.1.same other,pos.2.2⟩
+  | zip =>
+    have other := kept (cur+1) (by omega) (.inl (by simp [Traversal.temps]))
+    simp only [Progress,Position,Machine.next,Machine.inc,Machine.set,Wasm.store,ite_true,
+      ite_eq_right (show cur+1 ≠ cur by omega),same,other] at pos ⊢
+    exact pos
+  | each | times =>
+    simp only [Progress,Position,Machine.next,Machine.inc,Machine.set,Wasm.store,ite_true,same] at pos ⊢
+    exact pos
+
+private theorem toNat_min (x y : Word) : (min x y).toNat = min x.toNat y.toNat := by
+  simp only [BitVec.min_def,BitVec.le_def,Nat.min_def]
+  split <;> rfl
+
+private theorem begin_loop (ok : Agrees d.p d.before s m)
+    (safe : tr.scoped d.p.readers d.p.slots = true)
+    (high : d.p.first ≤ cur) (space : cur + tr.temps ≤ d.p.locals) :
+    Agrees d.p d.before s (m.startLoop tr cur) ∧ Keeps d.p cur m (m.startLoop tr cur) ∧
+      Progress d tr cur (tr.visits d.rs) (tr.inputs d.rs) (m.startLoop tr cur) := by
+  have one := ok.cursor d.reserved high 0
+  have keep : Keeps d.p cur m (m.set cur 0) := Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,by
+    cases tr <;> simp only [Traversal.temps] at space <;> omega⟩)
+  cases tr with
+  | merge =>
+    simp only [Traversal.temps] at space
+    have two := one.cursor d.reserved (cur := cur+1) (by omega) 0
+    refine ⟨two,keep.trans (Keeps.set _ _ _ (.inr (by omega))),?_⟩
+    simp [Progress,Position,Machine.startLoop,Machine.set,Wasm.store,Traversal.inputs,
+      Traversal.visits,Traversal.count]
+  | zip r q x y =>
+    simp only [Traversal.temps] at space
+    obtain ⟨vr,vq,_⟩ := of_decide_eq_true safe
+    have two := one.cursor d.reserved (cur := cur+1) (by omega)
+      (min (m.env (lenSlot r)) (m.env (lenSlot q)))
+    refine ⟨two,keep.trans (Keeps.set _ _ _ (.inr (by omega))),?_⟩
+    simp [Progress,Position,Machine.startLoop,Machine.set,Wasm.store,Traversal.inputs,
+      Traversal.visits,Traversal.count,toNat_min,length_eq ok vr,length_eq ok vq]
+  | each | times =>
+    refine ⟨one,keep,?_⟩
+    simp [Progress,Position,Machine.startLoop,Machine.set,Wasm.store,Traversal.inputs,
+      Traversal.visits,Traversal.count]
+
+private theorem next_loop (ok : Agrees d.p d.before s m)
+    (high : d.p.first ≤ cur) (space : cur + tr.temps ≤ d.p.locals) :
+    Agrees d.p d.before s (m.next tr cur) ∧ Keeps d.p cur m (m.next tr cur) := by
+  cases tr with
+  | merge => exact ⟨ok,Keeps.refl _⟩
+  | each | zip | times =>
+    simp only [Traversal.temps] at space
+    exact ⟨ok.cursor d.reserved high _,Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,by omega⟩)⟩
+
+/-- Writing a binding or temporary head cannot disturb either cursor. -/
+private structure Bound (d : Setup) (cur : Nat) (start : Machine) (s : State) (m : Machine) : Prop where
+  ok : Agrees d.p d.before s m
+  keep : Keeps d.p cur start m
+  one : m.env cur = start.env cur
+  two : m.env (cur+1) = start.env (cur+1)
+
+private theorem Agrees.bound (ok : Agrees d.p d.before s m) (cur : Nat) : Bound d cur m s m :=
+  ⟨ok,Keeps.refl _,rfl,rfl⟩
+
+private theorem Bound.bind (h : Bound d cur m s t) (high : d.p.first ≤ cur)
+    {i : Nat} (valid : 4 + d.p.readers ≤ i ∧ i < d.p.slots) (v : Word) :
+    Bound d cur m (s.write i v) (t.set i v) := by
+  have := count_lt_first d.p
+  refine ⟨h.ok.set valid v,h.keep.trans (Keeps.set _ _ _ (.inl (Nat.le_of_lt valid.2))),?_,?_⟩
+  · simp [Machine.set,Wasm.store,show cur ≠ i by omega,h.one]
+  · simp [Machine.set,Wasm.store,show cur + 1 ≠ i by omega,h.two]
+
+private theorem Bound.head (h : Bound d cur m s t) (high : d.p.first ≤ cur)
+    {i : Nat} (range : cur+2 ≤ i ∧ i < d.p.locals) (v : Word) : Bound d cur m s (t.set i v) := by
+  refine ⟨h.ok.cursor d.reserved (by omega) v,h.keep.trans (Keeps.set _ _ _ (.inr (by omega))),?_,?_⟩
+  · simp [Machine.set,Wasm.store,show cur ≠ i by omega,h.one]
+  · simp [Machine.set,Wasm.store,show cur + 1 ≠ i by omega,h.two]
+
+private def Advanced (d : Setup) (tr : Traversal) (cur k : Nat) (rest : Tails) (s : State)
+    (m : Machine) (tail : Tails) (v : State) : Prop :=
+  ∃ t, Agrees d.p d.before v t ∧ Keeps d.p cur m t ∧
+    Progress d tr cur k tail (t.next tr cur) ∧
+    ∀ a, Allowed d a → m.advance d.p a tr cur = some (t,tr.advanceFee rest s)
+
+private theorem Bound.left {r q x y i : Nat} {e : Wasm.Expr} {v : State}
+    (h : Bound d cur m v t) (high : d.p.first ≤ cur) (space : cur + 4 ≤ d.p.locals)
+    (valid : r < d.p.readers) (live : 0 < rest.1.length)
+    (pos : Progress d (.merge r q x y e i) cur (k+1) rest m)
+    (act : ∀ a, Allowed d a → m.advance d.p a (.merge r q x y e i) cur =
+      some (t.inc cur,(Traversal.merge r q x y e i).advanceFee rest s)) :
+    Advanced d (.merge r q x y e i) cur k rest s m (rest.1.tail,rest.2) v := by
+  obtain ⟨l,r',n⟩ := pos
+  refine ⟨t.inc cur,h.ok.cursor d.reserved high _,
+    h.keep.trans (Keeps.set _ _ _ (.inr (by omega))),⟨l.inc valid live h.one,?_,?_⟩,act⟩
+  · apply r'.same
+    simp [Machine.next,Machine.inc,Machine.set,Wasm.store,h.two]
+  · simp only [List.length_tail]
+    omega
+
+private theorem Bound.right {r q x y i : Nat} {e : Wasm.Expr} {v : State}
+    (h : Bound d cur m v t) (high : d.p.first ≤ cur) (space : cur + 4 ≤ d.p.locals)
+    (valid : q < d.p.readers) (live : 0 < rest.2.length)
+    (pos : Progress d (.merge r q x y e i) cur (k+1) rest m)
+    (act : ∀ a, Allowed d a → m.advance d.p a (.merge r q x y e i) cur =
+      some (t.inc (cur+1),(Traversal.merge r q x y e i).advanceFee rest s)) :
+    Advanced d (.merge r q x y e i) cur k rest s m (rest.1,rest.2.tail) v := by
+  obtain ⟨l,r',n⟩ := pos
+  refine ⟨t.inc (cur+1),h.ok.cursor d.reserved (by omega) _,
+    h.keep.trans (Keeps.set _ _ _ (.inr (by omega))),⟨?_,r'.inc valid live h.two,?_⟩,act⟩
+  · apply l.same
+    simp [Machine.next,Machine.inc,Machine.set,Wasm.store,h.one]
+  · simp only [List.length_tail]
+    omega
+
+/-- A merge stores only existing heads. The physical comparison uses
+private temporaries, leaving the shadowed logical registers unchanged. -/
+private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v : State}
+    (high : d.p.first ≤ cur) (space : cur+4 ≤ d.p.locals)
+    (safe : (Traversal.merge r q x y e i).scoped d.p.readers d.p.slots = true)
+    (ok : Agrees d.p d.before s m)
+    (pos : Progress d (.merge r q x y e i) cur (k+1) rest m)
+    (step : (Traversal.merge r q x y e i).advance rest s = some (tail,v)) :
+    Advanced d (.merge r q x y e i) cur k rest s m tail v := by
+  simp only [Traversal.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
+  obtain ⟨⟨vr,vq,_,_,binding⟩,read⟩ := safe
+  have l := pos.1
+  have r' := pos.2.1
+  have n := pos.2.2
+  have sizeL := l.1
+  have sizeR := r'.1
+  let left := rest.1.headD 0
+  let right := rest.2.headD 0
+  by_cases live : 0 < rest.1.length
+  · let ml := m.set (cur+2) left
+    have saved : Bound d cur m s ml := (ok.bound cur).head high (by omega) left
+    have go : (m.env cur).toNat < (m.env (lenSlot r)).toNat := by
+      rw [length_eq ok vr]; omega
+    have first (a) (watch : Allowed d a) : m.load d.p a r cur = some left :=
+      load_eq ok watch vr (l.hit live)
+    have yes : rest.1.isEmpty = false := by simp [List.length_pos_iff.mp live]
+    by_cases more : 0 < rest.2.length
+    · let mr := ml.set (cur+3) right
+      have both : Bound d cur m s mr := saved.head high (by omega) right
+      have has : (ml.env (cur+1)).toNat < (ml.env (lenSlot q)).toNat := by
+        rw [length_eq saved.ok vq,saved.two]; omega
+      have second (a) (watch : Allowed d a) : ml.load d.p a q (cur+1) = some right :=
+        load_eq saved.ok watch vq ((r'.same saved.two).hit more)
+      have yes' : rest.2.isEmpty = false := by simp [List.length_pos_iff.mp more]
+      have valL : mr.env (cur+2) = left := by simp [mr,ml,Machine.set,Wasm.store]
+      have valR : mr.env (cur+3) = right := by simp [mr,Machine.set,Wasm.store]
+      let env := Wasm.store (Wasm.store s.env x left) y right
+      have comp : (heads cur x y e).eval mr.env = e.eval env :=
+        heads_eval read both.ok.locals valL valR
+      have fee : (heads cur x y e).spent mr.env = e.spent env :=
+        heads_spent read both.ok.locals valL valR
+      simp only [Traversal.advance,yes,yes',Bool.false_eq_true,ite_false] at step
+      change (e.eval env).bind _ = _ at step
+      cases result : e.eval env with
+      | none => simp [result] at step
+      | some z =>
+        have act (a) (watch : Allowed d a) :
+            m.advance d.p a (.merge r q x y e i) cur = some
+              ((if z = 0 then (mr.set i right).inc (cur+1) else (mr.set i left).inc cur),
+                (Traversal.merge r q x y e i).advanceFee rest s) := by
+          dsimp only [mr,ml] at has second comp valL valR fee ⊢
+          simp only [Machine.advance,ite_eq_left go,first a watch,bind,Option.bind_some,
+            ite_eq_left has,second a watch,comp,result,valL,valR,fee,Traversal.advanceFee,
+            yes,yes',Bool.false_eq_true,ite_false]
+          rfl
+        by_cases zero : z = 0
+        · simp only [result,Option.bind_some,ite_eq_left zero] at step
+          cases step
+          exact (both.bind high binding right).right high space vq more pos
+            (fun a watch => by simpa only [ite_eq_left zero] using act a watch)
+        · simp only [result,Option.bind_some,ite_eq_right zero] at step
+          cases step
+          exact (both.bind high binding left).left high space vr live pos
+            (fun a watch => by simpa only [ite_eq_right zero] using act a watch)
+    · have no : rest.2.isEmpty = true := by
+        rw [List.isEmpty_iff,← List.length_eq_zero_iff]
+        omega
+      have done : ¬(ml.env (cur+1)).toNat < (ml.env (lenSlot q)).toNat := by
+        rw [length_eq saved.ok vq,saved.two]; omega
+      have value : ml.env (cur+2) = left := by simp [ml,Machine.set,Wasm.store]
+      simp only [Traversal.advance,no,ite_true] at step
+      cases step
+      apply (saved.bind high binding left).left high space vr live pos
+      intro a watch
+      dsimp only [ml] at done value ⊢
+      simp only [Machine.advance,ite_eq_left go,first a watch,bind,Option.bind_some,
+        ite_eq_right done,value,Traversal.advanceFee,yes,no,Bool.false_eq_true,ite_false,ite_true]
+      rfl
+  · have more : 0 < rest.2.length := by omega
+    have no : rest.1.isEmpty = true := by
+      rw [List.isEmpty_iff,← List.length_eq_zero_iff]
+      omega
+    have yes : rest.2.isEmpty = false := by simp [List.length_pos_iff.mp more]
+    have done : ¬(m.env cur).toNat < (m.env (lenSlot r)).toNat := by
+      rw [length_eq ok vr]; omega
+    have saved := (ok.bound cur).head high (i := cur+3) (by omega) right
+    simp only [Traversal.advance,yes,no,Bool.false_eq_true,ite_false,ite_true] at step
+    cases step
+    apply (saved.bind high binding right).right high space vq more pos
+    intro a watch
+    have read : m.load d.p a q (cur+1) = some right := load_eq ok watch vq (r'.hit more)
+    have value : (m.set (cur+3) right).env (cur+3) = right := by simp [Machine.set,Wasm.store]
+    simp only [Machine.advance,ite_eq_right done,read,bind,Option.bind_some,value,
+      Traversal.advanceFee,no,ite_true]
+    rfl
+
+private theorem advance_sound {tail : Tails} {v : State}
+    (high : d.p.first ≤ cur) (space : cur+tr.temps ≤ d.p.locals)
+    (safe : tr.scoped d.p.readers d.p.slots = true) (ok : Agrees d.p d.before s m)
+    (pos : Progress d tr cur (k+1) rest m) (step : tr.advance rest s = some (tail,v)) :
+    Advanced d tr cur k rest s m tail v := by
+  cases tr with
+  | merge => exact merge_sound high space safe ok pos step
+  | each r i =>
+    obtain ⟨valid,binding⟩ := of_decide_eq_true safe
+    obtain ⟨l,remaining⟩ := pos
+    have live : 0 < rest.1.length := by omega
+    cases step
+    have out := (ok.bound cur).bind high binding (rest.1.headD 0)
+    refine ⟨_,out.ok,out.keep,⟨l.inc valid live out.one,?_⟩,?_⟩
+    · simp only [List.length_tail]
+      omega
+    · intro a watch
+      simp only [Machine.advance,load_eq ok watch valid (l.hit live)]
+      rfl
+  | zip r q x y =>
+    obtain ⟨vr,vq,xlo,xhi,bindY⟩ := of_decide_eq_true safe
+    obtain ⟨l,r',remaining,cached⟩ := pos
+    have live : 0 < rest.1.length := by omega
+    have more : 0 < rest.2.length := by omega
+    cases step
+    have first := (ok.bound cur).bind high ⟨xlo,xhi⟩ (rest.1.headD 0)
+    have out := first.bind high bindY (rest.2.headD 0)
+    refine ⟨_,out.ok,out.keep,⟨l.inc vr live out.one,r'.inc vq more out.one,?_,?_⟩,?_⟩
+    · simp only [List.length_tail]
+      omega
+    · have preserve (m : Machine) : (m.inc cur).env (cur+1) = m.env (cur+1) := by
+        simp [Machine.inc,Machine.set,Wasm.store]
+      simp only [Machine.next,preserve,out.two,cached]
+    · intro a watch
+      have second := load_eq first.ok watch vq ((r'.same first.one).hit more)
+      simp only [Machine.advance,load_eq ok watch vr (l.hit live),bind,Option.bind_some,second]
+      rfl
+  | times n =>
+    have small : n < 2^32 := of_decide_eq_true safe
+    change (m.env cur).toNat + (k+1) = n at pos
+    cases step
+    refine ⟨m,ok,Keeps.refl _,?_,fun _ _ => rfl⟩
+    have inc : (m.env cur + 1).toNat = (m.env cur).toNat + 1 := increment_fits (by omega)
+    simp only [Progress,Machine.next,Machine.inc,Machine.set,Wasm.store,ite_true,inc]
+    omega
+
+private theorem advance_sink {tail : Tails} {v : State}
+    (step : tr.advance rest s = some (tail,v)) : v.sink = s.sink := by
+  cases tr with
+  | each | zip | times => cases step; rfl
+  | merge r q x y e i =>
+    simp only [Traversal.advance] at step
+    split at step
+    · cases step; rfl
+    split at step
+    · cases step; rfl
+    cases result : e.eval (Wasm.store (Wasm.store s.env x (rest.1.headD 0)) y (rest.2.headD 0))
+    with
+    | none => rw [result] at step; contradiction
+    | some z =>
+      simp only [result,bind,Option.bind_some] at step
+      split at step <;> cases step <;> rfl
+
+/-- One loop induction handles all traversals. The body keeps the
+reserved cursor locals unchanged. A break consumes neither the next
+visit nor the charge for its guard. -/
+private theorem visits_sound {b : Code}
+    (high : d.p.first ≤ cur) (space : cur + tr.temps ≤ d.p.locals)
+    (safe : tr.scoped d.p.readers d.p.slots = true)
+    (body : Sim d (cur+tr.temps) (b.meter d.rs)
+      (fun a => executeMeter d.p a b (cur+tr.temps)))
+    (k : Nat) (rest : Tails) (acc : Cost) :
+    Sim d cur (fun s => meterVisits tr (b.meter d.rs) k rest s acc)
+      (fun a m => loopMeter d.p a tr cur (executeMeter d.p a b (cur+tr.temps)) k m acc)
+      (Progress d tr cur k rest) := by
+  induction k generalizing rest acc with
+  | zero =>
     intro s r fee run
     cases run
     refine ⟨Nat.le_refl _,?_⟩
-    intro m known pos _
-    refine ⟨m,known,Keeps.refl _,?_⟩
-    intro a _
-    have done : (m.env cur).toNat ≥ (m.env (lenSlot reader)).toNat := by
-      rw [length_eq known valid]
-      exact Nat.le_of_eq pos.1.symm
-    simp only [List.length_nil,loopMeter,ite_eq_left done]
-  | cons v vs ih =>
+    intro m ok pos _
+    exact ⟨m,ok,Keeps.refl _,fun a _ => by simp [loopMeter,pos.done safe ok]⟩
+  | succ k ih =>
     intro s r fee run
     dsimp only at run
     rw [meterVisits] at run
-    generalize step : b.meter d.rs (s.write i v) = pair
-    obtain ⟨result,spent⟩ := pair
-    cases result with
-    | none => simp [step] at run
-    | some u =>
-      obtain ⟨first,executeBody⟩ := body step
-      have start {m : Machine} (known : Agrees d.p d.before s m)
-          (pos : Position d reader cur (v::vs) m) (fit : u.sink.high ≤ d.width) :
-          ∃ w, Agrees d.p d.before u w ∧ Keeps d.p (cur+1) (m.set i v) w ∧
-            Keeps d.p cur m w ∧ ∀ a, Allowed d a →
-              loopMeter d.p a reader cur i (executeMeter d.p a b (cur+1)) (v::vs).length m acc =
-                if u.stopped then (some {w with stopped := false},throughBody acc spent)
-                else loopMeter d.p a reader cur i (executeMeter d.p a b (cur+1))
-                  vs.length (w.inc cur) (visit acc spent) := by
-        obtain ⟨n,remaining⟩ := pos
-        rw [List.length_cons] at n
-        have hit : (Stream.readAt d.rs reader)[(m.env cur).toNat]? = some v := by
-          rw [← List.head?_drop,remaining]
-          rfl
-        obtain ⟨w,hw,keep,visitBody⟩ := executeBody (known.set binding v) trivial fit
-        have init : Keeps d.p cur m (m.set i v) := Keeps.set _ _ _ (.inl (Nat.le_of_lt binding.2))
-        refine ⟨w,hw,keep,init.trans keep.down,?_⟩
-        intro a watch
-        have go : ¬(m.env cur).toNat ≥ (m.env (lenSlot reader)).toNat := by
-          rw [length_eq known valid]
-          omega
-        simp only [List.length_cons,loopMeter,ite_eq_right go,load_eq known watch valid hit,
-          visitBody a watch,hw.stop]
-      cases halted : u.stopped with
-      | true =>
-        simp only [step,halted,ite_true,Prod.mk.injEq,Option.some.injEq] at run
-        obtain ⟨rfl,rfl⟩ := run
-        refine ⟨first,?_⟩
-        intro m known pos fit
-        obtain ⟨w,hw,_,keep,finish⟩ := start known pos fit
-        refine ⟨_,hw.signal false,keep,?_⟩
-        intro a watch
-        dsimp only
-        rw [finish a watch,ite_eq_left halted,body_cost]
-      | false =>
-        simp only [step,halted,Bool.false_eq_true,ite_false,← test_visit] at run
-        obtain ⟨tail,executeRest⟩ := ih (visit acc spent) run
-        refine ⟨Nat.le_trans first tail,?_⟩
-        intro m known pos fit
-        obtain ⟨w,hw,keep,prior,visitBody⟩ := start known pos (Nat.le_trans tail fit)
-        obtain ⟨n,remaining⟩ := pos
-        rw [List.length_cons] at n
-        have same : w.env cur = m.env cur := by
-          rw [keep cur high (.inl (Nat.lt_succ_self _))]
-          have := count_lt_first d.p
-          simp [Machine.set,Wasm.store,show cur ≠ i by omega]
-        have next : ((w.inc cur).env cur).toNat = (m.env cur).toNat + 1 := by
-          have bound := reader_end d.size valid
-          have small := d.address
-          simp only [Machine.inc,Machine.set,Wasm.store,ite_true,same]
-          exact increment_exact (by omega)
-        have pos' : Position d reader cur vs (w.inc cur) := by
-          unfold Position
-          rw [next,← List.tail_drop,remaining,List.tail_cons]
-          exact ⟨by omega,rfl⟩
-        have advanced : Agrees d.p d.before u (w.inc cur) := hw.cursor d.reserved high _
-        obtain ⟨last,result,preserved,finish⟩ := executeRest advanced pos' fit
-        have inc : Keeps d.p cur w (w.inc cur) := Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,inside⟩)
-        refine ⟨last,result,(prior.trans inc).trans preserved,?_⟩
-        intro a watch
-        simpa only [visitBody a watch,halted,Bool.false_eq_true,ite_false] using finish a watch
+    generalize move : tr.advance rest s = o at run
+    rcases o with _ | ⟨tail,v⟩
+    · simp at run
+    dsimp only at run
+    generalize step : b.meter d.rs v = pair at run
+    rcases pair with ⟨(_ | u),spent⟩
+    · simp at run
+    obtain ⟨first,executeBody⟩ := body step
+    rw [advance_sink move] at first
+    let done := appendCost (appendCost acc (tr.advanceFee rest s))
+      {spent with control := spent.control + 2}
+    let more := {done with ops := done.ops + tr.back}
+    have start {m : Machine} (known : Agrees d.p d.before s m)
+        (pos : Progress d tr cur (k+1) rest m) (fit : u.sink.high ≤ d.width) :
+        ∃ w, Agrees d.p d.before u w ∧ Keeps d.p cur m w ∧
+          Progress d tr cur k tail (w.next tr cur) ∧ ∀ a, Allowed d a →
+          loopMeter d.p a tr cur (executeMeter d.p a b (cur+tr.temps)) (k+1) m acc =
+            if u.stopped then (some {w with stopped := false},done)
+            else loopMeter d.p a tr cur (executeMeter d.p a b (cur+tr.temps))
+              k (w.next tr cur) more := by
+      obtain ⟨n,hn,advanceKeep,pending,advance⟩ := advance_sound high space safe known pos move
+      obtain ⟨w,hw,keep,visitBody⟩ := executeBody hn trivial fit
+      refine ⟨w,hw,advanceKeep.trans keep.down,pending.resume high keep,?_⟩
+      intro a watch
+      simp only [loopMeter,pos.done safe known,advance a watch,visitBody a watch,hw.stop,
+        Nat.succ_ne_zero,decide_false,Bool.false_eq_true,ite_false]
+      rfl
+    cases halted : u.stopped with
+    | true =>
+      simp only [halted,ite_true,Prod.mk.injEq,Option.some.injEq] at run
+      obtain ⟨rfl,rfl⟩ := run
+      refine ⟨first,?_⟩
+      intro m known pos fit
+      obtain ⟨w,hw,keep,_,finish⟩ := start known pos fit
+      exact ⟨_,hw.signal false,keep,fun a watch => (finish a watch).trans (ite_eq_left halted)⟩
+    | false =>
+      simp only [halted,Bool.false_eq_true,ite_false] at run
+      obtain ⟨last,executeRest⟩ := ih tail more run
+      refine ⟨Nat.le_trans first last,?_⟩
+      intro m known pos fit
+      obtain ⟨w,hw,keep,pending,visitBody⟩ := start known pos (Nat.le_trans last fit)
+      obtain ⟨advanced,inc⟩ := next_loop hw high space
+      obtain ⟨out,result,preserved,finish⟩ := executeRest advanced pending fit
+      refine ⟨out,result,(keep.trans inc).trans preserved,?_⟩
+      intro a watch
+      simpa only [visitBody a watch,halted,Bool.false_eq_true,ite_false] using finish a watch
 
 /-- The tee writes the temporary on both paths. A miss does no load, even
 for an index whose byte shift would wrap. Both arms can reuse the temporary. -/
@@ -560,22 +874,21 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     exact probe_sound high (by omega) valid binding read
       (hy cur left (fun yes => marks (.inl yes)) high (by omega))
       (hn cur right (fun yes => marks (.inr yes)) high (by omega))
-  | scan reader i b ih =>
+  | loop tr b ih =>
     rw [Code.temps] at space
-    simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
-    have inside : cur < d.p.locals := by omega
+    obtain ⟨allowed,good⟩ := Bool.and_eq_true_iff.mp safe
+    have room : cur + tr.temps ≤ d.p.locals := by omega
     intro s r fee run
-    obtain ⟨size,scan⟩ := visits_sound (b := b) high inside safe.1.1 safe.1.2
-      (ih (cur+1) safe.2 marks (by omega) (by omega)) (Stream.readAt d.rs reader) startScan run
+    obtain ⟨size,scan⟩ := visits_sound (b := b) high room allowed
+      (ih (cur+tr.temps) good marks (by omega) (by omega))
+      (tr.visits d.rs) (tr.inputs d.rs) tr.setup run
     refine ⟨size,?_⟩
     intro m known _ fits
-    have pos : Position d reader cur (Stream.readAt d.rs reader) (m.set cur 0) := by
-      simp [Position,Machine.set,Wasm.store]
-    obtain ⟨t,ht,ct,finish⟩ := scan (known.cursor d.reserved high 0) pos fits
-    have init : Keeps d.p cur m (m.set cur 0) := Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,inside⟩)
+    obtain ⟨ready,init,pos⟩ := begin_loop known allowed high room
+    obtain ⟨t,ht,ct,finish⟩ := scan ready pos fits
     refine ⟨t,ht,init.trans ct,?_⟩
     intro a watch
-    simpa only [executeMeter,length_eq known safe.1.1] using finish a watch
+    simpa only [executeMeter,trips_eq allowed known] using finish a watch
 
 private theorem initial_agrees (p : Plan) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) (positive : 0 < p.readers)

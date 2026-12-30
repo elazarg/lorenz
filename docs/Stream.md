@@ -63,7 +63,8 @@ The caller's `upto` still limits the requested output allocation.
 - `for x in a, y in b prefer x <= y as item { emit dst item; }` merges
   by comparing the two heads. Nonzero picks the left. Once a reader is
   exhausted, the other supplies the remaining words. The head names are
-  visible only in the comparison. See `examples/merge.lor`.
+  visible only in the comparison. See `examples/merge.lor` or try
+  [both traversals in WebAssembly](Plugins.md#zip-or-merge-two-inputs).
 - `if index x = i in table { emit dst x; } else { set misses = misses + 1; }`
   binds the word at the zero-based index in the success branch. An invalid
   index follows the else branch. See `examples/gather.lor` or the

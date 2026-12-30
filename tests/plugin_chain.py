@@ -101,7 +101,8 @@ def grants(steps, cells, full):
     yield steps, cells, 1, 1, True
     if full:
         yield steps - 1, cells, 1, 1, True
-        yield steps, cells - 1, 1, 1, True
+        if cells:
+            yield steps, cells - 1, 1, 1, True
         yield steps, cells, 0, 1, True
         yield steps, cells, 1, 0, True
         yield steps, cells, 1, 2, False
@@ -115,7 +116,8 @@ def compare(source, wasm, extra, meter, bill, rows, replies, readers, params,
     cap = bill["ops"]
     if trace:
         text = invoke("price", source, *lengths, *extra)
-        expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={middle}", text)
+        extra_room = "" if middle is None else f" intermediate<={middle}"
+        expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1" + extra_room, text)
         cap = request_ops(source, wasm, lengths, extra)
     for work, room, depth, calls, ack in grants(steps, cells, full):
         denied = work < steps or room < cells or not depth

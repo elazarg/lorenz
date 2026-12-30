@@ -1,0 +1,27 @@
+// Two scans give one iteration per output word. Look up the available heads each time.
+stream mergeSorted(mut array dst, array a, array b)
+    budget steps 17*(len(a) + len(b)) + 6 width len(a) + len(b) {
+  let i = 0;
+  let j = 0;
+  for unused in a {
+    // i cannot yet have consumed every item of a.
+    if index x = i in a {
+      if index y = j in b {
+        if x <= y { emit dst x; set i = i + 1; }
+        else { emit dst y; set j = j + 1; }
+      } else { emit dst x; set i = i + 1; }
+    }
+  }
+  for unused in b {
+    if index x = i in a {
+      if index y = j in b {
+        if x <= y { emit dst x; set i = i + 1; }
+        else { emit dst y; set j = j + 1; }
+      } else { emit dst x; set i = i + 1; }
+    } else if index y = j in b {
+      emit dst y;
+      set j = j + 1;
+    }
+  }
+}
+plugin mergeSorted upto 4096 accept 1 publish with quota(Calls);

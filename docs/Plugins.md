@@ -351,6 +351,35 @@ request list is valid and can publish `[]`.
 [Measurements](../experiments/review/lookup/README.md) compare this
 with a scan that breaks at the requested position.
 
+## Zip or merge two inputs
+
+The [interleaver](../examples/plugins/interleave.lor) reads a pair of
+samples at a time. It computes the shorter length once and never reads
+an unpaired sample. The [merge client](../examples/plugins/merge.lor)
+uses the unchanged [library](../lib/merge.lorlib). It compares the two
+current heads, takes the left on ties and drains the remaining reader
+when the other ends. Use ascending unsigned inputs for ascending output.
+
+```sh
+"$l" compile examples/plugins/interleave.lor "$dir/stereo.wasm" --pages 1 --ops 160000
+node tools/plugin.mjs "$dir/stereo.wasm" 1,5,8 --reader 2,5 25 11 1 1
+"$l" compile examples/plugins/merge.lor "$dir/merge.wasm" --pages 1 --ops 390000
+node tools/plugin.mjs "$dir/merge.wasm" 1,5,8 --reader 2,5 49 11 1 1
+```
+
+The two calls publish `[1,2,5,5]` and `[1,2,5,5,8]` respectively.
+Both clients use `accept 1` because neither stream returns a validity
+word. The [merge theorem](../Proofs/MergePlugin.lean) identifies exactly
+when the submitted binary calls the host and proves the proposed words
+equal Lean's `List.merge` even if the host refuses.
+
+For input lengths `a` and `b`, the compiler bounds visits by `min(a,b)`
+for zip and `a+b` for merge. These examples reserve source budgets
+using `max(a,b)`. With lengths 1 and 4,096 the zip checks out at 99
+guest operations but reserves 24,583 source steps. The
+[comparison](../experiments/traversal/README.md) shows both prices
+and a replacement merge provider that charges by the sum.
+
 ## Choose what a return word means
 
 [Gather](../lib/gather.lorlib) returns a count of misses. A complete
@@ -671,9 +700,10 @@ locals and stack resources. They exclude input staging, compilation,
 instantiation, host work and scheduling. A call credit limits attempts.
 A host that needs a deadline must enforce its own.
 
-This target supports ordinary scans of any reader, including nested
-scans, along with word parameters, linked scalar helpers, local
-assignments, conditionals, checked indexed reads and emissions. A `finish` uses one additional local per function
+This target supports single-reader scans, zip and merge in any nesting
+order, along with word parameters, linked scalar helpers, local
+assignments, conditionals, checked indexed reads and emissions.
+A `finish` uses one additional local per function
 for the output checkpoint. Both gates accept sums, products and `bits(n)`. The
 compiler also handles maxima inferred from branches. For example, a
 stream that copies the input or emits two words needs `n + max(n, 2)`
@@ -684,8 +714,7 @@ cannot find a single switch, the guest compares the two values. A
 The guest checks length before evaluating either price. Each expanded
 gate must fit the expression limits of 32,768 nodes and depth 512.
 The input, scratch and 32-bit step ceiling must fit at the declared
-limit. General owning pools, zip and
-merge are outside this open target. A closed pool still uses its
+limit. General owning pools are outside this open target. A closed pool still uses its
 [receipt ABI](Compiler.md). A comma-separated list of decimal words
 on the source command line is limited to 4,096 words. For byte files
 the input count must fit an unsigned word. The guest length limit

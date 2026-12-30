@@ -44,6 +44,28 @@ theorem count (ok : s.Scoped readers slots) : s.locals.size ≤ slots - (4 + rea
 
 end State.Scoped
 
+theorem Traversal.advance_scoped {readers slots : Nat} {s u : State} {t : Traversal}
+    {rest next : Tails} (safe : t.scoped readers slots = true) (before : s.Scoped readers slots)
+    (run : t.advance rest s = some (next,u)) : u.Scoped readers slots := by
+  cases t <;> simp only [Traversal.scoped, Bool.and_eq_true, decide_eq_true_eq] at safe
+  case each =>
+    cases run
+    exact before.write (by omega) _
+  case zip =>
+    cases run
+    exact (before.write (by omega) _).write (by omega) _
+  case merge =>
+    simp only [Traversal.advance] at run
+    split at run
+    · cases run; exact before.write (by omega) _
+    split at run
+    · cases run; exact before.write (by omega) _
+    obtain ⟨_,_,step⟩ := Option.bind_eq_some_iff.mp run
+    split at step <;> cases step <;> exact before.write (by omega) _
+  case times =>
+    cases run
+    exact before
+
 theorem Code.eval_scoped {readers slots : Nat} {rs : Stream.Readers} {s t : State} {p : Code}
     (safe : p.scoped readers slots = true) (before : s.Scoped readers slots)
     (run : p.eval rs s = some t) : t.Scoped readers slots := by
@@ -77,19 +99,20 @@ theorem Code.eval_scoped {readers slots : Nat} {rs : Stream.Readers} {s t : Stat
     split at arm
     · exact ha safe.1.2 (before.write safe.1.1.1.2 _) arm
     exact hb safe.2 before arm
-  | scan reader i b body =>
-    simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
-    have loop (ys : List Word) (a : State) (ok : a.Scoped readers slots)
-        (exec : visits i (b.eval rs) ys a = some t) : t.Scoped readers slots := by
-      induction ys generalizing a with
-      | nil => cases exec; exact ok
-      | cons v vs ih =>
-        obtain ⟨u,head,tail⟩ := Option.bind_eq_some_iff.mp exec
-        have middle := body safe.2 (ok.write safe.1.2 v) head
+  | loop tr b body =>
+    simp only [Code.scoped, Bool.and_eq_true] at safe
+    have go (n : Nat) (rest : Tails) (a : State) (ok : a.Scoped readers slots)
+        (exec : visits tr (b.eval rs) n rest a = some t) : t.Scoped readers slots := by
+      induction n generalizing rest a with
+      | zero => cases exec; exact ok
+      | succ n ih =>
+        obtain ⟨⟨next,s'⟩,step,more⟩ := Option.bind_eq_some_iff.mp exec
+        obtain ⟨u,head,tail⟩ := Option.bind_eq_some_iff.mp more
+        have middle := body safe.2 (Traversal.advance_scoped safe.1 ok step) head
         split at tail
         · cases tail; exact middle
-        exact ih u middle tail
-    exact loop (Stream.readAt rs reader) s before run
+        exact ih next u middle tail
+    exact go (tr.visits rs) (tr.inputs rs) s before run
 
 theorem Prepared.meter_scoped {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) {t : State}

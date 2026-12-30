@@ -4,11 +4,12 @@ import Lorenz.Stream.Index
 /-!
 # WebAssembly costs for plugin statements
 
-A statement leaves the value stack unchanged. A scan pays four instructions
-for the cursor and the two labels, then four for the first exit test. Each
-visit pays five for the load into the binding. Continuing pays five for the
-back edge and four for the next test. A break pays just its own branch and
-skips both the back edge and that test. Delimiters are free.
+A statement leaves the value stack unchanged. Each traversal pays for its
+cursors, labels and first exit test up front. Continuing pays for the back
+edge and the next test. A break skips both. A one-reader scan pays eight
+instructions up front, five per load and nine per continuation. Zipping
+loads both heads. Merging charges the comparison only while both readers
+have words remaining. Delimiters are free.
 Both arms of a checkpoint use one local.get and one local.set.
 A probe checks its index once. Only a hit loads and binds a word.
 -/
@@ -32,10 +33,70 @@ Address arithmetic costs three instructions, the store and increment five. -/
 private def emitCost (e : Cost) : Cost :=
   ⟨e.ops + 8, max 2 (1 + e.stack), e.control⟩
 
-private def scanCost (n : Nat) (b : Cost) : Cost :=
-  ⟨8 + n * (14 + b.ops), max 2 b.stack, b.control + 2⟩
+/-- Two nested tests, both loads, the comparator, and a branch to
+bind the chosen item and increment only its cursor. -/
+def mergeFee (c : Cost) : Cost := ⟨25 + c.ops, max 2 c.stack, c.control + 4⟩
 
-/-- The longest reader bounds every scan, including nested scans. -/
+namespace Traversal
+
+/-- Initialize the cursors, enter the block and loop, and check for exit.
+Zip pays seven operations once to select and save the shorter length. -/
+def setup : Traversal → Cost
+  | .each .. | .times .. => ⟨8,2,2⟩
+  | .zip .. => ⟨15,4,2⟩
+  | .merge .. => ⟨14,3,2⟩
+
+/-- Continuing pays for the branch and next guard. A merge increments
+the cursor in the selected arm before the body. -/
+def back (_ : Traversal) : Nat := 9
+
+def maxAdvance : Traversal → Cost
+  | .each .. => ⟨5,2,2⟩
+  | .zip .. => ⟨10,2,2⟩
+  | .merge _ _ _ _ prefer _ => mergeFee prefer.cost
+  | .times .. => ⟨0,0,2⟩
+
+/-- No comparison runs when either reader is exhausted. -/
+def advanceFee (t : Traversal) (rest : Tails) (s : State) : Cost :=
+  match t with
+  | .merge _ _ x y prefer _ =>
+    if rest.1.isEmpty then ⟨17,2,3⟩
+    else if rest.2.isEmpty then ⟨21,2,4⟩
+    else mergeFee (prefer.spent (store (store s.env x (rest.1.headD 0)) y (rest.2.headD 0)))
+  | _ => t.maxAdvance
+
+theorem advanceFee_le (t : Traversal) (rest : Tails) (s : State) :
+    (t.advanceFee rest s).Le t.maxAdvance := by
+  cases t with
+  | each | zip | times => exact Cost.Le.refl _
+  | merge _ _ x y prefer _ =>
+    have h := prefer.spent_le (store (store s.env x (rest.1.headD 0)) y (rest.2.headD 0))
+    simp only [advanceFee, maxAdvance]
+    split
+    · simp only [Cost.Le, mergeFee]; omega
+    · split <;> simp only [Cost.Le, mergeFee] at h ⊢ <;> omega
+
+theorem visits_le (t : Traversal) (rs : Stream.Readers) (len : Nat → Nat)
+    (le : ∀ i, (Stream.readAt rs i).length ≤ len i) : t.visits rs ≤ t.trips len := by
+  cases t with
+  | each r _ => exact le r
+  | zip a b _ _ =>
+    have x := le a
+    have y := le b
+    simp only [visits, count, inputs, trips]
+    omega
+  | merge a b _ _ _ _ => exact Nat.add_le_add (le a) (le b)
+  | times _ => exact Nat.le_refl _
+
+/-- Each visit adds work but can reuse the same operand and label stacks.
+The body runs inside the two labels, after the advance branches close. -/
+def loopCost (t : Traversal) (n : Nat) (b : Cost) : Cost :=
+  let step := appendCost t.maxAdvance {b with control := b.control + 2}
+  appendCost t.setup {step with ops := n * (step.ops + t.back)}
+
+end Traversal
+
+/-- A uniform reader bound supplies the traversal count for every loop. -/
 def Code.cost (n : Nat) : Code → Cost
   | .skip => ⟨0,0,0⟩
   | .stop => ⟨1,0,0⟩
@@ -45,21 +106,25 @@ def Code.cost (n : Nat) : Code → Cost
   | .seq a b => appendCost (a.cost n) (b.cost n)
   | .branch t y z => t.cost.branch (y.cost n) (z.cost n)
   | .probe _ _ e y z => (probeTest e.cost).branch (probeHit (y.cost n)) (z.cost n)
-  | .scan _ _ b => scanCost n (b.cost n)
+  | .loop t b => t.loopCost (t.trips fun _ => n) (b.cost n)
 
 /-- The accumulated cost includes the exit test before this visit.
 Only the scan that observes a break resets the flag. -/
-def meterVisits (i : Nat) (body : State → Option State × Cost) :
-    List Word → State → Cost → Option State × Cost
-  | [], s, c => (some s, c)
-  | x :: xs, s, c =>
-    let r := body (s.write i x)
-    let done := appendCost c ⟨5 + r.2.ops, r.2.stack, r.2.control + 2⟩
-    match r.1 with
-    | none => (none, done)
-    | some t =>
-      if t.stopped then (some {t with stopped := false}, done)
-      else meterVisits i body xs t (appendCost c ⟨14 + r.2.ops, r.2.stack, r.2.control + 2⟩)
+def meterVisits (t : Traversal) (body : State → Option State × Cost) :
+    Nat → Tails → State → Cost → Option State × Cost
+  | 0, _, s, c => (some s, c)
+  | k+1, rest, s, c =>
+    let next := appendCost c (t.advanceFee rest s)
+    match t.advance rest s with
+    | none => (none, next)
+    | some (tail,u) =>
+      let r := body u
+      let done := appendCost next {r.2 with control := r.2.control + 2}
+      match r.1 with
+      | none => (none, done)
+      | some v =>
+        if v.stopped then (some {v with stopped := false}, done)
+        else meterVisits t body k tail v {done with ops := done.ops + t.back}
 
 /-- Carry the evaluated state and cost together so sequences and scans
 never have to re-evaluate a prefix to find the next environment. -/
@@ -96,7 +161,7 @@ def Code.meterWith (rs : Stream.Readers) (load : Nat → Nat → Option Word) : 
       | none =>
         let r := meterWith rs load z s
         (r.1, (probeTest c).enter r.2)
-  | .scan reader i b, s => meterVisits i (meterWith rs load b) (Stream.readAt rs reader) s ⟨8,2,2⟩
+  | .loop t b, s => meterVisits t (meterWith rs load b) (t.visits rs) (t.inputs rs) s t.setup
 
 /-- The logical meter reads the same lists as the reference interpreter. -/
 def Code.meter (rs : Stream.Readers) : Code → State → Option State × Cost :=
@@ -115,20 +180,25 @@ private def Code.cachedMeter (rs : Stream.Readers) : Code → State → Option S
 /-- Path cost for nontrapping evaluation from `s`. -/
 def Code.spent (rs : Stream.Readers) (p : Code) (s : State) : Cost := (p.meter rs s).2
 
-private theorem visits_state (i : Nat) (body : State → Option State × Cost) (ys : List Word)
-    (s : State) (c : Cost) :
-    (meterVisits i body ys s c).1 = visits i (fun t => (body t).1) ys s := by
-  induction ys generalizing s c with
-  | nil => rfl
-  | cons x xs ih =>
-    simp only [meterVisits, visits]
-    cases h : (body (s.write i x)).1 with
+private theorem visits_state (t : Traversal) (body : State → Option State × Cost) (k : Nat)
+    (rest : Tails) (s : State) (c : Cost) :
+    (meterVisits t body k rest s c).1 = visits t (fun u => (body u).1) k rest s := by
+  induction k generalizing rest s c with
+  | zero => rfl
+  | succ k ih =>
+    rw [meterVisits, visits]
+    cases h : t.advance rest s with
     | none => rfl
-    | some t =>
-      simp only [Option.bind_some]
-      split
-      · rfl
-      · exact ih _ _
+    | some p =>
+      obtain ⟨tail,u⟩ := p
+      simp only [bind, Option.bind]
+      cases h : (body u).1 with
+      | none => rfl
+      | some v =>
+        simp only
+        split
+        · rfl
+        · exact ih _ _ _
 
 theorem Code.meter_eval (rs : Stream.Readers) (p : Code) (s : State) :
     (p.meter rs s).1 = p.eval rs s := by
@@ -151,35 +221,45 @@ theorem Code.meter_eval (rs : Stream.Readers) (p : Code) (s : State) :
     | some k =>
       cases hit : (Stream.readAt rs reader)[k.toNat]? <;>
         simp [meterWith, Code.eval, h, hit, hy, hz]
-  | scan _ i b hb => simp [meterWith, visits_state, hb, Code.eval]
+  | loop t b hb => simp [meterWith, visits_state, hb, Code.eval]
 
-private theorem scanCost_mono (b : Cost) {m n : Nat} (le : m ≤ n) :
-    (scanCost m b).Le (scanCost n b) := by
-  have := Nat.mul_le_mul_right (14 + b.ops) le
-  simp only [Cost.Le, scanCost]
-  omega
+private theorem loopCost_mono (t : Traversal) (b : Cost) {m n : Nat} (le : m ≤ n) :
+    (t.loopCost m b).Le (t.loopCost n b) :=
+  ⟨Nat.add_le_add_left (Nat.mul_le_mul_right _ le) _, Nat.le_refl _, Nat.le_refl _⟩
 
-private theorem visits_le (i : Nat) (body : State → Option State × Cost) (b : Cost)
-    (hb : ∀ s, (body s).2.Le b) (ys : List Word) (s : State) (c : Cost) (m n : Nat)
-    (hc : c.Le (scanCost m b)) (len : m + ys.length ≤ n) :
-    (meterVisits i body ys s c).2.Le (scanCost n b) := by
-  induction ys generalizing s c m with
-  | nil => exact hc.trans (scanCost_mono b (by omega))
-  | cons x ys ih =>
-    rw [List.length_cons] at len
-    let v := (body (s.write i x)).2
-    have step (k : Nat) (small : k ≤ 14) :
-        (appendCost c ⟨k + v.ops,v.stack,v.control + 2⟩).Le (scanCost (m + 1) b) := by
-      have h : v.Le b := hb _
-      simp only [Cost.Le, scanCost, appendCost, Nat.succ_mul] at hc h ⊢
+private theorem visits_le (t : Traversal) (body : State → Option State × Cost) (b : Cost)
+    (hb : ∀ s, (body s).2.Le b) (k : Nat) (rest : Tails) (s : State) (c : Cost) (m n : Nat)
+    (hc : c.Le (t.loopCost m b)) (len : m + k ≤ n) :
+    (meterVisits t body k rest s c).2.Le (t.loopCost n b) := by
+  induction k generalizing rest s c m with
+  | zero => exact hc.trans (loopCost_mono t b len)
+  | succ k ih =>
+    let next := appendCost c (t.advanceFee rest s)
+    have h := t.advanceFee_le rest s
+    have step (v : Cost) (hv : v.Le b) :
+        let done := appendCost next {v with control := v.control + 2}
+        {done with ops := done.ops + t.back}.Le (t.loopCost (m+1) b) := by
+      simp only [Cost.Le, next, Traversal.loopCost, appendCost, Nat.succ_mul] at hc h hv ⊢
       omega
-    have done := (step 5 (by decide)).trans (scanCost_mono b (show m + 1 ≤ n by omega))
-    simp only [meterVisits]
+    have within := loopCost_mono t b (show m + 1 ≤ n by omega)
+    rw [meterVisits]
     split
-    · exact done
-    · split
-      · exact done
-      · exact ih _ _ (m + 1) (step 14 (by decide)) (by omega)
+    · have bound := (step b (.refl _)).trans within
+      simp only [Cost.Le, next, appendCost] at bound ⊢
+      omega
+    · rename_i tail u _
+      have full := step _ (hb u)
+      have stopped : (appendCost next {(body u).2 with control := (body u).2.control + 2}).Le
+          (t.loopCost n b) := by
+        have bound := full.trans within
+        simp only [Cost.Le, appendCost] at bound ⊢
+        omega
+      simp only
+      split
+      · exact stopped
+      · split
+        · exact stopped
+        · exact ih _ _ _ (m+1) full (by omega)
 
 theorem Code.spent_le (rs : Stream.Readers) (p : Code) (s : State) {n : Nat} (le : span (sizes rs) ≤ n) :
     (p.spent rs s).Le (p.cost n) := by
@@ -233,9 +313,10 @@ theorem Code.spent_le (rs : Stream.Readers) (p : Code) (s : State) {n : Nat} (le
           omega
         exact test.enter (hit.left _)
       · exact test.enter ((hz s).right _)
-  | scan reader i b hb =>
-    have len := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) le
-    exact visits_le i (meter rs b) (b.cost n) hb (Stream.readAt rs reader) s ⟨8,2,2⟩ 0 n
-      (by simp [Cost.Le, scanCost, Nat.le_max_left]) (by simpa using len)
+  | loop t b hb =>
+    have len := t.visits_le rs (fun _ => n) fun i =>
+      Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) le
+    exact visits_le t (meter rs b) (b.cost n) hb (t.visits rs) (t.inputs rs) s t.setup 0 _
+      (by simp [Cost.Le, Traversal.loopCost, appendCost, Nat.le_max_left]) (by simpa using len)
 
 end Lorenz.Plugin

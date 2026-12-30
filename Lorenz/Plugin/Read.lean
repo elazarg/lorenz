@@ -87,10 +87,65 @@ private def increment (i : Nat) : Parser Unit := do
   tag 0x6a
   localSet i
 
+private def exhausted (cursor reader : Nat) : Parser Unit := do
+  localGet cursor
+  localGet (lenSlot reader)
+  tag 0x4f
+
+private def finished (cursor : Nat) : Traversal → Parser Unit
+  | .each r _ => exhausted cursor r
+  | .zip .. => do
+    localGet cursor
+    localGet (cursor+1)
+    tag 0x4f
+  | .merge a b .. => do
+    exhausted cursor a
+    exhausted (cursor+1) b
+    tag 0x71
+  | .times n => do
+    localGet cursor
+    constant n
+    tag 0x4f
+
+private def ifAvailable (cursor reader : Nat) : Parser Unit := do
+  localGet cursor
+  localGet (lenSlot reader)
+  literal [0x49,0x04,0x7f]
+
+private def takeHead (cursor item : Nat) : Parser Unit := do
+  localGet (cursor+2)
+  localSet item
+  increment cursor
+
+/-- Both loads of the right head must use its own cursor and region.
+Only the arm with both heads available may evaluate the comparison. -/
+private def advance (p : Plan) (cursor : Nat) : Traversal → Parser Unit
+  | .each r i => loadWord p cursor r i
+  | .zip a b x y => do
+    loadWord p cursor a x
+    loadWord p cursor b y
+  | .times _ => pure ()
+  | .merge a b x y prefer item => do
+    ifAvailable cursor a
+    loadWord p cursor a (cursor+2)
+    ifAvailable (cursor+1) b
+    loadWord p (cursor+1) b (cursor+3)
+    expression (heads cursor x y prefer)
+    tag 0x05
+    constant 1
+    literal [0x0b,0x05]
+    loadWord p (cursor+1) b (cursor+3)
+    constant 0
+    literal [0x0b,0x04,0x40]
+    takeHead cursor item
+    tag 0x05
+    takeHead (cursor+1) item
+    tag 0x0b
+
 private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
   | .skip => pure ()
   | .stop => do
-    need (p.first < cursor) "branch outside a plugin scan"
+    need (p.first < cursor) "branch outside a plugin loop"
     tag 0x0c
     count exit
   | .set i e => do expression e; localSet i
@@ -129,17 +184,30 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     tag 0x05
     commands p cursor (exit+1) n
     tag 0x0b
-  | .scan reader i b => do
+  | .loop t b => do
     constant 0
     localSet cursor
+    match t with
+    | .zip r s .. =>
+      localGet (lenSlot r)
+      localGet (lenSlot s)
+      localGet (lenSlot r)
+      localGet (lenSlot s)
+      literal [0x49,0x1b]
+      localSet (cursor+1)
+    | .merge .. =>
+      constant 0
+      localSet (cursor+1)
+    | _ => pure ()
     literal [0x02,0x40,0x03,0x40]
-    localGet cursor
-    localGet (lenSlot reader)
-    literal [0x4f,0x0d]
+    finished cursor t
+    tag 0x0d
     count 1
-    loadWord p cursor reader i
-    commands p (cursor+1) 1 b
-    increment cursor
+    advance p cursor t
+    commands p (cursor+t.temps) 1 b
+    match t with
+    | .merge .. => pure ()
+    | _ => increment cursor
     tag 0x0c
     count 0
     literal [0x0b,0x0b]

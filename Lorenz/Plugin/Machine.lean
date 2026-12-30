@@ -5,7 +5,7 @@ import Lorenz.Plugin.Meter
 # A pass over disjoint inputs in linear memory
 
 Run the emitted statement macros against a flat array of aligned words.
-Loads use the selected reader's base and a cursor local. A probe saves
+Loads use each selected reader's base and cursor local. A probe saves
 its index in the next available cursor and checks the unsigned bound
 before computing an address. Stores use the scratch base and emission
 count. Scalar operations use the WebAssembly expression semantics.
@@ -123,9 +123,12 @@ theorem address_exact {pages base : Nat} {i : Word}
   refine ⟨shift,by omega,address,fits,by omega,?_⟩
   rw [index,ite_eq_left fits,address,Nat.mul_div_cancel_left _ (by decide)]
 
-theorem increment_exact {i : Word} (small : i.toNat < 2^30) :
+theorem increment_fits {i : Word} (small : i.toNat + 1 < 2^32) :
     (i + 1).toNat = i.toNat + 1 := by
-  rw [BitVec.toNat_add,show (1 : Word).toNat = 1 from rfl,Nat.mod_eq_of_lt (by omega)]
+  rw [BitVec.toNat_add,show (1 : Word).toNat = 1 from rfl,Nat.mod_eq_of_lt small]
+
+theorem increment_exact {i : Word} (small : i.toNat < 2^30) :
+    (i + 1).toNat = i.toNat + 1 := increment_fits (by omega)
 
 def Machine.set (m : Machine) (i : Nat) (v : Word) : Machine :=
   { m with env := Wasm.store m.env i v }
@@ -162,17 +165,74 @@ theorem Machine.settle_env (m : Machine) (p : Plan) (v : Word) {j : Nat}
   unfold settle
   split <;> rfl
 
-/-- A normal last visit reaches the final test. A break bypasses the
-back edge and that test. The extra counter fails if the cursor overruns. -/
-def loop (p : Plan) (a : Access) (r cur dst : Nat) (body : Machine → Option Machine) :
-    Nat → Machine → Option Machine
-  | 0, m => if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then some m else none
-  | k+1, m => do
-    if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then return m
+/-- Zip computes its immutable stop position once. Merge keeps an
+independent position and one temporary head for each reader. -/
+def Machine.startLoop (m : Machine) (t : Traversal) (cur : Nat) : Machine :=
+  match t with
+  | .zip r s .. => (m.set cur 0).set (cur+1) (min (m.env (lenSlot r)) (m.env (lenSlot s)))
+  | .merge .. => (m.set cur 0).set (cur+1) 0
+  | _ => m.set cur 0
+
+/-- Zip stops at the shorter input. Merge continues until both end. -/
+def Machine.done (m : Machine) (t : Traversal) (cur : Nat) : Bool :=
+  match t with
+  | .each r _ => decide ((m.env cur).toNat ≥ (m.env (lenSlot r)).toNat)
+  | .zip .. => decide ((m.env cur).toNat ≥ (m.env (cur+1)).toNat)
+  | .merge r s .. =>
+    decide ((m.env cur).toNat ≥ (m.env (lenSlot r)).toNat) &&
+    decide ((m.env (cur+1)).toNat ≥ (m.env (lenSlot s)).toNat)
+  | .times n => decide ((m.env cur).toNat ≥ (BitVec.ofNat 32 n).toNat)
+
+/-- Perform the guarded loads in program order. On a merge with two
+heads, the comparator sees the temporary head locals and pays for only
+its evaluated path. A single remaining reader needs no comparison. -/
+def Machine.advance (m : Machine) (p : Plan) (a : Access) (t : Traversal) (cur : Nat) :
+    Option (Machine × Cost) :=
+  match t with
+  | .each r i => do
     let v ← m.load p a r cur
-    let t ← body (m.set dst v)
-    if t.stopped then return {t with stopped := false}
-    loop p a r cur dst body k (t.inc cur)
+    return (m.set i v,⟨5,2,2⟩)
+  | .zip r s x y => do
+    let v ← m.load p a r cur
+    let l := m.set x v
+    let w ← l.load p a s cur
+    return (l.set y w,⟨10,2,2⟩)
+  | .times _ => some (m,⟨0,0,2⟩)
+  | .merge r s x y prefer item => do
+    if (m.env cur).toNat < (m.env (lenSlot r)).toNat then
+      let v ← m.load p a r cur
+      let l := m.set (cur+2) v
+      if (l.env (cur+1)).toNat < (l.env (lenSlot s)).toNat then
+        let w ← l.load p a s (cur+1)
+        let n := l.set (cur+3) w
+        let e := heads cur x y prefer
+        let d ← e.eval n.env
+        let chosen := if d = 0 then (n.set item (n.env (cur+3))).inc (cur+1)
+                      else (n.set item (n.env (cur+2))).inc cur
+        return (chosen,mergeFee (e.spent n.env))
+      else return ((l.set item (l.env (cur+2))).inc cur,⟨21,2,4⟩)
+    else
+      let w ← m.load p a s (cur+1)
+      let n := m.set (cur+3) w
+      return ((n.set item (n.env (cur+3))).inc (cur+1),⟨17,2,3⟩)
+
+/-- A merge already incremented the selected cursor before its body. -/
+def Machine.next (m : Machine) (t : Traversal) (cur : Nat) : Machine :=
+  match t with
+  | .merge .. => m
+  | _ => m.inc cur
+
+/-- A normal last visit reaches the final test. A break bypasses the
+back edge and that test. The extra counter fails if a cursor overruns. -/
+def loop (p : Plan) (a : Access) (t : Traversal) (cur : Nat) (body : Machine → Option Machine) :
+    Nat → Machine → Option Machine
+  | 0, m => if m.done t cur then some m else none
+  | k+1, m => do
+    if m.done t cur then return m
+    let (u,_) ← m.advance p a t cur
+    let v ← body u
+    if v.stopped then return {v with stopped := false}
+    loop p a t cur body k (v.next t cur)
 
 def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machine
   | .skip, _, m => some m
@@ -191,8 +251,9 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
       let v ← t.load p a r cur
       execute p a y cur (t.set i v)
     else execute p a n cur t
-  | .scan r i b, cur, m =>
-    loop p a r cur i (execute p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0)
+  | .loop t b, cur, m =>
+    loop p a t cur (execute p a b (cur+t.temps))
+      (t.trips fun r => (m.env (lenSlot r)).toNat) (m.startLoop t cur)
 
 /-- The longest-reader preamble leaves its temporary live in the guest.
 Its instructions are accounted for by the gates. -/
@@ -240,40 +301,30 @@ def chain (a : Option Machine × Cost) (k : Machine → Option Machine × Cost) 
     let b := k m
     (b.1,appendCost a.2 b.2)
 
-/-- Constant, set, block, loop. -/
-def startScan : Cost := ⟨4,1,2⟩
-
-/-- Two gets, unsigned comparison, conditional exit. -/
-def test (c : Cost) := appendCost c ⟨4,2,2⟩
-
-/-- Address, load and set precede the body. The two scan labels
-remain live until the last test. An increment and branch come last. -/
-def throughBody (c b : Cost) :=
-  let read := appendCost (test c) ⟨5,2,2⟩
-  appendCost read {b with control := b.control + 2}
-
-def visit (c b : Cost) := appendCost (throughBody c b) ⟨5,2,2⟩
-
 /-- Compute the byte address, leave it below the scalar expression,
 then store the result and increment the count. -/
 def storeCost (e : Cost) :=
   appendCost (appendCost ⟨3,2,0⟩ {e with stack := 1 + e.stack}) ⟨5,2,0⟩
 
-def loopMeter (p : Plan) (a : Access) (r cur dst : Nat)
+/-- The current test is already included in the accumulator. The back
+edge reserves the next test only when the body has not branched out.
+The setup accounts for the maximum stack and control of every test. -/
+def loopMeter (p : Plan) (a : Access) (t : Traversal) (cur : Nat)
     (body : Machine → Option Machine × Cost) : Nat → Machine → Cost → Option Machine × Cost
-  | 0, m, c => (if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then some m else none, test c)
+  | 0, m, c => (if m.done t cur then some m else none,c)
   | k+1, m, c =>
-    if (m.env cur).toNat ≥ (m.env (lenSlot r)).toNat then (some m,test c)
+    if m.done t cur then (some m,c)
     else
-      match m.load p a r cur with
-      | none => (none,test c)
-      | some v =>
-        let b := body (m.set dst v)
-        match b.1 with
-        | none => (none,b.2)
-        | some t =>
-          if t.stopped then (some {t with stopped := false}, throughBody c b.2)
-          else loopMeter p a r cur dst body k (t.inc cur) (visit c b.2)
+      match m.advance p a t cur with
+      | none => (none,c)
+      | some (u,fee) =>
+        let r := body u
+        let done := appendCost (appendCost c fee) {r.2 with control := r.2.control + 2}
+        match r.1 with
+        | none => (none,r.2)
+        | some v =>
+          if v.stopped then (some {v with stopped := false},done)
+          else loopMeter p a t cur body k (v.next t cur) {done with ops := done.ops + t.back}
 
 def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option Machine × Cost
   | .skip, _, m => (some m,zero)
@@ -305,29 +356,31 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
       else
         let b := executeMeter p a n cur t
         (b.1,(probeTest c).enter b.2)
-  | .scan r i b, cur, m =>
-    loopMeter p a r cur i (executeMeter p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0) startScan
+  | .loop t b, cur, m =>
+    loopMeter p a t cur (executeMeter p a b (cur+t.temps))
+      (t.trips fun r => (m.env (lenSlot r)).toNat) (m.startLoop t cur) t.setup
 
 def meter (p : Plan) (m : Machine) (a : Access := {}) : Option Machine × Cost :=
   executeMeter p a p.body p.first (m.afterGates p)
 
-private theorem loopMeter_loop (p : Plan) (a : Access) (r cur dst : Nat)
+private theorem loopMeter_loop (p : Plan) (a : Access) (t : Traversal) (cur : Nat)
     (body : Machine → Option Machine × Cost) (k : Nat) (m : Machine) (c : Cost) :
-    (loopMeter p a r cur dst body k m c).1 = loop p a r cur dst (fun t => (body t).1) k m := by
+    (loopMeter p a t cur body k m c).1 = loop p a t cur (fun u => (body u).1) k m := by
   induction k generalizing m c with
   | zero => rfl
   | succ k ih =>
     rw [loopMeter,loop]
     split
     · rfl
-    cases h : m.load p a r cur with
+    cases m.advance p a t cur with
     | none => rfl
-    | some v =>
+    | some pair =>
+      obtain ⟨u,fee⟩ := pair
       simp only [bind,Option.bind_some]
-      cases hr : (body (m.set dst v)).1 with
+      cases (body u).1 with
       | none => rfl
-      | some t =>
-        cases ht : t.stopped <;> simp [ht,ih]
+      | some v =>
+        cases stop : v.stopped <;> simp [stop,ih]
 
 theorem executeMeter_execute (p : Plan) (a : Access) (b : Code) (cur : Nat) (m : Machine) :
     (executeMeter p a b cur m).1 = execute p a b cur m := by
@@ -354,7 +407,7 @@ theorem executeMeter_execute (p : Plan) (a : Access) (b : Code) (cur : Nat) (m :
         | none => rfl
         | some v => exact hy _ _
       · exact hn _ _
-  | scan r i b ih => simp [executeMeter,loopMeter_loop,ih,execute]
+  | loop t b ih => simp [executeMeter,loopMeter_loop,ih,execute]
 
 theorem meter_run (p : Plan) (m : Machine) (a : Access := {}) :
     (meter p m a).1 = run p m a := executeMeter_execute ..

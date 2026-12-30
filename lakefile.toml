@@ -106,6 +106,10 @@ name = "gatherCount"
 path = "lib/gather.lorlib"
 
 [[input_file]]
+name = "mergeClient"
+path = "examples/plugins/merge.lor"
+
+[[input_file]]
 name = "gatherFrame"
 path = "examples/plugins/gather-frame.lor"
 
@@ -131,4 +135,4 @@ needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoder
   "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
   "pairClient", "stockSource", "receiptSource", "searchSource",
   "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource",
-  "gatherCount", "gatherFrame", "payoutClient", "payoutSource", "payoutReplacement", "framedPayout"]
+  "mergeClient", "gatherCount", "gatherFrame", "payoutClient", "payoutSource", "payoutReplacement", "framedPayout"]

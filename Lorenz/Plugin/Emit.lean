@@ -4,8 +4,8 @@ import Lorenz.Wasm.Encode
 /-!
 # Emit admission gates, one bounded pass and a terminal host call
 
-The input regions and scratch space share one non-growing memory. A scan's
-cursor is reset on every entry. The independent reader checks the
+The input regions and scratch space share one non-growing memory. Loop
+cursors are reset on every entry. The independent reader checks the
 instructions against the plan.
 -/
 namespace Lorenz.Plugin.Emit
@@ -22,8 +22,40 @@ private def loadWord (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
   let read := putNat (address out cur ++ ByteArray.mk #[0x28,2]) (4 * p.base reader)
   localSet read i
 
-/-- A scan's exit label lies immediately outside its loop label.
-Every enclosing conditional within the scan adds one to its index. -/
+private def exhausted (cur reader : Nat) : Expr :=
+  .bin .ge (.get cur) (.get (lenSlot reader))
+
+private def finished (cur : Nat) : Traversal → Expr
+  | .each r _ => exhausted cur r
+  | .zip .. => .bin .ge (.get cur) (.get (cur+1))
+  | .merge a b .. => .bin .band (exhausted cur a) (exhausted (cur+1) b)
+  | .times n => .bin .ge (.get cur) (.const (BitVec.ofNat 32 n))
+
+private def ifAvailable (out : ByteArray) (cur reader : Nat) :=
+  getLocal (getLocal out cur) (lenSlot reader) ++ ByteArray.mk #[0x49,0x04,0x7f]
+
+private def takeHead (out : ByteArray) (cur item : Nat) :=
+  inc (localSet (getLocal out (cur+2)) item) cur
+
+/-- Each merge cursor has a corresponding head two locals above it.
+Only compare when both heads exist. A nonzero result takes the left
+head, and only the chosen cursor advances. -/
+private def advance (p : Plan) (out : ByteArray) (cur : Nat) : Traversal → ByteArray
+  | .each r i => loadWord p out cur r i
+  | .zip a b x y => loadWord p (loadWord p out cur a x) cur b y
+  | .times _ => out
+  | .merge a b x y prefer item =>
+    let left := loadWord p (ifAvailable out cur a) cur a (cur+2)
+    let both := loadWord p (ifAvailable left (cur+1) b) (cur+1) b (cur+3)
+    let compared := (heads cur x y prefer).encode both
+    let onlyLeft := (lit (compared.push 0x05) 1).push 0x0b
+    let right := loadWord p (onlyLeft.push 0x05) (cur+1) b (cur+3)
+    let choice := (lit right 0).push 0x0b
+    let yes := takeHead (choice ++ ByteArray.mk #[0x04,0x40]) cur item
+    (takeHead (yes.push 0x05) (cur+1) item).push 0x0b
+
+/-- A loop's exit label lies immediately outside its back edge label.
+Every enclosing conditional within the loop adds one to its index. -/
 private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteArray
   | .skip, _, out => out
   | .stop, _, out => putNat (out.push 0x0c) exit
@@ -49,12 +81,22 @@ private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteAr
     let hit := loadWord p test cur reader i
     let other := (body p (exit+1) yes cur hit).push 0x05
     (body p (exit+1) no cur other).push 0x0b
-  | .scan reader i b, cur, out =>
+  | .loop t b, cur, out =>
     let init := localSet (lit out 0) cur
+    let init := match t with
+      | .zip r s .. =>
+        let a := Expr.get (lenSlot r)
+        let b := Expr.get (lenSlot s)
+        localSet ((Expr.select a b (.bin .lt a b)).encode init) (cur+1)
+      | .merge .. => localSet (lit init 0) (cur+1)
+      | _ => init
     let start := init ++ ByteArray.mk #[0x02,0x40,0x03,0x40]
-    let test := getLocal (getLocal start cur) (lenSlot reader) ++ ByteArray.mk #[0x4f,0x0d,1]
-    let visit := body p 1 b (cur+1) (loadWord p test cur reader i)
-    inc visit cur ++ ByteArray.mk #[0x0c,0,0x0b,0x0b]
+    let test := (finished cur t).encode start ++ ByteArray.mk #[0x0d,1]
+    let visit := body p 1 b (cur+t.temps) (advance p test cur t)
+    let back := match t with
+      | .merge .. => visit
+      | _ => inc visit cur
+    back ++ ByteArray.mk #[0x0c,0,0x0b,0x0b]
 
 def exitIf (out : ByteArray) (status : Nat) :=
   lit (out ++ ByteArray.mk #[0x04,0x40]) status ++ ByteArray.mk #[0x0f,0x0b]

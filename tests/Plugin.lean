@@ -1,6 +1,7 @@
 import Lorenz.Plugin
 import Proofs.Receive
 import Proofs.GatherFrame
+import Proofs.MergePlugin
 import Proofs.FramedPayout
 
 /-! Replay actual stream providers through the plugin machine. -/
@@ -243,6 +244,7 @@ def main : IO Unit := do
   multiple
   early
   prices
+  checkDeployment Library.MergePlugin.deployed
   checkDeployment Library.Receive.original
   checkDeployment Library.Receive.replacement
   casesFor decoder.provider 8 226 6

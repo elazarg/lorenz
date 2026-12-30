@@ -9,6 +9,7 @@ import Proofs.Receive
 import Proofs.GatherFrame
 import Proofs.FramedPayout
 import Proofs.Merge
+import Proofs.MergePlugin
 import Proofs.Interfaces
 import Proofs.Encoder
 import Proofs.EncoderControl
