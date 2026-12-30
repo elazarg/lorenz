@@ -530,7 +530,9 @@ it also identifies the guest charge up to the decoder's early exit.
 ## Read a table by index
 
 The [gather plugin](../examples/plugins/gather.lor) reads requested
-positions from a second input. It publishes only when all lookups
+positions from a second input. Its [`budget infer`](Stream.md#infer-prices-in-reader-lengths)
+declaration charges six steps per index and eleven fixed steps including
+publication, with one scratch word per index. It publishes only when all lookups
 succeed. A missing entry makes the request invalid and leaves the call
 credit unspent.
 
@@ -1431,11 +1433,11 @@ The reader checks the order and operands in the submitted bytes. It
 also accepts the earlier layout that computes both groups up front.
 The denial ceilings reflect the actual layout.
 The input, scratch and 32-bit step ceiling must fit at the declared
-limit. General owning pools are outside this open target. A closed pool still uses its
-[receipt ABI](Compiler.md). A comma-separated list of decimal words
-on the source command line is limited to 4,096 words. For byte files
-the input count must fit an unsigned word. The guest length limit
-comes from the entry.
+limit. General owning pools are outside this open target. A closed
+pool still uses its [receipt ABI](Compiler.md). For larger inputs,
+[pass files or check the CSV limits](#keep-policy-separate-from-the-batch).
+Each file's word count must fit an unsigned 32-bit word. The guest
+checks the capacities declared by the entry.
 
 [The binary reader](../Lorenz/Plugin/Read.lean) recognizes a structured
 instruction grammar guided by the prepared plan. It reads operands
@@ -1463,12 +1465,16 @@ Wasm implementation is tested separately. Run
 `python3 -B tests/plugin_delta.py`
 `python3 -B tests/plugin_topk.py`
 `python3 -B tests/plugin_cap.py`
+`python3 -B tests/plugin_caps.py`
+`python3 -B tests/plugin_infer.py`
+`python3 -B tests/plugin_telemetry.py`
 and `python3 -B tests/plugin_same.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
-checks 838 requests including both decoders, all four framed payout
-combinations, nested indexed reads, counted loops, updates to pending
-output, delta coding and top-k selection.
+checks 1,142 requests across 64 builds. These include both decoders,
+all four framed payout combinations, nested indexed reads, counted
+loops, updates to pending output, delta coding, top-k selection,
+interval searches and packed telemetry reports.
 The external interpreters agree on final locals, ordered memory accesses
 and path costs. They share WABT's disassembly step. Node runs the original
 binaries and also checks the entire memory page after each framed payout.

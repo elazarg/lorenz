@@ -99,6 +99,7 @@ A caller uses the published bound. The provider chooses how to set it.
 | `steps infer` | Infer the price | Inferred price |
 | `steps at_most P` | Prove the inferred price fits P | Inferred price |
 | `budget steps P` | Prove the inferred price fits P | P |
+| Stream [`budget infer`](Stream.md#infer-prices-in-reader-lengths) | Check separate reader prices against each uniform estimate | Inferred work and width, using a uniform fallback for either |
 | Stream `budget steps P width W` | Also prove the emission bound fits W | P per pass and W words |
 
 For example, save this library as `before.lorlib`. Make a second copy

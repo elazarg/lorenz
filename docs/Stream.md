@@ -27,7 +27,8 @@ the same declaration using a named state record and a pool call.
 
 The signature takes one `mut array` first, then any `array` readers, then
 any `word` parameters. Omit `returns word` for a stream with no result.
-Use `steps infer` in either case. Only a stream promising a word ends in a
+Use `steps infer` for a common size or [`budget infer`](#infer-prices-in-reader-lengths)
+to keep separate lengths. Only a stream promising a word ends in a
 `return expression;` at the top level. `steps at_most P` checks a ceiling
 on one pass. To [publish stable prices](Modules.md#publishing-a-price)
 for both work and output count, write `budget steps P width W`.
@@ -216,6 +217,30 @@ the count costs 4, comparing against zero costs 1 including the branch, and
 two emissions cost 4. Initialization, opening the scan, the two final words
 and the return account for the remaining 9 steps.
 
+### Infer prices in reader lengths
+
+Write `budget infer` on a stream to ask for a price in the individual
+reader lengths. The [gather example](../examples/plugins/gather.lor)
+indexes a table once per request. Its check reports `6*len(indexes) + 7`
+steps for the stream and `len(indexes)` scratch words. The plugin adds
+four steps and the sizes of both inputs. With `upto (16128, 128)`
+the full request costs 779 steps and 16,384 cells.
+
+`steps infer` is unchanged. It uses the longest reader, so this same
+request would need 96,779 steps and 32,384 cells. An inferred price
+can change when the implementation changes. Use `budget steps P width W`
+to pin it across implementations.
+
+The [checker](../Lorenz/Stream/Budget.lean) tries work and width
+independently. It sets every length to `n` and checks that the proposed
+formula fits the original uniform price for every `n`. Monotonicity then
+covers every input with lengths at most `n`. For example, a branch that
+copies either of two readers needs at most `n` words. Adding both lengths
+would allow `2*n`. In that case the checker keeps the uniform width.
+It also falls back if analysis exceeds its work limit. A smaller source
+grant can still require more guest instructions to evaluate the price.
+Check `target` for the compiled limits.
+
 ### Writing only on exit
 
 A scan may write only when it leaves the loop. For example, with
@@ -234,14 +259,18 @@ entries. A surrounding scan over `indexes` can publish `width len(indexes)`.
 The [comparison](../experiments/review/lookup/README.md) fits this change
 and an indexed replacement under the same one-page client budget.
 
-The rule applies to explicit widths, including zip and merge. If the
-usual estimate fails, the checker can try [the exit proof](../Lorenz/Stream/ExitWidth.lean)
+For explicit widths, including zip and merge, the checker can try
+[the exit proof](../Lorenz/Stream/ExitWidth.lean) when the usual estimate fails
 on bodies up to 512 nodes. It counts every write before an exit, including
 one later discarded by `finish`. An inner break only leaves the inner
 scan. The full visit count still contributes to work. `price` reports
-`width proof by break` and the original structural estimate. Inference
-keeps the original behavior because reserving one word can cost more
-than the structural price on an empty table.
+`width proof by break` and the original structural estimate.
+
+With `budget infer`, the checker prefers the exit proof if it reduces
+the width's order of growth and fits the original uniform bound at
+every size. For this nested scan it can prove `n ≤ n*n`. For a single
+scan it cannot replace `n` with `1` since the input could be empty.
+`steps infer` keeps its existing uniform policy.
 
 ### When a repeat fits the input
 

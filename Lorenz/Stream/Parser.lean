@@ -239,7 +239,12 @@ def parseFunc (helpers : List Helper) (loans : List Loan.Func := []) : Parser Fu
   let (readers,params) ← signature target
   let returnsWord ← accept "returns"
   if returnsWord then expect "word"
-  let policy ← stepPolicy (Budget.ceiling readers)
+  let detailed := (← get).take 2 == ["budget", "infer"]
+  let policy ← if detailed then do
+    expect "budget"
+    expect "infer"
+    pure .infer
+  else stepPolicy (Budget.ceiling readers)
   let width ← if let .publish _ := policy then do
     expect "width"
     pure (some (← Budget.ceiling readers))
@@ -248,6 +253,10 @@ def parseFunc (helpers : List Helper) (loans : List Loan.Func := []) : Parser Fu
   let body ← block 16 { helpers, loans, target, readers, names := params ++ sizes } returnsWord .braced
   let ⟨work,bySteps⟩ ← Budget.steps fn readers params body policy
   let ⟨output,byWidth⟩ ← Budget.width fn readers params body width
+  if detailed then
+    let w := Budget.readerWork work
+    let o := Budget.readerWidth output
+    return ⟨fn,target,readers,params,returnsWord,body,w.selected,o.selected,w.detail,o.detail⟩
   return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth⟩
 
 /-- Enter just after the declaration keyword. Leave all following tokens intact. -/

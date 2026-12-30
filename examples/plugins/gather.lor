@@ -1,7 +1,7 @@
 // Publish values in request order, including repeats. One missing index
 // invalidates the whole request. The table may be empty.
 stream gatherValid(mut array dst, array table, array indexes) returns word
-    budget steps 6*len(indexes) + 7 width len(indexes) {
+    budget infer {
   let bad = 0;
   for i in indexes {
     if index value = i in table { emit dst value; }

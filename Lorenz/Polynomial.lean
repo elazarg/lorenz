@@ -18,6 +18,16 @@ def eval (weight : K → Nat) : Polynomial K → Nat
   | [] => 0
   | (k, c) :: more => weight k * c + eval weight more
 
+/-- Reordering the terms of a sum preserves the price for every
+interpretation of the factors, including non-polynomial size terms. -/
+theorem eval_perm (weight : K → Nat) {xs ys : Polynomial K} (h : xs.Perm ys) :
+    eval weight xs = eval weight ys := by
+  induction h with
+  | nil => rfl
+  | cons p _ ih => cases p; simp only [eval,ih]
+  | swap p q _ => cases p; cases q; simp only [eval,Nat.add_left_comm]
+  | trans _ _ ih jk => exact ih.trans jk
+
 /-- Remove one matching coefficient. Soundness does not depend on a
 uniqueness invariant for keys. -/
 def take [DecidableEq K] (k : K) : Polynomial K → Nat × Polynomial K
