@@ -53,10 +53,10 @@ function sizeBytes(n) {
   return [...size, n]
 }
 
-// Run just the four admission gates before accessing any input. Copy the
-// original instructions into a function with no memory or imports. This
+// Unchecked load() has no certificate. Extract its admission gates into
+// a separate function with no memory or imports before reading input. This
 // keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
-function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names) {
+function uncheckedGate(bytes, readers, arity, output, inputBytes, outputBytes, names) {
   let pos = 8, end = bytes.length
   function require(ok) {
     if (!ok) throw Error('unexpected Lorenz plugin header')
@@ -414,7 +414,8 @@ function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names
   packed.set(gates, header.length)
   packed.set(success, header.length + gates.length)
   const module = new WebAssembly.Module(packed)
-  return { offsets, scratch, ports, lookup, admitted: new WebAssembly.Instance(module).exports.ok }
+  return { readerOffsets: offsets.map(n => inputBytes * n), scratch, ports, lookup,
+           admitted: new WebAssembly.Instance(module).exports.ok }
 }
 
 // Admission counts elements. File width and guest storage width can differ.
@@ -572,7 +573,41 @@ function validCalls(quote, calls) {
   return calls >= ports && calls <= ports + (quote.lookup?.limit ?? 0)
 }
 
+// A certified request binds all lengths and every scalar used in a price.
+// Its three thresholds decide admission. Call credit is checked later.
+function funded({steps, cells, frames}, grant) {
+  return steps <= grant[0] && cells <= grant[1] && frames <= grant[2]
+}
+
+// Each interval is reserved for one reader. The final byte boundary
+// excludes any alignment padding and intermediate stage buffers.
+function validLayout({lengths, layout, guest}, inputBytes, outputBytes) {
+  const {readerOffsets: offsets, scratch} = layout ?? {}
+  if (!Array.isArray(offsets) || offsets.length !== lengths.length + 1 ||
+      offsets[0] !== 0 || !offsets.every(n => natural(n) && n % inputBytes === 0) ||
+      !lengths.every((n, i) => inputBytes * n <= offsets[i + 1] - offsets[i]) ||
+      !natural(scratch) || scratch % outputBytes || guest.pages > 65536 ||
+      scratch > guest.pages * 65536) return false
+  const base = Math.ceil(offsets.at(-1) / outputBytes) * outputBytes
+  return guest.frames === 1 ? scratch === base : guest.frames === 2 && scratch >= base
+}
+
+function certifiedGate(quote, services, {memory, scratch}) {
+  const {ports = defaultPorts, lookup, layout, guest} = quote
+  if (!sameVector(services, lookup ? [...ports, lookup.name] : ports)) {
+    throw Error('certified ports differ from the plugin imports')
+  }
+  if (memory.buffer.byteLength !== guest.pages * 65536 ||
+      (guest.frames === 1 ? scratch !== undefined :
+        !(scratch instanceof WebAssembly.Global) || (scratch.value >>> 0) !== layout.scratch)) {
+    throw Error('certified layout differs from the plugin exports')
+  }
+  return {...layout, ports, lookup}
+}
+
 function freezeQuote(quote) {
+  Object.freeze(quote.layout.readerOffsets)
+  Object.freeze(quote.layout)
   Object.freeze(quote.lengths)
   if (quote.ports) Object.freeze(quote.ports)
   if (quote.lookup) Object.freeze(quote.lookup)
@@ -618,6 +653,9 @@ function certify(binary, check, required, table = false) {
       !fields(quote.guest, guestFields) ||
       quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
     throw Error('invalid or unrepresentable certified plugin quote')
+  }
+  if (!validLayout(quote, packed || mixed ? 1 : 4, packed ? 1 : 4)) {
+    throw Error('invalid certified layout for the requested element size')
   }
   const ports = quote.ports ?? defaultPorts
   if ((quote.lookup !== undefined && (!validLookup(quote.lookup, ports) || packed || mixed ||
@@ -674,7 +712,7 @@ function validateTable({schema, base, imageOps, rows}, upto) {
 }
 
 // Bind the certificate to a private copy, before the engine sees any
-// module code. The same copy is used for instantiation and preflight.
+// module code. The same copy is used for certification and instantiation.
 function prepare(bytes, check, table = false) {
   const view = ArrayBuffer.isView(bytes)
     ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)
@@ -780,13 +818,10 @@ function instantiate({ binary, required, quote, image }) {
       (quote?.words && quote.words.length !== params)) {
     throw Error('certified word count differs from the plugin signature')
   }
-  const gate = image?.gate ??
-    preflight(binary, readers, run.length, instance.exports.scratch, inputBytes, outputBytes, services)
-  const { offsets, scratch, ports, lookup, admitted } = gate
-  if (quote && !sameVector(ports, quote.ports ?? defaultPorts)) {
-    throw Error('certified ports differ from the plugin imports')
-  }
-  if (quote && !sameLookup(quote.lookup, lookup)) throw Error('certified lookup differs from the plugin')
+  const gate = image?.gate ?? (quote
+    ? certifiedGate(quote, services, instance.exports)
+    : uncheckedGate(binary, readers, run.length, instance.exports.scratch, inputBytes, outputBytes, services))
+  const {readerOffsets, scratch, ports, lookup} = gate
   const queryLimit = quote ? quote.source.calls - ports.length : lookup?.limit
   const named = lookup !== undefined || !sameVector(ports, defaultPorts)
   if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
@@ -814,14 +849,15 @@ function instantiate({ binary, required, quote, image }) {
         throw Error('input lengths differ from the certified request')
       }
       const params = [lengths[0], steps, cells, frames, calls, ...lengths.slice(1), ...words]
-      if (!admitted(...params)) {
+      const admitted = quote ? funded(quote.source, [steps, cells, frames]) : gate.admitted(...params)
+      if (!admitted) {
         if (run(...params) !== 0) throw Error('inconsistent plugin admission')
         return receipt(0, {sent: null, calls, spent: 0, attempts, queries})
       }
       if (!keepPrefix) {
         const view = new DataView(memory.buffer)
         for (let i = 0; i < readers; i++) {
-          const offset = inputBytes * offsets[i]
+          const offset = readerOffsets[i]
           if (files) stageFile(view, offset, sources[i], lengths[i], inputBytes)
           else {
             const xs = sources[i]
@@ -878,7 +914,7 @@ export function loadCertified(bytes, source, lengths, options = []) {
 
 // Check a single reader at every length through upto in one checker call.
 // Each binding creates an independent instance. Only the immutable module,
-// the pure preflight gate and the checker's numeric table are shared.
+// the certified layout and the checker's numeric table are shared.
 export function installCertified(bytes, source, upto, options = []) {
   if (!natural(upto) || upto > 65536) throw RangeError('expected a maximum length from 0 to 65536')
   if (typeof source !== 'string' || !source || !Array.isArray(options)) {
@@ -893,7 +929,7 @@ export function installCertified(bytes, source, upto, options = []) {
   const {binary, quote: {base, rows, guest}} = prepare(bytes, {
     source, lengths: [upto], options: flags
   }, true)
-  // Check the signature, preflight code and host imports at installation.
+  // Check the signature, layout and host imports at installation.
   // Drop the instance used for this check. No runner is retained here.
   const {image} = instantiate({binary, required: base.lengths, quote: base})
   function price(length) {
@@ -961,7 +997,7 @@ export function selectCertified(candidates, lengths, args, limits = {}) {
     if (ports && !sameLookup(lookup, prepared.quote.lookup)) throw Error('candidate lookups differ')
     ports = names
     lookup = prepared.quote.lookup
-    if (source.steps > grant[0] || source.cells > grant[1] || source.frames > grant[2] ||
+    if (!funded(source, grant) ||
         caps.some(([name, value]) => guest[name] > value)) continue
     if (!best || guest.ops < best.quote.guest.ops) {
       best = prepared

@@ -93,6 +93,49 @@ private def host (ports : Ports) (lookup : Option Lookup.Spec) : Entry ⊕ Pipel
       c.limit, (externalReaders c).zip c.caps, (stages c).any (·.wordIndex.isSome), c.quote, c.admitted,
       c.run, c.usage, widths c, ports, lookup.map (·,c)⟩
 
+/-- Without a scalar width cap no scalar value affects either reserve,
+even when the next stage reads an intermediate length. -/
+private theorem unbound (c : Pipeline) (free : (stages c).any (·.wordIndex.isSome) = false)
+    (ns : List Nat) (xs ys : List Word) : c.amounts ns xs = c.amounts ns ys := by
+  induction c generalizing ns xs ys with
+  | last e =>
+    simp [stages] at free
+    simp [Pipeline.amounts,Entry.handoffWidth,free]
+  | more e t ih =>
+    simp [stages] at free
+    have width : e.handoffWidth (ns.take e.provider.readers.length) xs =
+        e.handoffWidth (ns.take e.provider.readers.length) ys := by
+      simp [Entry.handoffWidth,free.1]
+    simp only [Pipeline.amounts,width]
+    rw [ih (by simpa using free.2) _ (xs.drop _) (ys.drop _)]
+
+/-- A host can use just the three quoted numbers to decide whether
+to stage the payload. The request has the certified lengths and any
+scalar arguments that contributed to pricing. -/
+private theorem admission (ports : Ports) (lookup : Option Lookup.Spec)
+    (client : Entry ⊕ Pipeline) (ns : List Nat) (args : List Word)
+    (values : Option (List Word)) (grant : Budget)
+    (fits : match client with
+      | .inl e => Within ns e.limit e.caps
+      | .inr c => Within ns c.limit c.caps)
+    (bound : values = some args ∨ (host ports lookup client).usesWords = false) :
+    let h := host ports lookup client
+    let q := h.quote ns (values.getD [])
+    h.admitted ns args grant = true ↔
+      q.steps ≤ grant.steps ∧ q.cells ≤ grant.cells ∧ q.frames ≤ grant.frames := by
+  cases client with
+  | inl e =>
+    change Within ns e.limit e.caps at fits
+    simp only [host,Entry.admitted,ite_eq_left fits,decide_eq_true_eq]
+  | inr c =>
+    change Within ns c.limit c.caps at fits
+    have same : c.quote ns args = c.quote ns (values.getD []) := by
+      rcases bound with h | h
+      · rw [h]; rfl
+      · unfold Pipeline.quote
+        rw [unbound c h ns args (values.getD [])]
+    simp only [host,Pipeline.admitted,ite_eq_left fits,decide_eq_true_eq,same]
+
 private def price (e : Host) (ns : List Nat) (args : List Word) :=
   let b := e.quote ns args
   let extra := match e.intermediate ns args with
@@ -137,8 +180,20 @@ private structure Build where
   bytes : ByteArray
   bill : Bill
   opsAt : List Nat → Nat
-  layout : String
+  scratch : Nat
+  layoutDetail : String
   packing : Packing
+
+/-- Byte offsets at which to stage the external readers and the end of
+    their reservation before any alignment padding. The result of a
+    pipeline may start past this boundary in the second buffer. -/
+private def Build.readerOffsets (a : Build) : List Nat :=
+  ((List.range a.gate.readers).map (fun r => a.packing.offset (a.gate.base r))) ++
+    [a.packing.offset a.gate.scratch]
+
+private theorem Build.readerOffset (a : Build) (r : Nat) (h : r < a.gate.readers) :
+    a.readerOffsets[r]? = some (a.packing.offset (a.gate.base r)) := by
+  simp [readerOffsets,List.getElem?_append_left,h]
 
 private def select (ports : Ports) (lookup : Option Lookup.Spec) (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List Nat)
     (ops : Option Nat) (input : Option ByteArray) (extra : List Proposal) (priced : List Word := [])
@@ -153,7 +208,7 @@ private def select (ports : Ports) (lookup : Option Lookup.Spec) (client : Entry
       | .bytes => " element_bytes=1"
       | .byteInput => " input_element_bytes=1 output_element_bytes=4"
     return ⟨p, {}, fun _ => p.tally, a.bytes, a.bill, a.opsAt,
-      s!"scratch_offset={packing.scratch p}{suffix}", packing⟩
+      packing.scratch p, suffix, packing⟩
   | .inr c =>
     if let some flag := packing.flag then throw s!"{flag} requires a single-stage plugin"
     let a ← Pipeline.selectPorts ports c req ns ops input extra priced lookup
@@ -161,11 +216,11 @@ private def select (ports : Ports) (lookup : Option Lookup.Spec) (client : Entry
     let extra := match offsets m.route with
       | [] => ""
       | xs => s!" intermediate_offset={csv xs}"
-    let layout := s!"scratch_offset={4 * m.last.scratch}{extra}"
     let tally := fun replies => match lookup with
       | none => m.tally
       | some s => Lookup.tally s replies m
-    return ⟨m.gate, m.saves, tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced), layout ++ " guest_frames=2", .words⟩
+    return ⟨m.gate, m.saves, tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced),
+      4 * m.last.scratch, extra ++ " guest_frames=2", .words⟩
 
 private def status : Nat → String
   | 0 => "denied"
@@ -543,7 +598,9 @@ private def quoteJson (e : Host) (client : Entry ⊕ Pipeline) (a : Build) (ns :
     | none => ""
     | some s => ",\"lookup\":{\"name\":\"" ++ s.name ++ "\"," ++
       fields [("stride",s.stride),("key",s.key),("slot",s.slot),("limit",s.limit)] ++ "}"
-  "{" ++ header ++ abi ++ memory ++ routes ++ lookup ++ ",\"wordCount\":" ++ toString e.params ++ ",\"lengths\":[" ++
+  let layout := ",\"layout\":{\"readerOffsets\":[" ++ csv a.readerOffsets ++
+    "],\"scratch\":" ++ toString a.scratch ++ "}"
+  "{" ++ header ++ abi ++ memory ++ layout ++ routes ++ lookup ++ ",\"wordCount\":" ++ toString e.params ++ ",\"lengths\":[" ++
     csv ns ++ "],\"source\":{" ++ source ++
     "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
 
@@ -598,7 +655,7 @@ private def targetEntry (ports : Ports) (lookup : Option Lookup.Spec) (client : 
     | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"
   let names := ports.names ++ (lookup.map (·.name)).toList
   return ⟨s!"certified {summary ports lookup client}{resume}\n{a.bill.describe} input_offset=0 " ++
-    s!"{a.layout} import=lorenz.{String.intercalate ",lorenz." names}{detail}",a.bytes⟩
+    s!"scratch_offset={a.scratch}{a.layoutDetail} import=lorenz.{String.intercalate ",lorenz." names}{detail}",a.bytes⟩
 
 def target (root : Modules.Project) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :

@@ -45,7 +45,8 @@ function compare(at, n, ref) {
   assert.equal(launches, before)
   assert.deepEqual(run.quote, ref.quote)
   for (const item of [run.quote, run.quote.source, run.quote.lengths, run.quote.guest,
-                      run.quote.guest.denialOps, run.quote.words, run.quote.lookup, run.quote.ports]) {
+                      run.quote.guest.denialOps, run.quote.words, run.quote.lookup, run.quote.ports,
+                      run.quote.layout, run.quote.layout.readerOffsets]) {
     if (item) assert(Object.isFrozen(item))
   }
   return run
@@ -81,13 +82,21 @@ function readings() {
     q => q.rows[0][0] = -1, q => q.rows[1][1] = 0, q => q.rows[2][2] = 1.2,
     q => q.rows[3][3] = 2, q => q.rows[2][4] = q.imageOps+1,
     q => q.imageOps = 2**53, q => q.rows[4][0]++, q => q.base.words.reverse(),
-    q => q.base.lengths.push(0), q => q.base.wordCount++
+    q => q.base.lengths.push(0), q => q.base.wordCount++,
+    q => delete q.base.layout, q => q.base.layout.readerOffsets[0] = 4,
+    q => q.base.layout.readerOffsets.pop(), q => q.base.layout.readerOffsets[1] = 8,
+    q => q.base.layout.readerOffsets[1]--, q => q.base.layout.scratch += 4,
+    q => q.base.guest.pages++
   ]) {
     replay = structuredClone(table)
     change(replay)
     assert.throws(install, /invalid|differs/)
     replay = undefined
   }
+  replay = structuredClone(table)
+  replay.base.ports = ['elsewhere']
+  assert.throws(install, /ports differ/)
+  replay = undefined
   bytes.fill(0)
   flags[1] = '0,0'
   const run = at(3), second = at(3)
@@ -108,6 +117,30 @@ function readings() {
   }).status,3)
   assert.throws(() => run(xs,args,() => { throw Error('sink') }), PublicationError)
   assert.equal(launches,before)
+}
+
+// A certificate tells the host where to stage each reader, including
+// later stages' inputs, and which buffer holds the final result.
+function layouts() {
+  for (const [name, scratch] of [['payout-lengths',4096],['framed-payout',6144]]) {
+    const src = 'examples/plugins/' + name + '.lor'
+    const bytes = compile(src)
+    const read = () => loadCertified(bytes,src,[6,4])
+    const {quote} = read()
+    assert.deepEqual(quote.layout, {readerOffsets:[0,2048,4096], scratch})
+    const change = [
+      q => q.layout.readerOffsets[1] = 20, q => q.layout.readerOffsets[1] = 4084,
+      q => q.layout.readerOffsets[1] = 23.5, q => q.layout.readerOffsets[2] = 65540,
+      q => q.layout.scratch += 4, q => q.layout.scratch = 65540,
+      q => q.guest.frames = 3 - q.guest.frames
+    ]
+    for (const corrupt of change) {
+      replay = structuredClone(quote)
+      corrupt(replay)
+      assert.throws(read, /invalid|differs?/)
+      replay = undefined
+    }
+  }
 }
 
 function plugins() {
@@ -177,6 +210,7 @@ function owners() {
 
 try {
   readings()
+  layouts()
   plugins()
   owners()
   console.log('Checked one certification per installation, length-specific quotes, calls and owner moves')

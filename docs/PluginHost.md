@@ -137,7 +137,7 @@ The `lorenz.table.v1` response contains the ordinary quote at `N` in
 operations in that order. Replace those fields and the one length in
 `base`. Every other field stays fixed. The checker limits `N` to
 65,536 and the reader's declared maximum. This takes space linear in
-`N` on the host. For the decoder the JSON occupies 330,984 bytes.
+`N` on the host. For the decoder the JSON occupies 331,037 bytes.
 
 ## Read a quote
 
@@ -155,6 +155,13 @@ lengths `source` reserves 1,249 steps, 16 cells, one frame and at most
 one call. `guest.ops` is the instruction ceiling
 for **this request shape**. The other guest fields include the program's
 `bytes`, fixed `pages`, `locals`, `stack`, `control` and live guest `frames`.
+
+The checker gives byte addresses in `layout`. Here `readerOffsets` is
+`[0,2048,4096]`. The first reader starts at zero, the second starts at
+2,048 and their reservation ends at 4,096. The final `scratch` output
+starts at 4,096. In a pipeline it can start later to make room for an
+intermediate result. The last reader boundary excludes alignment padding.
+An installed price table shares this layout across lengths.
 
 For a [client with `width <= arg(i)`](PluginWidth.md), supply `--words` with `--quote-json`.
 This produces a `lorenz.plugin.v2` record that also binds the ordered
@@ -292,10 +299,18 @@ and adds no source cells. The host accepts numeric bytes and `--bytes`
 files. Use `--write-u32le` to preserve the full output range.
 Both layouts pass arrays of unsigned numbers to the host callback.
 
-The [Node host](../tools/plugin.mjs) runs a copy of the admission
-instructions in a separate Wasm function without memory or imports
-before staging data. This extra work belongs to the host. The actual
-guest checks its own gates on every invocation, including denial.
+The [Node host](../tools/plugin.mjs) uses the certified layout and
+compares grants with `source.steps`, `source.cells` and `source.frames`
+before staging data. The [admission proof](../Lorenz/Plugin/Command.lean)
+requires the certified lengths and any scalar arguments used for pricing.
+The host checks those bindings and the Wasm imports, exports and memory
+size. It trusts the checker's response for the submitted bytes. Use a
+matching checker and host together. Older quotes without a layout fail.
+
+Only the unchecked `load` path still parses the module header to run
+the admission instructions in a separate Wasm function without memory
+or imports. This extra work belongs to the host. The guest checks its
+own gates on every invocation, including denial.
 The host checks the output interval, spends a credit before invoking
 the synchronous callback and prevents reentry on the same instance.
 Reuse the instance by staging each new input explicitly. Unused memory
