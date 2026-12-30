@@ -1,0 +1,25 @@
+use "../../../lib/varint.lorlib";
+
+// Check every timestamp before sending the requested prefix as ULEB128.
+// Each word holds hours, minutes and seconds in successive bytes, seconds low.
+stream checkedPrefix(mut array part, array times, word count) returns word steps infer {
+  let ok = 1;
+  for t in times {
+    let v = t;
+    repeat 2 {
+      if (v & 255) >= 60 { set ok = 0; }
+      set v = v >> 8;
+    }
+    if v >= 24 { set ok = 0; }
+  }
+  let n = min(count, len(times));
+  let i = 0;
+  repeat min(n,2048) {
+    if index t = i in times { emit part t; }
+    set i = i + 1;
+  }
+  return ok;
+}
+
+plugin checkedPrefix upto (2048) width <= arg(0)
+  then varint accept 1 publish with quota(Calls);

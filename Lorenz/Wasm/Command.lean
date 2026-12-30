@@ -17,6 +17,8 @@ private def request (review : Bool) : List String → Except String Request
   | "--min" :: axis :: more => do
     if review then throw "--min only applies when generating code"
     if more.contains "--min" then throw "duplicate --min"
+    if axis = "request-ops" then
+      return {← request review more with minimizeRequest := true}
     let some key := goals.find? (·.name == axis) | throw s!"unknown cost '{axis}'"
     let r ← request review more
     return {r with minimize := key}
@@ -99,6 +101,7 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if suggest && word.isNone then throw "--suggest requires --word"
   if args.count "--suggest" > 1 then throw "duplicate --suggest"
   let search ← request review (args.erase "--suggest")
+  if search.minimizeRequest && invocation.isNone then throw "--min request-ops requires --lengths"
   if word.isSome && search.receiptBytes.isSome then throw "--receipt-bytes requires a pool"
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
   return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation⟩

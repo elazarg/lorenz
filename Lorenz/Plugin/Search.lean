@@ -62,6 +62,25 @@ private def choices {α : Type} (review : ByteArray → Except String α)
   if images.isEmpty then throw reason
   return images
 
+/-- Minimize the quote among deployable images. The first minimizer in
+deployment order wins ties. Cache every quote during the comparison. -/
+def cheapest {α : Type} (allowed : α → Bool) (price : α → Nat) (xs : List α) : Option α :=
+  (((xs.filter allowed).map fun a => (a,price a)).minOn? Prod.snd).map Prod.fst
+
+/-- Every feasible competitor gives an upper bound on the returned quote.
+In particular, minimizing first cannot discard a solution to a request cap. -/
+theorem cheapest_le {α : Type} (allowed : α → Bool) (price : α → Nat)
+    (xs : List α) (b : α) (mem : b ∈ xs) (ok : allowed b) :
+    ∃ a, cheapest allowed price xs = some a ∧ a ∈ xs ∧ allowed a ∧ price a ≤ price b := by
+  let priced := (xs.filter allowed).map fun a => (a,price a)
+  have member : (b,price b) ∈ priced := List.mem_map.mpr ⟨b,List.mem_filter.mpr ⟨mem,ok⟩,rfl⟩
+  obtain ⟨⟨a,v⟩,eq⟩ := Option.isSome_iff_exists.mp (List.isSome_minOn?_of_mem (f := Prod.snd) member)
+  obtain ⟨x,h,hx⟩ := List.mem_map.mp (List.minOn?_mem eq)
+  cases hx
+  have lower := List.apply_get_minOn?_le_of_mem (f := Prod.snd) member
+  rw [Option.get_of_eq_some _ eq] at lower
+  exact ⟨a,congrArg (Option.map Prod.fst) eq,(List.mem_filter.mp h).1,(List.mem_filter.mp h).2,lower⟩
+
 /-- The same two proof obligations govern one pass and a complete chain.
 Filter by both budgets before accepting the first ranked proposal.
 A miss only rules out the implementations that were checked. -/
@@ -74,8 +93,11 @@ def choose {α : Type} (bill : α → Wasm.Bill) (opsAt : α → List Nat → Na
   let images ← choices review generate req.baseline input extra
   let ordered := images.mergeSort fun a b =>
     !((bill b).rank req.minimize).lex ((bill a).rank req.minimize)
+  let ranked := if req.minimizeRequest then
+      (cheapest (fun a => decide ((bill a).Fits (req.limit (bill a)))) (opsAt · ns) ordered).toList
+    else ordered
   let mut least := none
-  for a in ordered do
+  for a in ranked do
     let cap := req.limit (bill a)
     if h : (bill a).Fits cap then
       let n := opsAt a ns

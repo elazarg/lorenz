@@ -39,6 +39,7 @@ def Bill.rank (b : Bill) (g : Goal) : List Nat :=
 
 structure Request where
   minimize : Goal := .ops
+  minimizeRequest : Bool := false
   limits : List (Goal × Nat) := []
   baseline : Bool := false
   receiptBytes : Option Nat := none

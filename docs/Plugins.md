@@ -1022,6 +1022,27 @@ exact submitted bytes. There is no extra runtime gate. Match the actual
 lengths and binary to the ones certified. Both counts exclude the cost
 of the host callback.
 
+Use `--min request-ops` with `--lengths` to minimize the certified
+quote for a particular request. Include `--words` when the bound depends
+on a word argument. All deployment limits still apply. Ties use the
+ordinary deployment order. The [minimum proof](../Lorenz/Plugin/Search.lean)
+compares the checked candidates that fit the deployment limits.
+
+```sh
+l=.lake/build/bin/lorenz
+packet=experiments/review/request/packet.lor
+"$l" target "$packet" --bytes 840 --lengths 2048 --words 8
+"$l" target "$packet" --bytes 840 --lengths 2048 --words 8 --min request-ops
+```
+
+This client validates all 2,048 timestamps, then encodes up to eight.
+At 840 bytes only one stage can have its repeat expanded. The default
+optimizes the largest deployment request. It quotes 214,131 guest
+operations here. Expanding the validator loop instead quotes 195,915,
+but raises the deployment bound from 471,171 to 508,035. Both choices
+need the same source grant. The [test](../tests/plugin_objective.py)
+checks where the preferred build changes and replays both in Wasm.
+
 For multiple stages the deployment ceiling follows each reader separately.
 If stage one can emit at most two words and stage two also reads a
 four-word policy, the two scans cost at most two and four visits.

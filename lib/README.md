@@ -1,8 +1,8 @@
 # Lorenz libraries
 
 Each `.lorlib` is ordinary Lorenz source. Its first line lists the public names.
-Use a path relative to the client. All 14 modules can be imported together.
-They export 19 fixed-length functions, six streams and five owning
+Use a path relative to the client. All 15 modules can be imported together.
+They export 19 fixed-length functions, seven streams and five owning
 procedures, plus the opaque `Stack` type.
 
 ## Sort and search
@@ -143,6 +143,7 @@ destination keeps its previous contents and capacity.
 
 | Module | Operation | Pass steps | Maximum appended words |
 | --- | --- | --- | --- |
+| [varint](varint.lorlib) | `varint` emits unsigned LEB128, one byte per word | `70n+1` | `5n` |
 | [framing](framing.lorlib) | `stuffFrame` doubles zeros, appends `0,1` and returns the payload length | `10n+9` | `2n+2` |
 | [gather](gather.lorlib) | `gather` appends the words at valid indices in request order and returns the miss count | `8n+5` | `n` |
 | [histogram](histogram.lorlib) | `histogram` appends one bin per key and counts keys in range | `13n+4` | `n` |

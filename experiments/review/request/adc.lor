@@ -1,0 +1,15 @@
+// Prefer millivolt samples. If the feed is empty, convert the standby readings.
+// Bits 0–9 hold the sample and bit 10 selects a 3.3 V reference instead of 5 V.
+stream millivolts(mut array out, array primary, array backup) steps infer {
+  if len(primary) {
+    for x in primary { emit out x; }
+  } else {
+    for x in backup {
+      let v = x & 1023;
+      if x & 1024 { emit out (v * 3300 + 511) / 1023; }
+      else { emit out (v * 5000 + 511) / 1023; }
+    }
+  }
+}
+
+plugin millivolts upto (4096,128) accept 1 publish with quota(Calls);

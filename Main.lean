@@ -56,6 +56,7 @@ private def usage : String := String.intercalate "\n" [
   "Use --from-header to deny storage below a named pool's cell minimum and keep all other decisions.",
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
   "Target costs are ops, bytes, stack, control, locals and pages.",
+  "Use --min request-ops with --lengths to minimize the plugin quote for this request.",
   "For plugins, --lengths CSV quotes guest work at those lengths. --request-ops N checks that bound.",
   "Add --words CSV to specialize a request to the actual word arguments in stage order.",
   "With certify --lengths, add --quote-json to return source and guest bounds as JSON.",

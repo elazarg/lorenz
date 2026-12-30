@@ -15,6 +15,7 @@ PRICES = {
     "forest": dict(forest_init=13, forest_find=101, forest_union=264, forest_connected=238),
     "framing": dict(stuffFrame=(49, 10)),
     "gather": dict(gather=(37, 4)),
+    "varint": dict(varint=(281, 20)),
     "heap": dict(smallest=899, largest=899, leaf_path_sum=46),
     "histogram": dict(histogram=(56, 4)),
     "insert": dict(insort_right=(71, 11, 2)),
