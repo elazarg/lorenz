@@ -6,7 +6,7 @@ import Proofs.Stack
 import Proofs.Search
 import Proofs.SearchPrice
 import Proofs.Receive
-import Proofs.Gather
+import Proofs.GatherFrame
 import Proofs.FramedPayout
 import Proofs.Merge
 import Proofs.Interfaces

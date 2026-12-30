@@ -164,13 +164,8 @@ theorem execute (wire policy : List Word) (control steps cells frames calls : Wo
     let cap := r.certificate.boundAt [wire.length,policy.length]
     go {} = expected ∧ go (r.client.parsed.watch r.plan [wire,policy] [control]) = expected ∧
       fee.Le cap ∧ cap.Le bound.toCost := by
-  have proof := r.metered [wire,policy] [control] steps cells frames calls mem host
-    (by simp [sizes,span]; omega) d.count.symm d.arity.symm (by
-      intro gate
-      obtain ⟨input,caps⟩ := loaded ((d.admitted _ _ _).mp gate)
-      exact Memory.staged_pair d.count d.limit rfl input caps)
-  rw [d.outcome] at proof
-  exact proof
+  exact (r.execute_pair wire policy [control] steps cells frames calls mem host n p
+    d.count d.arity d.limit (d.admitted ..) (d.outcome ..) loaded).metered
 
 theorem invoke (wire policy : List Word) (control steps cells frames calls : Word)
     (mem : Memory.Words) (host : List Word → Bool)

@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Entry
+import Lorenz.Stream.Accept
 import Lorenz.Project
 import Lorenz.Replace
 
@@ -71,10 +72,66 @@ def header (lib : Modules.Library) : Parser (Stream.Func × List String) := do
   let some f := lib.streams.find? (·.name == key) | throw s!"unknown stream '{key}'"
   return (f, ← aliases f)
 
+/-- Resolve the one public binding and preserve the predicate's value and work. -/
+private def bindResult (hasWord : Bool) (e : Scalar.Expr) :
+    Option {p : Scalar.Expr // ∀ env, p.run env =
+      e.run (fun x => if hasWord && x == "result" then env "$result" else 0)} :=
+  match e with
+  | .lit w => some ⟨.lit w, fun _ => rfl⟩
+  | .var x =>
+    if h : hasWord && x == "result" then
+      some ⟨.var "$result", fun _ => by simp only [Scalar.Expr.run, h, ite_true]⟩
+    else none
+  | .unary op x => do
+    let ⟨a,ha⟩ ← bindResult hasWord x
+    return ⟨.unary op a, fun env => by simp only [Scalar.Expr.run,ha]⟩
+  | .bin op x y => do
+    let ⟨a,ha⟩ ← bindResult hasWord x
+    let ⟨b,hb⟩ ← bindResult hasWord y
+    return ⟨.bin op a b, fun env => by simp only [Scalar.Expr.run,ha,hb]⟩
+  | .select t x y => do
+    let ⟨c,hc⟩ ← bindResult hasWord t
+    let ⟨a,ha⟩ ← bindResult hasWord x
+    let ⟨b,hb⟩ ← bindResult hasWord y
+    return ⟨.select c a b, fun env => by simp only [Scalar.Expr.run,hc,ha,hb]⟩
+  | .call .. => none
+
+/-- A client may decide whether to pass on the emitted words. The
+predicate sees the public return word only, even when provider locals
+have the same names as client bindings. -/
+def applyPredicate (f : Stream.Func) (e : Scalar.Expr) :
+    Option {g : Stream.Func // ∀ rs args, g.run rs args =
+      let r := f.run rs args
+      (r.1, e.eval (fun x => if f.returnsWord && x == "result" then r.2 else 0))} := do
+  if closed : f.body.exits = false then
+    let ⟨p,ok⟩ ← bindResult f.returnsWord e
+    return ⟨f.accept p, fun rs args => by
+      rw [f.run_accept p rs args closed]
+      exact congrArg (fun r : Scalar.Word × Nat => ((f.run rs args).1, r.1))
+        (ok (f.pass rs args).1.env)⟩
+  else none
+
+/-- Add the predicate after applying any provider budget. Without
+`accept`, keep the original validity convention and its price. -/
+private def predicate (f : Stream.Func) : Parser Stream.Func := do
+  unless ← accept "accept" do return f
+  if ["", "publish", "then"].contains ((← get).headD "") then
+    throw s!"expected a word expression after 'accept' for '{f.name}'"
+  let names := if f.returnsWord then ["result"] else []
+  let scope := if f.returnsWord then "only 'result' is in scope" else "no word result"
+  let e ← EStateM.adaptExcept (fun msg => s!"{msg} in 'accept' for '{f.name}' ({scope})")
+    (expression [] names)
+  match (← get).head? with
+  | some "accept" => throw s!"duplicate 'accept' for '{f.name}'"
+  | some "budget" => throw "put 'accept' after the stage budget"
+  | _ => pure ()
+  let some g := applyPredicate f e | throw s!"invalid 'accept' for '{f.name}' ({scope})"
+  return g.val
+
 /-- The stage's limit comes from the client, independently of its prices. -/
 def stage (f : Stream.Func) (readers : List String) (limit : Nat) :
     Parser {e : Entry // e.limit = limit} := do
-  let provider ← contract f readers
+  let provider ← predicate (← contract f readers)
   if positive : 0 < provider.readers.length then
     if flag : provider.returnsWord = true then
       return ⟨⟨provider,limit,positive,flag⟩,rfl⟩

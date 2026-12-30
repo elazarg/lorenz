@@ -68,5 +68,38 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
   rw [r.price] at h
   exact h
 
+/-- Observable contract of a deployment on two external arrays. The
+unrestricted and access-checked runs have the same outcome and charge. -/
+structure Executes (xs ys : List Word) (args : List Word) (steps cells frames calls : Word)
+    (mem : Memory.Words) (host : List Word → Bool) (expected : Outcome) : Prop where
+  plain : r.invoke mem [BitVec.ofNat 32 xs.length,BitVec.ofNat 32 ys.length]
+    steps cells frames calls args host = some expected
+  metered :
+    let fee := r.plan.tally [xs,ys] args steps cells frames calls
+    let go := fun mask => invokeMeter r.plan bytes mem
+      [BitVec.ofNat 32 xs.length,BitVec.ofNat 32 ys.length] steps cells frames calls args host mask
+    let cap := r.certificate.boundAt [xs.length,ys.length]
+    go {} = (some expected,fee) ∧
+      go (r.client.parsed.watch r.plan [xs,ys] args) = (some expected,fee) ∧
+      fee.Le cap ∧ cap.Le bill.toCost
+
+theorem execute_pair {stride : Nat} {funded : Prop} {expected : Outcome}
+    (xs ys : List Word) (args : List Word) (steps cells frames calls : Word)
+    (mem : Memory.Words) (host : List Word → Bool)
+    (n : xs.length < 2^32) (p : ys.length < 2^32)
+    (count : r.client.parsed.readers = 2) (arity : r.client.parsed.params = args.length)
+    (limit : r.client.parsed.limit = stride)
+    (gate : r.client.parsed.admitted [xs.length,ys.length] (allowance steps cells frames) = true ↔ funded)
+    (ran : r.client.parsed.run [xs,ys] args (allowance steps cells frames) calls.toNat host = expected)
+    (loaded : funded → Memory.Contains mem 0 xs ∧ Memory.Contains mem stride ys) :
+    r.Executes xs ys args steps cells frames calls mem host expected := by
+  have proof := r.metered [xs,ys] args steps cells frames calls mem host
+    (by simp [sizes,span]; omega) count.symm arity.symm (by
+      intro yes
+      obtain ⟨x,y⟩ := loaded (gate.mp yes)
+      exact Memory.staged_pair count limit rfl x y)
+  rw [ran] at proof
+  exact ⟨congrArg Prod.fst proof.1,proof⟩
+
 end Replay
 end Lorenz.Plugin.Chain

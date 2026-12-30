@@ -1,0 +1,8 @@
+use "../../lib/gather.lorlib";
+use "../../lib/framing.lorlib";
+
+// Gather counts misses. Only a complete selection may be framed.
+// The framer returns the payload length, including zero for an empty selection.
+plugin gather upto 4096 accept result == 0
+  then stuffFrame accept 1
+  publish with quota(Calls);

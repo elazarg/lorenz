@@ -2,9 +2,11 @@
 
 A plugin gives a host one operation on one or more immutable arrays
 and optional word arguments. One or two [streams](Stream.md) decode or
-transform the data. If every stage returns a nonzero word and the host
-supplied a `Calls` unit, the guest tries to publish the final output once. All gates,
-scans, loads, stores and the call run in WebAssembly.
+transform the data. If every stage accepts and the host supplied a
+`Calls` unit, the guest tries to publish the final output once. By
+default a nonzero return word means acceptance. The [client can set
+its own test](#choose-what-a-return-word-means). All gates, scans, loads,
+stores and the call run in WebAssembly.
 
 ## Try a framed message
 
@@ -349,6 +351,47 @@ request list is valid and can publish `[]`.
 [Measurements](../experiments/review/lookup/README.md) compare this
 with a scan that breaks at the requested position.
 
+## Choose what a return word means
+
+[Gather](../lib/gather.lorlib) returns a count of misses. A complete
+selection has count **zero**. [The encoder](../lib/framing.lorlib)
+returns the length of the payload. Zero is a valid length. Both streams
+can be used unchanged in a [single client](../examples/plugins/gather-frame.lor).
+
+```lorenz
+plugin gather upto 4096 accept result == 0
+  then stuffFrame accept 1
+  publish with quota(Calls);
+```
+
+The first test permits the second pass only if every index was valid.
+The second test always accepts, even when the encoder framed an empty
+list. Omitting both tests would reject every complete selection and
+authorize publication of partial results when some indexes miss.
+
+```sh
+pick=examples/plugins/gather-frame.lor
+"$l" compile "$pick" "$dir/pick.wasm" --pages 2
+node tools/plugin.mjs "$dir/pick.wasm" 10,0,7 --reader 1,2 80 16 1 1
+node tools/plugin.mjs "$dir/pick.wasm" 10,0,7 --reader 1,3 80 16 1 1
+node tools/plugin.mjs "$dir/pick.wasm" 10,0,7 --reader - 80 16 1 1
+```
+
+The first call sends `[0,0,7,0,1]`. The second skips the encoder and
+spends no credit. The third sends `[0,1]`. [The proof](../Proofs/GatherFrame.lean)
+shows that decoding any attempted publication recovers the requested
+table positions in order, including repeats. The limit also keeps the
+miss count from wrapping to zero.
+
+Use `accept` after a stage's optional `budget`. Write an ordinary word
+expression with literals and the returned `result`. The predicate has
+no access to provider locals, parameters or helpers. For a stream without
+a return word, give a test without `result`, such as `accept 1`.
+A nonzero test value accepts. The [charge](../Lorenz/Stream/Accept.lean)
+is the expression cost plus one assignment, on top of the provider price.
+Here the two tests add four and two steps respectively. Neither changes
+the output or scratch width.
+
 ## Check the guest budget for one request
 
 The source price controls admission. A host can also require a limit on
@@ -458,8 +501,8 @@ Omitting it uses the provider's published amounts, including any
 [reader-specific prices](Stream.md#reading-prices). In a uniform price
 `n` is the **maximum** actual reader length. The plugin requires
 
-- the pass ceiling plus four steps for dispatch, the flag test, a
-  split attempt and the invocation,
+- the pass ceiling, any client test and four steps for dispatch,
+  the flag test, a split attempt and the invocation,
 - the **sum** of actual reader lengths in cells plus the width ceiling for scratch,
 - one frame.
 

@@ -1,6 +1,6 @@
 import Lorenz.Plugin
 import Proofs.Receive
-import Proofs.Gather
+import Proofs.GatherFrame
 import Proofs.FramedPayout
 
 /-! Replay actual stream providers through the plugin machine. -/
@@ -209,7 +209,13 @@ private def payout : IO Unit := do
   check (decide (Library.Payout.Natural.expected [3,0xffffffff,3,2] [3,1] 1 = none))
     "payout reference wrapped a natural sum"
 
+private def checkChain {src bytes cap} (r : Chain.Replay src bytes cap) : IO Unit := do
+  let choice ← IO.ofExcept (Chain.select r.client.parsed {} [] none none [])
+  check (choice.bytes.data == bytes.data) "two-stage solver and verified bytes differ"
+  check (decide (choice.bill = cap)) "two-stage deployment price changed"
+
 private def framed : IO Unit := do
+  checkChain Library.GatherFrame.deployed
   let wire : List Scalar.Word := [7,10,8,5,7,3,0,1]
   let policy : List Scalar.Word := [7,20,8,5]
   let mem : Memory.Words := fun i =>
@@ -219,11 +225,7 @@ private def framed : IO Unit := do
   for fast in [false,true] do
     for once in [false,true] do
       let r := Library.FramedPayout.deployed fast once
-      let choice ← IO.ofExcept (Chain.select r.client.parsed {} [] none none [])
-      check (choice.bytes.data == (Library.FramedPayout.bytes fast once).data)
-        "two-stage solver and verified bytes differ"
-      check (decide (choice.bill = Library.FramedPayout.cap fast once))
-        "two-stage deployment price changed"
+      checkChain r
       let invoke := fun n steps mask => r.invoke mem [n,4] steps 28 1 1 [18] (· == payload) mask
       check (decide (invoke 8 2063 ⟨blocked,blocked⟩ = some ⟨0,none⟩)) "denial used a helper"
       check (decide (invoke 7 2064 ⟨{},blocked⟩ = some ⟨1,none⟩)) "truncated frame reached payout"
