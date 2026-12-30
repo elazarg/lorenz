@@ -117,7 +117,8 @@ def selectPorts (ports : Ports) (k : Packing) (e : Entry) (req : Wasm.Request) (
     Except String (Selection e req ns ops k ports) := do
   let ⟨a,h,r⟩ ← Search.choose (Image.bill (e := e) (packing := k) (ports := ports)) Image.opsAt
     (fun bytes => return ⟨bytes,← validatePorts ports k e bytes⟩)
-    (fun baseline => (implementations baseline e.provider.body).map fun plan => (plan e).bind (generate ports k))
+    (fun baseline => (implementations baseline e.provider.body (bits := true)).map fun plan =>
+      (plan e).bind (generate ports k))
     req ns ops input extra
   return ⟨a,h,r⟩
 

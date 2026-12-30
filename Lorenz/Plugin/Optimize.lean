@@ -1,3 +1,4 @@
+import Lorenz.BitTest
 import Lorenz.Plugin.Code
 import Lorenz.Wasm.Analyze
 
@@ -183,6 +184,33 @@ private theorem total_ok (w : Env) (e : Expr) (ok : total e = true) :
   obtain ⟨v,eq,_⟩ := Expr.analyze_sound analysis (Domain.full_models w)
   exact ⟨v,eq⟩
 
+/-- Replace a comparison by the masked word only where its magnitude
+cannot be observed. The nonliteral operand is still evaluated once. -/
+private def bitTest (t : Expr) : Expr :=
+  match t with
+  | .bin .eq (.bin .band x (.const m)) (.const k)
+  | .bin .eq (.const k) (.bin .band x (.const m))
+  | .bin .eq (.bin .band (.const m) x) (.const k)
+  | .bin .eq (.const k) (.bin .band (.const m) x) =>
+    if m = k ∧ BitTest.single m then .bin .band x (.const m) else t
+  | _ => t
+
+private theorem bitTest_ok (rs : Stream.Readers) (s : State) (t : Expr) (y n : Code) :
+    (Code.branch (bitTest t) y n).eval rs s = (Code.branch t y n).eval rs s := by
+  unfold bitTest
+  split <;> try rfl
+  all_goals
+    split
+    · rename_i h
+      obtain ⟨rfl,h⟩ := h
+      rename_i x _
+      cases e : x.eval s.env <;> simp only [Code.eval,Expr.eval,Bin.apply,e,bind,Option.bind]
+      rename_i v
+      try rw [BitVec.and_comm _ v]
+      first | rw [BitTest.set_eq _ h] | rw [Bool.beq_comm,BitTest.set_eq _ h]
+      simp [truth]
+    · rfl
+
 private def branch (t : Expr) : Code → Code → Code
   | .skip, .skip => if total t then .skip else .branch t .skip .skip
   | y, n => .branch t y n
@@ -239,30 +267,39 @@ open Optimize
 conditionals. Scans and probes retain their local writes, even when
 their bodies or arms simplify to skips. The update expression stays
 inside the successful lookup, in the environment with the old word. -/
-def Code.optimize : Code → Code
+def Code.optimizeWith (bits : Bool) : Code → Code
   | .skip => .skip
   | .stop => .stop
   | .set i x => .set i (scalar x)
   | .emit x => .emit (scalar x)
   | .finish x => .finish (scalar x)
   | .update index old value hit => .update (scalar index) old (scalar value) hit
-  | .seq a b => Optimize.seq a.optimize b.optimize
-  | .branch t y n => choose Optimize.branch (scalar t) y.optimize n.optimize
-  | .probe r i x y n => .probe r i (scalar x) y.optimize n.optimize
-  | .loop t b => .loop (traversal t) b.optimize
+  | .seq a b => Optimize.seq (a.optimizeWith bits) (b.optimizeWith bits)
+  | .branch t y n =>
+    let t' := scalar t
+    choose Optimize.branch (if bits then bitTest t' else t') (y.optimizeWith bits) (n.optimizeWith bits)
+  | .probe r i x y n => .probe r i (scalar x) (y.optimizeWith bits) (n.optimizeWith bits)
+  | .loop t b => .loop (traversal t) (b.optimizeWith bits)
 
 /-- Equality includes traps, locals, pending writes, high water and stop state. -/
-theorem Code.optimize_correct (p : Code) (rs : Stream.Readers) (s : State) :
-    p.optimize.eval rs s = p.eval rs s := by
+theorem Code.optimizeWith_correct (bits : Bool) (p : Code) (rs : Stream.Readers) (s : State) :
+    (p.optimizeWith bits).eval rs s = p.eval rs s := by
   induction p generalizing s with
   | branch t y n iy ineg =>
-    rw [optimize, choose_ok s.env (fun a => Code.eval rs a s) Optimize.branch (branch_ok rs s),
-      scalar_ok, iy, ineg]
-    rfl
+    rw [optimizeWith, choose_ok s.env (fun a => Code.eval rs a s) Optimize.branch (branch_ok rs s),
+      iy, ineg]
+    change (Code.branch (if bits then bitTest (scalar t) else scalar t) y n).eval rs s = _
+    cases bits <;> simp only [Bool.false_eq_true,ite_false,ite_true,bitTest_ok] <;>
+      rw [eval,eval,scalar_ok]
   | loop t b ih =>
-    rw [optimize, eval, eval, funext ih, visits_ok]
+    rw [optimizeWith, eval, eval, funext ih, visits_ok]
     cases t <;> rfl
-  | _ => simp_all only [optimize, seq_ok, eval, scalar_ok]
+  | _ => simp_all only [optimizeWith, seq_ok, eval, scalar_ok]
+
+abbrev Code.optimize := Code.optimizeWith false
+
+theorem Code.optimize_correct (p : Code) (rs : Stream.Readers) (s : State) :
+    p.optimize.eval rs s = p.eval rs s := p.optimizeWith_correct false rs s
 
 namespace Optimize
 

@@ -1,3 +1,4 @@
+import Lorenz.BitTest
 import Lorenz.Stream.SlotPairs
 
 /-!
@@ -192,13 +193,72 @@ private def Choice (ns : Names) : Sum Frame Frame → Sum Frame Frame → Prop
   | .inl f, .inl g | .inr f, .inr g => Related ns f g
   | _, _ => False
 
+private theorem flag_test (p : Bool) : (flag p != 0) = p := by
+  cases p <;> decide
+
+private def maskEq (x : Expr) (k : Word) : Expr :=
+  let keep := Expr.bin .eq x (.lit k)
+  match x with
+  | .bin .band _ (.lit m) | .bin .band (.lit m) _ =>
+    if m = k ∧ BitTest.single m then x else keep
+  | _ => keep
+
+private theorem maskEq_ok (x : Expr) (k : Word) (env : Env) :
+    (x.eval env == k) = ((maskEq x k).eval env != 0) := by
+  unfold maskEq
+  dsimp only
+  split
+  · split
+    · rename_i y m h
+      change (y.eval env &&& m == k) = (y.eval env &&& m != 0)
+      rw [← h.1,BitTest.set_eq _ h.2]
+    · apply Eq.symm; apply flag_test
+  · split
+    · rename_i m y _ h
+      change (m &&& y.eval env == k) = (m &&& y.eval env != 0)
+      rw [← h.1,BitVec.and_comm,BitTest.set_eq _ h.2]
+    · apply Eq.symm; apply flag_test
+  · apply Eq.symm; apply flag_test
+
+private def orientMask : Expr → Expr
+  | .bin .band (.lit m) x => .bin .band x (.lit m)
+  | e => e
+
+private theorem orientMask_ok (e : Expr) (env : Env) :
+    (orientMask e).eval env = e.eval env := by
+  unfold orientMask
+  split
+  · apply BitVec.and_comm
+  · rfl
+
+/-- A branch observes only zero versus nonzero. Preserve exact words in
+indices, emissions, assignments and returns. -/
+private def condition (e : Expr) : Expr :=
+  orientMask <| match e with
+  | .bin .eq x (.lit k) | .bin .eq (.lit k) x => maskEq x k
+  | .bin .ne x (.lit 0) | .bin .ne (.lit 0) x => x
+  | x => x
+
+private theorem condition_ok (e : Expr) (env : Env) :
+    (e.eval env != 0) = ((condition e).eval env != 0) := by
+  unfold condition
+  rw [orientMask_ok]
+  split
+  · rw [← maskEq_ok]; apply flag_test
+  · rw [← maskEq_ok,Bool.beq_comm]; apply flag_test
+  · apply flag_test
+  · rename_i x _
+    change (flag (0 != x.eval env) != 0) = (x.eval env != 0)
+    rw [flag_test,bne_comm]
+  · rfl
+
 private def test (ns : Names) : (a b : Test) → Check (PLift
     (∀ rs f g, Related ns f g → Choice ns (a.choose rs f) (b.choose rs g)))
   | .cond a, .cond b => do
-    let ⟨e⟩ ← expr ns a b
+    let ⟨e⟩ ← expr ns (condition a) (condition b)
     return ⟨by
       intro rs f g h
-      rw [Test.choose,Test.choose,e _ _ h.env]
+      rw [Test.choose,Test.choose,condition_ok a,condition_ok b,e _ _ h.env]
       split <;> exact h⟩
   | .probe i a x, .probe j b y => do
     let ⟨reader⟩ ← atom i j

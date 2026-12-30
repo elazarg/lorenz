@@ -115,27 +115,27 @@ private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Co
 private def plain (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
   prepareWith specialize e id (fun _ _ _ => rfl)
 
-private def optimized (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e Code.optimize Code.optimize_correct
+private def optimized (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e (Code.optimizeWith bits) (Code.optimizeWith_correct bits)
 
-private def predicated (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e (fun p => p.optimize.predicate) fun p rs s =>
-    (p.optimize.predicate_correct rs s).trans (p.optimize_correct rs s)
+private def predicated (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e (fun p => (p.optimizeWith bits).predicate) fun p rs s =>
+    ((p.optimizeWith bits).predicate_correct rs s).trans (p.optimizeWith_correct bits rs s)
 
-private def counted (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e (fun p => p.countdown.optimize) fun p rs s =>
-    (p.countdown.optimize_correct rs s).trans (p.countdown_correct rs s)
+private def counted (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e (fun p => p.countdown.optimizeWith bits) fun p rs s =>
+    (p.countdown.optimizeWith_correct bits rs s).trans (p.countdown_correct rs s)
 
-private def unrolled (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e (fun p => p.countdown.optimize.unroll) fun p rs s =>
-    (p.countdown.optimize.unroll_correct rs s).trans
-      ((p.countdown.optimize_correct rs s).trans (p.countdown_correct rs s))
+private def unrolled (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e (fun p => (p.countdown.optimizeWith bits).unroll) fun p rs s =>
+    ((p.countdown.optimizeWith bits).unroll_correct rs s).trans
+      ((p.countdown.optimizeWith_correct bits rs s).trans (p.countdown_correct rs s))
 
 abbrev prepare := plain false
-abbrev prepareOptimized := optimized true
-abbrev preparePredicated := predicated true
-abbrev prepareCountdown := counted true
-abbrev prepareUnrolled := unrolled true
+abbrev prepareOptimized := optimized false true
+abbrev preparePredicated := predicated false true
+abbrev prepareCountdown := counted false true
+abbrev prepareUnrolled := unrolled false true
 
 def hasQuery : Stream.Block → Bool
   | .call _ => true
@@ -156,13 +156,15 @@ private def hasLiteral : Stream.Block → Bool
   | .seq a b | .branch _ a b => hasLiteral a || hasLiteral b
   | _ => false
 
-/-- Generation and independent replay admit the same implementations.
-Only consider repeated-loop variants when a stage contains a candidate. -/
-def implementations (baseline : Bool) (body : Stream.Block) (specialize := true) :
+/-- The same menu drives generation and replay. Single-pass generation
+enables one-bit tests, while pipelines and replay of earlier single-pass
+images use the original optimizations. Only consider repeated-loop
+variants when a stage contains a candidate. -/
+def implementations (baseline : Bool) (body : Stream.Block) (specialize := true) (bits := false) :
     List ((e : Entry) → Except String (Prepared e)) :=
   if baseline then [prepare] else
-  let common := [plain specialize,optimized specialize,predicated specialize]
-  let timed := if hasCountdown body then common ++ [counted specialize] else common
-  if hasLiteral body then timed ++ [unrolled specialize] else timed
+  let common := [plain specialize,optimized bits specialize,predicated bits specialize]
+  let timed := if hasCountdown body then common ++ [counted bits specialize] else common
+  if hasLiteral body then timed ++ [unrolled bits specialize] else timed
 
 end Lorenz.Plugin

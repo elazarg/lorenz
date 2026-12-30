@@ -242,7 +242,11 @@ def validatePorts (ports : Ports) (k : Packing) (e : Entry) (bytes : ByteArray) 
   -- row loops and queries can use a smaller limit in an optimized plan.
   -- Replay the baseline independently of which constructs specialize.
   let past := if hasQuery body then implementations false body false else []
-  for plan in implementations false body ++ past ++ implementations true body do
+  -- Older optimized images retain explicit equality tests on one-bit masks.
+  -- Skip the unchanged plain plan on the second attempt.
+  let current := implementations false body (bits := true)
+  let previous := (implementations false body).tail
+  for plan in current ++ previous ++ past ++ implementations true body do
     match (plan e).bind (certifyPorts ports k · bytes) with
     | .ok c => return c
     | .error msg => if failure.isNone then failure := some msg

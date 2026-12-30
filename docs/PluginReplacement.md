@@ -128,6 +128,14 @@ preserving each use. Changing which reader supplies a length fails.
 Each name must have a consistent partner throughout the stage. Reusing
 a name for unrelated bindings in sibling scopes can stop the proof.
 
+A branch can test a single flag with `if flags & 2` or
+`if (flags & 2) == 2`. The [one-bit lemma](../Lorenz/BitTest.lean)
+lets `--same` compare these conditions. It also lets the Wasm compiler
+omit the equality. The source budget still pays for the written test.
+In an emitted word the two expressions can produce 2 and 1 respectively.
+For a mask of 3, the conditions differ when just one flag is set.
+The [tests](../tests/plugin_bit_conditions.py) cover all 32 bit positions.
+
 For [read-only array calls](PluginQueries.md#call-a-read-only-array-function), the
 [comparison](../Lorenz/Loan/Alpha.lean) follows the resolved functions
 and any nested calls. Private bindings can change names if each use

@@ -33,6 +33,22 @@ with 1 and 2. At the maximum input the second version reserves 32,768
 more source steps and guest operations. These are ceilings. Both fit
 32,768 input bytes and 8,192 output words in a single page.
 
+### Follow-up on the current compiler
+
+The pilot compiler could not prove the two unchanged stream bodies
+interchangeable. A [proof about individual bits](../../../Lorenz/BitTest.lean)
+now lets the replacement checker and Wasm optimizer treat both tests
+alike. With its original declaration, Feed 2 still reserves 573,456
+source steps. Its compiled ceiling falls to 860,225 guest operations
+and its module to 470 bytes.
+
+To compare admission at every length the caller must also fix a common
+gate. [swap.py](swap.py) keeps both submitted bodies, sets a client
+price of `70*rows(n,4) + 16` steps including publication and checks both
+images under that client. Both fit one page and reserve 860,223 guest
+operations. Run `python3 -B experiments/review/reproduction/swap.py .lake/build/bin/lorenz`
+at the repository root. The pinned scores above remain unchanged.
+
 ## What did the pilot distinguish?
 
 The downloads, referenced guides and tool interfaces sufficed for
