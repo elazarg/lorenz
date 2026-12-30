@@ -107,3 +107,43 @@ to C++ is empirical. Allocation latency, predicate time, stack size,
 the cost to build the profile and the pool's own step price are separate
 from the move allowance. The result motivates testing whether prices
 remain useful as **several** calls share storage and move credits.
+
+## After seeing the results, can the host just pick an endpoint?
+
+There are two different questions here.
+
+- **Is every intermediate grant safe?** Testing only the endpoints
+  missed an interior peak on 874 of 1,077 inputs.
+- **Can I choose one cheap grant?** Suppose the host can withhold
+  scratch and already knows both endpoint costs for this input. In
+  that case use the cheaper of zero and full capacity as the baseline.
+
+| Same inputs | Total moves, cheaper endpoint | Total moves, best grant | Inputs improved |
+| --- | ---: | ---: | ---: |
+| Short | 15,422 | 15,419 | 3 / 1,023 |
+| Patterned | 54,467 | 54,467 | 0 / 54 |
+
+For `01110001` both endpoints cost 21. Only four through seven scratch
+slots fit 20 moves. We deliberately magnified this exception by repeating
+**each bit** 512 times. This is a constructed follow-up. The resulting
+4,096 records need 10,752 moves at zero slots, 9,729 at 2,048 and
+10,241 at full capacity. Both native builds matched the prediction at
+all 4,098 probed capacities. With a 10,000-move allowance the host must
+offer between 2,048 and 4,095 slots.
+
+Repeat the [endpoint control and the constructed test](choices.py)
+with `python3 -B experiments/review/partition/choices.py`.
+To see the difference between choosing a grant and requiring every
+larger grant to work, try this after the setup above.
+
+```sh
+python3 -B "$tool/replay.py" --client 01110001 > "$work/eight.lor"
+"$lorenz" explore "$work/eight.lor" 2
+"$lorenz" require "$work/eight.lor" 30 0 --spends Moves=0..20
+```
+
+`explore` shows the affordable interval at six through nine **pool
+cells**, including the two owners. The final command reports no
+sufficient threshold because ten cells and larger cost 21 moves.
+This distinction already follows from the existing commands. We have
+little evidence for adding a separate grant optimizer.
