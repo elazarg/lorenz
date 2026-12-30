@@ -10,6 +10,7 @@ from plugin_meter import MASK, Module
 from plugins import EX, NODE, ROOT, WABT, engine, expect, invoke, report
 
 PAYOUT = EX / "payout.lor"
+LENGTHS = EX / "payout-lengths.lor"
 ORIGINAL = EX / "summarize.lorlib"
 REPLACEMENT = EX / "summarize-once.lorlib"
 SWAP = ("--replace", ORIGINAL, REPLACEMENT)
@@ -94,10 +95,10 @@ def batches():
         yield batch, policy, control
 
 
-def compile_checked(source, wasm, readers, extra=()):
+def compile_checked(source, wasm, readers, extra=(), limit=512):
     text = invoke("compile", source, wasm, *extra)
     assert text == invoke("certify", source, wasm, *extra)
-    expect(f"scratch_offset={4 * readers * 512} ", text)
+    expect(f"scratch_offset={4 * readers * limit} ", text)
     bill = report(text)
     assert bill["pages"] == 1 and bill["bytes"] == wasm.stat().st_size
     meter = Module(wasm.read_bytes()) if WABT else None
@@ -121,17 +122,23 @@ def compare_meter(meter, bill, readers, args, ack, status, payload, text=None):
         expect(f"ops={result.ops} stack={result.stack} control={result.control}", text)
 
 
-def check_payout(tmp, extra=()):
-    wasm = tmp / ("new.wasm" if extra else "payout.wasm")
-    meter, bill = compile_checked(PAYOUT, wasm, 2, extra)
+def payout_price(source, b, p):
+    if source == LENGTHS:
+        return 21*b*b + 10*b*p + 37*b + 31, 2*b+p
+    n = max(b, p)
+    return 31*n*n + 37*n + 31, b+p+n
+
+
+def check_payout(tmp, source, extra=()):
+    wasm = tmp / (source.stem + ("-once.wasm" if extra else ".wasm"))
+    meter, bill = compile_checked(source, wasm, 2, extra)
     rows, replies = [], []
     for index, (batch, policy, total) in enumerate(batches()):
         b, p = len(batch), len(policy)
-        n = max(b, p)
-        steps, cells = 31*n*n + 37*n + 31, b+p+n
+        steps, cells = payout_price(source, b, p)
         payload = payout(batch, policy, total)
         if index < 16:
-            expect(f"steps<={steps} cells<={cells} frames<=1", invoke("price", PAYOUT, b, p, *extra))
+            expect(f"steps<={steps} cells<={cells} frames<=1", invoke("price", source, b, p, *extra))
         grants = [(steps, cells, 1, 1, True)]
         if index < 5:
             grants += [(steps-1, cells, 1, 1, True), (steps, cells-1, 1, 1, True),
@@ -147,16 +154,19 @@ def check_payout(tmp, extra=()):
             replies.append(dict(status=status, sent=sent, spent=spent, remaining=calls-spent))
             text = None
             if index < 16:
-                text = invoke("trace", PAYOUT, *wire([batch, policy]), *args,
+                text = invoke("trace", source, *wire([batch, policy]), *args,
                               *([] if ack else ["--refuse"]), *extra)
                 value = "none" if sent is None else json.dumps(sent, separators=(",", ":"))
                 expect(f"status={status} sent={value} spent={spent} remaining={calls-spent}", text)
             compare_meter(meter, bill, [batch, policy], args, ack, status, sent, text)
     if NODE:
         assert engine(wasm, rows) == replies
+    print(f"Checked {len(rows)} requests for {wasm.name}")
+    if source == LENGTHS:
+        invoke("certify", PAYOUT, wasm, *extra, reject=True)
     if extra:
-        invoke("certify", PAYOUT, wasm, reject=True)
-        print(f"Checked {len(rows)} payout requests with a replacement provider")
+        invoke("certify", source, wasm, reject=True)
+    if extra or source == LENGTHS:
         return rows, replies
     binary = wasm.read_bytes()
     for token, edit in [
@@ -172,8 +182,72 @@ def check_payout(tmp, extra=()):
         invoke("certify", PAYOUT, bad, reject=True)
         if NODE and token in (b"run2", b"\x20\x05\x49\x04\x7f"):
             node(bad, "-", "--reader", "-", 31, 0, 1, 1, 0, reject=True)
-    print(f"Checked {len(rows)} payout requests and four invalid binaries")
     return rows, replies
+
+
+def check_prices(tmp):
+    src, lib, alt = (tmp / f for f in ("pairs.lor", "pairs.lorlib", "other.lorlib"))
+    src.write_text('use "pairs.lorlib"; plugin pairs upto 64 publish with quota(Calls);')
+    provider = """export pairs;
+stream pairs(mut array dst, array keys, array values) returns word
+    budget steps %s width %s {
+  for x in keys { emit dst x; for y in values { emit dst y; } }
+  return 1;
+}
+"""
+    # Each metric independently uses either the maximum or the two lengths.
+    named = "len(keys)*(4+3*len(values))+3"
+    width = "len(keys)+len(values)*len(keys)"
+    readers = [[1, 2], [4, 5, 6]]
+    payload = [1, 4, 5, 6, 2, 4, 5, 6]
+    for work, steps in (("n*(4+3*n)+3", 46), (named, 33)):
+        for space, cells in (("n+n*n", 17), (width, 13)):
+            code = provider % (work, space)
+            lib.write_text(code)
+            wasm = tmp / f"pairs-{steps}-{cells}.wasm"
+            meter, bill = compile_checked(src, wasm, 2, limit=64)
+            expect(f"steps<={steps} cells<={cells} frames<=1", invoke("price", src, 2, 3))
+            rows = []
+            for s, c, status in ((steps, cells, 4), (steps-1, cells, 0), (steps, cells-1, 0)):
+                args = [s, c, 1, 1]
+                text = invoke("trace", src, *wire(readers), *args)
+                expect(f"status={status} ", text)
+                compare_meter(meter, bill, readers, args, True, status, payload if status else None, text)
+                rows.append((readers, args, True))
+            if NODE:
+                exact, short_work, short_space = engine(wasm, rows)
+                assert exact["sent"] == payload and short_work["status"] == short_space["status"] == 0
+            if work == named or space == width:
+                # The swapped provider is valid in isolation. It agrees at
+                # every (n,n), yet needs more work or space at (2,3).
+                alt.write_text(code.replace("array keys, array values", "array values, array keys"))
+                reason = "pass price" if work == named else "width"
+                expect(reason + " unproved", invoke("relink", src, lib, alt, reject=True))
+
+    alt.write_text(code.replace("keys", "ids").replace("values", "data"))
+    expect("identical admission gates", invoke("relink", src, lib, alt))
+    expect("steps<=33 cells<=13", invoke("price", src, 2, 3, "--replace", lib, alt))
+    invoke("price", src, 0, 65, reject=True)
+    large = [[], [9]*65]
+    args = [MASK, MASK, 1, 1]
+    text = invoke("trace", src, *wire(large), *args)
+    expect("status=0 ", text)
+    compare_meter(meter, bill, large, args, True, 0, None, text)
+    if NODE:
+        assert node(wasm, *wire(large), *args)["status"] == 0
+
+    for work, space, message in [
+            (named.replace("values", "keys"), width, "pass step estimate"),
+            (named, width.replace("keys", "values"), "width estimate"),
+            (named, "len(dst)", "expected a reader"),
+            ("len(missing)", width, "expected a reader"),
+            (named + "+n", width, "use either"),
+            (named, width + "+bits(n)", "use either"),
+            ("*".join(["(len(keys)+len(values))"]*24), width, "work limit"),
+            (named + "+4294967295", width, "step budget exceeds")]:
+        lib.write_text(provider % (work, space))
+        expect(message, invoke("target", src, reject=True))
+    print("Checked four reader price combinations, replacement and rejected bounds")
 
 
 def host_guards(wasm):
@@ -286,7 +360,10 @@ def check_triple(tmp):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
-        expect("identical admission gates", invoke("relink", PAYOUT, ORIGINAL, REPLACEMENT))
-        old = check_payout(Path(folder))
-        assert check_payout(Path(folder), SWAP) == old
-        check_triple(Path(folder))
+        tmp = Path(folder)
+        for client in (PAYOUT, LENGTHS):
+            expect("identical admission gates", invoke("relink", client, ORIGINAL, REPLACEMENT))
+            old = check_payout(tmp, client)
+            assert check_payout(tmp, client, SWAP) == old
+        check_prices(tmp)
+        check_triple(tmp)

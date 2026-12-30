@@ -125,6 +125,14 @@ size when it differs. This estimate can itself include public calls.
 
 Word helpers use a constant P. Loans and streams can use the same
 [polynomial syntax](Loan.md#prices-and-guarantees) as step ceilings.
+Streams may also publish prices in [individual reader lengths](Stream.md#reading-prices).
+The replacement checker compares lengths by argument position so
+renaming a reader preserves its price. It checks each product's
+coefficient, including the constant. Two prices can agree at every
+common size and still disagree when one reader is empty. Replacing
+a uniform price with an indexed one only needs the common-size check
+because each length is at most `n`. The reverse requires evidence
+for unequal lengths.
 Procedures publish a [complete resource budget](Pool.md) with growth,
 cells and frames. The [worksheet](Portable.md) explains the accounting
 when combining procedure budgets in a pool.

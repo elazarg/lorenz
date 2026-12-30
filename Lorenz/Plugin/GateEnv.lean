@@ -104,25 +104,27 @@ theorem prices {p : Plan} {e : Entry} (ns : List Nat) (args : List Word)
     Prices p e ns (p.gateEnv (Scalar.values (arguments ns args steps cells frames calls))) := by
   let w := Scalar.values (arguments ns args steps cells frames calls)
   have positive : 0 < p.readers := readers.symm ▸ e.positive
-  have lengths : p.lengths w = ns :=
-    p.lengths_arguments ns args steps cells frames calls len (count.trans readers.symm)
-  have size := p.gateEnv_top w positive
-  rw [lengths] at size
-  refine ⟨size,?_,?_⟩
+  have lengths : p.lengths (p.gateEnv w) = ns := by
+    rw [p.lengths_gateEnv w (by omega)]
+    exact p.lengths_arguments ns args steps cells frames calls len (count.trans readers.symm)
+  have top : ((p.gateEnv w) p.top).toNat = span (p.lengths (p.gateEnv w)) := by
+    rw [p.lengths_gateEnv w (by omega)]
+    exact p.gateEnv_top w positive
+  refine ⟨by rw [top,lengths],?_,?_⟩
   · intro le
-    have ok := workPrice_sound time (p.gateEnv w)
-    rw [size] at ok
+    have ok := workPrice_sound time readers (p.gateEnv w) top
+    rw [lengths] at ok
     obtain ⟨t,ev,exactValue⟩ := ok
-    refine ⟨t,ev,?_⟩
-    rw [exactValue (Nat.lt_of_le_of_lt (e.work.mono le) clock),Entry.work_eval]
-    rfl
+    rw [Entry.work_eval] at clock
+    have fits := Nat.add_le_add (e.provider.costAt_le ns (span_le.mp le)) (Nat.le_refl 4)
+    exact ⟨t,ev,exactValue (Nat.lt_of_le_of_lt fits clock)⟩
   · intro le
-    have ok := roomPrice_sound space positive (p.gateEnv w)
-    rw [size,p.lengths_gateEnv w (by omega),lengths] at ok
+    have ok := roomPrice_sound space readers (p.gateEnv w) top
+    rw [lengths] at ok
     have total : ns.sum ≤ p.scratch := by
       rw [Plan.scratch,readers,← count,limit]
       exact sum_le_regions le
-    have fits := Nat.le_trans (Nat.add_le_add total (e.provider.width_mono le)) room
+    have fits := Nat.le_trans (Nat.add_le_add total (e.provider.widthAt_le ns (span_le.mp le))) room
     obtain ⟨c,ev,exactValue⟩ := ok
     exact ⟨c,ev,exactValue (Nat.lt_of_le_of_lt fits (by decide))⟩
 

@@ -77,15 +77,51 @@ theorem formulaFits_sound {a b : Stream.Formula} (h : formulaFits a b = true) (n
     a.eval n ≤ b.eval n := by
   simpa only [Stream.Formula.bound_eval] using Loan.Bound.fits_sound h n
 
+/-- Reader indices refer to positions in the interface. A uniform ceiling
+on the old side is already covered by the one-variable comparison. -/
+def ratesFit : Option Stream.Rates → Option Stream.Rates → Bool
+  | _, none => true
+  | none, some _ => false
+  | some x, some y => Stream.Rates.fits x y
+
 def streamFits (a b : Stream.Func) : Bool :=
-  decide (signatureStream a = signatureStream b) &&
-    a.work.bill.fits b.work.bill &&
-    a.output.bill.fits b.output.bill
+  (decide (signatureStream a = signatureStream b) &&
+    a.work.bill.fits b.work.bill && a.output.bill.fits b.output.bill) &&
+  (ratesFit a.stepRates b.stepRates && ratesFit a.widthRates b.widthRates)
 
 theorem streamFits_sound {a b : Stream.Func} (h : streamFits a b = true) :
     signatureStream a = signatureStream b ∧ ∀ n, a.cost n ≤ b.cost n ∧ a.width n ≤ b.width n := by
   simp only [streamFits, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨h.1.1, fun n => ⟨Loan.Bound.fits_sound h.1.2 n, Loan.Bound.fits_sound h.2 n⟩⟩
+  exact ⟨h.1.1.1, fun n => ⟨Loan.Bound.fits_sound h.1.1.2 n, Loan.Bound.fits_sound h.1.2 n⟩⟩
+
+private theorem ratesFit_sound {x y : Option Stream.Rates} {a b : Loan.Bound}
+    (h : ratesFit x y = true) (ns : List Nat)
+    (common : Stream.amount a x ns ≤ b.eval (ns.foldr max 0)) :
+    Stream.amount a x ns ≤ Stream.amount b y ns := by
+  cases y with
+  | none => exact common
+  | some y =>
+    cases x with
+    | none => contradiction
+    | some x => exact Stream.Rates.fits_sound (x := x) (y := y) h _
+
+/-- A successful replacement covers every vector, even when some readers
+are empty or orders of magnitude shorter than others. -/
+theorem streamFitsAt_sound {a b : Stream.Func} (h : streamFits a b = true) (ns : List Nat) :
+    a.costAt ns ≤ b.costAt ns ∧ a.widthAt ns ≤ b.widthAt ns := by
+  have bound : ∀ k ∈ ns, k ≤ ns.foldr max 0 := Stream.longest_le.mp (Nat.le_refl _)
+  have all := (streamFits_sound h).2 (ns.foldr max 0)
+  simp only [streamFits, Bool.and_eq_true] at h
+  exact ⟨ratesFit_sound h.2.1 ns (Nat.le_trans (a.costAt_le ns bound) all.1),
+    ratesFit_sound h.2.2 ns (Nat.le_trans (a.widthAt_le ns bound) all.2)⟩
+
+theorem stream_runAt {a b : Stream.Func} (h : streamFits a b = true)
+    (rs : Stream.Readers) (args : List Scalar.Word) :
+    let ns := rs.map List.length
+    (a.pass rs args).2.Le (.tick (b.costAt ns)) ∧ (a.pass rs args).1.sink.high ≤ b.widthAt ns := by
+  obtain ⟨work, width⟩ := streamFitsAt_sound h (rs.map List.length)
+  obtain ⟨steps, peak⟩ := a.pass_priced rs args
+  exact ⟨steps.trans (Usage.tick_mono work), Nat.le_trans peak width⟩
 
 theorem stream_run {a b : Stream.Func} (h : streamFits a b = true)
     (rs : Stream.Readers) (args : List Scalar.Word) (n : Nat) (ok : ∀ xs ∈ rs, xs.length ≤ n) :
@@ -124,9 +160,9 @@ def reason (impl spec : Library) : String := Id.run do
   for b in spec.streams do
     let some a := impl.streams.find? (·.name == b.name) | return missing impl "stream" b.name
     if signatureStream a != signatureStream b then return s!"'{b.name}' changed stream signature"
-    unless a.work.bill.fits b.work.bill do
+    unless a.work.bill.fits b.work.bill && ratesFit a.stepRates b.stepRates do
       return s!"'{b.name}' pass price unproved ({a.formula} <= {b.formula})"
-    unless a.output.bill.fits b.output.bill do
+    unless a.output.bill.fits b.output.bill && ratesFit a.widthRates b.widthRates do
       return s!"'{b.name}' width unproved ({a.widthFormula} <= {b.widthFormula})"
   return "incompatible exports"
 

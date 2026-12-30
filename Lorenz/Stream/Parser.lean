@@ -1,5 +1,4 @@
-import Lorenz.Loan.Price
-import Lorenz.Stream.Width
+import Lorenz.Stream.Budget
 
 /-! Streams share the scalar lexer, word expressions and resolved helpers.
 Readers resolve to fixed slots. Bindings introduced by a scan or probe are
@@ -157,27 +156,16 @@ def parseFunc (helpers : List Helper) : Parser Func := do
   let (readers,params) ← signature target
   let returnsWord ← accept "returns"
   if returnsWord then expect "word"
-  let policy ← stepPolicy Loan.Elab.ceiling
+  let policy ← stepPolicy (Budget.ceiling readers)
   let width ← if let .publish _ := policy then do
     expect "width"
-    pure (some (← Loan.Elab.ceiling))
+    pure (some (← Budget.ceiling readers))
   else pure none
   let sizes := readers.map fun r => "len(" ++ r ++ ")"
   let body ← block 16 { helpers, target, readers, names := params ++ sizes } returnsWord .braced
-  let work := Loan.Quote.exact (body.bound true).bound
-  let work ← match policy with
-    | .infer => pure work
-    | .check b | .publish b => do
-      if ok : work.bill.fits b = true then
-        if let .publish _ := policy then pure (work.publish b ok) else pure work
-      else throw s!"cannot prove '{fn}' pass step estimate {work.bill} ≤ {b}"
-  let output ← match width with
-    | none => pure (Width.infer readers params body)
-    | some w => do
-      let some q := Width.publish? readers params body w
-        | throw s!"cannot prove '{fn}' width estimate {(body.bound false).bound} ≤ {w}"
-      pure q.val
-  return ⟨fn,target,readers,params,returnsWord,body,work,output⟩
+  let ⟨work,bySteps⟩ ← Budget.steps fn readers body policy
+  let ⟨output,byWidth⟩ ← Budget.width fn readers params body width
+  return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth⟩
 
 /-- Enter just after the declaration keyword. Leave all following tokens intact. -/
 def parse (helpers : List Helper) (tokens : List String) : Except String (Func × List String) :=

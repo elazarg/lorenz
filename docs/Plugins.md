@@ -203,6 +203,25 @@ stops summing a payee at the first earlier occurrence. The two
 providers have identical gates. Result agreement is tested on the
 [comparison inputs](../experiments/review/readers/README.md).
 
+The [second client](../examples/plugins/payout-lengths.lor) uses the
+same stream but inherits a price in the two **actual** lengths. For
+`b` batch words and `p` policy words, it reserves
+`21*b*b + 10*b*p + 37*b + 31` steps and `2*b + p` cells. Only a batch
+word starts a policy scan. A long policy alone cannot make that scan
+quadratic.
+
+```sh
+client="$p/payout-lengths.lor"
+"$l" price "$client" 4 128
+"$l" compile "$client" "$dir/by-length.wasm" --pages 1
+node tools/plugin.mjs "$dir/by-length.wasm" 501,2500,733,1200,501,700 --reader 501,3200,733,1200 1249 16 1 1 4400
+```
+
+For four batch words and 128 policy words, the two prices reserve
+512,671 and 5,635 steps respectively. The latter also frees 124 cells
+of the host's grant. The Wasm memory reservation still has to cover
+every input allowed by `upto`.
+
 For `run` and `trace`, supply arrays in signature order with `--reader CSV`
 for each additional input. Use `-` for an empty array. To supply files
 use `--bytes PATH` and then `--reader-bytes PATH` for each additional
@@ -221,8 +240,9 @@ A nested scan needs a quadratic budget, written like `budget steps 15*n*n + 13*n
 
 `upto` bounds **each** input length in words. The optional `budget` fixes
 the pass and scratch ceilings the client is willing to reserve.
-Omitting it uses the provider's published amounts. Either way, at
-`n` equal to the **maximum** actual reader length, the plugin requires
+Omitting it uses the provider's published amounts, including any
+[reader-specific prices](Stream.md#reading-prices). In a uniform price
+`n` is the **maximum** actual reader length. The plugin requires
 
 - the pass ceiling plus four steps for dispatch, the flag test, a
   split attempt and the invocation,

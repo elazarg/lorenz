@@ -2,7 +2,7 @@ export payout;
 
 // Only the first occurrence of each payee needs a complete sum and
 // a policy lookup. Later occurrences stop at their first earlier match.
-stream payout(mut array dst, array batch, array policy, word control) returns word steps infer {
+stream payout(mut array dst, array batch, array policy, word control) returns word budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27 width len(batch) {
   let valid = ((len(batch) | len(policy)) & 1) == 0;
   let position = 0;
   let left = control;
@@ -13,7 +13,7 @@ stream payout(mut array dst, array batch, array policy, word control) returns wo
       // Check before subtracting. A wrapped sum can never be published.
       if (x == 0) | (x > left) { set valid = 0; break; }
       set left = left - x;
-      if first { emit dst sum; }
+      if first == 1 { emit dst sum; }
     } else {
       let cursor = 0;
       let same = 0;
@@ -24,12 +24,15 @@ stream payout(mut array dst, array batch, array policy, word control) returns wo
           if same { set sum = sum + y; }
         } else {
           set same = x == y;
-          if same & (cursor < position) { set first = 0; break; }
+          if same {
+            set first = cursor >= position;
+            if first == 0 { break; }
+          }
         }
         set cursor = cursor + 1;
       }
 
-      if first {
+      if first == 1 {
         // Field 0 expects an ID, 1 skips a cap, 2 takes the cap.
         let field = 0;
         let cap = 0;

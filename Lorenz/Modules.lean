@@ -42,6 +42,8 @@ def price (lib : Library) (name : String) (n : Nat) : Except String String := do
     let words := f.output.inferred.eval n
     let detail := if f.cost n == work && f.width n == words then first else
       first ++ s!"\ninferred pass_steps={work} width={words}"
+    let detail := if f.stepRates.isSome || f.widthRates.isSome then
+      detail ++ s!"\npass_steps<={f.formula} width<={f.widthFormula}" else detail
     let some why := f.output.witness | return detail
     let evidence := match why with
       | .table c => s!"word={c.key} saved={c.phi} per_visit={c.rate}"

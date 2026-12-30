@@ -1,6 +1,7 @@
 import Lorenz.Plugin.Entry
 import Lorenz.Plugin.Plan
 import Lorenz.Plugin.Price
+import Lorenz.Plugin.RateExpr
 import Lorenz.Plugin.Depth
 import Lorenz.Loan.Crossing
 import Lorenz.Wasm.Reify
@@ -143,45 +144,97 @@ private theorem checkedGate_ok {slots : Nat} {a x : Expr} (ok : checkedGate slot
   · exact Option.some.inj ok
   contradiction
 
-/-- For one reader keep the original bytes. Check the unary expansion
-before traversing it, then check the final expression against the layout. -/
-def workPrice (p : Plan) (e : Entry) : Option Expr :=
-  if p.readers ≤ 1 then price e.work
-  else (price e.work).bind fun a => checkedGate p.locals (atLength p.top a)
+/-- A checked stream declaration can only refer to its own reader slots. -/
+private theorem rateScoped {b work n bill} (detail : Option (Stream.RateQuote b work n bill))
+    {q : Stream.Rates} (h : detail.map Stream.RateQuote.rates = some q) :
+    Stream.Rates.scoped n q = true := by
+  obtain ⟨r,_,rfl⟩ := Option.map_eq_some_iff.mp h
+  exact r.inRange
 
-/-- Account for each live input and the output bound at the maximum
-length. Cap the number of additions before constructing the sum. -/
+/-- Uniform prices retain the original unary bytes and longest-reader
+calculation. A detailed work price reads its own factors directly. -/
+def workPrice (p : Plan) (e : Entry) : Option Expr :=
+  match e.provider.stepRates with
+  | none =>
+    if p.readers ≤ 1 then price e.work
+    else (price e.work).bind fun a => checkedGate p.locals (atLength p.top a)
+  | some q => checkedGate p.locals (.bin .add (rateExpr q) (.const 4))
+
+/-- Keep just one intermediate result while forming a sum of products.
+An atomic output price can go last. A larger price goes first so the
+length sum adds at most two more stack slots above its result. -/
+private def addInputs (used output : Expr) : Expr :=
+  match output with
+  | .const _ | .get _ => .bin .add used output
+  | _ => .bin .add output used
+
+private theorem addInputs_ok {w : Env} {x y : Expr} {n m : Nat}
+    (used : Price.Computes w x n) (output : Price.Computes w y m) :
+    Price.Computes w (addInputs x y) (n+m) := by
+  have flipped := Price.add output used
+  rw [Nat.add_comm] at flipped
+  cases y <;> first | exact Price.add used output | exact flipped
+
+/-- Charge every initialized input word in addition to the output bill.
+The sum uses one local per reader even if the bill omits that reader. -/
 def roomPrice (p : Plan) (e : Entry) : Option Expr :=
-  if p.readers ≤ 1 then price e.room
-  else if p.readers > maxExprDepth then none
-  else (price e.provider.output.bill).bind fun a =>
-    checkedGate p.locals (.bin .add (lengthSum (p.readers-1)) (atLength p.top a))
+  if p.readers > maxExprDepth then none else
+  match e.provider.widthRates with
+  | none =>
+    if p.readers ≤ 1 then price e.room
+    else (price e.provider.output.bill).bind fun a =>
+      checkedGate p.locals (.bin .add (lengthSum (p.readers-1)) (atLength p.top a))
+  | some q =>
+    checkedGate p.locals (addInputs (lengthSum (p.readers-1)) (rateExpr q))
 
 theorem workPrice_sound {p : Plan} {e : Entry} {a : Expr}
-    (ok : workPrice p e = some a) (w : Env) :
-    Price.Computes w a (e.work.eval (w p.top).toNat) := by
+    (ok : workPrice p e = some a) (readers : p.readers = e.provider.readers.length)
+    (w : Env) (top : (w p.top).toNat = span (p.lengths w)) :
+    Price.Computes w a (e.provider.costAt (p.lengths w) + 4) := by
   unfold workPrice at ok
   split at ok
-  · rename_i one
-    rw [Plan.top,ite_eq_left one]
-    exact price_computes ok w
-  obtain ⟨x,hx,check⟩ := Option.bind_eq_some_iff.mp ok
-  rw [← checkedGate_ok check]
-  exact atLength_ok hx _ _
+  · rename_i uniform
+    rw [Stream.Func.costAt,uniform]
+    change Price.Computes w a (e.provider.cost (span (p.lengths w)) + 4)
+    rw [← Entry.work_eval,← top]
+    split at ok
+    · rename_i one
+      rw [Plan.top,ite_eq_left one]
+      exact price_computes ok w
+    obtain ⟨x,hx,check⟩ := Option.bind_eq_some_iff.mp ok
+    rw [← checkedGate_ok check]
+    exact atLength_ok hx _ _
+  · rename_i q detail
+    rw [Stream.Func.costAt,detail,← checkedGate_ok ok]
+    have valid := rateScoped e.provider.bySteps detail
+    rw [← readers] at valid
+    exact Price.add (rateExpr_ok p w valid) (Price.literal 4)
 
 theorem roomPrice_sound {p : Plan} {e : Entry} {a : Expr}
-    (ok : roomPrice p e = some a) (positive : 0 < p.readers) (w : Env) :
-    Price.Computes w a ((p.lengths w).sum + e.provider.width (w p.top).toNat) := by
-  unfold roomPrice at ok
-  split at ok
-  · have one : p.readers = 1 := by omega
-    simpa [Plan.top,Plan.lengths,one,List.range_succ,lenSlot] using price_computes ok w
-  split at ok
-  · contradiction
-  obtain ⟨x,hx,check⟩ := Option.bind_eq_some_iff.mp ok
-  rw [← checkedGate_ok check]
+    (ok : roomPrice p e = some a) (readers : p.readers = e.provider.readers.length)
+    (w : Env) (top : (w p.top).toNat = span (p.lengths w)) :
+    Price.Computes w a ((p.lengths w).sum + e.provider.widthAt (p.lengths w)) := by
+  have positive : 0 < p.readers := readers.symm ▸ e.positive
   have sum := lengthSum_ok (p.readers-1) w
   rw [Nat.sub_add_cancel positive] at sum
-  exact Price.add sum (atLength_ok hx _ _)
+  unfold roomPrice at ok
+  split at ok
+  · contradiction
+  split at ok
+  · rename_i uniform
+    rw [Stream.Func.widthAt,uniform]
+    change Price.Computes w a ((p.lengths w).sum + e.provider.width (span (p.lengths w)))
+    rw [← top]
+    split at ok
+    · have one : p.readers = 1 := by omega
+      simpa [Plan.top,Plan.lengths,one,List.range_succ,lenSlot] using price_computes ok w
+    obtain ⟨x,hx,check⟩ := Option.bind_eq_some_iff.mp ok
+    rw [← checkedGate_ok check]
+    exact Price.add sum (atLength_ok hx _ _)
+  · rename_i q detail
+    rw [Stream.Func.widthAt,detail,← checkedGate_ok ok]
+    have valid := rateScoped e.provider.byWidth detail
+    rw [← readers] at valid
+    exact addInputs_ok sum (rateExpr_ok p w valid)
 
 end Lorenz.Plugin

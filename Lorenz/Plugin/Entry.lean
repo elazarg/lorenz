@@ -29,15 +29,21 @@ def Outcome.spent (r : Outcome) : Nat := if r.sent.isSome then 1 else 0
 def Outcome.remaining (r : Outcome) (calls : Nat) : Nat := calls - r.spent
 
 /-- One dispatch, one test, at most one split and one invocation.
-The longest reader bounds the work and scratch formulas. Only the
-initialized prefix of each input counts toward the borrowed cells. -/
+Each charge uses its published reader lengths or the uniform ceiling.
+Only the initialized input prefixes count toward the borrowed cells. -/
 def Entry.quote (e : Entry) (ns : List Nat) : Budget :=
-  let n := span ns
-  ⟨e.provider.cost n + 4, ns.sum + e.provider.width n, 1⟩
+  ⟨e.provider.costAt ns + 4, ns.sum + e.provider.widthAt ns, 1⟩
 
+/-- Reduce the longest input to `n` for uniform bills, keeping any
+reader-specific charges at the supplied singleton shape. -/
 theorem Entry.quote_singleton (e : Entry) (n : Nat) :
-    e.quote [n] = ⟨e.provider.cost n + 4, n + e.provider.width n, 1⟩ := by
-  simp [quote, span]
+    e.quote [n] =
+      ⟨(e.provider.stepRates.map (Stream.Rates.atLengths [n])).getD (e.provider.cost n) + 4,
+        n + (e.provider.widthRates.map (Stream.Rates.atLengths [n])).getD (e.provider.width n),
+        1⟩ := by
+  unfold quote Stream.Func.costAt Stream.Func.widthAt
+  cases e.provider.stepRates <;> cases e.provider.widthRates <;>
+    simp [Stream.amount, Stream.Func.cost, Stream.Func.width]
 
 def Entry.admitted (e : Entry) (ns : List Nat) (b : Budget) : Bool :=
   if span ns ≤ e.limit then
@@ -46,8 +52,8 @@ def Entry.admitted (e : Entry) (ns : List Nat) (b : Budget) : Bool :=
   else false
 
 theorem Entry.admitted_iff (e : Entry) (ns : List Nat) (b : Budget) :
-    e.admitted ns b = true ↔ span ns ≤ e.limit ∧ e.provider.cost (span ns) + 4 ≤ b.steps ∧
-      ns.sum + e.provider.width (span ns) ≤ b.cells ∧ 1 ≤ b.frames := by
+    e.admitted ns b = true ↔ span ns ≤ e.limit ∧ e.provider.costAt ns + 4 ≤ b.steps ∧
+      ns.sum + e.provider.widthAt ns ≤ b.cells ∧ 1 ≤ b.frames := by
   by_cases h : span ns ≤ e.limit <;> simp [admitted, quote, h]
   exact ⟨of_decide_eq_true, decide_eq_true⟩
 
@@ -116,6 +122,12 @@ theorem pass_bounded :
   ⟨e.provider.work_bounded rs args _ (bounded rs),
     e.provider.peak_bounded rs args _ (bounded rs)⟩
 
+theorem pass_priced :
+    let r := e.provider.pass rs args
+    r.2.Le (.tick (e.provider.costAt (sizes rs))) ∧
+      r.1.sink.high ≤ e.provider.widthAt (sizes rs) :=
+  e.provider.pass_priced rs args
+
 /-- Borrow inputs and scratch around the framed pass and return them after
 the terminal checks. The check for admission itself is host work. -/
 private def charge (pass : Usage) (cells finish : Nat) : Usage :=
@@ -170,21 +182,21 @@ theorem usage_bounded :
   dsimp only [usage]
   split
   · rename_i ok
-    obtain ⟨steps, written⟩ := e.pass_bounded rs args
+    obtain ⟨steps, written⟩ := e.pass_priced rs args
     have bound := charge_le steps (Nat.add_le_add_left written (sizes rs).sum)
       (finishing_le ((e.provider.pass rs args).1.env "$result") calls)
     refine ⟨bound, Usage.Fits.mono ?_ bound⟩
     exact ((e.admitted_iff _ b).mp ok).2
   · simp [Usage.zero, Usage.Le, Usage.Fits, Demand.Le, Demand.zero, Demand.ofGate]
 
-/-- `Modules.Replacement.streamFits_sound` supplies these pointwise inequalities.
+/-- `Modules.Replacement.streamFitsAt_sound` supplies these pointwise inequalities.
 Changing the provider can still change the validation flag or payload. -/
 theorem admitted_of_replacement (old : Entry) (limit : old.limit ≤ e.limit)
-    (bounds : ∀ n, e.provider.cost n ≤ old.provider.cost n ∧
-      e.provider.width n ≤ old.provider.width n) {ns : List Nat}
+    (bounds : ∀ ns, e.provider.costAt ns ≤ old.provider.costAt ns ∧
+      e.provider.widthAt ns ≤ old.provider.widthAt ns) {ns : List Nat}
     (ok : old.admitted ns b = true) : e.admitted ns b = true := by
   obtain ⟨length, work, cells, frame⟩ := (old.admitted_iff ns b).mp ok
-  obtain ⟨cost, width⟩ := bounds (span ns)
+  obtain ⟨cost, width⟩ := bounds ns
   exact (e.admitted_iff ns b).mpr ⟨Nat.le_trans length limit,
     Nat.le_trans (Nat.add_le_add_right cost 4) work,
     Nat.le_trans (Nat.add_le_add_left width ns.sum) cells, frame⟩

@@ -84,6 +84,30 @@ A `break` costs one step. No later statement in that visit or subsequent
 visit of the same scan is executed. The structural ceiling still allows
 the full scan.
 
+For streams with several readers, `budget steps P width W` can express
+either ceiling in the individual lengths. For example, the
+[payout provider](../examples/plugins/summarize.lorlib) publishes
+
+```text
+budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy)
+             + 37*len(batch) + 27
+       width len(batch)
+```
+
+Use nonnegative coefficients, addition, multiplication and parentheses.
+Each ceiling can use reader lengths or the existing `n` and `bits(n)`,
+separately. Only array readers are eligible. An ordinary scan charges
+its own length, a zip charges the first reader, and a merge charges
+the sum. For a branch the checker takes the larger coefficient of
+each product separately. This is conservative when the arms use
+different readers. The checker also limits expansion work and can
+decline a large expression.
+
+`steps at_most P` checks a price locally. Only `budget` publishes it.
+An open [plugin](Plugins.md#set-a-portable-price) can use actual lengths
+at admission. A pool and a one-size library `price` query use the common
+ceiling, obtained by replacing all lengths with `n`.
+
 A local write, return, emission or `finish` costs the expression price plus one.
 A register equality or inequality with a literal takes one step. Other
 conditionals add one to the expression price. A checked lookup

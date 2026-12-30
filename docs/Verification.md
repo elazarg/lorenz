@@ -159,6 +159,15 @@ bounds the number of distinct bindings retained by the trace interpreter.
 Repeated writes cannot grow the map beyond the writable slots, even in
 a nested scan. This bound excludes the host representation overhead.
 
+For independent inputs, [`Block.rates_ok`](../Lorenz/Stream/ByReader.lean)
+bounds a pass at every vector of lengths. [`Entry.pass_priced`](../Lorenz/Plugin/Entry.lean)
+relates that charge to actual work and peak scratch. The proof of
+[`workPrice_sound`](../Lorenz/Plugin/Gate.lean) uses the same polynomial
+at the gate, with lengths read from the Wasm arguments. The uniform
+bound still sizes the module. [`streamFitsAt_sound`](../Lorenz/Replace.lean)
+checks both bills across replacements. [`Entry.covers_sound`](../Lorenz/Plugin/Source.lean)
+then preserves admission, including for empty readers.
+
 To fix a pool source and a module independently, combine `checkPool` and
 `checkWasm` in [`Named.Source.checkWasm_sound`](../Lorenz/Wasm/Source.lean).
 Both checks select the same client and typed program. The

@@ -13,12 +13,8 @@ def sizes (rs : Stream.Readers) : List Nat := rs.map List.length
 
 def span (ns : List Nat) : Nat := ns.foldr max 0
 
-theorem span_le {ns : List Nat} {n : Nat} : span ns ≤ n ↔ ∀ k ∈ ns, k ≤ n := by
-  induction ns with
-  | nil => simp [span]
-  | cons x xs ih =>
-    change max x (span xs) ≤ n ↔ _
-    simp only [List.forall_mem_cons, ← ih]; omega
+theorem span_le {ns : List Nat} {n : Nat} : span ns ≤ n ↔ ∀ k ∈ ns, k ≤ n :=
+  Stream.longest_le
 
 theorem span_mem {ns : List Nat} {k : Nat} (h : k ∈ ns) : k ≤ span ns :=
   span_le.mp (Nat.le_refl _) k h

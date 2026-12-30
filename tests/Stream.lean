@@ -91,6 +91,18 @@ def main : IO Unit := do
     return sum;
   }"
   checkPass zip [[1,2,3],[2,4]] [10] [2,8] 20 3 41
+  -- Zipping uses the left length. A merge may consume both inputs.
+  let separate ← inlineStream "stream two(mut array d, array a, array b)
+    budget steps 4*len(a) + 7*(len(a)+len(b)) + 2 width 2*len(a) + len(b) {
+      for x in a, y in b { emit d x; }
+      for x in a, y in b prefer x < y as z { emit d z; }
+  }"
+  for (a,b) in [([],[]),([1,4],[]),([],[2,5]),([1,4],[2,5,7])] do
+    let ns := [a.length,b.length]
+    let p := separate.pass [a,b] []
+    unless separate.costAt ns == 11*a.length+7*b.length+2 &&
+        separate.widthAt ns == 2*a.length+b.length && p.2.steps.peak ≤ separate.costAt ns &&
+        p.1.sink.high ≤ separate.widthAt ns do throw (IO.userError "zip and merge lengths")
   let nested ← inlineStream "stream cross(mut array d, array a, array b) returns word steps infer {
     for x in a {
       for y in b { if x != y { emit d x + y; } }

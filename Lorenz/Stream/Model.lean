@@ -1,4 +1,5 @@
 import Lorenz.Stream.Formula
+import Lorenz.Stream.Rates
 import Lorenz.Stream.Sink
 import Lorenz.Scalar
 
@@ -63,19 +64,31 @@ def Scan.visits (rs : Readers) : Scan → Nat
   | .zip i j .. => min (readAt rs i).length (readAt rs j).length
   | .merge i j .. => (readAt rs i).length + (readAt rs j).length
 
+/-- A zip never visits more items than its first reader. A merge may
+consume every item of both. Taking all lengths equal recovers `factor`. -/
+def Scan.allowance (len : Nat → Nat) : Scan → Nat
+  | .each i _ | .zip i .. => len i
+  | .merge i j .. => len i + len j
+
 def Scan.factor : Scan → Nat
   | .merge .. => 2
   | _ => 1
 
+theorem Scan.allowance_const (s : Scan) (n : Nat) :
+    s.allowance (fun _ => n) = s.factor * n := by
+  cases s <;> simp [allowance, factor, Nat.two_mul]
+
+theorem Scan.visits_allowance (s : Scan) (rs : Readers) (len : Nat → Nat)
+    (h : ∀ i, (readAt rs i).length ≤ len i) : s.visits rs ≤ s.allowance len := by
+  cases s with
+  | each i _ => exact h i
+  | zip i _ _ _ => exact Nat.le_trans (Nat.min_le_left ..) (h i)
+  | merge i j _ _ _ _ => exact Nat.add_le_add (h i) (h j)
+
 theorem Scan.visits_le (scan : Scan) (rs : Readers) (n : Nat)
     (h : ∀ xs ∈ rs, xs.length ≤ n) : scan.visits rs ≤ scan.factor * n := by
-  have bounded := fun i => length_readAt rs i n h
-  cases scan with
-  | each i _ => simpa [visits, factor] using bounded i
-  | zip i j _ _ =>
-    simpa [visits, factor] using
-      Nat.le_trans (Nat.min_le_left (readAt rs i).length (readAt rs j).length) (bounded i)
-  | merge i j _ _ _ _ => simpa [visits, factor, Nat.two_mul] using Nat.add_le_add (bounded i) (bounded j)
+  rw [← Scan.allowance_const]
+  exact scan.visits_allowance rs _ (fun i => length_readAt rs i n h)
 
 def Scan.advance (scan : Scan) (f : Frame) : Frame := Id.run do
   let (l,r) :: rest := f.cursors | return f
@@ -212,6 +225,21 @@ def Block.bound (work : Bool) : Block → Formula
   | .scan s body => .add (.lit (if work then 1 else 0))
       (.visits s.factor (.add (.lit (if work then s.stepCost else 0)) (bound work body)))
 
+/-- Evaluate a pass bound at any set of visit counts. A single proof of
+the cost rules handles both concrete reader lengths and a uniform ceiling. -/
+def Block.priceAt (work : Bool) (counts : Scan → Nat) : Block → Nat
+  | .skip => 0
+  | .step a => if work then a.cost else a.count
+  | .seq a b => priceAt work counts a + priceAt work counts b
+  | .branch g yes no => (if work then g.cost else 0) +
+      max (priceAt work counts yes) (priceAt work counts no)
+  | .scan s body => (if work then 1 else 0) +
+      counts s * ((if work then s.stepCost else 0) + priceAt work counts body)
+
+theorem Block.bound_priceAt (b : Block) (work : Bool) (n : Nat) :
+    (b.bound work).eval n = b.priceAt work (Scan.allowance (fun _ => n)) := by
+  induction b <;> simp_all [bound, priceAt, Formula.lit, Formula.eval, Scan.allowance_const]
+
 def Frame.start (readers params : List String) (rs : Readers) (args : List Word) : Frame :=
   let sizes := (readers.zip rs).map fun (key,xs) => ("len(" ++ key ++ ")", BitVec.ofNat 32 xs.length)
   { vars := params.zip args ++ sizes }
@@ -246,6 +274,27 @@ def Width.publish {rs ps b} (w : Width rs ps b) (target : Loan.Bound)
     (ok : w.bill.fits target = true) : Width rs ps b :=
   { w with quote := w.quote.publish target ok }
 
+/-- A reader-specific charge carries a structural bound for arbitrary
+lengths. Setting every length to `n` yields its ordinary public ceiling. -/
+structure RateQuote (body : Block) (work : Bool) (arity : Nat) (bill : Loan.Bound) where
+  rates : Rates
+  inRange : Rates.scoped arity rates = true
+  same : Rates.uniform rates = bill
+  covers : ∀ len, body.priceAt work (Scan.allowance len) ≤ Rates.eval len rates
+
+theorem longest_le {ns : List Nat} {n : Nat} : ns.foldr max 0 ≤ n ↔ ∀ k ∈ ns, k ≤ n := by
+  induction ns with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.foldr_cons, Nat.max_le, ih, List.forall_mem_cons]
+
+/-- A uniform quote uses the longest reader. A detailed quote can keep
+the reader lengths separate. Both refer to the same list of actual sizes. -/
+def amount (bill : Loan.Bound) (detail : Option Rates) (ns : List Nat) : Nat :=
+  match detail with
+  | none => bill.eval (ns.foldr max 0)
+  | some rates => Rates.atLengths ns rates
+
 structure Func where
   name : String
   target : String
@@ -255,6 +304,8 @@ structure Func where
   body : Block
   work : Loan.Quote (body.bound true).bound
   output : Width readers params body
+  bySteps : Option (RateQuote body true readers.length work.bill) := none
+  byWidth : Option (RateQuote body false readers.length output.bill) := none
 
 def Func.start (f : Func) := Frame.start f.readers f.params
 
@@ -268,6 +319,14 @@ def Func.run (f : Func) (rs : Readers) (args : List Word) : List Word × Word :=
 def Func.cost (f : Func) (n : Nat) := f.work.bill.eval n
 
 def Func.width (f : Func) (n : Nat) := f.output.bill.eval n
+
+def Func.stepRates (f : Func) : Option Rates := f.bySteps.map RateQuote.rates
+
+def Func.widthRates (f : Func) : Option Rates := f.byWidth.map RateQuote.rates
+
+def Func.costAt (f : Func) (ns : List Nat) := amount f.work.bill f.stepRates ns
+
+def Func.widthAt (f : Func) (ns : List Nat) := amount f.output.bill f.widthRates ns
 
 theorem Func.mono (f : Func) {n m : Nat} (h : n ≤ m) : f.cost n ≤ f.cost m :=
   Loan.Bound.mono _ h

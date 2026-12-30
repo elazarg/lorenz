@@ -1,4 +1,4 @@
-"""Compare a framed policy, a second reader and a compatible replacement."""
+"""Compare framing, uniform prices and per-reader prices on the same payouts."""
 from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,12 +8,14 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tests"))
 from plugin_meter import Module, MASK
-from plugin_readers import PAYOUT, SWAP, payout, wire
+from plugin_readers import LENGTHS, PAYOUT, SWAP, payout, payout_price, wire
 from plugins import engine, invoke, report
 
 TARGETS = [("frame", HERE / "framed.lor", ()),
            ("separate", PAYOUT, ()),
-           ("once", PAYOUT, SWAP)]
+           ("once", PAYOUT, SWAP),
+           ("lengths", LENGTHS, ()),
+           ("lengths-once", LENGTHS, SWAP)]
 
 
 def cases():
@@ -51,7 +53,8 @@ def main():
             target = invoke("compile", source, wasm, *extra)
             assert invoke("certify", source, wasm, *extra) == target
             plans.append((wasm, report(target), Module(wasm.read_bytes())))
-        # All three binaries are now fixed.
+        # All binaries are fixed before generating the runtime requests.
+        uniform = {}
         print("case provider steps cells work borrowed ops loads stores")
         for (name, source, extra), (wasm, bill, meter) in zip(TARGETS, plans, strict=True):
             rows, answers = [], []
@@ -64,8 +67,7 @@ def main():
                     host_input = arrays[0]
                 else:
                     arrays, words = [batch, policy], [total]
-                    n = max(b, p)
-                    steps, cells = 31*n*n+37*n+31, b+p+n
+                    steps, cells = payout_price(source, b, p)
                     host_input = arrays
                 want = payout(batch, policy, total)
                 status = 1 if want is None else 4
@@ -85,6 +87,17 @@ def main():
                 assert f"ops={result.ops} stack={result.stack} control={result.control}" in text
                 work, used = map(int, re.search(r"work=(\d+) cells=(\d+) frames=1", text).groups())
                 assert work <= steps and used <= cells
+                # Changing a price can change the guest gate's instruction
+                # count. The same provider must do the same work after it.
+                actual = work, used, result.loads, result.stores
+                if source == PAYOUT:
+                    uniform[label, extra] = steps, cells, actual
+                if source == LENGTHS:
+                    old_steps, old_cells, before = uniform[label, extra]
+                    assert actual == before
+                    saved = 10*b*(b-p) if b >= p else (p-b)*(31*p + 21*b + 37)
+                    assert old_steps - steps == saved
+                    assert old_cells - cells == max(p-b, 0)
                 print(label, name, steps, cells, work, used, result.ops, result.loads, result.stores)
 
             for label, *params in cases():

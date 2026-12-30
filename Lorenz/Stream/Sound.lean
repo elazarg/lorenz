@@ -138,33 +138,51 @@ theorem Block.exits_of_stopped (b : Block) (rs : Readers) (f : Frame) (k : Nat)
   | true => rfl
   | false => rw [b.running_of_no_exit rs f k running h] at halt; contradiction
 
-theorem Block.valid (b : Block) (rs : Readers) (n : Nat)
-    (h : ∀ xs ∈ rs, xs.length ≤ n) :
-    Valid (b.code rs) ((b.bound true).eval n) ((b.bound false).eval n) := by
-  have constant : ∀ k, (Formula.lit k).eval n = k := by simp [Formula.lit, Formula.eval]
+theorem Block.validFor (b : Block) (rs : Readers) (len : Nat → Nat)
+    (h : ∀ i, (readAt rs i).length ≤ len i) :
+    Valid (b.code rs) (b.priceAt true (Scan.allowance len))
+      (b.priceAt false (Scan.allowance len)) := by
   induction b with
-  | skip =>
-    simp only [bound, constant]
-    exact fun _ _ => ⟨.refl _, Nat.le_refl _⟩
-  | step a =>
-    simp only [bound, constant]
-    exact Valid.step a
+  | skip => exact fun _ _ => ⟨.refl _, Nat.le_refl _⟩
+  | step a => exact Valid.step a
   | seq a _ ih ik => exact ih.seq (ik.guarded a.exits)
-  | branch g _ _ ih ik =>
-    simp only [bound, Formula.eval, constant]
-    exact Valid.branch rs g ih ik
+  | branch g _ _ ih ik => exact Valid.branch rs g ih ik
   | scan s body ih =>
-    simp only [bound, Formula.eval, constant]
-    have le := s.visits_le rs n h
+    have le := s.visits_allowance rs len h
     have loopOK := (((Valid.step (.advance s)).seq ih).guarded body.exits).loop (s.visits rs)
     have full := loopOK.weaken (Nat.mul_le_mul_right _ le) (Nat.mul_le_mul_right _ le)
     exact (Valid.step (.enter (s.inputs rs))).seq (full.seq (Valid.step .leave))
+
+theorem Block.valid (b : Block) (rs : Readers) (n : Nat)
+    (h : ∀ xs ∈ rs, xs.length ≤ n) :
+    Valid (b.code rs) ((b.bound true).eval n) ((b.bound false).eval n) := by
+  rw [bound_priceAt, bound_priceAt]
+  exact b.validFor rs _ (fun i => length_readAt rs i n h)
 
 theorem Func.work_bounded (f : Func) (readers : Readers) (args : List Word) (n : Nat)
     (h : ∀ xs ∈ readers, xs.length ≤ n) :
     (f.pass readers args).2.Le (.tick (f.cost n)) :=
   (f.body.valid readers n h (f.start readers args) 0).1.trans
     (Usage.tick_mono (by simpa only [Func.cost, Formula.bound_eval] using f.work.valid n))
+
+/-- An arbitrary collection of reader lengths fits the reservation
+obtained by setting each length to a common ceiling. -/
+theorem amount_le {b work arity bill} (r : Option (RateQuote b work arity bill))
+    (ns : List Nat) {n : Nat} (h : ∀ k ∈ ns, k ≤ n) :
+    amount bill (r.map RateQuote.rates) ns ≤ bill.eval n := by
+  cases r with
+  | none =>
+    exact bill.mono (longest_le.mpr h)
+  | some q =>
+    have small := Rates.le_uniform q.rates ns h
+    rw [q.same] at small
+    exact small
+
+theorem Func.costAt_le (f : Func) (ns : List Nat) {n : Nat} (h : ∀ k ∈ ns, k ≤ n) :
+    f.costAt ns ≤ f.cost n := amount_le f.bySteps ns h
+
+theorem Func.widthAt_le (f : Func) (ns : List Nat) {n : Nat} (h : ∀ k ∈ ns, k ≤ n) :
+    f.widthAt ns ≤ f.width n := amount_le f.byWidth ns h
 
 /-- Structural inference always produces a valid offer. -/
 def Width.structural (readers params : List String) (body : Block) : Width readers params body where
@@ -183,5 +201,32 @@ theorem Func.bounded (f : Func) (readers : Readers) (args : List Word) (n : Nat)
     (h : ∀ xs ∈ readers, xs.length ≤ n) : (f.run readers args).1.length ≤ f.width n := by
   simp only [run, Frame.output, List.length_reverse, Sink.length_eq]
   exact Nat.le_trans (f.pass readers args).1.sink.bounded (f.peak_bounded readers args n h)
+
+/-- Work and scratch are priced independently on the same execution.
+Structural charges use the actual lengths. A uniform charge retains
+the provider's checked bound, including any tighter scratch proof. -/
+theorem Func.pass_priced (f : Func) (rs : Readers) (args : List Word) :
+    let r := f.pass rs args
+    r.2.Le (.tick (f.costAt (rs.map List.length))) ∧
+      r.1.sink.high ≤ f.widthAt (rs.map List.length) := by
+  let len := fun i : Nat => (rs.map List.length)[i]?.getD 0
+  have actual (i : Nat) : (readAt rs i).length ≤ len i := by
+    simp only [readAt, len, List.getElem?_map]
+    cases rs[i]? <;> exact Nat.le_refl _
+  have bound : ∀ xs ∈ rs, xs.length ≤ (rs.map List.length).foldr max 0 :=
+    fun _ hx => longest_le.mp (Nat.le_refl _) _ (List.mem_map_of_mem hx)
+  have priced := f.body.validFor rs len actual (f.start rs args) 0
+  constructor
+  · unfold Func.costAt Func.stepRates
+    cases f.bySteps with
+    | none => exact f.work_bounded rs args _ bound
+    | some q => exact priced.1.trans (Usage.tick_mono (q.covers len))
+  · unfold Func.widthAt Func.widthRates
+    cases f.byWidth with
+    | none => exact f.peak_bounded rs args _ bound
+    | some q =>
+      have high := priced.2
+      rw [show (f.start rs args).sink.high = 0 from rfl, Nat.zero_add] at high
+      exact Nat.le_trans high (q.covers len)
 
 end Lorenz.Stream

@@ -1,0 +1,4 @@
+use "summarize.lorlib";
+
+// Inherit the provider's separate prices for the batch and policy.
+plugin payout upto 512 publish with quota(Calls);

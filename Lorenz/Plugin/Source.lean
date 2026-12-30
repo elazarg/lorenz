@@ -20,7 +20,11 @@ private def contract (f : Stream.Func) : Parser Stream.Func := do
   let v ← Loan.Elab.ceiling
   if work : f.work.bill.fits u = true then
     if room : f.output.bill.fits v = true then
-      return {f with work := f.work.publish u work, output := f.output.publish v room}
+      return { f with
+        work := f.work.publish u work
+        output := f.output.publish v room
+        bySteps := none
+        byWidth := none }
     else throw s!"cannot prove '{f.name}' width estimate {f.output.bill} ≤ {v}"
   else throw s!"cannot prove '{f.name}' pass step estimate {f.work.bill} ≤ {u}"
 
@@ -60,7 +64,8 @@ theorem Entry.covers_sound {a b : Entry} (h : a.covers b = true) :
     a.provider.params.length = b.provider.params.length ∧
     ∀ ns budget, b.admitted ns budget = true → a.admitted ns budget = true := by
   simp only [covers,Bool.and_eq_true,decide_eq_true_eq] at h
-  obtain ⟨sig,le⟩ := Modules.Replacement.streamFits_sound h.2
+  obtain ⟨sig,_⟩ := Modules.Replacement.streamFits_sound h.2
+  have le := Modules.Replacement.streamFitsAt_sound h.2
   exact ⟨congrArg Modules.Replacement.Signature.readers sig,
     congrArg Modules.Replacement.Signature.words sig, fun _ budget =>
     a.admitted_of_replacement budget b h.1 le⟩

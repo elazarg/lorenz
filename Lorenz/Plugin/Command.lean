@@ -15,10 +15,15 @@ private def authorize (caps : Option Store.Spending) (grant : Nat) : Except Stri
 private def summary (e : Entry) :=
   let k := e.provider.readers.length
   let inputs := if k == 1 then "" else s!"readers={k} "
-  let room := if k == 1 then toString e.room else s!"sum(lengths) + ({e.provider.output.bill})"
-  let key := if k == 1 then "" else " n=max(lengths)"
+  let work := if e.provider.stepRates.isSome then s!"{e.provider.formula} + 4" else toString e.work
+  let room := if k == 1 && e.provider.widthRates.isNone then toString e.room
+    else s!"sum(lengths) + ({e.provider.widthFormula})"
+  let key := if k == 1 || (e.provider.stepRates.isSome && e.provider.widthRates.isSome)
+    then "" else " n=max(lengths)"
+  let labels := if e.provider.stepRates.isSome || e.provider.widthRates.isSome then
+    s!" lengths=({String.intercalate "," e.provider.readers})" else ""
   s!"plugin {e.provider.name} {inputs}input<={e.limit} words={e.provider.params.length} " ++
-    s!"steps<={e.work} cells<={room} frames<=1 Calls<=1{key}"
+    s!"steps<={work} cells<={room} frames<=1 Calls<=1{key}{labels}"
 
 private def status : Nat → String
   | 0 => "denied"
