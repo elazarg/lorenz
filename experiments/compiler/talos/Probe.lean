@@ -27,19 +27,27 @@ private def numbers (s : String) : IO (List UInt32) := do
   if s == "-" then return []
   (s.splitOn ",").mapM u32
 
-private def measurePlugin (m : Wasm.Module) (base : UInt32) (row : String) : IO Unit := do
+private def csv (xs : List Nat) : String :=
+  if xs.isEmpty then "-" else String.intercalate "," (xs.map toString)
+
+private def measurePlugin (m : Wasm.Module) (readers limit : Nat) (row : String) : IO Unit := do
   let [input,params,reply] := row.splitOn "|" | throw <| IO.userError "malformed test"
-  let words ← numbers input
+  let sources ← (input.splitOn ";").mapM numbers
   let args ← numbers params
   let ack ← u32 reply
   let [f] := m.funcs | throw <| IO.userError "expected one function"
-  unless f.params.length == args.length do throw <| IO.userError "wrong arity"
+  unless sources.length == readers && f.params.length == args.length && args.length ≥ readers + 4 do
+    throw <| IO.userError "wrong arity"
   let s : Store Log := m.initialStore
-  unless 4 * words.length <= s.mem.pages * 65536 do throw <| IO.userError "input too large"
-  -- The host stages the input in a fresh zero-filled memory before entry.
-  let xs := words.toArray
+  let base := 4 * readers * limit
+  unless base ≤ s.mem.pages * 65536 && sources.all (·.length ≤ limit) do
+    throw <| IO.userError "input too large"
+  -- A short prefix may leave earlier words in the same reader region.
+  -- A denied call receives its real lengths but can have no staged data.
+  let xs := (sources.map List.toArray).toArray
   let mem := { s.mem with bytes := fun i =>
-    ((xs[i/4]?.getD 0) >>> (8 * (i%4)).toUInt32).toUInt8 }
+    let words := xs[i/4/limit]?.getD #[]
+    ((words[i/4%limit]?.getD 0) >>> (8 * (i%4)).toUInt32).toUInt8 }
   let host : HostEnv Log := { funcs := [publisher ack] }
   let start ← match initSingleModuleConfig m host 1 { s with mem } (args.reverse.map Value.i32) with
     | .ok c => pure c
@@ -48,8 +56,11 @@ private def measurePlugin (m : Wasm.Module) (base : UInt32) (row : String) : IO 
   let mut operands := 0
   let mut labels := 0
   let mut exits := 0
-  let mut loads := 0
-  let mut stores := 0
+  let mut tees : List Nat := []
+  let mut reads : List Nat := []
+  let mut writes : List Nat := []
+  let mut scratch : Array UInt32 := #[]
+  let mut slots : List Nat := []
   -- Independent safety stop. Include transitions for exiting control labels.
   for steps in [:310001] do
     match c.expr with
@@ -58,29 +69,51 @@ private def measurePlugin (m : Wasm.Module) (base : UInt32) (row : String) : IO 
       labels := max labels t.control.length
       let one := runSteps 1 c
       let [kind] := one.trace | throw <| IO.userError "missing step"
+      let some next := one.result.finalConfig? | throw <| IO.userError "internal error"
       match kind with
-      | .instruction (.load32 _) => loads := loads + 1
-      | .instruction (.store32 _) => stores := stores + 1
+      | .instruction (.localTee slot) =>
+        let .i32 v :: _ := t.locals.values | throw <| IO.userError "expected i32 selector"
+        let .running after := next.expr | throw <| IO.userError "local.tee did not advance"
+        let some (.i32 saved) := after.locals.get slot | throw <| IO.userError "missing selector"
+        let .i32 kept :: _ := after.locals.values | throw <| IO.userError "empty operand stack"
+        unless v == kept && v == saved do throw <| IO.userError "incorrect local.tee"
+        tees := v.toNat :: slot :: tees
+      | .instruction (.load32 off) =>
+        let .i32 a :: _ := t.locals.values | throw <| IO.userError "load without address"
+        reads := (a.toNat + off.toNat) :: reads
+      | .instruction (.store32 off) =>
+        let .i32 v :: .i32 a :: _ := t.locals.values | throw <| IO.userError "bad store"
+        let address := a.toNat + off.toNat
+        let i := (address - base) / 4
+        unless address ≥ base && address % 4 == 0 && i ≤ scratch.size do
+          throw <| IO.userError "write outside scratch prefix"
+        scratch := if i == scratch.size then scratch.push v else scratch.set! i v
+        writes := v.toNat :: address :: writes
       | .instruction _ => pure ()
       | .administrative .exitControl => exits := exits + 1
       | .administrative .returnFromFunction =>
         let .ret :: _ := t.code | throw <| IO.userError "expected explicit return"
+        slots ← (t.locals.params ++ t.locals.locals).mapM fun
+          | .i32 x => pure x.toNat
+          | _ => throw <| IO.userError "expected i32 local"
       | .host 0 =>
         let .call 0 :: _ := t.code | throw <| IO.userError "expected direct call"
       | _ => throw <| IO.userError "unexpected transition"
-      let some next := one.result.finalConfig? | throw <| IO.userError "internal error"
       c := next
     | .done [.i32 v] =>
       let out := match c.store.wasm.host with
         | none => "-"
-        | some (off, values) => toString off ++ "|" ++ String.intercalate "," (values.map toString)
+        | some (off, values) => toString off ++ "|" ++ csv (values.map UInt32.toNat)
       let final := c.store.wasm.mem
-      for (word,i) in words.zipIdx do
-        unless final.read32 (4*i).toUInt32 == word do throw <| IO.userError "changed input"
-      let scratch := (List.range stores).map fun i => final.read32 (base + (4*i).toUInt32)
-      let data := if stores == 0 then "-" else String.intercalate "," (scratch.map toString)
-      let slots := f.params.length + f.locals.length
-      IO.println s!"{v} {steps - exits} {operands} {labels} {loads} {slots} {final.pages} {data} {out}"
+      for (words,r) in sources.zipIdx do
+        for (word,i) in words.zipIdx do
+          unless final.read32 (4*(r*limit+i)).toUInt32 == word do
+            throw <| IO.userError "changed input"
+      for (word,i) in scratch.toList.zipIdx do
+        unless final.read32 (base + 4*i).toUInt32 == word do throw <| IO.userError "changed scratch"
+      let counts := s!"{v} {steps - exits} {operands} {labels} {final.pages}"
+      let accesses := s!"{csv reads.reverse} {csv writes.reverse} {csv tees.reverse}"
+      IO.println s!"{counts} {accesses} {csv slots} {out}"
       return
     | .trapped reason =>
       throw <| IO.userError s!"unexpected trap {reason.message}"
@@ -88,18 +121,20 @@ private def measurePlugin (m : Wasm.Module) (base : UInt32) (row : String) : IO 
   throw <| IO.userError "probe step cap exhausted"
 
 def main (argv : List String) : IO Unit := do
-  let [file, tests, scratch] := argv | throw <| IO.userError "expected WAT, inputs and scratch base"
-  let base ← u32 scratch
+  let [file, tests, count, stride] := argv | throw <| IO.userError "expected WAT, inputs, readers and limit"
+  let readers := (← u32 count).toNat
+  let limit := (← u32 stride).toNat
+  let entry := if readers == 1 then "run" else s!"run{readers}"
   let m ← match Wasm.Decoder.Wat.decodeForVerification (← IO.FS.readFile file) with
     | .ok m => pure m
     | .error err => throw <| IO.userError err
   let some decl := m.memory | throw <| IO.userError "expected memory"
   let imp : ImportDecl := ⟨"lorenz", "publish", [.i32, .i32], [.i32]⟩
-  unless m.imports == [imp] && m.findExport "run" == some 1 &&
+  unless m.imports == [imp] && readers > 0 && m.findExport entry == some 1 &&
     m.memoryExports == [("memory", 0)] && decl.data.isEmpty && !decl.is64 &&
     m.startFunc.isNone && m.importedMemories.isEmpty && m.memoriesWithinLimit &&
     m.globals.isEmpty && m.tables.isEmpty && m.elements.isEmpty &&
     m.tags.isEmpty && m.extraMemories.isEmpty do
     throw <| IO.userError "unsupported module profile"
   for row in (← IO.FS.readFile tests).splitOn "\n" do
-    unless row.isEmpty do measurePlugin m base row
+    unless row.isEmpty do measurePlugin m readers limit row

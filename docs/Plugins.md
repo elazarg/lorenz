@@ -420,5 +420,7 @@ Wasm implementation is tested separately. Run
 `python3 -B tests/plugins.py` and `python3 -B tests/plugin_readers.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
-compares both decoders on the same 32 requests. It counts executed
-operations, operands, labels, loads and stores in two more interpreters.
+checks 171 requests across eight binaries, including both decoders,
+two clients with replaceable payout providers and nested indexed reads.
+The external interpreters agree on final locals, ordered memory accesses
+and path costs for these requests.

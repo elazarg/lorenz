@@ -1,28 +1,70 @@
-"""Differential replay of two certified frame decoders. Run from the Lorenz root."""
+"""Replay certified single- and multi-reader plugins. Run from the Lorenz root."""
+from dataclasses import dataclass
+from itertools import islice
 import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path("tests").resolve()))
 from plugin_meter import MASK, Module, Result
-from plugins import ENTRY, SWAP, cli_run, engine, expect, invoke, report, wire
-from wabt import instrument, replay
+import plugin_lookup as lookup
+import plugin_readers as multi
+from plugins import ENTRY, SWAP, engine, expect, invoke, report, wire
+from wabt import Observation, instrument, replay
 
 PROBE = Path(__file__).with_name("Probe.lean")
 LIMIT = 4096
-SCRATCH = 4 * LIMIT
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
 
-def cases():
+@dataclass
+class Case:
+    name: str
+    readers: list[list[int]]
+    args: list[int]  # steps, cells, frames, calls, then any word parameters
+    status: int
+    sent: list[int] | None = None
+    scratch: list[int] | None = None
+    reads: list[int] | None = None
+    stores: int | None = None
+    tees: list[tuple[int, int]] | None = None
+
+    @property
+    def params(self):
+        first, *more = map(len, self.readers)
+        return [first, *self.args[:4], *more, *self.args[4:]]
+
+    @property
+    def ack(self):
+        return self.status != 3
+
+
+def stage(samples, count):
+    # Like the Node host, retain stale suffixes after short requests.
+    # On denial, require the guest to return without any staged words.
+    empty = [[] for _ in range(count)]
+    memory = empty
+    for sample in samples:
+        if sample.status:
+            memory = [xs + old[len(xs):] for xs, old in zip(sample.readers, memory, strict=True)]
+        yield sample, memory if sample.status else empty
+
+
+def host_input(readers):
+    return readers[0] if len(readers) == 1 else readers
+
+
+def frames():
     # Construct inputs after both builds. Scratch may have a valid prefix
     # even if the last word invalidates the frame or no credit is available.
     def case(name, xs, status, scratch=(), budget=None):
         n = len(xs)
         args = budget or [8*n + 11, 2*n, 1, 1]
-        return name, (xs, args, status != 3), status, scratch
+        return Case(name, [xs], args, status, list(scratch) if status >= 3 else None,
+                    list(scratch), list(range(0, 4*n, 4)) if status else [])
 
     payload = [42, 0, 7]
     xs = wire(payload)
@@ -45,71 +87,190 @@ def cases():
     yield case("over capacity", [7]*(LIMIT-1) + [0, 1], 0)
 
 
-def talos(path, rows, bill):
+def payouts(source, replacement):
+    for i, (batch, policy, total) in enumerate(islice(multi.batches(), 16)):
+        inputs = [batch, policy]
+        work, room = multi.payout_price(source, len(batch), len(policy))
+        payload = multi.payout(batch, policy, total)
+        reads = None
+        if i == 0:
+            # 501, 733, then 501 again. On the repeated ID the replacement
+            # visits only the first batch word and skips the policy scan.
+            b = list(range(0, 24, 4))
+            p = list(range(2048, 2064, 4))
+            last = [0] if replacement else b + p[:2]
+            reads = [0, *b, *p[:2], 4, 8, *b, *p, 12, 16, *last, 20]
+        yield Case(f"batch {i}", inputs, [work, room, 1, 1, total],
+                   1 if payload is None else 4, payload, payload, reads)
+        if i in (0, 2):  # First the batch is longer, then the policy is longer.
+            yield Case("short steps", inputs, [work-1, room, 1, 1, total], 0)
+            yield Case("short cells", inputs, [work, room-1, 1, 1, total], 0)
+            yield Case("short frames", inputs, [work, room, 0, 1, total], 0)
+            yield Case("no calls", inputs, [work, room, 1, 0, total], 2, scratch=payload)
+            yield Case("refused", inputs, [work, room, 1, 2, total], 3, payload, payload)
+        if i == 2:
+            # At lengths (2,4) distinguish each admission gate independently.
+            for w, c in [(269, 10), (675, 8)]:
+                status = 4 if source == multi.LENGTHS else 0
+                yield Case(f"cross-price {w}/{c}", inputs, [w, c, 1, 1, total],
+                           status, payload if status else None)
+    for i in range(2):
+        inputs = [[], []]
+        inputs[i] = [7] * 513
+        yield Case(f"reader {i} over capacity", inputs, [MASK, MASK, 1, 1, 0], 0)
+
+
+def indexed(source, cases, meter):
+    gather = source == lookup.GATHER
+    assert meter.input_limit == (4096 if gather else 32)
+    for i, (inputs, args, status, sent, words, stores) in enumerate(cases):
+        reads = [4*(r*meter.input_limit + k) for r, k in words]
+        if gather:
+            selectors = inputs[1] if status else []
+            scratch = [inputs[0][k] for r, k in words if r == 0]
+        else:
+            selectors = []
+            for r, k in words:
+                if r == 0:  # Probe at request + 1, then at the first hit.
+                    j = (inputs[0][k] + 1) & MASK
+                    selectors.append(j)
+                    if j < len(inputs[1]):
+                        selectors.append(inputs[1][j])
+            scratch = sent
+        # Both programs have one scan. Nested probes can reuse the same
+        # temporary immediately before the reader maximum.
+        tees = [(meter.locals - 2, x) for x in selectors]
+        yield Case(f"probe {i}", inputs, args, status, sent, scratch, reads, stores=stores, tees=tees)
+
+
+def talos(path, staged, meter):
     def csv(xs):
         return ",".join(map(str, xs)) or "-"
 
+    def numbers(data):
+        return [] if data == "-" else list(map(int, data.split(",")))
+
+    def pairs(data):
+        values = numbers(data)
+        return list(zip(values[::2], values[1::2], strict=True))
+
     manifest = path.with_suffix(".inputs")
-    tests = [f"{csv(xs)}|{csv([len(xs), *args])}|{int(ack)}" for xs, args, ack in rows]
+    tests = [f"{';'.join(map(csv, mem))}|{csv(s.params)}|{int(s.ack)}" for s, mem in staged]
     manifest.write_text("\n".join(tests))
-    cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(SCRATCH)]
+    cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), str(meter.input_limit)]
     output = subprocess.check_output(cmd, text=True, timeout=120)
     for line in output.splitlines():
-        status, ops, stack, control, loads, slots, pages, data, log = line.split()
-        written = list(map(int, data.split(","))) if data != "-" else []
-        assert (int(slots), int(pages)) == (bill["locals"], bill["pages"])
+        status, ops, stack, control, pages, reads, writes, tees, slots, log = line.split()
+        assert int(pages) == meter.pages
         sent = None
         if log != "-":
             offset, data = log.split("|")
-            assert int(offset) == SCRATCH
-            sent = list(map(int, data.split(","))) if data else []
-        yield Result(int(status), sent, int(ops), int(stack), int(control), int(loads), len(written)), written
+            assert int(offset) == meter.scratch
+            sent = numbers(data)
+        loads, stores = numbers(reads), pairs(writes)
+        result = Result(int(status), sent, int(ops), int(stack), int(control), len(loads), len(stores))
+        yield Observation(result, loads, stores, pairs(tees), numbers(slots))
 
 
-def build(root, name, extra):
-    file = root / (name + ".wasm")
-    text = invoke("compile", ENTRY, file, *extra, *CAPS)
-    checked = invoke("certify", ENTRY, file, *extra, *CAPS)
-    assert text == checked
-    expect(f"input<={LIMIT} words=0 steps<=8*n + 11 cells<=n + n frames<=1 Calls<=1", text)
-    expect(f"input_offset=0 scratch_offset={SCRATCH} import=lorenz.publish", text)
-    return file, extra, report(text)
+class Build(NamedTuple):
+    file: Path
+    source: Path
+    extra: tuple
+    bill: dict[str, int]
+    meter: Module
 
 
-def check(file, extra, bill, samples):
+def build(root, source, extra=()):
+    file = root / (source.stem + ("-replacement" if extra else "") + ".wasm")
+    caps = CAPS if source == ENTRY else ()
+    text = invoke("compile", source, file, *extra, *caps)
+    assert text == invoke("certify", source, file, *extra, *caps)
+    if source == ENTRY:
+        expect(f"input<={LIMIT} words=0 steps<=8*n + 11 cells<=n + n frames<=1 Calls<=1", text)
     meter = Module(file.read_bytes())
+    expect(f"input<={meter.input_limit} words={meter.arity - meter.readers - 4}", text)
+    expect(f"input_offset=0 scratch_offset={meter.scratch} import=lorenz.publish", text)
+    bill = report(text)
     assert (file.stat().st_size, meter.locals, meter.pages) == (bill["bytes"], bill["locals"], bill["pages"])
+    return Build(file, source, extra, bill, meter)
+
+
+def trace(file, source, extra, sample):
+    if max(map(len, sample.readers)) <= 4096:
+        data = multi.wire(sample.readers)
+    else:
+        data = []
+        for i, xs in enumerate(sample.readers):
+            raw = file.with_suffix(f".reader{i}")
+            raw.write_bytes(bytes(xs))
+            data.extend(["--reader-bytes" if i else "--bytes", raw])
+    return invoke("trace", source, *data, *sample.args, *extra, *([] if sample.ack else ["--refuse"]))
+
+
+def check_access(sample, meter, observed):
+    if not sample.status:
+        assert not observed.reads and not observed.writes
+        # Only the reader maximum may have been initialized by the gates.
+        stop = meter.locals - int(meter.readers > 1)
+        assert observed.slots[:meter.arity] == sample.params
+        assert not any(observed.slots[meter.arity:stop])
+    if sample.reads is not None:
+        assert observed.reads == sample.reads
+    if sample.stores is not None:
+        assert len(observed.writes) == sample.stores
+    if sample.tees is not None:
+        assert observed.tees == sample.tees
+    for addr in observed.reads:
+        i, offset = divmod(addr, 4 * meter.input_limit)
+        assert i < meter.readers and offset % 4 == 0 and offset < 4 * len(sample.readers[i])
+    scratch = []
+    for addr, word in observed.writes:
+        i, remainder = divmod(addr - meter.scratch, 4)
+        assert not remainder and 0 <= i <= len(scratch) and addr + 4 <= meter.pages * 65536
+        scratch[i:i+1] = [word]  # overwriting a rolled-back word is legal
+    if sample.scratch is not None:
+        assert scratch == sample.scratch
+    if sample.sent is not None:
+        assert scratch[:len(sample.sent)] == sample.sent
+    reserved = meter.readers + 4
+    assert len(observed.slots) == meter.locals
+    assert observed.slots[:reserved] == sample.params[:reserved]
+    if meter.readers > 1:
+        assert observed.slots[-1] == max(map(len, sample.readers))
+
+
+def check(file, source, extra, bill, meter, samples):
     path = file.with_suffix(".wat")
     subprocess.run(["wasm2wat", "--no-debug-names", file, "-o", path], check=True)
     code = instrument(path.read_text())
-    rows = [row for _, row, _, _ in samples]
+    assert samples and all(len(s.readers) == meter.readers for s in samples)
+    rows = [(host_input(s.readers), s.args, s.ack) for s in samples]
     native = engine(file, rows)
-    for sample, node, (external, written) in zip(samples, native, talos(path, rows, bill), strict=True):
-        name, (xs, args, ack), status, scratch = sample
-        key = (file.stem, name)
-        sent = list(scratch) if status >= 3 else None
-        spent = int(sent is not None)
-        remaining = args[3] - spent
-        assert node == dict(status=status, sent=sent, spent=spent, remaining=remaining), key
-        actual = meter.run(xs, [len(xs), *args], ack, limit=bill["ops"])
-        assert (actual.status, actual.sent) == (status, sent), key
+    staged = list(stage(samples, meter.readers))
+    matches = zip(staged, native, talos(path, staged, meter), strict=True)
+    for i, ((s, mem), node, external) in enumerate(matches):
+        key = (file.stem, s.name)
+        spent = int(s.sent is not None)
+        remaining = s.args[3] - spent
+        assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
+        reads = []
+        actual = meter.run(host_input(mem), s.params, s.ack, limit=bill["ops"], reads=reads)
+        assert external.reads == [4*r*meter.input_limit + offset for r, offset in reads], key
+        assert (actual.status, actual.sent) == (s.status, s.sent), key
         assert actual.stack <= bill["stack"] and actual.control <= bill["control"], key
-        assert (actual.loads, actual.stores) == (len(xs) if status else 0, len(scratch)), key
-        assert actual == external and written == list(scratch), key
-        observed = replay(code, xs, args, ack, SCRATCH, meter.locals, written)
-        assert actual == observed, (key, actual, observed)
-        if len(xs) <= LIMIT:
-            trace = cli_run(ENTRY, xs, args, ack, extra)
-        else:
-            assert actual.ops == 6, key
-            over = file.with_suffix(".wire")
-            over.write_bytes(bytes(xs))
-            trace = invoke("trace", ENTRY, "--bytes", over, *args, *extra)
-        data = "none" if sent is None else json.dumps(sent, separators=(",", ":"))
-        expect(f"status={status} sent={data} spent={spent} remaining={remaining}", trace)
-        expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", trace)
-        if name == "exact":
-            print(f"{file.stem}: {actual.ops} ops on six words, certified limit {bill['ops']}")
+        assert actual == external.result, (key, actual, external.result)
+        observed = replay(code, mem, s.params, s.ack, meter)
+        assert observed == external, key
+        check_access(s, meter, observed)
+        if max(map(len, s.readers)) > meter.input_limit:
+            assert actual.ops == (6 if meter.readers == 1 else 8 + 6*(meter.readers-1)), key
+        text = trace(file, source, extra, s)
+        data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
+        expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
+        expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
+        if i == 0:
+            print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
+                  f"certified limit {bill['ops']}")
     print(f"{file.stem}: {len(rows)} calls agreed")
 
 
@@ -117,8 +278,15 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("enable Python assertions to check observations")
     with TemporaryDirectory() as folder:
-        builds = [build(Path(folder), "original", ()), build(Path(folder), "replacement", SWAP)]
-        assert builds[0][0].read_bytes() != builds[1][0].read_bytes()
-        samples = list(cases())
-        for build_result in builds:
-            check(*build_result, samples)
+        for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
+            swap = SWAP if entry == ENTRY else multi.SWAP
+            builds = [build(Path(folder), entry, extra) for extra in ((), swap)]
+            assert builds[0].file.read_bytes() != builds[1].file.read_bytes()
+            for replacement, built in enumerate(builds):
+                samples = frames() if entry == ENTRY else payouts(entry, replacement)
+                check(*built, list(samples))
+        follow = Path(folder) / "follow.lor"
+        follow.write_text(lookup.FOLLOW)
+        for entry, cases in ((lookup.GATHER, lookup.gather), (follow, lookup.follow)):
+            built = build(Path(folder), entry)
+            check(*built, list(indexed(entry, cases(), built.meter)))
