@@ -45,7 +45,9 @@ locals on one layout must not obscure a bad instruction on the other. -/
 def validatePorts (ports : Ports) (c : Pipeline) (bytes : ByteArray)
     (lookup : Option Lookup.Spec := none) : Except String (Certificate c bytes ports lookup) := do
   let mut failures := []
-  for group in plans c false true do
+  -- Always include the compiler's reference schedule. Specialized row
+  -- cursors can differ even when no helper runs a source-level query.
+  for group in plans c false true ++ plans c true do
     let mut failure := none
     for plan in group do
       match plan.bind (certifyPorts ports · bytes lookup) with

@@ -41,6 +41,20 @@ def compare(folder):
     assert reduced > 0
 
 
+def row_baseline(folder):
+    # A full-range cursor and a cursor specialized to the declared
+    # capacity are distinct even in the absence of a query helper.
+    for name, flags in (("rgba", ["--byte-input"]), ("allowance-rows", [])):
+        src = EX / (name + ".lor")
+        old, new = folder / (name + "-full.wasm"), folder / (name + "-specialized.wasm")
+        ref = invoke("compile", src, old, *flags, "--baseline")
+        best = invoke("compile", src, new, *flags)
+        assert old.read_bytes() != new.read_bytes()
+        assert invoke("certify", src, old, *flags) == ref
+        assert invoke("certify", src, new, *flags) == best
+        assert invoke("target", src, *flags, "--candidate", old) == best
+
+
 def tradeoff(folder):
     """A single operation objective would lose a useful implementation."""
     src = ROOT / "experiments/review/choose.lor"
@@ -162,6 +176,7 @@ def frames(folder):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
+        row_baseline(Path(tmp))
         compare(Path(tmp))
         frames(Path(tmp))
         tradeoff(Path(tmp))
