@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path("tests").resolve()))
 from plugin_cascade import CASCADE, readings, sensor
+from plugin_frequencies import BINS, SCAN, answers, price as frequency_price
 from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
 import plugin_pipeline as pipeline
@@ -40,6 +41,7 @@ MERGE = multi.EX / "merge.lor"
 RANGES = multi.EX / "ranges.lor"
 COMPACT = multi.EX / "ranges-compact.lor"
 TELEMETRY = multi.EX / "telemetry.lor"
+ALARMS = multi.EX / "alarms.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -347,8 +349,10 @@ def build(root, source, extra=(), baseline=False, *, compact=False):
         expect("capacities=(" + ",".join(map(str, meter.caps)) + ")", text)
     layout = f"input_offset=0 scratch_offset={meter.scratch}"
     if meter.chain:
-        offsets = ",".join(str(meter.buffers[i % 2][0]) for i in range(len(meter.cuts)-1))
-        layout += f" intermediate_offset={offsets} guest_frames=2"
+        if len(meter.cuts) > 1:
+            offsets = ",".join(str(meter.buffers[i % 2][0]) for i in range(len(meter.cuts)-1))
+            layout += f" intermediate_offset={offsets}"
+        layout += " guest_frames=2"
     expect(layout + " import=lorenz.publish", text)
     bill = report(text)
     assert (file.stat().st_size, meter.locals, meter.pages) == (bill["bytes"], bill["locals"], bill["pages"])
@@ -418,8 +422,9 @@ def check_access(source, sample, meter, observed, pending):
         flags, counts = observed.handoff[::2], observed.handoff[1::2]
         assert entry[:meter.arity] == sample.params  # helper writes cannot change the caller
         assert len(flags) == len(counts) == min(len(helpers), len(meter.cuts)-1)
-        assert all(flags[:-1]) and len(helpers) == len(flags) + int(bool(flags[-1]))
-        assert entry[meter.arity] == counts[-1]
+        assert all(flags[:-1]) and len(helpers) == len(flags) + int(not flags or bool(flags[-1]))
+        if counts:
+            assert entry[meter.arity] == counts[-1]
         words = []
         for i, frame in enumerate(helpers):
             start = meter.cuts[i-1] if i else 0
@@ -540,8 +545,8 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
     seed = [0xFEEDFACE] * 8 if pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
-    ranges = source in (RANGES, COMPACT, TELEMETRY)
-    snapshot = pending or meter.chain or ranges or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
+    queries = source in (RANGES, COMPACT, TELEMETRY, BINS, SCAN)
+    snapshot = pending or meter.chain or queries or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
     def address(reader, offset):
         if reader == -1:
             return offset  # pending update
@@ -560,11 +565,11 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         if within and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if within and (ranges or source in (TOPK_COUNT, WINDOW, CASCADE)):
+        if within and (queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
             words = tuple(s.args[4:])
             request = (lengths, words)
             if request not in quotes:
-                quotes[request] = (range_quote(source, file, lengths, limit) if ranges else
+                quotes[request] = (query_quote(source, file, lengths, limit) if queries else
                                    word_quote(source, file, lengths[0], words, limit))
             grant, guest = quotes[request]
             missing = next((k for k, paid in zip(("steps", "cells", "frames"), s.args)
@@ -580,6 +585,11 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         assert actual == external.result, (key, actual, external.result)
         if s.reaches_cap:
             assert actual.ops == limit, (key, actual.ops, limit)
+        if source == SCAN and s.sent is not None:
+            n, q = lengths
+            # A valid key skips the error assignment. Each nonmatch
+            # skips four instructions of the counter increment.
+            assert actual.ops == limit - 2*q - 4*(n*q - sum(s.sent)), key
         observed = replay(code, mem, s.params, s.ack, meter, seed)
         assert observed == external, key
         check_access(source, s, meter, observed, pending)
@@ -595,7 +605,9 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
         expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
         expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
-        if ranges and s.sent is not None:
+        if source in (BINS, SCAN, ALARMS):
+            check_usage(source, s, text)
+        elif queries and s.sent is not None:
             # Successful validation spends seven of the ten steps per timestamp.
             steps, cells = range_price(lengths, meter.chain)
             expect(f"work={steps-3*lengths[0]} cells={cells} frames=1", text)
@@ -701,16 +713,19 @@ def range_price(lengths, packet=False):
     return (steps + 9*pairs + 5, cells + 2*pairs) if packet else (steps, cells)
 
 
-def range_quote(source, file, lengths, limit):
-    packet = source == TELEMETRY
-    steps, cells = range_price(lengths, packet)
-    extra = f" intermediate<={min(lengths[1:])}" if packet else ""
+def query_quote(source, file, lengths, limit):
+    if source in (BINS, SCAN):
+        steps, cells, width = frequency_price(source, *lengths)
+    else:
+        steps, cells = range_price(lengths, source == TELEMETRY)
+        width = min(lengths[1:]) if source == TELEMETRY else None
+    extra = f" intermediate<={width}" if width is not None else ""
     expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1{extra}", invoke("price", source, *lengths))
     raw = ",".join(map(str, lengths))
     q = json.loads(invoke("certify", source, file, "--lengths", raw, "--quote-json"))
     assert q["lengths"] == list(lengths)
     assert q["source"] == dict(steps=steps, cells=cells, frames=1, calls=1)
-    assert q["guest"]["frames"] == (2 if packet else 1)
+    assert q["guest"]["frames"] == (2 if width is not None else 1)
     assert max(q["guest"]["denialOps"].values()) <= q["guest"]["ops"] == limit
     return q["source"], q["guest"]
 
@@ -851,6 +866,147 @@ def histogram_access(xs, base, dest):
             bins[x] += 1
             writes.append((addr, bins[x]))
     return reads, writes
+
+
+def frequency_cases(source, meter):
+    samples = [
+        ([0, 3, 0, 1], [3, 0, 0]), ([0, 3, 0, 1], [3, 4, 0]),
+        ([1, 1, MASK, 1], [MASK, 2]), ([MASK]*4, [3, 0]),
+        ([0], [0]*128), ([], []), ([], [0]), ([MASK], []),
+    ]
+    samples += [(xs, [0]*q) for q in range(1, 5) for xs in ([0]*64, list(range(64)))]
+    for i, (events, indexes) in enumerate(samples):
+        n, q = len(events), len(indexes)
+        steps, cells, width = frequency_price(source, n, q)
+        sent = answers(events, indexes)
+        # Predict provisional writes even after a missing key. The gather
+        # skips that key. The rescan still writes its count in private.
+        reads, writes, out = [], [], []
+        bins = None
+        if source == BINS:
+            bins = update.histogram(events)
+            reads, writes = histogram_access(events, 0, 32768)
+        for j, key in enumerate(indexes):
+            reads.append(32256 + 4*j)
+            if bins is None:
+                reads.extend(range(0, 4*n, 4))
+                out.append(events.count(key))
+            elif key < n:
+                reads.append(32768 + 4*key)
+                out.append(bins[key])
+        writes.extend(stores_at(meter.scratch, out))
+        exact = not q if bins is None else sent is not None and all(x < n for x in events)
+        row = Case(f"frequencies {i}", [events, indexes], [steps, cells, 1, 1],
+                   1 if sent is None else 4, sent, out, reads, intermediate=bins,
+                   handoff=[1, width] if bins is not None else [], writes=writes, reaches_cap=exact)
+        yield row
+        if not i:
+            yield from boundaries(row)
+    # Both offers must fail at full lengths with the cheaper step grant
+    # and the cheaper cell grant. No million-visit scan is needed.
+    yield Case("mixed grants", [[0]*8064, [0]*128], [105619, 8320, 1, 1], 0)
+    yield Case("too many events", [[0]*8065, []], [MASK]*4, 0)
+    yield Case("too many indexes", [[0], [0]*129], [MASK]*4, 0)
+
+
+def check_frequencies(folder, baseline):
+    for source in (BINS, SCAN):
+        built = build(folder, source, baseline=baseline)
+        m = built.meter
+        assert m.pages == 1 and m.caps == [8064, 128] and m.offsets == [0, 32256]
+        if source == BINS:
+            assert m.cuts == (1, 2) and m.buffers[0] == (32768, 65024) and m.scratch == 65024
+        else:
+            assert not m.chain and m.scratch == 32768
+        caps = check(*built, list(frequency_cases(source, m)), pending=source == BINS)
+        for (n, q), cap in caps.items():
+            expected = 60*n + 33*q + 120 + int(baseline) if source == BINS else (22*n + 39)*q + 71
+            assert cap == expected
+        assert built.bill["ops"] == caps[8064, 128]
+        for lengths in ((64, 2), (64, 3), (8064, 128)):
+            check_request_cap(built, lengths, caps[lengths])
+
+
+def alarm_price(n, slots):
+    return 29*n + 3874, n + min(slots, 256)
+
+
+def alarms(base):
+    data = [1, 5, 4, 7, MASK]
+    samples = [(data, 5, 4), (data, 5, 3), ([], 0, 0), ([], 0, 1), ([], 0, 2),
+               ([MASK], MASK, 1), ([0, 0], 0, 2), ([1]*255, 1, 255), ([1]*255, 1, 256),
+               ([1]*256, 1, MASK), ([0], 1, 2)]
+    for j, (xs, floor, slots) in enumerate(samples):
+        n, limit = len(xs), min(slots, 256)
+        args = [*alarm_price(n, slots), 1, 1, floor, slots]
+        hits = [i for i, x in enumerate(xs) if x >= floor]
+        reads = list(range(0, 4*n, 4))
+        if len(hits) >= limit:
+            out = [1, len(hits)][:limit]
+            writes = stores_at(base, out)
+        else:
+            out = [0, *hits]
+            writes = stores_at(base, [0]*len(out))
+            addr = base
+            for i, x in enumerate(xs):
+                reads.append(4*i)
+                if x >= floor:
+                    addr += 4
+                    reads.append(addr)
+                    writes.append((addr, i))
+        valid = slots >= 2
+        row = Case(f"alarms {j}", [xs], args, 4 if valid else 1, out if valid else None,
+                   out, reads, writes=writes, handoff=[], helper_words=[[floor, slots]])
+        yield row
+        if not j:
+            yield from word_boundaries(row)
+    full = Case("capacity", [[0]*16128], [*alarm_price(16128, 64), 1, 1, 1, 64], 4, [0])
+    for i in range(3):
+        yield shortfall(full, i)
+    yield Case("too many samples", [[0]*16129], [MASK, MASK, 1, 1, 1, 64], 0)
+
+
+def check_alarms(folder, baseline):
+    built = build(folder, ALARMS, baseline=baseline)
+    m = built.meter
+    assert m.pages == 1 and m.chain and m.cuts == (1,) and m.caps == [16128]
+    assert m.scratch == 64512 and m.buffers[0] == (64512, 65536)
+    caps = check(*built, list(alarms(m.scratch)), pending=True)
+    for (n,), cap in caps.items():
+        assert cap == 69*n + (9839 if baseline else 7793)
+    assert built.bill["ops"] == caps[16128,]
+    for n, words in ((5, "5,4"), (16128, "1,64")):
+        check_request_cap(built, [n], caps[n,], ("--words", words))
+
+
+def check_usage(source, row, text):
+    """Predict executed source work and the live scratch peak separately from admission."""
+    if not row.status:
+        expect("work=0 cells=0 frames=0", text)
+        return
+    xs = row.readers[0]
+    n = len(xs)
+    cells = sum(map(len, row.readers)) + len(row.scratch)
+    if source == ALARMS:
+        floor, slots = row.args[4:]
+        hits, width = sum(x >= floor for x in xs), min(slots, 256)
+        work = 27 + 5*n + 4*hits  # setup and first scan
+        if hits >= width:
+            work += 9*(width > 0) + 6*(width > 1)
+        else:
+            # A spare slot triggers a break. An exact fill below 256
+            # pays only the last countdown test. At 256 the loop ends.
+            work += 14 + 9*n + 26*hits
+            work += 10 if width > hits+1 else 2 if width < 256 else 0
+    else:
+        keys = row.readers[1]
+        work = frequency_price(source, n, len(keys))[0] - 2
+        if source == BINS:
+            cells += n  # the private histogram is still live
+        else:
+            work -= sum(2*(key < n) + 4*(n-xs.count(key)) for key in keys)
+    work += (row.status >= 2) + (row.status >= 3)  # credit check and host attempt
+    expect(f"work={work} cells={cells} frames=1", text)
 
 
 def pipeline_cases(source, meter):
@@ -1055,7 +1211,10 @@ def cascade_price(n, words):
 
 
 def word_quote(source, file, n, words, uniform):
-    if source == CASCADE:
+    if source == ALARMS:
+        steps, cells = alarm_price(n, words[-1])
+        m, tighter = None, False  # The final cap saves cells only.
+    elif source == CASCADE:
         steps, cells, widths = cascade_price(n, words)
         m = ",".join(map(str, widths))
         tighter = widths[-1] < min(n, 160)
@@ -1063,7 +1222,8 @@ def word_quote(source, file, n, words, uniform):
         steps, cells, m = handoff_price(source, n, words[-1])
         tighter = m < min(n, 512)
     raw = ",".join(map(str, words))
-    expect(f"n={n} words=[{raw}] steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={m}",
+    extra = "" if m is None else f" intermediate<={m}"
+    expect(f"n={n} words=[{raw}] steps<={steps} cells<={cells} frames<=1 Calls<=1{extra}",
            invoke("price", source, n, "--words", raw))
     quote = json.loads(invoke("certify", source, file, "--lengths", n, "--words", raw, "--quote-json"))
     assert quote["schema"] == "lorenz.plugin.v2" and quote["lengths"] == [n]
@@ -1072,6 +1232,8 @@ def word_quote(source, file, n, words, uniform):
     assert max(quote["guest"]["denialOps"].values()) <= quote["guest"]["ops"] <= uniform
     if tighter:
         assert quote["guest"]["ops"] < uniform
+    if source == ALARMS:
+        assert quote["guest"]["frames"] == 2 and quote["guest"]["ops"] == uniform
     return quote["source"], quote["guest"]
 
 
@@ -1221,6 +1383,8 @@ def check_builds(folder, baseline):
             check(*built, list(samples))
     check_chains(folder, baseline)
     check_pipelines(folder, baseline)
+    check_frequencies(folder, baseline)
+    check_alarms(folder, baseline)
     check_words(folder, baseline)
     check_direct_count(folder, baseline)
     for source in (RANGES, COMPACT, TELEMETRY):

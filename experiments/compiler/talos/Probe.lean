@@ -270,7 +270,10 @@ def main (argv : List String) : IO Unit := do
     -- Packed pipelines reserve the widest odd output between the buffers.
     -- Only a uniform layout also reserves at least one whole input stride.
     let gap := if packed then 0 else 4 * caps.headD 0
-    unless rest.length ≥ 2 && rest == List.replicate (rest.length - 1) [.i32,.i32] ++ [[.i32]] &&
+    -- A word cap on the final output can require a wrapper even for
+    -- one helper. In that case there are no producer pairs to return.
+    unless rest == List.replicate (rest.length - 1) [.i32,.i32] ++ [[.i32]] &&
+        (rest.length > 1 || upper == (m.initialStore : Store Log).mem.pages * 65536) &&
         !g.isMut && g.initExpr.isEmpty && off.toNat == layout && upper % 4 == 0 &&
         base + gap ≤ upper do
       throw <| IO.userError "invalid chain layout"

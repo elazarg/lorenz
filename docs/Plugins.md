@@ -1544,14 +1544,15 @@ Wasm implementation is tested separately. Run
 `python3 -B tests/plugin_cap.py`
 `python3 -B tests/plugin_caps.py`
 `python3 -B tests/plugin_infer.py`
-`python3 -B tests/plugin_telemetry.py`
-and `python3 -B tests/plugin_same.py`
+`python3 -B tests/plugin_telemetry.py`, `python3 -B tests/plugin_alarms.py`,
+`python3 -B tests/plugin_frequencies.py` and `python3 -B tests/plugin_same.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
-checks 1,142 requests across 64 builds. These include both decoders,
+checks 1,280 requests across 70 builds. These include both decoders,
 all four framed payout combinations, nested indexed reads, counted
 loops, updates to pending output, delta coding, top-k selection,
-interval searches and packed telemetry reports.
+interval searches, packed telemetry reports, alarm packets and both
+frequency algorithms.
 The external interpreters agree on final locals, ordered memory accesses
 and path costs. They share WABT's disassembly step. Node runs the original
 binaries and also checks the entire memory page after each framed payout.

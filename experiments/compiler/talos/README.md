@@ -409,6 +409,52 @@ entire counted prefix. The loaded value must match the most recent
 store to the word. A replacement must write back to the same live
 address. Every other store appends at the current count.
 
+## A word cap on the final packet
+
+[Alarms](../../../examples/plugins/alarms.lor) has a wrapper and one
+helper. It takes `floor` and `slots` as words. The wrapper reserves
+`29*n + 3874` steps and `n + min(slots,256)` cells, then calls the helper
+directly. The packet starts at byte 64,512. The cap changes the cell
+grant. The guest ceiling remains `69*n + 7793` in the selected build
+and `69*n + 9839` in the reference.
+
+On `[1,5,4,7,4294967295]` with floor 5, four slots give `[0,1,3,4]`.
+The selected guest takes 514 operations, including three updates.
+Three slots give the overflow report `[1,3]` in 244 operations with
+just one scan. Raising the slot count at the old cell grant denies
+before the first load. Zero and one slots are invalid even when the
+helper has already written a private flag.
+
+Each build gets 21 calls. With 255 hits and 256 slots, the last update
+stores position 254 at byte 65,532. At 16,128 samples and 64 slots
+the runner checks the exact quote and denies each short grant without
+reading inputs. Both builds also exercise exhausted credit and refusal.
+
+## Histogram or repeated scans
+
+[Frequencies](../../../examples/plugins/frequencies.lor) builds a private
+histogram at byte 32,768 and gathers answers at byte 65,024.
+[Rescan](../../../examples/plugins/frequencies-scan.lor) visits every
+event for every query and writes directly at byte 32,768. Each build
+gets 24 calls per client. An invalid query blocks publication in both.
+The gather skips its output word. The rescan still writes its count.
+
+The following selected requests query zero three times among 64 events.
+The runner checks the source charges, guest counts and request ceilings.
+
+| Client and events | Source steps / cells used | Guest ops / ceiling |
+| --- | --- | --- |
+| Histogram, zeros or distinct | 869 / 134 | 4,059 / 4,059 |
+| Rescan, all zero | 1,767 / 70 | 4,406 / 4,412 |
+| Rescan, 0 through 63 | 1,011 / 70 | 3,650 / 4,412 |
+
+With 8,064 events and 128 queries the histogram needs 105,619 steps
+and 16,384 cells. The rescan needs 9,291,273 steps and 8,320 cells.
+Giving each client 105,619 steps and 8,320 cells denies both requests
+before memory access. The runner checks both full-length ceilings
+through certification. Admitted calls use up to 64 events, including
+a separate 128-query run that fills the histogram client's output region.
+
 ## Gather then frame
 
 [Gather-frame](../../../examples/plugins/gather-frame.lor) runs 11
@@ -489,21 +535,21 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,142 calls check
+## What the 1,280 calls check
 
-The script runs 546 calls on the reference builds and repeats them on
+The script runs 615 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
-certified for those reader lengths. The counted top-k, window and
-cascade requests also use the supplied word arguments for pricing.
+certified for those reader lengths. The counted top-k, window, cascade
+and alarms requests also use the supplied word arguments for pricing.
 
 - Node executes the original binaries and reports status, attempted payload
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
   A second Node instance runs all chains, both interleave clients, merge,
-  both ranges clients, histogram, guarded update, unpack and varint directly.
+  both ranges clients, histogram, rescan, guarded update, unpack and varint directly.
   It records the address and count at publication. The harness compares every
   memory page after each return with the initial memory, staged inputs
   and stores observed by Talos and WABT.
