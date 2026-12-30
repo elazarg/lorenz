@@ -28,6 +28,10 @@ private def stagesFrom (lib : Modules.Library) (e : Entry) (fuel : Nat) :
   | 0 => throw s!"a plugin accepts at most {stageLimit} stages"
   | fuel + 1 =>
     let (f,names) ← Syntax.header lib
+    if let some fields := f.rows.inputs.lookup 0 then
+      let produced := e.provider.rows.output
+      unless produced.isEmpty || produced == fields do
+        throw s!"record fields from '{e.provider.name}' do not match the order required by '{f.name}'"
     if (← get).head? == some "upto" then throw "write 'upto' on the first stream only"
     if e.limit ≥ 2^32 then throw "intermediate reader limit must fit in 32 bits"
     let width := here.maxWidth

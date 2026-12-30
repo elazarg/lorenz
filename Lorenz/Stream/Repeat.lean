@@ -64,6 +64,29 @@ theorem times (h : Repeats rs b inv step) (n : Nat) (f : Frame) {a : α}
     ((Usage.tick 1).cells.remaining 0) a live init
   exact ⟨result.1, congrArg List.tail result.2, rfl⟩
 
+/-- Every field of a scheduled row lies in the reader, even if the final
+words of the reader do not form a complete row. -/
+theorem rowIndex_lt {n d j k : Nat} (visit : j < n / d) (field : k < d) :
+    j * d + k < n := by
+  have last := (Nat.le_div_iff_mul_le (Nat.zero_lt_of_lt field)).mp (Nat.succ_le_of_lt visit)
+  rw [Nat.succ_mul] at last
+  exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left field _) last
+
+/-- A row schedule is an ordinary repetition once the reader is known.
+The equivalence includes breaks, the enclosing cursors and the exact charge. -/
+theorem rows_eq_times (rs : Readers) (i d : Nat) (b : Block) (f : Frame) (k : Nat) :
+    ((Block.scan (.rows i d) b).code rs).run sem f k =
+      ((Block.scan (.times ((readAt rs i).length / d)) b).code rs).run sem f k := by
+  let n := (readAt rs i).length / d
+  have same : (guardRunning b.exits (.seq (.prim (.step (.advance (.rows i d))))
+      (b.code rs))).run sem = (guardRunning b.exits (.seq (.prim (.step (.advance (.times n))))
+      (b.code rs))).run sem := by
+    funext s u
+    have advance : (Scan.times n).advance s = s := by unfold Scan.advance; split <;> rfl
+    simp only [guardRunning_run, Prog.run, Prog.thenRun, sem, Act.apply, Act.cost,
+      Scan.advance_rows, advance, Scan.stepCost]
+  simp only [Block.code, Prog.run, Prog.thenRun, Scan.inputs, Scan.visits, same, n]
+
 private def ticking (step : α → α × Bool) (s : Word × α) : (Word × α) × Bool :=
   if s.1 = 0 then (s,true) else ((s.1 - 1,(step s.2).1),(step s.2).2)
 

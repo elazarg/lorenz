@@ -20,11 +20,11 @@ def price(n, sinks=SINKS):
     return [n * (21*n + 48) + 41 + 4*min(256, 2*n//3) + 2*(len(sinks)-1), 5*n, 1]
 
 
-def oracle(batch, table, args, sinks, declines):
+def oracle(batch, table, args, sinks, declines, tariff=price):
     work, cells, frames, grant, control = args
     reads, offers = [], []
     n = len(batch)
-    if n > 512 or any(x < y for x, y in zip([work, cells, frames], price(n, sinks))):
+    if n > 512 or any(x < y for x, y in zip([work, cells, frames], tariff(n, sinks))):
         return 0, None, reads, offers
     amounts = batch[1::2]
     if n % 2 or 0 in amounts or sum(amounts) != control:
@@ -51,8 +51,9 @@ def oracle(batch, table, args, sinks, declines):
     return 3, packet, reads, offers
 
 
-def compare(src, path, meter, batch, table, args, sinks=SINKS, declines=(), *, file=None, swap=()):
-    status, sent, reads, offers = oracle(batch, table, args, sinks, declines)
+def compare(src, path, meter, batch, table, args, sinks=SINKS, declines=(), *,
+            file=None, swap=(), tariff=price):
+    status, sent, reads, offers = oracle(batch, table, args, sinks, declines, tariff)
     spent = len(reads) + len(offers)
     data = ["--bytes", file] if file else [",".join(map(str, batch)) or "-"]
     options = ["--decline", ",".join(declines)] if declines else []

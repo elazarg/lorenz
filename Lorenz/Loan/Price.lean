@@ -33,8 +33,22 @@ def polynomial (atom : String → Parser α) (add mul : α → α → α) : Nat 
       b := add b (← term)
     throw "more than 128 terms in a step bound"
 
+/-- Record sizes in prices are literal, positive, unsigned words. -/
+def rowSize : Parser Nat := do
+  let token ← pop
+  let some d := decimal? token | throw s!"expected a positive record size, found '{token}'"
+  unless 0 < d && d < 2^32 do throw "record size must be between 1 and 4294967295"
+  return d
+
 def term : String → Parser Bound
   | "n" => pure .size
+  | "rows" => do
+    expect "("
+    expect "n"
+    expect ","
+    let d ← rowSize
+    expect ")"
+    return .rows d
   | "min" => do
     expect "("
     expect "n"
@@ -50,7 +64,7 @@ def term : String → Parser Bound
     return .depth
   | t => do
     let some k := decimal? t
-      | throw s!"expected a nonnegative coefficient, n, bits(n) or min(n, constant), found '{t}'"
+      | throw s!"expected a nonnegative coefficient, n, bits(n), rows(n, size) or min(n, constant), found '{t}'"
     return .lit k
 
 /-- Read a size-indexed ceiling in a loan, stream or procedure budget. -/

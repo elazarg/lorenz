@@ -152,23 +152,43 @@ namespace Bound
 /-- One traversal, without expanding products into polynomials.
 A zero factor annihilates the entire product. -/
 def growth : Bound → Growth
-  | .lit 0 | .capped 0 => .zero
+  | .lit 0 | .capped 0 | .rows 0 => .zero
   | .lit (_ + 1) | .capped (_ + 1) => .term 0 0
-  | .size => .term 1 0
+  | .size | .rows (_ + 1) => .term 1 0
   | .depth => .term 0 1
   | .add a b | .join a b => a.growth.join b.growth
   | .mul a b => a.growth.mul b.growth
 
-/-- Exact Θ classification. The lower constant can always be one. -/
+/-- Exact Θ classification. One integer scales both inequalities so a
+complete-record count can grow linearly at a fractional rate. -/
 theorem growth_spec (b : Bound) :
-    ∃ C N : Nat, 0 < C ∧ ∀ n ≥ N, b.growth.eval n ≤ b.eval n ∧ b.eval n ≤ C * b.growth.eval n := by
+    ∃ C N : Nat, 0 < C ∧ ∀ n ≥ N, b.growth.eval n ≤ C * b.eval n ∧ b.eval n ≤ C * b.growth.eval n := by
   induction b with
   | lit k | capped k =>
     cases k with
     | zero => exact ⟨1,0,by decide,fun _ _ => by simp [growth, Growth.eval, eval]⟩
     | succ k => exact ⟨k+1,k+1,Nat.succ_pos _,fun _ h => by
-        simp [growth, Growth.eval, eval, Nat.min_eq_right h]⟩
+        simp [growth, Growth.eval, eval, Nat.min_eq_right h]
+        exact Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _)⟩
   | size | depth => exact ⟨1,0,by decide,fun _ _ => by simp [growth, Growth.eval, eval]⟩
+  | rows d =>
+    cases d with
+    | zero => exact ⟨1,0,by decide,fun _ _ => by simp [growth,Growth.eval,eval]⟩
+    | succ k =>
+      let d := k+1
+      have pos : 0 < d := Nat.succ_pos _
+      refine ⟨d+d,d,by omega,fun n large => ?_⟩
+      have one : 1 ≤ n / d := (Nat.le_div_iff_mul_le pos).mpr (by simpa)
+      have enough := Nat.mul_le_mul_left d one
+      rw [Nat.mul_one] at enough
+      simp only [growth,Growth.eval,eval,Nat.pow_one,Nat.pow_zero,Nat.mul_one]
+      constructor
+      · change n ≤ (d+d) * (n / d)
+        rw [Nat.add_mul]
+        have := Nat.div_add_mod n d
+        have := Nat.mod_lt n pos
+        omega
+      · exact Nat.le_trans (Nat.div_le_self ..) (Nat.le_mul_of_pos_left _ (by omega))
   | mul a b ha hb =>
     obtain ⟨A,M,posA,ha⟩ := ha
     obtain ⟨B,N,posB,hb⟩ := hb
@@ -176,8 +196,9 @@ theorem growth_spec (b : Bound) :
     obtain ⟨lo,hi⟩ := ha n (Nat.max_le.mp hn).1
     obtain ⟨lo',hi'⟩ := hb n (Nat.max_le.mp hn).2
     rw [growth, Growth.mul_eval, eval]
-    refine ⟨Nat.mul_le_mul lo lo', ?_⟩
-    simpa only [Nat.mul_assoc, Nat.mul_left_comm, Nat.mul_comm] using Nat.mul_le_mul hi hi'
+    constructor
+    · simpa only [Nat.mul_assoc, Nat.mul_left_comm, Nat.mul_comm] using Nat.mul_le_mul lo lo'
+    · simpa only [Nat.mul_assoc, Nat.mul_left_comm, Nat.mul_comm] using Nat.mul_le_mul hi hi'
   | add a b ha hb | join a b ha hb =>
     obtain ⟨A,M,posA,ha⟩ := ha
     obtain ⟨B,N,_,hb⟩ := hb
@@ -188,18 +209,23 @@ theorem growth_spec (b : Bound) :
     obtain ⟨lo',hi'⟩ := hb n (Nat.max_le.mp both).2
     have left := Nat.mul_le_mul_left A (Nat.le_max_left (a.growth.eval n) (b.growth.eval n))
     have right := Nat.mul_le_mul_left B (Nat.le_max_right (a.growth.eval n) (b.growth.eval n))
-    rw [growth, eq n cut, eval, Nat.add_mul]
-    omega
+    rw [growth, eq n cut, eval]
+    constructor
+    · exact Nat.max_le.mpr ⟨Nat.le_trans lo (Nat.mul_le_mul (Nat.le_add_right ..) (by omega)),
+        Nat.le_trans lo' (Nat.mul_le_mul (Nat.le_add_left ..) (by omega))⟩
+    · rw [Nat.add_mul]
+      omega
 
 /-- Fixed additive headroom leaves the class unchanged. This also
 covers a bill that shifts only some of its terms, such as s + q(s+k). -/
 theorem growth_between (b : Bound) {f : Nat → Nat} (k : Nat)
     (lo : ∀ n, b.eval n ≤ f n) (hi : ∀ n, f n ≤ b.eval (n+k)) :
-    ∃ C N : Nat, 0 < C ∧ ∀ n ≥ N, b.growth.eval n ≤ f n ∧ f n ≤ C * b.growth.eval n := by
+    ∃ C N : Nat, 0 < C ∧ ∀ n ≥ N, b.growth.eval n ≤ C * f n ∧ f n ≤ C * b.growth.eval n := by
   obtain ⟨A,M,apos,ha⟩ := b.growth_spec
   obtain ⟨K,kpos,hk⟩ := b.growth.doubling
   refine ⟨A*K,max M k,Nat.mul_pos apos kpos,fun n hn => ?_⟩
-  refine ⟨Nat.le_trans (ha n (by omega)).1 (lo n),?_⟩
+  refine ⟨Nat.le_trans (ha n (by omega)).1
+    (Nat.mul_le_mul (Nat.le_mul_of_pos_right _ kpos) (lo n)),?_⟩
   calc
     _ ≤ b.eval (n+k) := hi n
     _ ≤ b.eval (2*n) := b.mono (by omega)
@@ -212,13 +238,14 @@ strictly below the larger formula. -/
 theorem growth_lt {a b : Bound} (h : a.growth < b.growth) (c : Nat) :
     ∃ N, ∀ n ≥ N, c * a.eval n < b.eval n := by
   obtain ⟨A,M,_,ha⟩ := a.growth_spec
-  obtain ⟨_,N,_,hb⟩ := b.growth_spec
-  obtain ⟨K,small⟩ := Growth.separates h (c * A)
+  obtain ⟨B,N,_,hb⟩ := b.growth_spec
+  obtain ⟨K,small⟩ := Growth.separates h (B * (c * A))
   refine ⟨max K (max M N), fun n hn => ?_⟩
   obtain ⟨cut,both⟩ := Nat.max_le.mp hn
-  have hi := Nat.mul_le_mul_left c (ha n (Nat.max_le.mp both).1).2
-  rw [← Nat.mul_assoc] at hi
-  exact Nat.lt_of_le_of_lt hi (Nat.lt_of_lt_of_le (small n cut) (hb n (Nat.max_le.mp both).2).1)
+  have hi := Nat.mul_le_mul_left B (Nat.mul_le_mul_left c (ha n (Nat.max_le.mp both).1).2)
+  rw [← Nat.mul_assoc c, ← Nat.mul_assoc B (c * A)] at hi
+  exact Nat.lt_of_mul_lt_mul_left
+    (Nat.lt_of_le_of_lt hi (Nat.lt_of_lt_of_le (small n cut) (hb n (Nat.max_le.mp both).2).1))
 
 /-- Zero growth means the formula vanishes even before the eventual cut. -/
 theorem growth_eq_zero (b : Bound) : b.growth = .zero ↔ ∀ n, b.eval n = 0 := by
@@ -233,7 +260,7 @@ theorem growth_eq_zero (b : Bound) : b.growth = .zero ↔ ∀ n, b.eval n = 0 :=
     | zero => rfl
     | term p q =>
       have lo := (bound (N+1) (Nat.le_succ _)).1
-      rw [eq, h, Growth.eval] at lo
+      rw [eq, h, Nat.mul_zero, Growth.eval] at lo
       have pos := Nat.succ_pos N
       exact False.elim (Nat.not_le_of_gt
         (Nat.mul_pos (Nat.pow_pos pos) (Nat.pow_pos (Growth.bit_pos pos))) lo)

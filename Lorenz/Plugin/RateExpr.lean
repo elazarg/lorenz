@@ -17,13 +17,14 @@ open Wasm
 open Lorenz.Stream (Factor Rates)
 
 /-- A single reader keeps its original one-instruction load. Select
-the appropriate ABI slot for each length, including bit lengths. -/
+the appropriate ABI slot for bit lengths and row counts as well. -/
 private def factor : Factor → Expr
   | .pair i j =>
     let a := Expr.get (lenSlot i)
     let b := Expr.get (lenSlot j)
     if i = j then a else .branch (.bin .lt a b) a b
   | .bits i => bitLengthAt (lenSlot i)
+  | .rows i d => Price.rowsAt (lenSlot i) d
 
 private def factors (acc : Expr) : List Factor → Expr
   | [] => acc
@@ -51,6 +52,7 @@ private def lengthAt (w : Env) (i : Nat) := (w (lenSlot i)).toNat
 private theorem factor_ok (w : Env) (f : Factor) :
     Price.Computes w (factor f) (Factor.eval (lengthAt w) f) := by
   cases f with
+  | rows i d => exact Price.rowsAt_ok (lenSlot i) d
   | bits i =>
     simp only [factor,Factor.eval,lengthAt]
     exact ⟨_,bitLengthAt_eval w _,fun h => by rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt h]⟩
@@ -132,6 +134,10 @@ theorem rateExpr_ok {q : Rates} (p : Plan) (w : Env) (ok : Rates.scoped p.reader
 private theorem factor_cost (f : Factor) :
     (factor f).cost.unary.Le ⟨2 * Factor.size f,2,5⟩ := by
   cases f with
+  | rows i d =>
+    rw [factor,Price.rowsAt]
+    split <;> (try split) <;>
+      simp [Factor.size,Expr.cost,Cost.unary,Cost.binary,Cost.Le]
   | bits i =>
     rw [factor,bitLengthAt_cost]
     exact .refl _
@@ -181,10 +187,10 @@ private theorem terms_cost (q : Rates) (acc : Option Expr) (n : Nat)
       have term := scaled_cost xs c
       cases acc <;> simp only [Option.getD_some,Expr.cost,Cost.binary,Cost.Le] at * <;> omega
 
-/-- A plain factor costs a load and a multiplication. A minimum and a
-bit length cost five and twenty-one instructions respectively before
-multiplication. All five branches of a bit length finish before the
-next factor begins. -/
+/-- A plain factor costs a load and a multiplication. A row count needs
+at most three instructions before multiplication, a minimum five
+and a bit length twenty-one. All five branches of a bit length
+finish before the next factor begins. -/
 theorem rateExpr_cost (q : Rates) :
     (rateExpr q).cost.Le ⟨2 * Rates.size q + 1,4,5⟩ :=
   terms_cost q none 0 (by simp [Expr.cost,Cost.Le])

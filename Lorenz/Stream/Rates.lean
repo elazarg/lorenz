@@ -4,7 +4,8 @@ import Lorenz.Loan.Compare
 /-!
 # Prices indexed by stream readers
 
-A factor is a reader length, the shorter of two lengths, or a bit length.
+A factor is a reader length, the shorter of two lengths, a bit length,
+or the number of complete fixed-width rows.
 Pairing a reader with itself gives its ordinary length. Products merge
 lexicographically sorted keys, so nested scans have the same key in
 either order. Soundness only needs preservation of the factors.
@@ -14,26 +15,34 @@ namespace Lorenz.Stream
 inductive Factor where
   | pair (i j : Nat)
   | bits (i : Nat)
+  | rows (i d : Nat)
   deriving DecidableEq, Repr
 
 def Factor.eval (len : Nat → Nat) : Factor → Nat
   | .pair i j => min (len i) (len j)
   | .bits i => Loan.bits (len i)
+  | .rows i d => len i / d
 
 def Factor.«scoped» (arity : Nat) : Factor → Bool
   | .pair i j => decide (i < arity ∧ j < arity)
-  | .bits i => decide (i < arity)
+  | .bits i | .rows i _ => decide (i < arity)
+
+def Factor.isZip : Factor → Bool
+  | .pair i j => i != j
+  | _ => false
 
 def Factor.projects : Factor → Bool
-  | .pair i j => i != j
-  | .bits _ => false
+  | .rows .. => true
+  | f => f.isZip
 
 /-- A length takes one load. A minimum needs two loads, comparison,
 branch and the chosen load. Including multiplication costs two or six
-instructions respectively. A bit length takes 21 plus multiplication. -/
+instructions respectively. A bit length takes 21 plus multiplication.
+Allow six instructions for a row count including multiplication. -/
 def Factor.size : Factor → Nat
   | .pair i j => if i = j then 1 else 3
   | .bits _ => 11
+  | .rows .. => 3
 
 abbrev Rates := Polynomial (List Factor)
 
@@ -51,6 +60,7 @@ def «scoped» (arity : Nat) (p : Rates) : Bool :=
 def lit (k : Nat) : Rates := if k = 0 then [] else [([], k)]
 def reader (i : Nat) : Rates := [([.pair i i], 1)]
 def bits (i : Nat) : Rates := [([.bits i], 1)]
+def rows (i d : Nat) : Rates := [([.rows i d], 1)]
 def pair (i j : Nat) : Rates := [([.pair (min i j) (max i j)], 1)]
 def plus (x y : Rates) := Polynomial.merge (·+·) x y
 def join (x y : Rates) := Polynomial.merge max x y
@@ -60,8 +70,9 @@ checkers use the standard library's tail-recursive merge directly. -/
 private def before : Factor → Factor → Bool
   | .pair i j, .pair k l => decide (i < k ∨ i = k ∧ j ≤ l)
   | .bits i, .bits j => decide (i ≤ j)
-  | .pair .., .bits _ => true
-  | .bits _, .pair .. => false
+  | .rows i d, .rows j e => decide (i < j ∨ i = j ∧ d ≤ e)
+  | .pair .., _ | .bits _, .rows .. => true
+  | _, _ => false
 
 private def mergeHead (x : Factor) (next : List Factor → List Factor) : List Factor → List Factor
   | [] => x :: next []
@@ -95,6 +106,9 @@ theorem eval_reader (len : Nat → Nat) (i : Nat) : eval len (reader i) = len i 
 
 theorem eval_bits (len : Nat → Nat) (i : Nat) : eval len (bits i) = Loan.bits (len i) := by
   simp [bits, eval, Polynomial.eval, weight, Factor.eval]
+
+theorem eval_rows (len : Nat → Nat) (i d : Nat) : eval len (rows i d) = len i / d := by
+  simp [rows, eval, Polynomial.eval, weight, Factor.eval]
 
 theorem eval_pair (len : Nat → Nat) (i j : Nat) :
     eval len (pair i j) = min (len i) (len j) := by
@@ -132,16 +146,18 @@ def keySize (xs : List Factor) := (xs.map Factor.size).sum
 number of pair comparisons including the final equality test. -/
 def size (p : Rates) := p.foldl (fun n t => n + keySize t.1 + 1) 0
 
-/-- Replace each minimum by one of its two upper bounds. Rebuilding the
-product restores key order when a reader moves past another factor. -/
+/-- Replace each minimum by one of its two upper bounds and each row
+count by its reader length, dividing the coefficient by the stride
+and rounding up. Rebuilding products restores key order. -/
 private def project (right : Bool) (c : Nat) : List Factor → Rates
   | [] => [([],c)]
   | .pair i j :: xs => times (reader (if right then j else i)) (project right c xs)
   | .bits i :: xs => times (bits i) (project right c xs)
+  | .rows i d :: xs => times (reader i) (project right ((c+d-1)/d) xs)
 
 private theorem project_le (len : Nat → Nat) (right : Bool) (c : Nat) (xs : List Factor) :
     weight len xs * c ≤ eval len (project right c xs) := by
-  induction xs with
+  induction xs generalizing c with
   | nil => exact Nat.le_refl _
   | cons f xs ih =>
     change Factor.eval len f * weight len xs * c ≤ _
@@ -149,10 +165,15 @@ private theorem project_le (len : Nat → Nat) (right : Bool) (c : Nat) (xs : Li
     cases f with
     | bits i =>
       rw [project, eval_times, eval_bits]
-      exact Nat.mul_le_mul_left _ ih
+      exact Nat.mul_le_mul_left _ (ih c)
+    | rows i d =>
+      rw [project, eval_times, eval_reader, Factor.eval]
+      apply Nat.le_trans _ (Nat.mul_le_mul_left _ (ih _))
+      simpa only [Nat.mul_assoc, Nat.mul_left_comm, Nat.mul_comm] using
+        Nat.mul_le_mul_left (weight len xs) (Loan.Compare.mul_rows_le c (len i) d)
     | pair i j =>
-      rw [project, eval_times, eval_reader,Factor.eval]
-      apply Nat.mul_le_mul _ ih
+      rw [project, eval_times, eval_reader, Factor.eval]
+      apply Nat.mul_le_mul _ (ih c)
       split
       · exact Nat.min_le_right ..
       · exact Nat.min_le_left ..
@@ -216,6 +237,7 @@ theorem eval_mono (p : Rates) {len len' : Nat → Nat} (le : ∀ i, len i ≤ le
         simp only [Factor.eval]
         omega
       | bits a => exact Loan.bits_mono (le a)
+      | rows a _ => exact Nat.div_le_div_right (le a)
   induction p with
   | nil => exact Nat.le_refl _
   | cons t _ ih => exact Nat.add_le_add (Nat.mul_le_mul_right t.2 (mono t.1)) ih
@@ -236,26 +258,27 @@ theorem eval_congr {arity : Nat} {p : Rates} (h : Rates.scoped arity p = true)
       | pair a b =>
         have both : a < arity ∧ b < arity := of_decide_eq_true ok
         simp only [Factor.eval, eq _ both.1, eq _ both.2]
-      | bits a => rw [Factor.eval, Factor.eval, eq a (of_decide_eq_true ok)]
+      | bits a | rows a _ => rw [Factor.eval, Factor.eval, eq a (of_decide_eq_true ok)]
     simp only [eval, Polynomial.eval, weight, same]
     exact congrArg (_ + ·) (ih h.2)
 
-private def bySize : Loan.Bound → Loan.Bound
-  | .lit 1 => .size
-  | x => .mul x .size
+private def scaleBy (y : Loan.Bound) : Loan.Bound → Loan.Bound
+  | .lit 1 => y
+  | x => .mul x y
 
-private theorem bySize_eval (x : Loan.Bound) (n : Nat) :
-    (bySize x).eval n = n * x.eval n := by
-  unfold bySize
+private theorem scaleBy_eval (x y : Loan.Bound) (n : Nat) :
+    (scaleBy y x).eval n = y.eval n * x.eval n := by
+  unfold scaleBy
   split <;> simp [Loan.Bound.eval, Nat.mul_comm]
 
 private def multiply : Factor → Loan.Bound → Loan.Bound
-  | .pair .., b => bySize b
+  | .pair .., b => scaleBy .size b
   | .bits _, b => .mul b .depth
+  | .rows _ d, b => scaleBy (.rows d) b
 
 private theorem multiply_eval (f : Factor) (x : Loan.Bound) (n : Nat) :
     (multiply f x).eval n = f.eval (fun _ => n) * x.eval n := by
-  cases f <;> simp [multiply, bySize_eval, Factor.eval, Loan.Bound.eval, Nat.mul_comm]
+  cases f <;> simp [multiply, scaleBy_eval, Factor.eval, Loan.Bound.eval, Nat.mul_comm]
 
 private def term (is : List Factor) (c : Nat) : Loan.Bound :=
   is.foldr multiply (.lit c)
@@ -294,6 +317,7 @@ def render (names : List String) (p : Rates) : String :=
     let factors := is.map fun
       | .pair i j => if i = j then reader i else "min(" ++ reader i ++ "," ++ reader j ++ ")"
       | .bits i => "bits(" ++ reader i ++ ")"
+      | .rows i d => "rows(" ++ reader i ++ "," ++ toString d ++ ")"
     String.intercalate "*" (if c == 1 && !is.isEmpty then factors else toString c :: factors)
 
 end Rates

@@ -25,6 +25,8 @@ inductive Bound where
   | depth
   /-- A zip with one reader fixed at length `k`. -/
   | capped (k : Nat)
+  /-- Complete records of `d` words. A zero divisor yields zero. -/
+  | rows (d : Nat)
   | add (a b : Bound)
   | mul (a b : Bound)
   | join (a b : Bound)
@@ -37,6 +39,7 @@ def eval (n : Nat) : Bound → Nat
   | .size => n
   | .depth => bits n
   | .capped k => min n k
+  | .rows d => n / d
   | .add a b => a.eval n + b.eval n
   | .mul a b => a.eval n * b.eval n
   | .join a b => max (a.eval n) (b.eval n)
@@ -47,6 +50,7 @@ theorem mono (b : Bound) {n m : Nat} (h : n ≤ m) : b.eval n ≤ b.eval m := by
   | size => exact h
   | depth => exact bits_mono h
   | capped => simp only [eval]; omega
+  | rows => exact Nat.div_le_div_right h
   | add _ _ a b => exact Nat.add_le_add a b
   | mul _ _ a b => exact Nat.mul_le_mul a b
   | join _ _ a b =>
@@ -105,6 +109,7 @@ def renderAs (x : String) (p : Nat) : Bound → String
   | .size => x
   | .depth => s!"bits({x})"
   | .capped k => s!"min({x},{k})"
+  | .rows d => s!"rows({x},{d})"
   | .add a b =>
     let s := a.renderAs x 0 ++ " + " ++ b.renderAs x 0
     if p > 0 then "(" ++ s ++ ")" else s

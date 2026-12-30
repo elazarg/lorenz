@@ -21,7 +21,7 @@ def limit := 32768
 
 private def scanKeys (s : Scan) (rest : List String) : Check (List String) := do
   match s with
-  | .times _ => return rest
+  | .times _ | .rows .. => return rest
   | .each _ x => return x :: rest
   | .zip _ _ x y => return x :: y :: rest
   | .merge _ _ x y p z => p.visitTree; return x :: y :: z :: rest

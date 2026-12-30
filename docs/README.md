@@ -38,6 +38,7 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 
 | Guide | What it covers |
 | --- | --- |
+| [Record views](PluginRows.md) | Validate fixed-width input, iterate over records and emit named fields |
 | [Typed replies](PluginLookup.md) | Query a host table under a shared call grant |
 | [Fallback delivery](PluginDelivery.md) | Check attempt order, credit use and callback failures |
 | [Plugin host](PluginHost.md) | Run certified bytes with request budgets, file inputs and callbacks |

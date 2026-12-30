@@ -14,7 +14,7 @@ any formula. A join stays affine when one line dominates the other. -/
 def line : Bound → Option (Nat × Nat)
   | .lit k => some (0,k)
   | .size => some (1,0)
-  | .depth | .capped _ => none
+  | .depth | .capped _ | .rows _ => none
   | .add a b => do
     let x ← line a
     let y ← line b
@@ -35,7 +35,7 @@ theorem line_sound {b : Bound} {r : Nat × Nat} (h : line b = some r) (n : Nat) 
     b.eval n = n * r.1 + r.2 := by
   induction b generalizing r
   case lit | size => cases h; simp [eval]
-  case depth | capped => contradiction
+  case depth | capped | rows => contradiction
   case mul a b ha hb =>
     rw [line] at h
     rw [eval]
@@ -92,12 +92,12 @@ private theorem intersect_sound {x y : Nat × Nat} {k : Nat}
     split <;> omega
   contradiction
 
-/-- Substitute n + k without expanding any products. A depth term
-would require shifting the argument to bits, so decline that case. -/
+/-- Substitute n + k without expanding any products. Leave depth and
+record counts to the comparison of the actual prices. -/
 private def shift (k : Nat) : Bound → Option Bound
   | .lit c => some (.lit c)
   | .size => some (.add .size (.lit k))
-  | .depth => none
+  | .depth | .rows _ => none
   | .capped c => some (if c ≤ k then .lit c else .add (.lit k) (.capped (c-k)))
   | .add a b => do return .add (← shift k a) (← shift k b)
   | .mul a b => do return .mul (← shift k a) (← shift k b)
@@ -107,7 +107,7 @@ private theorem shift_eval {k : Nat} {a x : Bound} (h : shift k a = some x) (n :
     x.eval n = a.eval (n + k) := by
   induction a generalizing x with
   | lit | size => cases h; rfl
-  | depth => contradiction
+  | depth | rows => contradiction
   | capped c => cases h; split <;> simp only [eval] <;> omega
   | add a b ha hb | mul a b ha hb | join a b ha hb =>
     simp only [shift, bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h

@@ -32,13 +32,18 @@ def Site.report (site : Site) (input : List String) (msg : String) : String :=
 returned to the caller after a parse error. -/
 def nextDeclaration (input : List String) : List String := Id.run do
   let mut depth := 0
+  let mut parens := 0
   let mut rest := input
   for tok in input do
     rest := rest.tail
+    -- Record field lists in a parameter list also have braces.
+    if depth == 0 then
+      if tok == "(" then parens := parens + 1
+      if tok == ")" then parens := parens - 1
     if tok == "{" then depth := depth + 1
     if tok == "}" then
       depth := depth - 1
-      if depth == 0 then return rest
+      if depth == 0 && parens == 0 then return rest
   return []
 
 end Lorenz

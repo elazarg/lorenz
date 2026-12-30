@@ -1,0 +1,6 @@
+use "allowance-rows.lorlib";
+
+plugin groupPayments upto 512
+  lookup limits key payee into limit upto 256
+  then reportAllowance
+  publish with quota(Calls);

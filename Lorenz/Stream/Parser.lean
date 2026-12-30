@@ -1,5 +1,6 @@
 import Lorenz.Scalar
 import Lorenz.Stream.Budget
+import Lorenz.Stream.Rows
 
 /-! Streams share the scalar lexer, word expressions and resolved helpers.
 Readers resolve to fixed slots. Bindings introduced by a scan or probe are
@@ -12,6 +13,7 @@ private structure Scope where
   loans : List Loan.Func
   target : String
   readers : List String
+  rows : RowLayout
   names : List String
   mutableWords : List String := []
   records : List String := []
@@ -26,9 +28,11 @@ private def Scope.binder (s : Scope) : Parser (String × Scope) := do
   s.fresh key
   return (key, { s with names := key :: s.names })
 
-private def Scope.reader (s : Scope) : Parser (Nat × String) := do
+private def Scope.reader (s : Scope) (allowRows := false) : Parser (Nat × String) := do
   let key ← name
   let some i := s.readers.idxOf? key | throw s!"unknown stream reader '{key}'"
+  if !allowRows && (s.rows.inputs.lookup i).isSome then
+    throw s!"record reader '{key}' requires a forward record scan"
   return (i, key)
 
 private def Scope.expr (s : Scope) := expression s.helpers s.names
@@ -43,6 +47,7 @@ index and the hit destination use the surrounding scope. -/
 private def Scope.update (s : Scope) : Parser Act := do
   let target ← name
   unless target == s.target do throw s!"update requires the stream destination '{s.target}'"
+  unless s.rows.output.isEmpty do throw s!"cannot update record output '{target}'"
   expect "["
   let index ← s.expr
   expect "]"
@@ -54,6 +59,29 @@ private def Scope.update (s : Scope) : Parser Act := do
   let hit ← s.writable
   expect ";"
   return .update index old value hit
+
+/-- A single statement writes a whole record. The labels at the call site
+must match the published field order, including fields with identical types. -/
+private def Scope.output (s : Scope) (op : String) : Parser Block := do
+  expect s.target
+  if s.rows.output.isEmpty then
+    let e ← s.expr
+    expect ";"
+    return .step (if op == "emit" then .emit e else .finish e)
+  if op == "finish" then throw s!"cannot finish record output '{s.target}'"
+  unless ← accept "{" do throw s!"record output '{s.target}' needs a labeled record"
+  let mut body := Block.skip
+  let mut first := true
+  for field in s.rows.output do
+    unless first do expect ","
+    first := false
+    let label ← pop
+    unless label == field do throw s!"expected output field '{field}', found '{label}'"
+    expect "="
+    body := .seq body (.step (.emit (← s.expr)))
+  expect "}"
+  expect ";"
+  return body
 
 /-- A stream may borrow any immutable reader for a checked scalar
 result. Reader arguments never alias the growing output. -/
@@ -118,6 +146,11 @@ private def indexed (depth i : Nat) (reader x : String) (backward : Bool)
 
 private def Scope.scan (s : Scope) (depth : Nat) : Parser ((Block → Block) × Scope) := do
   let (x,sx) ← s.binder
+  let ordinal ← if ← accept "at" then do
+    let k ← name
+    sx.fresh k
+    pure (some k)
+  else pure none
   expect "in"
   -- Keep both keywords available as reader names. In "reverse limit n"
   -- the limit qualifies the reader named reverse. In "reverse limit {"
@@ -128,7 +161,14 @@ private def Scope.scan (s : Scope) (depth : Nat) : Parser ((Block → Block) × 
     | "reverse" :: r :: _ => isName r
     | _ => false
   if backward then expect "reverse"
-  let (i,reader) ← s.reader
+  let (i,reader) ← s.reader (allowRows := true)
+  if let some fields := s.rows.inputs.lookup i then
+    if backward || ["limit",","].contains ((← get).headD "") then
+      throw s!"record reader '{reader}' requires a single forward scan without a limit"
+    let keys := fields.map fun field => x ++ "." ++ field
+    let inner := { s with names := ordinal.toList ++ keys ++ s.names, records := x :: s.records }
+    return (Rows.scan depth i keys ordinal, inner)
+  if ordinal.isSome then throw "'at' requires a record reader"
   let limit ← if ← accept "limit" then pure (some (← s.expr)) else pure none
   if backward || limit.isSome then
     if (← get).head? == some "," then throw "reverse and limit require a single reader scan"
@@ -144,7 +184,9 @@ private def Scope.scan (s : Scope) (depth : Nat) : Parser ((Block → Block) × 
   return (Block.scan (.merge i j x y prefer item), inner)
 
 private def Scope.test (s : Scope) : Parser (Test × Scope) := do
-  if ← accept "index" then
+  -- A field or ordinal named index remains an ordinary word in tests.
+  if let "index" :: _ :: "=" :: _ ← get then
+    expect "index"
     let (x,sx) ← s.binder
     expect "="
     let e ← s.expr
@@ -188,10 +230,7 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
       | "update" =>
         body := .seq body (.step (← scope.update))
       | "emit" | "finish" =>
-        expect scope.target
-        let e ← scope.expr
-        expect ";"
-        body := .seq body (.step (if op == "emit" then .emit e else .finish e))
+        body := .seq body (← scope.output op)
       | "break" =>
         unless scope.inScan do throw "stream break outside a scan"
         expect ";"
@@ -213,11 +252,25 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
       | t => throw s!"unexpected stream statement '{t}'"
     throw "more than 256 statements in a stream block"
 
-private def signature (target : String) : Parser (List String × List String) := do
+private def labels (key : String) : Parser (List String) := do
+  unless ← accept "{" do return []
+  if ← accept "}" then throw s!"record '{key}' needs at least one field"
+  let mut fields := []
+  for _ in [:64] do
+    let field ← name
+    if fields.contains field then throw s!"duplicate field '{field}' in record '{key}'"
+    fields := field :: fields
+    if ← accept "}" then return fields.reverse
+    expect ","
+  throw s!"more than 64 fields in record '{key}'"
+
+private def signature (target : String) : Parser (List String × List String × RowLayout) := do
+  let output ← labels target
   let mut readers := []
   let mut params := []
+  let mut inputs := []
   for _ in [:65] do
-    if ← accept ")" then return (readers.reverse, params.reverse)
+    if ← accept ")" then return (readers.reverse, params.reverse, ⟨inputs.reverse,output⟩)
     expect ","
     let kind ← pop
     let key ← name
@@ -226,6 +279,8 @@ private def signature (target : String) : Parser (List String × List String) :=
     match kind with
     | "array" =>
       unless params.isEmpty do throw "stream readers must precede word parameters"
+      let fields ← labels key
+      unless fields.isEmpty do inputs := (readers.length, fields) :: inputs
       readers := key :: readers
     | "word" => params := key :: params
     | _ => throw "expected array or word stream parameter"
@@ -237,7 +292,7 @@ def parseFunc (helpers : List Helper) (loans : List Loan.Func := []) : Parser Fu
   expect "mut"
   expect "array"
   let target ← name
-  let (readers,params) ← signature target
+  let (readers,params,rows) ← signature target
   let returnsWord ← accept "returns"
   if returnsWord then expect "word"
   let detailed := (← get).take 2 == ["budget", "infer"]
@@ -251,14 +306,15 @@ def parseFunc (helpers : List Helper) (loans : List Loan.Func := []) : Parser Fu
     pure (some (← Budget.ceiling readers))
   else pure none
   let sizes := readers.map fun r => "len(" ++ r ++ ")"
-  let body ← block 16 { helpers, loans, target, readers, names := params ++ sizes } returnsWord .braced
+  let scope := { helpers, loans, target, readers, rows, names := params ++ sizes : Scope }
+  let body := Rows.protect readers rows.inputs (← block 16 scope returnsWord .braced)
   let ⟨work,bySteps⟩ ← Budget.steps fn readers params body policy
   let ⟨output,byWidth⟩ ← Budget.width fn readers params body width
   if detailed then
     let w := Budget.readerWork work
     let o := Budget.readerWidth output
-    return ⟨fn,target,readers,params,returnsWord,body,w.selected,o.selected,w.detail,o.detail⟩
-  return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth⟩
+    return ⟨fn,target,readers,params,returnsWord,body,w.selected,o.selected,w.detail,o.detail,rows⟩
+  return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth,rows⟩
 
 /-- Enter just after the declaration keyword. Leave all following tokens intact. -/
 def parse (helpers : List Helper) (tokens : List String) : Except String (Func × List String) :=

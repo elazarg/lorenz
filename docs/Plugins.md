@@ -216,6 +216,7 @@ named backup. The gates, scans, loads, stores and calls run in WebAssembly.
 | <a name="reuse-an-in-place-scan-on-new-data"></a><a name="zip-or-merge-two-inputs"></a>Reuse a codec, repeat, stop early, zip or merge | [Array scans](PluginScans.md) |
 | <a name="keep-policy-separate-from-the-batch"></a>Validate a batch against a policy and frame a reply | [Pipelines](PluginPipelines.md) |
 | <a name="read-a-table-by-index"></a><a name="call-a-read-only-array-function"></a>Look up positions or call a search library | [Table queries](PluginQueries.md) |
+| Group input into records and emit named fields | [Record views](PluginRows.md) |
 | Query a large host table before publishing | [Typed replies](PluginLookup.md) |
 | Offer a packet to a backup after refusal | [Named callbacks](PluginDelivery.md) |
 | Select the largest readings or limit a packet | [Report sizes](PluginWidth.md) |

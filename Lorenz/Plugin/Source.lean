@@ -103,17 +103,25 @@ private def bindResult (hasWord : Bool) (e : Scalar.Expr) :
 
 /-- A client may decide whether to pass on the emitted words. The
 predicate sees the public return word only, even when provider locals
-have the same names as client bindings. -/
+have the same names as client bindings. A failed record shape check
+stays invalid even if a client would accept a zero result. -/
 def applyPredicate (f : Stream.Func) (e : Scalar.Expr) :
     Option {g : Stream.Func // ∀ rs args, g.run rs args =
       let r := f.run rs args
-      (r.1, e.eval (fun x => if f.returnsWord && x == "result" then r.2 else 0))} := do
+      let valid := f.rows.inputs.isEmpty ||
+        (Stream.Rows.shape f.readers f.rows.inputs).eval (f.pass rs args).1.env != 0
+      (r.1, if valid then e.eval (fun x => if f.returnsWord && x == "result" then r.2 else 0)
+            else 0)} := do
   if closed : f.body.exits = false then
     let ⟨p,ok⟩ ← bindResult f.returnsWord e
-    return ⟨f.accept p, fun rs args => by
-      rw [f.run_accept p rs args closed]
-      exact congrArg (fun r : Scalar.Word × Nat => ((f.run rs args).1, r.1))
-        (ok (f.pass rs args).1.env)⟩
+    let test := if f.rows.inputs.isEmpty then p else
+      .select (Stream.Rows.shape f.readers f.rows.inputs) p (.lit 0)
+    return ⟨f.accept test, fun rs args => by
+      rw [f.run_accept test rs args closed]
+      simp only [test,Scalar.Expr.eval,Stream.Func.run]
+      split <;> rename_i h
+      · simp only [h,Bool.true_or,ite_true,ok]
+      · simp only [Scalar.Expr.run,ok,Bool.eq_false_iff.mpr h,Bool.false_or]⟩
   else none
 
 /-- Add the predicate after applying any provider budget. Without

@@ -78,6 +78,7 @@ private def lowerPrice : Loan.Bound → Expr
   | .lit n => .const (BitVec.ofNat 32 n)
   | .size => .get 0
   | .depth => bitLength
+  | .rows d => Price.rowsAt 0 d
   | .capped k => Price.threshold k (.get 0) (.const (BitVec.ofNat 32 k))
   | .add a b => sumPrice a b (lowerPrice a) (lowerPrice b)
   | .mul a b => .bin .mul (lowerPrice a) (lowerPrice b)
@@ -90,6 +91,7 @@ private theorem lowerPrice_ok (b : Loan.Bound) (w : Env) :
   | size => exact ⟨_,rfl,fun _ => rfl⟩
   | depth =>
     exact ⟨_,bitLength_eval w,fun h => by rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt h]⟩
+  | rows d => exact Price.rowsAt_ok 0 d
   | capped k =>
     have early : Price.Computes w (.get 0) (w 0).toNat := ⟨_,rfl,fun _ => rfl⟩
     have h := Price.threshold_ok k early (Price.literal k)

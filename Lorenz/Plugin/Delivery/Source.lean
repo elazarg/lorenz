@@ -37,9 +37,9 @@ private def ports : Parser Ports := do
 
 /-- The first handoff may carry an operation on the producer's validated
 records. All other stages and publication destinations share this parser. -/
-def readWith (root : Modules.Project) (edge : Parser α) (accept : α → Client → Parser β) :
+def readWith (root : Modules.Project) (edge : Entry → Parser α) (accept : α → Client → Parser β) :
     Except String β :=
-  Syntax.readWith root (fun e => do return (← edge, ← Pipeline.checkedStages root e))
+  Syntax.readWith root (fun e => do return (← edge e, ← Pipeline.checkedStages root e))
     fun (choice,chain) => do
       let p ← ports
       match chain.val with
@@ -47,6 +47,6 @@ def readWith (root : Modules.Project) (edge : Parser α) (accept : α → Client
       | .more e t => accept choice ⟨.inr (.more e t),p⟩
 
 def parse (root : Modules.Project) : Except String Client :=
-  readWith root (pure ()) fun _ c => pure c
+  readWith root (fun _ => pure ()) fun _ c => pure c
 
 end Lorenz.Plugin.Delivery

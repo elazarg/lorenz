@@ -1,3 +1,4 @@
+import Lorenz.Plugin.Price
 import Lorenz.Plugin.Query
 import Lorenz.Stream.Sound
 
@@ -5,11 +6,11 @@ import Lorenz.Stream.Sound
 # Lowering a stream pass
 
 A loop's unread suffixes correspond to the top cursor of the source
-frame. Counted loops leave both suffixes empty and can stop early
-when their saved count reaches zero. The simulation preserves every
-enclosing cursor, including across early exits. A borrowed query may
-use private locals at or above the base, but must preserve the stream
-bindings and the lengths it shares with all other queries.
+frame. Counted and row loops leave both suffixes empty. A row loop
+visits every complete record in one reader. The simulation preserves
+enclosing cursors even across early exits. Queries and row loops share
+private locals at or above the base, preserving all stream bindings
+and reader lengths.
 -/
 namespace Lorenz.Plugin
 
@@ -25,14 +26,25 @@ private def destination (slot : String → Option Nat) (readers : Nat) (name : S
   if readers + 4 ≤ i then return i
   else throw s!"read-only stream plugin local '{name}'"
 
-private def lowerScan (slot : String → Option Nat) (readers : Nat) :
-    Stream.Scan → Except String Traversal
-  | .times n => .ok (.times n)
-  | .each reader x => do return .each reader (← destination slot readers x)
-  | .zip a b x y => do return .zip a b (← destination slot readers x) (← destination slot readers y)
+/-- A row loop inspects the length alone. Its private cursor samples
+the quotient once, so the body can reuse the temporary at `base`. -/
+private def rowLoop (base reader stride limit : Nat) (body : Code) : Code :=
+  let count := Price.rowsAt (lenSlot reader) stride
+  let cap := min limit (2^32 - 1) / stride
+  .seq (.set base count) (.loop (.down cap base) body)
+
+private def lowerScan (slot : String → Option Nat) (base readers : Nat) (capacity : Nat → Nat) :
+    Stream.Scan → Except String (Code → Code)
+  | .times n => .ok (Code.loop (.times n))
+  | .rows i d =>
+    if i < readers ∧ 0 < d ∧ d < 2^32 then .ok (rowLoop base i d (capacity i))
+    else .error "row scan needs a reader in range and a positive 32-bit stride"
+  | .each reader x => do return Code.loop (.each reader (← destination slot readers x))
+  | .zip a b x y => do
+    return Code.loop (.zip a b (← destination slot readers x) (← destination slot readers y))
   | .merge a b x y prefer item => do
-    return .merge a b (← localSlot slot x) (← localSlot slot y)
-      (← lowerExpr slot prefer) (← destination slot readers item)
+    return Code.loop (.merge a b (← localSlot slot x) (← localSlot slot y)
+      (← lowerExpr slot prefer) (← destination slot readers item))
 
 def lower (slot : String → Option Nat) (base readers : Nat) (capacity : Nat → Nat) : Stream.Block → Except String Code
   | .skip => .ok .skip
@@ -60,7 +72,9 @@ def lower (slot : String → Option Nat) (base readers : Nat) (capacity : Nat �
   | .branch (.probe reader e key) y n => do
     return .probe reader (← destination slot readers key) (← lowerExpr slot e)
       (← lower slot base readers capacity y) (← lower slot base readers capacity n)
-  | .scan scan b => do return .loop (← lowerScan slot readers scan) (← lower slot base readers capacity b)
+  | .scan scan b => do
+    let wrap ← lowerScan slot base readers capacity scan
+    return wrap (← lower slot base readers capacity b)
 
 /-- Only mapped names are observable. Assignment to any of these names
 must change precisely its corresponding WebAssembly local. -/
@@ -124,6 +138,20 @@ private theorem Matched.write {rs : Stream.Readers} {s : State} {f : Stream.Fram
   have ne := Nat.ne_of_lt (Nat.lt_of_lt_of_le (length_lt hj) dest.2)
   simp only [State.write_env,Wasm.store,ite_eq_right ne,h.lengths j hj]
 
+/-- No binding or reader length can observe the temporary shared by
+a row loop and nested work. -/
+private theorem Matched.scratch {rs : Stream.Readers} {s : State} {f : Stream.Frame}
+    (h : Matched slot readers rs s f)
+    (bound : ∀ x i, slot x = some i → i < base) (room : readers + 4 ≤ base)
+    (w : Wasm.Word) : Matched slot readers rs (s.write base w) f := by
+  refine ⟨⟨h.model.1,?_,h.model.2.2⟩,?_⟩
+  · intro name i atSlot
+    rw [State.write_env,Wasm.store,ite_eq_right (Nat.ne_of_lt (bound name i atSlot))]
+    exact h.model.2.1 name i atSlot
+  · intro j hj
+    have ne := Nat.ne_of_lt (Nat.lt_of_lt_of_le (length_lt hj) room)
+    rw [State.write_env,Wasm.store,ite_eq_right ne,h.lengths j hj]
+
 private theorem Matched.flag {rs : Stream.Readers} {s : State} {f : Stream.Frame}
     (h : Matched slot readers rs s f) (b : Bool) :
     Matched slot readers rs {s with stopped := b} {f with stopped := b} :=
@@ -158,27 +186,77 @@ private theorem destination_ok {name : String} {i : Nat}
     exact ⟨localSlot_ok hj,by assumption⟩
   contradiction
 
-/-- Both machines start from the same inputs and perform the same
-number of visits unless interrupted. Each advance selects the same
-head(s) and leaves the same unread suffixes. -/
+/-- Both machines start from the same inputs. Each advance selects
+the same heads and leaves the same unread suffixes. -/
 private structure Traverses (slot : String → Option Nat) (readers : Nat)
     (scan : Stream.Scan) (t : Traversal) : Prop where
   inputs : ∀ rs, t.inputs rs = scan.inputs rs
-  fuel : ∀ rs s, t.fuel rs s = scan.visits rs
   advance : ∀ {rs : Stream.Readers} (remaining : Nat) (rest : Tails) (outer : List Tails)
     (s : State) (f : Stream.Frame), Matched slot readers rs s f → f.cursors = rest :: outer →
     ∃ next u, t.advance rest s remaining = some (next,u) ∧
       Matched slot readers rs u (scan.advance f) ∧
       (scan.advance f).cursors = next :: outer ∧ u.stopped = s.stopped
 
-private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
-    (ok : lowerScan slot readers scan = .ok t)
-    (inj : ∀ x y i, slot x = some i → slot y = some i → x = y) :
-    Traverses slot readers scan t := by
+/-- Fuel agrees at loop entry, after any hidden initialization. A
+countdown reads this slot once. Its later updates need only preserve
+the ordinary simulation relation in `Traverses.advance`. -/
+private def Ready (slot : String → Option Nat) (readers : Nat) (rs : Stream.Readers)
+    (scan : Stream.Scan) (wrap : Code → Code) : Prop :=
+  ∃ t, Traverses slot readers scan t ∧
+    ∀ s f, Matched slot readers rs s f → s.stopped = false →
+      ∃ u, Matched slot readers rs u f ∧ u.stopped = false ∧ t.fuel rs u = scan.visits rs ∧
+        ∀ c, (wrap c).eval rs s = (Code.loop t c).eval rs u
+
+private theorem Ready.direct {rs : Stream.Readers} {scan : Stream.Scan} {t : Traversal}
+    (fuel : ∀ s, t.fuel rs s = scan.visits rs) (correct : Traverses slot readers scan t) :
+    Ready slot readers rs scan (Code.loop t) :=
+  ⟨t,correct,fun s _ h active => ⟨s,h,active,fuel s,fun _ => rfl⟩⟩
+
+private theorem Ready.rows {i d limit : Nat} {rs : Stream.Readers}
+    (bound : ∀ x j, slot x = some j → j < base) (room : readers + 4 ≤ base)
+    (reader : i < readers)
+    (fits : (Stream.readAt rs i).length ≤ limit) :
+    Ready slot readers rs (.rows i d) (rowLoop base i d limit) := by
+  let cap := min limit (2^32 - 1) / d
+  refine ⟨.down cap base,⟨fun _ => rfl,?_⟩,?_⟩
+  · intro _ remaining rest outer s f known cursor
+    rw [Stream.Scan.advance_rows]
+    exact ⟨rest,_,rfl,known.scratch bound room _,cursor,rfl⟩
+  intro s f known running
+  obtain ⟨count,ev,quotient⟩ := Price.rowsAt_eval s.env (lenSlot i) d
+  rw [known.lengths i reader] at quotient
+  have word : (Stream.readAt rs i).length < 2^32 := by
+    rw [← known.lengths i reader]
+    exact (s.env (lenSlot i)).isLt
+  have enough : count.toNat ≤ cap := by
+    rw [quotient]
+    exact Nat.div_le_div_right (Nat.le_min.mpr ⟨fits,by omega⟩)
+  refine ⟨s.write base count,known.scratch bound room count,running,?_,?_⟩
+  · simp only [Traversal.fuel,Traversal.clamp,Traversal.visits,Traversal.count,
+      State.write_env,Wasm.store,ite_true,Stream.Scan.visits]
+    rw [Nat.min_eq_right enough,quotient]
+  · intro c
+    have active : (s.write base count).stopped = false := running
+    simp only [rowLoop,cap,Code.eval,ev,Option.map_some,Option.bind_some,active,
+      Bool.false_eq_true,ite_false]
+
+private theorem lowerScan_sound {scan : Stream.Scan} {wrap : Code → Code}
+    (ok : lowerScan slot base readers capacity scan = .ok wrap)
+    (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
+    (bound : ∀ x i, slot x = some i → i < base) (room : readers + 4 ≤ base)
+    (rs : Stream.Readers) (fits : ∀ i, (Stream.readAt rs i).length ≤ capacity i) :
+    Ready slot readers rs scan wrap := by
   cases scan with
+  | rows i d =>
+    rw [lowerScan] at ok
+    split at ok
+    · rename_i valid
+      cases ok
+      exact Ready.rows bound room valid.1 (fits i)
+    contradiction
   | times n =>
     cases ok
-    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    refine Ready.direct (fun _ => rfl) ⟨fun _ => rfl,?_⟩
     rintro _ _ ⟨l,r⟩ outer s f known cursor
     simp only [Stream.Scan.advance,cursor,Traversal.advance]
     exact ⟨_,_,rfl,known,cursor,rfl⟩
@@ -186,7 +264,7 @@ private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
     rw [lowerScan] at ok
     obtain ⟨i,hi,done⟩ := passed ok
     cases done
-    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    refine Ready.direct (fun _ => rfl) ⟨fun _ => rfl,?_⟩
     rintro _ _ ⟨l,r⟩ outer s f known cursor
     simp only [Stream.Scan.advance,cursor,Traversal.advance]
     exact ⟨_,_,rfl,known.write inj (destination_ok hi) _,rfl,rfl⟩
@@ -195,7 +273,7 @@ private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
     obtain ⟨i,hi,tail⟩ := passed ok
     obtain ⟨j,hj,done⟩ := passed tail
     cases done
-    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    refine Ready.direct (fun _ => rfl) ⟨fun _ => rfl,?_⟩
     rintro _ _ ⟨l,r⟩ outer s f known cursor
     simp only [Stream.Scan.advance,cursor,Traversal.advance]
     exact ⟨_,_,rfl,(known.write inj (destination_ok hi) _).write inj (destination_ok hj) _,rfl,rfl⟩
@@ -206,7 +284,7 @@ private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
     obtain ⟨e,he,tail⟩ := passed tail
     obtain ⟨z,hz,done⟩ := passed tail
     cases done
-    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    refine Ready.direct (fun _ => rfl) ⟨fun _ => rfl,?_⟩
     rintro _ _ ⟨l,r⟩ outer s f known cursor
     -- The head bindings affect the comparison alone. Write the selected
     -- item into the original frame, even when names coincide.
@@ -262,17 +340,19 @@ private theorem visits_sound {rs : Stream.Readers} {scan : Stream.Scan} {t : Tra
       rw [Stream.iter_stopped (exit stop) halted]
       exact ⟨_,rfl,hv.flag false,congrArg List.tail cur,rfl⟩
 
-private theorem scan_sound {rs : Stream.Readers} {scan : Stream.Scan} {t : Traversal}
+private theorem scan_sound {rs : Stream.Readers} {scan : Stream.Scan} {wrap : Code → Code}
     {b : Stream.Block} {c : Code}
-    (correct : Traverses slot readers scan t) (body : Simulates slot readers rs b c) :
-    Simulates slot readers rs (.scan scan b) (.loop t c) := by
+    (ready : Ready slot readers rs scan wrap) (body : Simulates slot readers rs b c) :
+    Simulates slot readers rs (.scan scan b) (wrap c) := by
   intro s f known k running
+  obtain ⟨t,correct,startLoop⟩ := ready
+  obtain ⟨u,matched,live,fuel,runLoop⟩ := startLoop s f known running
   let input := scan.inputs rs
   let start := { f with cursors := input :: f.cursors }
-  obtain ⟨r,run,hr,cr,active⟩ := visits_sound correct body (scan.visits rs) input s start known
-    running f.cursors rfl ((Usage.tick 1).cells.remaining k)
+  obtain ⟨r,run,hr,cr,active⟩ := visits_sound correct body (scan.visits rs) input u start matched
+    live f.cursors rfl ((Usage.tick 1).cells.remaining k)
   refine ⟨r,?_,hr,cr,by simp [active]⟩
-  rw [Code.eval,correct.inputs rs,correct.fuel rs s]
+  rw [runLoop,Code.eval,correct.inputs rs,fuel]
   exact run
 
 private theorem simulates {b : Stream.Block} {code : Code}
@@ -421,10 +501,10 @@ private theorem simulates {b : Stream.Block} {code : Code}
         exact ⟨r,run,hr,cr,fun h => by simp [Stream.Block.exits,exit h]⟩
   | scan scan b ih =>
     rw [lower] at ok
-    obtain ⟨t,ht,tail⟩ := passed ok
+    obtain ⟨wrap,ht,tail⟩ := passed ok
     obtain ⟨p,hp,done⟩ := passed tail
     cases done
-    exact scan_sound (lowerScan_sound ht inj) (ih hp)
+    exact scan_sound (lowerScan_sound ht inj bound room rs fits) (ih hp)
 
 /-- Executing a successfully lowered block preserves the complete sink
 and all mapped locals for inputs in the declared regions and any source store allowance.

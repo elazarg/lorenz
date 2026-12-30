@@ -80,8 +80,13 @@ def PublicDecl.proc (sig : Named.Signature) : PublicDecl :=
 private def wordFields (params : List String) := params.map ("word " ++ ·)
 
 private def arrayHeading (kw name target : String) (readers params : List String)
-    (returnsWord : Bool) (readOnly : Bool := false) :=
-  let fields := [(if readOnly then "array " else "mut array ") ++ target] ++ readers.map ("array " ++ ·) ++ wordFields params
+    (returnsWord : Bool) (readOnly : Bool := false) (rows : Stream.RowLayout := {}) :=
+  let suffix := fun labels : List String =>
+    if labels.isEmpty then "" else " {" ++ String.intercalate ", " labels ++ "}"
+  let out := (if readOnly then "array " else "mut array ") ++ target ++ suffix rows.output
+  let inputs := readers.zipIdx.map fun (x,i) =>
+    "array " ++ x ++ suffix ((rows.inputs.lookup i).getD [])
+  let fields := [out] ++ inputs ++ wordFields params
   s!"{kw} {name}({String.intercalate ", " fields})" ++ if returnsWord then " returns word" else ""
 
 def Project.declarations (p : Project) (resources : Bool := false) : List PublicDecl :=
@@ -99,7 +104,7 @@ def Project.declarations (p : Project) (resources : Bool := false) : List Public
       price := s!"steps={f.formula}"
       summary := "loan " ++ f.name : PublicDecl }
   let streams := lib.streams.map fun f =>
-    { heading := arrayHeading "stream" f.name f.target f.readers f.params f.returnsWord
+    { heading := arrayHeading "stream" f.name f.target f.readers f.params f.returnsWord (rows := f.rows)
       price := s!"pass_steps={f.formula} width={f.widthFormula}"
       summary := "stream " ++ f.name : PublicDecl }
   owners ++ words ++ loans ++ streams ++ p.procs.reverse.map (PublicDecl.proc ·.signature)

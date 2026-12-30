@@ -18,6 +18,40 @@ variable {w : Env} {a b : Expr} {x y : Nat}
 theorem literal (n : Nat) : Computes w (.const (BitVec.ofNat 32 n)) n :=
   ⟨_,rfl,fun fits => by rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt fits]⟩
 
+/-- Count complete records. A zero stride gives zero in natural
+arithmetic. Any stride outside the word range exceeds every length.
+Both cases compile to a constant so no zero divisor reaches Wasm. -/
+def rowsAt (slot d : Nat) : Expr :=
+  if d = 1 then .get slot
+  else if d = 0 ∨ 2^32 ≤ d then .const 0
+  else .bin .div (.get slot) (.const (BitVec.ofNat 32 d))
+
+theorem rowsAt_eval (w : Env) (slot d : Nat) :
+    ∃ v, (rowsAt slot d).eval w = some v ∧ v.toNat = (w slot).toNat / d := by
+  unfold rowsAt
+  split
+  · rename_i one
+    exact ⟨w slot,rfl,by rw [one,Nat.div_one]⟩
+  split
+  · rename_i outside
+    have zero : (w slot).toNat / d = 0 := by
+      rcases outside with rfl | big
+      · exact Nat.div_zero _
+      exact Nat.div_eq_of_lt (Nat.lt_of_lt_of_le (w slot).isLt big)
+    rw [zero]
+    exact ⟨0,rfl,rfl⟩
+  · rename_i valid
+    have repr : (BitVec.ofNat 32 d).toNat = d := by
+      rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (by omega)]
+    have nz : BitVec.ofNat 32 d ≠ 0#32 := fun eq => valid (.inl (by rw [← repr,eq]; rfl))
+    exact ⟨w slot / BitVec.ofNat 32 d,by simp [Expr.eval,Bin.apply,nz],
+      by rw [BitVec.toNat_udiv,repr]⟩
+
+theorem rowsAt_ok (slot d : Nat) :
+    Computes w (rowsAt slot d) ((w slot).toNat / d) := by
+  obtain ⟨v,ev,value⟩ := rowsAt_eval w slot d
+  exact ⟨v,ev,fun _ => value⟩
+
 theorem add (left : Computes w a x) (right : Computes w b y) :
     Computes w (.bin .add a b) (x+y) := by
   obtain ⟨u,hu,eu⟩ := left

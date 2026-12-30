@@ -1,0 +1,33 @@
+export groupPayments, reportAllowance;
+
+// Complete records enter the producer. A bad control total or amount
+// invalidates the entire result before any limit is requested.
+stream groupPayments(mut array dst {payee,total,limit}, array batch {payee,amount},
+                     word control) returns word steps infer {
+  let left = control;
+  let valid = 1;
+  for p at i in batch {
+    if (p.amount == 0) | (p.amount > left) { set valid = 0; break; }
+    set left = left - p.amount;
+    let first = 1;
+    let total = 0;
+    for q at j in batch {
+      if q.payee == p.payee {
+        if j < i { set first = 0; break; }
+        set total = total + q.amount;
+      }
+    }
+    if first { emit dst {payee = p.payee, total = total, limit = 0}; }
+  }
+  return valid & (left == 0);
+}
+
+stream reportAllowance(mut array dst {payee,total,remaining},
+                       array rows {payee,total,limit}) returns word steps infer {
+  let valid = 1;
+  for r in rows {
+    if r.total > r.limit { set valid = 0; break; }
+    emit dst {payee = r.payee, total = r.total, remaining = r.limit - r.total};
+  }
+  return valid;
+}

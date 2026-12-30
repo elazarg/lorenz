@@ -10,7 +10,7 @@ assume a preceding scope check.
 namespace Lorenz.Stream
 
 private def scanKeeps (key : String) : Scan → Bool
-  | .times _ => true
+  | .times _ | .rows .. => true
   | .each _ x => decide (key ≠ x)
   | .zip _ _ x y => decide (key ≠ x ∧ key ≠ y)
   | .merge _ _ x y _ item => decide (key ≠ x ∧ key ≠ y ∧ key ≠ item)

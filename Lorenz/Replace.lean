@@ -84,15 +84,30 @@ def ratesFit : Option Stream.Rates → Option Stream.Rates → Bool
   | none, some _ => false
   | some x, some y => Stream.Rates.fits x y
 
+/-- Each field order named in the interface is a promise. A provider
+may also name fields at an unannotated array boundary. -/
+def layoutsFit (a b : Stream.RowLayout) : Bool :=
+  (b.output.isEmpty || a.output == b.output) &&
+    b.inputs.all fun (i,fields) => a.inputs.lookup i == some fields
+
 def streamFits (a b : Stream.Func) : Bool :=
-  (decide (signatureStream a = signatureStream b) &&
+  ((decide (signatureStream a = signatureStream b) && layoutsFit a.rows b.rows) &&
     a.work.bill.fits b.work.bill && a.output.bill.fits b.output.bill) &&
   (ratesFit a.stepRates b.stepRates && ratesFit a.widthRates b.widthRates)
 
 theorem streamFits_sound {a b : Stream.Func} (h : streamFits a b = true) :
     signatureStream a = signatureStream b ∧ ∀ n, a.cost n ≤ b.cost n ∧ a.width n ≤ b.width n := by
   simp only [streamFits, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨h.1.1.1, fun n => ⟨Loan.Bound.fits_sound h.1.1.2 n, Loan.Bound.fits_sound h.1.2 n⟩⟩
+  exact ⟨h.1.1.1.1, fun n => ⟨Loan.Bound.fits_sound h.1.1.2 n, Loan.Bound.fits_sound h.1.2 n⟩⟩
+
+theorem stream_layout {a b : Stream.Func} (h : streamFits a b = true) :
+    (b.rows.output ≠ [] → a.rows.output = b.rows.output) ∧
+    ∀ i fields, (i,fields) ∈ b.rows.inputs → a.rows.inputs.lookup i = some fields := by
+  simp only [streamFits, Bool.and_eq_true] at h
+  have fit := h.1.1.1.2
+  simp only [layoutsFit, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff, beq_iff_eq,
+    List.all_eq_true] at fit
+  exact ⟨fun visible => fit.1.resolve_left visible, fun i fields mem => fit.2 (i,fields) mem⟩
 
 private theorem ratesFit_sound {x y : Option Stream.Rates} {a b : Loan.Bound}
     (h : ratesFit x y = true) (ns : List Nat)
@@ -160,6 +175,7 @@ def reason (impl spec : Library) : String := Id.run do
   for b in spec.streams do
     let some a := impl.streams.find? (·.name == b.name) | return missing impl "stream" b.name
     if signatureStream a != signatureStream b then return s!"'{b.name}' changed stream signature"
+    unless layoutsFit a.rows b.rows do return s!"'{b.name}' changed the record fields or their order"
     unless a.work.bill.fits b.work.bill && ratesFit a.stepRates b.stepRates do
       return s!"'{b.name}' pass price unproved ({a.formula} <= {b.formula})"
     unless a.output.bill.fits b.output.bill && ratesFit a.widthRates b.widthRates do

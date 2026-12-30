@@ -14,18 +14,30 @@ def Client.priced (c : Client) : Entry ⊕ Pipeline :=
   | some s,.inr t => .inr (price s c.ports t)
   | _,_ => c.toClient.priced
 
-private def edge : Parser (Option Spec) := do
+private def field (fields : List String) (named : Bool) : Parser Nat := do
+  unless named do return ← amount
+  let label ← name
+  let some index := fields.idxOf? label | throw s!"unknown lookup field '{label}'"
+  return index
+
+private def edge (e : Entry) : Parser (Option Spec) := do
   unless ← accept "lookup" do return none
   let port ← name
-  expect "stride"
-  let stride ← amount
+  let fields := e.provider.rows.output
+  let named := (← get).head? == some "key"
+  if named && fields.isEmpty then throw "named lookup requires a record output"
+  let stride ← if named then pure fields.length else do
+    expect "stride"
+    amount
+  unless fields.isEmpty || fields.length == stride do
+    throw s!"lookup stride {stride} disagrees with {fields.length} output fields"
   if stride == 0 then throw "lookup stride must be positive"
   if fits : stride ≤ 2^30 then
     expect "key"
-    let key ← amount
+    let key ← field fields named
     if read : key < stride then
       expect "into"
-      let slot ← amount
+      let slot ← field fields named
       if write : slot < stride then
         expect "upto"
         let limit ← amount

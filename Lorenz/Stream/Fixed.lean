@@ -34,6 +34,10 @@ private def factor : Factor → Bound
     match pin pins i with
     | some k => .lit (Loan.bits k)
     | none => .depth
+  | .rows i d =>
+    match pin pins i with
+    | some k => .lit (k / d)
+    | none => .rows d
 
 private theorem factor_eval (f : Factor) (n : Nat) :
     (factor pins f).eval n = Factor.eval (fun i => (lengths pins n)[i]?.getD 0) f := by
@@ -42,7 +46,7 @@ private theorem factor_eval (f : Factor) (n : Nat) :
     rw [Factor.eval, ← pin_eval, ← pin_eval, factor]
     unfold pair
     split <;> simp [Bound.eval, Nat.min_comm, *]
-  | bits i =>
+  | bits i | rows i _ =>
     rw [Factor.eval, ← pin_eval, factor]
     cases pin pins i <;> rfl
 
@@ -62,6 +66,7 @@ private def visits : Scan → Bound
   | .zip i j .. => factor pins (.pair i j)
   | .merge i j .. => (factor pins (.pair i i)).plus (factor pins (.pair j j))
   | .times k => .lit k
+  | .rows i d => factor pins (.rows i d)
 
 private theorem visits_eval (s : Scan) (n : Nat) :
     (visits pins s).eval n = s.allowance (fun i => (lengths pins n)[i]?.getD 0) := by
@@ -128,12 +133,13 @@ private theorem longest (n : Nat) :
     cases h : xs.any Option.isNone <;> cases x <;> simp [ih, h] <;> omega
 
 /-- A common ceiling still charges the longest reader, even when its
-length is fixed. The same substitution applies to the bit length. -/
+length is fixed. Bit lengths and row counts are both monotone. -/
 private def atLeast (m : Nat) : Bound → Bound
   | .lit c => .lit c
   | .size => Bound.size.choice (.lit m)
   | .depth => Bound.depth.choice (.lit (Loan.bits m))
   | .capped k => if k ≤ m then .lit k else (Bound.capped k).choice (.lit m)
+  | .rows d => (Bound.rows d).choice (.lit (m / d))
   | .add a b => .add (atLeast m a) (atLeast m b)
   | .mul a b => .mul (atLeast m a) (atLeast m b)
   | .join a b => .join (atLeast m a) (atLeast m b)
@@ -145,6 +151,9 @@ private theorem atLeast_eval (m : Nat) (b : Bound) (n : Nat) :
     · rw [Nat.max_eq_right le, Nat.max_eq_right (Loan.bits_mono le)]
     · rw [Nat.max_eq_left le, Nat.max_eq_left (Loan.bits_mono le)]
   · split <;> simp only [Bound.eval_choice, Bound.eval] <;> omega
+  · rcases Nat.le_total n m with le|le
+    · rw [Nat.max_eq_right le, Nat.max_eq_right (Nat.div_le_div_right le)]
+    · rw [Nat.max_eq_left le, Nat.max_eq_left (Nat.div_le_div_right le)]
 
 def publicBound (bill : Bound) : Option Rates → Bound
   | none =>

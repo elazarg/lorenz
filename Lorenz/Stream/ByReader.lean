@@ -2,7 +2,8 @@ import Lorenz.Stream.Model
 import Lorenz.Stream.Rates
 
 /-! A scan multiplies its visit price by the number of possible visits.
-Merges consume both readers and zips consume only the shorter prefix.
+Merges consume both readers, zips consume the shorter prefix, and row
+scans divide the chosen reader length by the record width.
 Counted loops multiply coefficients without introducing a reader length. -/
 namespace Lorenz.Stream
 
@@ -16,6 +17,7 @@ inductive ZipPrice where
 
 private def scanRates (zip : ZipPrice) : Scan → Rates
   | .each i _ => Rates.reader i
+  | .rows i d => Rates.rows i d
   | .zip i j .. => match zip with
     | .shorter => Rates.pair i j
     | .first => Rates.reader i
@@ -26,7 +28,7 @@ private def scanRates (zip : ZipPrice) : Scan → Rates
 private theorem scanRates_ok (len : Nat → Nat) (zip : ZipPrice) (s : Scan) :
     s.allowance len ≤ Rates.eval len (scanRates zip s) := by
   cases s <;> simp only [scanRates, Scan.allowance, Rates.eval_reader, Rates.eval_plus,
-    Rates.eval_lit, Nat.le_refl]
+    Rates.eval_lit, Rates.eval_rows, Nat.le_refl]
   cases zip <;> simp [Rates.eval_pair, Rates.eval_reader, Nat.min_le_left, Nat.min_le_right]
 
 /-- Keep a search bill logarithmic in its own reader. A capped length
@@ -35,6 +37,7 @@ private def loanRates (i : Nat) : Loan.Bound → Rates
   | .lit n => Rates.lit n
   | .size | .capped _ => Rates.reader i
   | .depth => Rates.bits i
+  | .rows d => Rates.rows i d
   | .add a b => Rates.plus (loanRates i a) (loanRates i b)
   | .mul a b => Rates.times (loanRates i a) (loanRates i b)
   | .join a b => Rates.join (loanRates i a) (loanRates i b)
@@ -45,6 +48,7 @@ private theorem loanRates_ok (len : Nat → Nat) (i : Nat) (b : Loan.Bound) :
   | lit | size => simp [loanRates, Loan.Bound.eval, Rates.eval_lit, Rates.eval_reader]
   | capped => rw [loanRates, Rates.eval_reader]; exact Nat.min_le_left ..
   | depth => rw [loanRates, Rates.eval_bits]; exact Nat.le_refl _
+  | rows => rw [loanRates, Rates.eval_rows]; exact Nat.le_refl _
   | add _ _ h k => rw [loanRates, Rates.eval_plus]; exact Nat.add_le_add h k
   | mul _ _ h k => rw [loanRates, Rates.eval_times]; exact Nat.mul_le_mul h k
   | join _ _ h k =>
@@ -110,6 +114,7 @@ private def loanSlots (depth : Nat) : Loan.Bound → Nat
   | .lit _ => depth + 1
   | .size | .capped _ => depth + 2
   | .depth => depth + 12
+  | .rows _ => depth + 4
   | .add a b | .join a b => loanSlots depth a + loanSlots depth b
   | .mul a b => loanSlots depth a * loanSlots 0 b
 
@@ -123,6 +128,7 @@ private def slots (work : Bool) (depth : Nat) : Block → Nat
   | .seq a b => slots work depth a + slots work depth b
   | .branch _ a b => depth + 1 + slots work depth a + slots work depth b
   | .scan (.times _) body => depth + 1 + (depth + 1 + slots work depth body)
+  | .scan (.rows ..) body => depth + 1 + (depth + 4 + slots work (depth + 3) body)
   | .scan s body => depth + 1 + s.factor * (depth + 2 + slots work (depth + 1) body)
 
 /-- First bound the traversal as for the optional width analyses. Check

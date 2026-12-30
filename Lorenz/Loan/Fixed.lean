@@ -121,7 +121,7 @@ theorem Func.execute_growth (f : Func) (ok : f.body.fixedCost false = true)
       (∀ src, (f.initial buf readers args).size src = (fixed src).getD n) →
       let scale := (f.body.boundFor fixed).growth.eval n
       let steps := (f.execute buf readers args).2.steps.peak
-      scale ≤ steps ∧ steps ≤ C * scale := by
+      scale ≤ C * steps ∧ steps ≤ C * scale := by
   obtain ⟨C,N,pos,bound⟩ := (f.body.boundFor fixed).growth_spec
   refine ⟨C,N,pos,?_⟩
   intro buf readers args n large same

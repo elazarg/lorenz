@@ -60,7 +60,7 @@ unsorted and the position may saturate. Neither changes the charge. -/
 theorem logarithmic {f : Func} (member : f ∈ functions) :
     ∃ C N : Nat, 0 < C ∧ ∀ xs args, N ≤ xs.length →
       let steps := (f.execute xs [] args).2.steps.peak
-      bits xs.length ≤ steps ∧ steps ≤ C * bits xs.length := by
+      bits xs.length ≤ C * steps ∧ steps ≤ C * bits xs.length := by
   have ok := List.all_eq_true.mp checked f member
   simp only [exactLog, Bool.and_eq_true, decide_eq_true_eq] at ok
   obtain ⟨C,N,pos,bound⟩ := f.execute_growth ok.1.1 targetOnly

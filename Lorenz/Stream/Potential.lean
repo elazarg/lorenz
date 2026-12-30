@@ -204,7 +204,7 @@ private theorem forTest_sound {key : String} {f : Frame} {g : Test} {a b : Optio
 allowance from reader lengths. Their bodies are checked separately. -/
 def scans : Block → Nat
   | .scan (.times _) _ => 0
-  | .scan (.each ..) _ | .scan (.zip ..) _ | .scan (.merge ..) _ => 1
+  | .scan (.each ..) _ | .scan (.zip ..) _ | .scan (.merge ..) _ | .scan (.rows ..) _ => 1
   | .seq a b => scans a + scans b
   | .branch _ a b => max (scans a) (scans b)
   | _ => 0

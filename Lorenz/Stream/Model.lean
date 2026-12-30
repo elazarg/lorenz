@@ -56,15 +56,18 @@ inductive Scan where
   | times (n : Nat)
   | zip (i j : Nat) (x y : String)
   | merge (i j : Nat) (x y : String) (prefer : Expr) (item : String)
+  /-- One visit per complete record. The body binds fields with indexed probes. -/
+  | rows (reader stride : Nat)
 
 def Scan.inputs (rs : Readers) : Scan → List Word × List Word
-  | .times _ => ([],[])
+  | .times _ | .rows .. => ([],[])
   | .each i _ => (readAt rs i, [])
   | .zip i j .. | .merge i j .. => (readAt rs i, readAt rs j)
 
 /-- Zip stops on the shorter input. Merge always consumes exactly one head. -/
 def Scan.visits (rs : Readers) : Scan → Nat
   | .times n => n
+  | .rows i d => (readAt rs i).length / d
   | .each i _ => (readAt rs i).length
   | .zip i j .. => min (readAt rs i).length (readAt rs j).length
   | .merge i j .. => (readAt rs i).length + (readAt rs j).length
@@ -73,6 +76,7 @@ def Scan.visits (rs : Readers) : Scan → Nat
 item of both readers. A counted loop is independent of reader sizes. -/
 def Scan.allowance (len : Nat → Nat) : Scan → Nat
   | .times n => n
+  | .rows i d => len i / d
   | .each i _ => len i
   | .zip i j .. => min (len i) (len j)
   | .merge i j .. => len i + len j
@@ -89,16 +93,30 @@ def Scan.factor : Scan → Nat
 def Scan.limit (n : Nat) (s : Scan) : Nat :=
   match s with
   | .times k => k
+  | .rows _ d => n / d
   | _ => s.factor * n
+
+/-- Keep the quotient intact inside products. A rescan that emits nothing
+adds no scratch term to the surrounding visit. -/
+private def rowBill (d : Nat) : Loan.Bound → Formula
+  | .lit 0 => .lit 0
+  | .lit 1 => .loan (.rows d)
+  | b => .loan (.mul b (.rows d))
 
 def Scan.bound (s : Scan) (each : Formula) : Formula :=
   match s with
   | .times k => .scale k each
+  | .rows _ d => rowBill d each.bound
   | _ => .visits s.factor each
 
 theorem Scan.bound_eval (s : Scan) (each : Formula) (n : Nat) :
     (s.bound each).eval n = s.limit n * each.eval n := by
-  cases s <;> rfl
+  cases s with
+  | rows _ d =>
+    rw [bound, limit, ← Formula.bound_eval each n]
+    unfold rowBill
+    split <;> simp_all [Formula.lit, Formula.eval, Loan.Bound.eval, Nat.mul_comm]
+  | _ => rfl
 
 theorem Scan.allowance_const (s : Scan) (n : Nat) :
     s.allowance (fun _ => n) = s.limit n := by
@@ -108,6 +126,7 @@ theorem Scan.visits_allowance (s : Scan) (rs : Readers) (len : Nat → Nat)
     (h : ∀ i, (readAt rs i).length ≤ len i) : s.visits rs ≤ s.allowance len := by
   cases s with
   | times _ => exact Nat.le_refl _
+  | rows i _ => exact Nat.div_le_div_right (h i)
   | each i _ => exact h i
   | zip i j _ _ =>
     exact Nat.le_min.mpr ⟨Nat.le_trans (Nat.min_le_left ..) (h i),
@@ -123,7 +142,7 @@ def Scan.advance (scan : Scan) (f : Frame) : Frame := Id.run do
   let (l,r) :: rest := f.cursors | return f
   let next := fun a b => { f with cursors := (a,b) :: rest }
   match scan with
-  | .times _ => return f
+  | .times _ | .rows .. => return f
   | .each _ x => return (next l.tail []).write x (l.headD 0)
   | .zip _ _ x y => return ((next l.tail r.tail).write x (l.headD 0)).write y (r.headD 0)
   | .merge _ _ x y prefer item =>
@@ -133,8 +152,12 @@ def Scan.advance (scan : Scan) (f : Frame) : Frame := Id.run do
     else
       return (next l r.tail).write item (r.headD 0)
 
+@[simp] theorem Scan.advance_rows (i d : Nat) (f : Frame) : (Scan.rows i d).advance f = f := by
+  unfold Scan.advance
+  split <;> rfl
+
 def Scan.stepCost : Scan → Nat
-  | .each .. | .times .. => 1
+  | .each .. | .times .. | .rows .. => 1
   | .zip .. => 2
   | .merge _ _ _ _ prefer _ => 2 + prefer.cost
 
@@ -426,6 +449,13 @@ def amount (bill : Loan.Bound) (detail : Option Rates) (ns : List Nat) : Nat :=
   | none => bill.eval (ns.foldr max 0)
   | some rates => Rates.atLengths ns rates
 
+/-- Public field order at the flat word boundary. Inputs are keyed by
+reader index so renaming a formal does not change the layout. -/
+structure RowLayout where
+  inputs : List (Nat × List String) := []
+  output : List String := []
+  deriving DecidableEq, Repr
+
 structure Func where
   name : String
   target : String
@@ -437,6 +467,7 @@ structure Func where
   output : Width readers params body
   bySteps : Option (RateQuote body true readers.length work.bill) := none
   byWidth : Option (RateQuote body false readers.length output.bill) := none
+  rows : RowLayout := {}
 
 def Func.start (f : Func) := Frame.start f.readers f.params
 

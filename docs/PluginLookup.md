@@ -4,7 +4,8 @@ The [allowance plugin](../examples/plugins/allowance.lor) checks payments
 against a policy table that can be much larger than guest memory. A
 payment is a pair of words, the payee and a positive amount. The caller
 also supplies the expected batch total. This plugin produces a report.
-It never transfers funds.
+It never transfers funds. The [record version](PluginRows.md#label-an-output-and-look-up-a-field)
+uses field names for the key and response slot.
 
 ```v
 use "allowance.lorlib";

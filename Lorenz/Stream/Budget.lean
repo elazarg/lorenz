@@ -7,9 +7,10 @@ import Lorenz.Stream.ScanCost
 /-!
 # Public prices by reader
 
-A bound using `len(a)` or `min(len(a),len(b))` is resolved against the
-stream's own formal readers. It is saved by position, so a substitute may
-rename them. The uniform price sets every reader length to `n`.
+A bound using `len(a)`, `min(len(a),len(b))`, `bits(len(a))` or `rows(len(a),d)`
+is resolved against the stream's own formal readers. A substitute may rename
+them because the bound records positions. The uniform price sets every
+reader length to `n`.
 -/
 namespace Lorenz.Stream.Budget
 open Scalar Scalar.Parse
@@ -32,10 +33,15 @@ private def reader (readers : List String) : Parser Nat := do
   return i
 
 private def atom (readers : List String) (t : String) : Parser Part := do
-  if t == "bits" && (← get).take 2 == ["(","len"] then
+  if (t == "bits" || t == "rows") && (← get).take 2 == ["(","len"] then
     expect "("
     expect "len"
     let i ← reader readers
+    if t == "rows" then
+      expect ","
+      let d ← Loan.Elab.rowSize
+      expect ")"
+      return ⟨.rows d,true,false,fun f => some (Rates.rows i d, f)⟩
     expect ")"
     return ⟨.depth,true,false,fun f => some (Rates.bits i, f)⟩
   if t == "len" then
@@ -67,7 +73,7 @@ def ceiling (readers : List String) : Parser Ceiling := do
   let p ← Loan.Elab.polynomial (atom readers) (combine false) (combine true) 32
   if p.named then
     if p.common then
-      throw "use either reader lengths or the common terms n, bits(n), min(n,K) within one price"
+      throw "use either reader lengths or the common terms n, bits(n), min(n,K), rows(n,D) within one price"
     let some (terms,_) := p.expand Polynomial.workLimit
       | throw "reader price exceeds polynomial comparison work limit"
     unless Loan.Compare.affordable (Rates.uniform terms) do
@@ -102,7 +108,7 @@ private def check (fn : String) (names : List String) (b : Block) (work : Bool) 
       else none
     if let some q := offer .shorter actual.val actual.property then return q
     -- Project at each original zip, before commutative products lose its order.
-    if actual.val.any (fun t => t.1.any Factor.projects) then
+    if actual.val.any (fun t => t.1.any Factor.isZip) then
       if let some q := offer .first _ rfl then return q
       if let some q := offer .second _ rfl then return q
     throw s!"cannot prove '{fn}' {metric} estimate {Rates.render names actual.val} ≤ {Rates.render names p}"

@@ -99,6 +99,12 @@ private def scan (ns : Names) : (a b : Scan) → Check (PLift (Walk ns a b))
       refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
       intro f g h
       cases c : f.cursors <;> simpa [Scan.advance,← h.cursors,c] using h⟩
+  | .rows i d, .rows j e => do
+    let ⟨reader⟩ ← atom i j
+    let ⟨stride⟩ ← atom d e
+    return ⟨by
+      subst j e
+      exact ⟨fun _ => rfl,fun _ => rfl,fun _ _ h => by simpa using h⟩⟩
   | .zip i j x y, .zip k l a b => do
     let ⟨left⟩ ← atom i k
     let ⟨right⟩ ← atom j l

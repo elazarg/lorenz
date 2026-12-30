@@ -80,7 +80,7 @@ def main : IO Unit := do
       "plugin_frequencies.py", "plugin_choice.py", "plugin_objective.py",
       "plugin_handoff.py", "plugin_cascade.py", "plugin_alarms.py",
       "plugin_ports.py", "plugin_ports_host.py", "plugin_ports_meter.py",
-      "plugin_values.py", "plugin_price.py", "plugin_value_host.py", "plugin_value_meter.py",
+      "plugin_values.py", "plugin_rows.py", "plugin_rgba.py", "plugin_price.py", "plugin_value_host.py", "plugin_value_meter.py",
       "branches.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "request_price.py", "width.py", "review.py", "project_review.py", "laws.py", "comptime.py", "gpu.py", "wasm.py", "wasm_limits.py", "deployment.py", "receipt_budget.py", "feedback.py"] do
     runScript s!"tests/{file}"
   for file in ["check.py", "replay.py"] do

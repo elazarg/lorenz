@@ -362,6 +362,15 @@ roots = ["Proofs.AllowanceFastSource"]
 needs = ["fastAllowanceStream"]
 
 [[input_file]]
+name = "rgbPlugin"
+path = "examples/plugins/rgba.lor"
+
+[[lean_lib]]
+name = "RgbaSources"
+roots = ["Proofs.RgbaBytes"]
+needs = ["rgbPlugin"]
+
+[[input_file]]
 name = "ownerFrame"
 path = "examples/owners/frame.lorlib"
 

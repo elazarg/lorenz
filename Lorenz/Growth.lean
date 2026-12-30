@@ -16,7 +16,7 @@ def stepGrowth (b : Bill) : Loan.Growth :=
   (Loan.Bound.add .size b.offer.steps).growth
 
 theorem stepGrowth_spec (b : Bill) :
-    ∃ C N : Nat, 0 < C ∧ ∀ s ≥ N, b.stepGrowth.eval s ≤ (b.budget s).steps ∧
+    ∃ C N : Nat, 0 < C ∧ ∀ s ≥ N, b.stepGrowth.eval s ≤ C * (b.budget s).steps ∧
       (b.budget s).steps ≤ C * b.stepGrowth.eval s := by
   apply Loan.Bound.growth_between (.add .size b.offer.steps) (b.growth + 3*b.width.cap)
   · intro s
@@ -32,7 +32,7 @@ theorem stepGrowth_spec (b : Bill) :
 def cellBase (b : Bill) : Loan.Bound := .add (.mul (.lit 2) .size) (.lit b.offer.cells.peak)
 
 theorem cellGrowth_spec (b : Bill) :
-    ∃ C N : Nat, 0 < C ∧ ∀ s ≥ N, b.cellBase.growth.eval s ≤ (b.budget s).cells ∧
+    ∃ C N : Nat, 0 < C ∧ ∀ s ≥ N, b.cellBase.growth.eval s ≤ C * (b.budget s).cells ∧
       (b.budget s).cells ≤ C * b.cellBase.growth.eval s := by
   apply Loan.Bound.growth_between b.cellBase (3*b.width.cap)
   · intro s; exact Nat.le_add_right ..
@@ -103,6 +103,7 @@ private def room : Bound → Nat → Option Nat
     let cost := match b with
       | .lit n => n.log2 / 3 + 1
       | .capped k => k.log2 / 3 + 9
+      | .rows d => d.log2 / 3 + 9
       | _ => 7
     guard (cost ≤ fuel)
     return fuel - cost

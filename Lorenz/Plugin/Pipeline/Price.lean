@@ -85,33 +85,18 @@ private theorem plug_ok {w env : Env} {arg : Nat → Expr} {e : Expr} {n : Nat}
     induction a <;> simp_all [plug,Expr.eval]
   simpa only [Price.Computes,eq] using h
 
-private def records (stride : Nat) : Expr :=
-  if stride = 1 then .get 0
-  else .bin .div (.get 0) (.const (BitVec.ofNat 32 stride))
-
 /-- Count complete records at the actual handoff width. Keep the cutoff
 in natural numbers so a cutoff beyond the word range needs no test. -/
 private def transferPrice (c : HandoffCost) : Expr :=
   let rows := Price.threshold (c.limit * c.stride)
-    (records c.stride)
+    (Price.rowsAt 0 c.stride)
     (.const (BitVec.ofNat 32 c.limit))
   .bin .add (.bin .mul rows (.const (BitVec.ofNat 32 c.rate))) (.const (BitVec.ofNat 32 c.fixed))
 
 private theorem transferPrice_ok (c : HandoffCost) (w : Env) :
     Price.Computes w (transferPrice c) (c.eval (w 0).toNat) := by
-  have repr : (BitVec.ofNat 32 c.stride).toNat = c.stride := by
-    rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt c.fits (by decide))]
-  have nz : BitVec.ofNat 32 c.stride ≠ 0#32 := by
-    intro zero
-    exact Nat.ne_of_gt c.positive (by rw [← repr,zero]; rfl)
-  have div : Price.Computes w (records c.stride) ((w 0).toNat / c.stride) := by
-    unfold records
-    split
-    · rename_i one
-      exact ⟨w 0, rfl, fun _ => by rw [one,Nat.div_one]⟩
-    · exact ⟨w 0 / BitVec.ofNat 32 c.stride, by simp [Expr.eval,Bin.apply,nz],
-        fun _ => by rw [BitVec.toNat_udiv,repr]⟩
-  have rows := Price.threshold_ok (c.limit * c.stride) div (Price.literal c.limit)
+  have rows := Price.threshold_ok (c.limit * c.stride)
+    (Price.rowsAt_ok (w := w) 0 c.stride) (Price.literal c.limit)
   have cap : (if (w 0).toNat < c.limit * c.stride then (w 0).toNat / c.stride else c.limit) =
       min c.limit ((w 0).toNat / c.stride) := by
     simp only [← Nat.div_lt_iff_lt_mul c.positive]
