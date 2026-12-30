@@ -64,4 +64,45 @@ theorem output_push (f : Frame) (x : Word) vars cursors stopped :
 theorem output_write (f : Frame) k x : (f.write k x).output = f.output := rfl
 theorem cursors_write (f : Frame) k x : (f.write k x).cursors = f.cursors := rfl
 
+/-- Both cursors advance together until one input runs out. The body may read any table. -/
+def ImplementsZip (rs : Readers) (x y : String) (body : Block)
+    (project : Env → List Word → α) (step : α → Word × Word → α) : Prop :=
+  ∀ (f : Frame) a b k,
+    let result := ((body.code rs).run sem ((f.write x a).write y b) k).1
+    observe project result = step (observe project f) (a,b) ∧ result.cursors = f.cursors
+
+/-- Only the common prefix contributes to an uninterrupted zipped scan. -/
+theorem scannedZip {rs : Readers} {x y : String} {body : Block}
+    {project : Env → List Word → α} {step : α → Word × Word → α}
+    (h : ImplementsZip rs x y body project step) (noBreak : body.exits = false)
+    (i j : Nat) (f : Frame) (k : Nat) :
+    observe project (((Block.scan (.zip i j x y) body).code rs).run sem f k).1 =
+      ((readAt rs i).zip (readAt rs j)).foldl step (observe project f) := by
+  let scan := Scan.zip i j x y
+  let visit : Code := .seq (.prim (.step (.advance scan))) (body.code rs)
+  have go (xs ys : List Word) (s : Frame) (u : Nat) (cursor : s.cursors = (xs,ys) :: f.cursors) :
+      observe project (Prog.iter (visit.run sem) (xs.zip ys).length s u).1 =
+        (xs.zip ys).foldl step (observe project s) := by
+    induction xs generalizing ys s u with
+    | nil => rfl
+    | cons a xs ih =>
+      cases ys with
+      | nil => rfl
+      | cons b ys =>
+        let next := {s with cursors := (xs,ys) :: f.cursors}
+        have advance : scan.advance s = (next.write x a).write y b := by
+          simp [scan,Scan.advance,cursor,next]
+        have one : observe project (visit.run sem s u).1 = step (observe project s) (a,b) ∧
+            (visit.run sem s u).1.cursors = (xs,ys) :: f.cursors := by
+          simp only [visit,Prog.run,Prog.thenRun,sem,Act.apply,advance]
+          exact h next a b _
+        simp only [List.zip_cons_cons,List.length_cons,Prog.iter,Prog.thenRun,List.foldl_cons]
+        rw [ih ys _ _ one.2, one.1]
+  rw [Block.code,noBreak]
+  have length : scan.visits rs = ((readAt rs i).zip (readAt rs j)).length :=
+    List.length_zip.symm
+  rw [length]
+  exact go _ _ {f with cursors := scan.inputs rs :: f.cursors}
+    ((Usage.tick 1).cells.remaining k) rfl
+
 end Lorenz.Stream.Fold

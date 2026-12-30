@@ -6,6 +6,7 @@ import Proofs.InsertClient
 import Proofs.Stack
 import Proofs.Search
 import Proofs.SearchPrice
+import Proofs.RangesBytes
 import Proofs.Receive
 import Proofs.GatherFrame
 import Proofs.FramedPayout

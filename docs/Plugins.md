@@ -600,6 +600,11 @@ cells. One pair needs 41,116 steps and 4,099 cells. A full page of
 4,096 pairs needs 614,416 steps and 16,384 cells. The `growth` command
 prices the stream alone, so add four steps for the plugin.
 
+The [proof for the exact module](../Proofs/RangesBytes.lean) checks
+the same publication rule for every input and grant. It also proves
+that restricting access to the initialized prefixes and private
+result leaves both the answer and the guest instruction count unchanged.
+
 The [Wasm compiler](../Lorenz/Plugin/Query.lean) currently accepts
 single-array, read-only functions with assignments, `partition`,
 full-array calls of the same form and a final word return. It inlines
