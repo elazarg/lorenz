@@ -1,8 +1,8 @@
 # Run a plugin on new input
 
 A plugin gives a host one operation on one or more immutable arrays
-and optional word arguments. One or two [streams](Stream.md) decode or
-transform the data. If every stage accepts and the host supplied a
+and optional word arguments. Each of its one or two stages can be a
+[stream](Stream.md) or a [mutable scan](#reuse-an-in-place-scan-on-new-data). If every stage accepts and the host supplied a
 `Calls` unit, the guest tries to publish the final output once. By
 default a nonzero return word means acceptance. The [client can set
 its own test](#choose-what-a-return-word-means). All gates, scans, loads,
@@ -64,6 +64,55 @@ returns status 3. The sample host refuses an existing path or a word
 outside the byte range. A refused call has already used the credit.
 The host owns file permissions and handles I/O failures. Lorenz makes
 no guarantee of rollback, durability or elapsed time in the host.
+
+## Reuse an in-place scan on new data
+
+The [codec library](../lib/codec.lorlib) replaces each sample with its
+difference from the previous one. Supply the sample just before the batch
+as a word. Arithmetic wraps at 32 bits. Here is the whole [client](../examples/plugins/delta-encode.lor).
+
+```lorenz
+use "../../lib/codec.lorlib";
+
+plugin encode upto 8192 accept 1 publish with quota(Calls);
+```
+
+Each visit reads one input word and writes its final value to separate
+scratch. The input stays intact. The loan returns no word, so `accept 1`
+authorizes publication after a complete pass.
+
+```sh
+enc=examples/plugins/delta-encode.lor
+dec=examples/plugins/delta-decode.lor
+for op in encode decode roundtrip; do
+  "$l" compile "examples/plugins/delta-$op.lor" "$dir/$op.wasm" --pages 1
+done
+"$l" trace "$enc" --wasm "$dir/encode.wasm" 4294967295,0,5,2 51 8 1 1 1
+"$l" trace "$dec" --wasm "$dir/decode.wasm" 4294967294,1,5,4294967293 43 8 1 1 1
+node tools/plugin.mjs "$dir/roundtrip.wasm" 4294967295,0,5,2 92 12 1 1 1 1
+```
+
+The first call sends `[4294967294,1,5,4294967293]`. Both others send
+`[4294967295,0,5,2]`. Pass the same seed twice to the [combined client](../examples/plugins/delta-roundtrip.lor).
+Increasing the second seed by one adds one to every restored word modulo 2³².
+
+| Operation on `n` words | Steps | Cells | Maximum `n` in one page |
+| --- | ---: | ---: | ---: |
+| Encode | `11*n + 7` | `2*n` | 8,192 |
+| Decode | `9*n + 7` | `2*n` | 8,192 |
+| Both, one publication | `20*n + 12` | `3*n` | 5,461 |
+
+Each needs one frame and one call credit for publication. The [translation](../Lorenz/Loan/Adapter.lean)
+keeps the loan's public price and adds two steps per emitted word.
+The table includes acceptance and dispatch. [Lean checks](../Proofs/Delta.lean)
+the inverse transformations for every input and seed. The [byte proof](../Proofs/DeltaBytes.lean)
+covers the 426-byte combined module, including denial and refusal.
+
+Use a `fn` with a single mutable array, optional word arguments, no
+return word and one complete forward `for item in array`. The body can
+assign words and branch on word expressions. Early exit would leave
+a suffix in place without sending it. The adapter rejects early exits,
+indexed access, nested scans and calls, including `encodeTwice`.
 
 ## Extract a column from a byte file
 
@@ -862,7 +911,8 @@ The correspondence between that model and a real
 Wasm implementation is tested separately. Run
 `python3 -B tests/plugins.py`, `python3 -B tests/plugin_readers.py`
 `python3 -B tests/plugin_update.py`
-and `python3 -B tests/plugin_files.py`
+`python3 -B tests/plugin_files.py`
+and `python3 -B tests/plugin_delta.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
 checks 790 requests, including both decoders, all four framed payout

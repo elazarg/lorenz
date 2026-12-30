@@ -1,0 +1,4 @@
+use "../../lib/codec.lorlib";
+
+// Restore the readings. Supply the same initial sample as the encoder.
+plugin decode upto 8192 accept 1 publish with quota(Calls);

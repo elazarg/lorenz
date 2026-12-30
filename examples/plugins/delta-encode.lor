@@ -1,0 +1,4 @@
+use "../../lib/codec.lorlib";
+
+// Subtract the preceding sample modulo 2^32. Supply the initial sample as a word.
+plugin encode upto 8192 accept 1 publish with quota(Calls);

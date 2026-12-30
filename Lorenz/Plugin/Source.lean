@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Entry
+import Lorenz.Loan.Adapter
 import Lorenz.Stream.Accept
 import Lorenz.Project
 import Lorenz.Replace
@@ -69,8 +70,12 @@ namespace Syntax
 
 def header (lib : Modules.Library) : Parser (Stream.Func × List String) := do
   let key ← name
-  let some f := lib.streams.find? (·.name == key) | throw s!"unknown stream '{key}'"
-  return (f, ← aliases f)
+  if let some f := lib.streams.find? (·.name == key) then
+    return (f, ← aliases f)
+  let some loan := lib.loans.find? (·.name == key)
+    | throw s!"unknown stream or loan '{key}'"
+  let p ← Loan.Pass.check loan
+  return (p.provider, ← aliases p.provider)
 
 /-- Resolve the one public binding and preserve the predicate's value and work. -/
 private def bindResult (hasWord : Bool) (e : Scalar.Expr) :
@@ -135,7 +140,7 @@ def stage (f : Stream.Func) (readers : List String) (limit : Nat) :
   if positive : 0 < provider.readers.length then
     if flag : provider.returnsWord = true then
       return ⟨⟨provider,limit,positive,flag⟩,rfl⟩
-    else throw s!"'{f.name}' must return a validity word"
+    else throw s!"'{f.name}' must return a validity word or use 'accept 1'"
   else throw s!"'{f.name}' must have at least one input array"
 
 private def source (lib : Modules.Library) (next : Entry → Parser α) : Parser α := do
