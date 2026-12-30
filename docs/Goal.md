@@ -61,3 +61,10 @@ of 86 tasks and three models does show it for the weakest model. No person has t
 [Comparing Lorenz with Anthropic’s Rattle](Rattle.md) separates the space
 needed for a result from the resources needed to run the program. It
 proposes a compilation experiment using Lorenz’s ingest client.
+
+The [owning frame experiment](../experiments/review/owners/README.md)
+checks a different client from the exported procedure through the
+compiled implementation. It separates the grant for delivery, the cost
+of the implementation, and the host's decision to accept the result.
+The next compiler question is how much of this translation can be
+derived from checked procedure structure.

@@ -57,3 +57,102 @@ staging, call and total charges, refusal counts and the next threshold.
 It also probes insufficient grants, scalar arity, private names and the
 evaluation limit. The driver is an experiment. Its working input must
 fit the CLI array limit, and each new request starts without spare cells.
+
+## The same call in WebAssembly
+
+The [exported procedure](../../../examples/owners/frame.lorlib) allows
+4,096 words on the wire. The [candidate implementation](../../../examples/owners/frame-target.lor)
+is a hand-written stream compiled by the plugin compiler. One 665-byte
+module counts zeros, decides which reservations would succeed and writes
+the result for fresh inputs. It has a one-page deployment and a ceiling
+of 221,410 guest operations. This proves one translation. Automatic
+lowering of arbitrary owning procedures remains open.
+
+Run the retry case from the repository root.
+
+```sh
+lake build
+export LORENZ=.lake/build/bin/lorenz
+src=examples/owners/frame-target.lor
+dir=$(mktemp -d)
+"$LORENZ" compile "$src" "$dir/frame.wasm" --lengths 3 --pages 1
+node tools/plugin.mjs "$dir/frame.wasm" 42,0,7 162 16 1 1 130 11 2 --certify "$src"
+lake env lean --run experiments/review/owners/Run.lean examples/owners/frame.lorlib frame 42,0,7 130 11 2
+python3 -B experiments/review/owners/replay.py
+```
+
+There are two budgets.
+
+* The first four numbers fund the stream and transport. For `n ≤ 4096`,
+  allow `12*n + 126` steps, `3*n + 7` cells, one frame and one call.
+* The final three are the grant for the procedure including staging.
+  Vary these numbers to reproduce the table above. The simulator
+  does not allocate the procedure's logical peak in Wasm memory.
+
+The host receives `[2,6,130,130,11,42,0,0,7,0,1]`. The first five
+words give the path, planned width, step peak, step debit and cell
+peak. The header distinguishes four paths.
+
+| Path | Reservation refusals | Returned owner |
+| ---: | ---: | --- |
+| 0 | 0 | Original, wire too wide |
+| 1 | 2 | Original, insufficient room |
+| 2 | 1 | Wire after retry |
+| 3 | 0 | Wire on first try |
+
+Only paths 2 and 3 append a wire to the report. Its capacity equals
+the planned width `m = n + count(0) + 2`. The other paths leave the
+dense input with the caller. In both cases live cells equal the returned
+capacity plus one.
+
+Status 0 denies the outer grant before any load. Status 1 denies the
+procedure grant. Status 2 means no credit to publish a report.
+Statuses 3 and 4 record host refusal and acceptance respectively.
+Either spends one credit and exposes the attempted report. A successful
+publication can carry a refused reservation.
+
+[Source execution](../../../Proofs/OwnedFrame.lean) and
+[reservation history](../../../Proofs/OwnedFrameTrace.lean) apply to
+every dense input and storage grant. The [receipt proof](../../../Proofs/FrameReceipt.lean)
+relates the path and charges to those results. Given staged input on
+admission, [the byte proof](../../../Proofs/FrameTargetBytes.lean)
+covers ordinary and watched memory, guest costs and the host reply.
+[Their composition](../../../Proofs/FrameLowering.lean) recovers the
+exact owner and usage from the attempted transfer whenever the transport
+is funded and has a credit, including the step refund on path 1.
+The Wasm semantics and host assumptions are the [plugin assumptions](../../../docs/Verification.md).
+
+## How small can the grant be?
+
+For a given maximum length, ask for delivery of a wire on **every**
+input up to that length. This is stronger than a paid return. With two
+frames the [complete set of minimal grants](../../../Proofs/FrameDelivery.lean)
+is as follows for `0 ≤ n ≤ 2047`.
+
+| Worst case | Steps | Total cells |
+| --- | ---: | ---: |
+| First reservation succeeds | `34 + 23*n` | `3*n + 5` |
+| Retry needed | `45 + 33*n` | `3*n + 4` |
+
+An all-zero payload attains both bounds. At 2,048 words the same witness
+needs a 4,098-word wire, so no grant guarantees delivery. Individual
+payloads with fewer zeros can still succeed. These are source grants.
+Publication separately requires a funded transport, credit and willing host.
+
+```sh
+g=examples/Grants.lean
+lake env lean --run "$g" frame 3
+lake env lean --run "$g" frame 3 --steps 103
+lake env lean --run "$g" frame 3 --cells 13
+lake env lean --run "$g" frame 2048
+lake env lean --run "$g" frequencies 8064 128 --cells 8320
+```
+
+At length three, 103 steps require at least 14 cells. With only 13
+cells the least grant is 144 steps. Mixing the cheaper coordinates loses
+the guarantee. The same [minimum queries](../../../Lorenz/Offers.lean)
+also work for [frequency clients](../../../Proofs/FrequencyOffers.lean).
+That question asks whether **either implementation is admitted** at
+two exact lengths, before value checks and publication. With 8,320
+cells the scan fits at 9,291,273 steps. With 16,384 cells the indexed
+implementation fits at 105,619. Pass `--frames N` to test another depth.

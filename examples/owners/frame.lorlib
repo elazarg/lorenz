@@ -1,0 +1,27 @@
+use "../../lib/framing.lorlib";
+export frame;
+
+proc move(array xs) {}
+
+// Free the count cell and try again on a failed reservation.
+// If both attempts fail, give back the unchanged payload.
+proc frame(array xs) returns ((array | array) xs) {
+  array wire;
+  word count = 0;
+  call stuffFrame(wire, xs) into count upto 4096 {
+    drop count;
+    drop xs;
+    call move(wire) as (xs);
+    left xs array;
+  } else {
+    drop count;
+    call stuffFrame(wire, xs) upto 4096 {
+      drop xs;
+      call move(wire) as (xs);
+      left xs array;
+    } else {
+      drop wire;
+      right xs array;
+    }
+  }
+}

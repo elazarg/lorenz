@@ -46,7 +46,7 @@ def main : IO Unit := do
   assertProgram ["codec", "decode", "8", "3,4"]
     "grant=15 work=15 cells=0 frames=1 first=[11,15] second=[]"
   assertProgram ["booking"] "grant=34 work=34 cells=4 frames=3 first=[9,8] second=[]"
-  for file in ["LibraryLaws", "ProofCases"] do
+  for file in ["LibraryLaws", "ProofCases", "Grants"] do
     let report ← IO.Process.output {cmd := "lean", args := #[s!"examples/{file}.lean"]}
     unless report.exitCode == 0 do
       throw (IO.userError s!"{file} example failed\n{report.stdout}{report.stderr}")
@@ -65,7 +65,12 @@ def main : IO Unit := do
       "plugin_frequencies.py", "plugin_choice.py",
       "plugin_handoff.py", "plugin_cascade.py", "plugin_alarms.py",
       "branches.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "request_price.py", "review.py", "project_review.py", "laws.py", "comptime.py", "gpu.py", "wasm.py", "wasm_limits.py", "deployment.py", "receipt_budget.py", "feedback.py"] do
-    let result ← IO.Process.output {cmd := "python3", args := #["-B", s!"tests/{file}"]}
+    runScript s!"tests/{file}"
+  for file in ["check.py", "replay.py"] do
+    runScript s!"experiments/review/owners/{file}"
+where
+  runScript (file : String) : IO Unit := do
+    let result ← IO.Process.output {cmd := "python3", args := #["-B", file]}
     IO.print result.stdout
     IO.eprint result.stderr
     unless result.exitCode == 0 do throw (IO.userError s!"{file} failed")

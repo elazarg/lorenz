@@ -133,6 +133,15 @@ def escape (x : Word) : List Word := if x = 0 then [0,0] else [x]
 /-- Append exactly one terminator after the escaped payload. -/
 def frame (payload : List Word) : List Word := payload.flatMap escape ++ [0,1]
 
+theorem wire_length (xs : List Word) :
+    (frame xs).length = xs.length + xs.count 0 + 2 := by
+  have h : (xs.flatMap escape).length = xs.length + xs.count 0 := by
+    induction xs with
+    | nil => rfl
+    | cons x xs ih =>
+      by_cases zero : x = 0#32 <;> simp [escape, zero] at ih ⊢ <;> omega
+  simp [frame, h]
+
 private theorem stuffing (xs : List Word) (s : Registers) :
     xs.foldl stuff s = (s.1 + BitVec.ofNat 32 xs.length, (xs.flatMap escape).reverse ++ s.2) := by
   induction xs generalizing s with

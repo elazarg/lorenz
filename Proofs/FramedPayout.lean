@@ -32,12 +32,8 @@ theorem payload_iff (wire batch : List Word) :
 
 theorem frame_length (batch : List Word) :
     batch.length + 2 ≤ (Frames.frame batch).length := by
-  simp only [Frames.frame,List.length_append,List.length_cons,List.length_nil]
-  induction batch with
-  | nil => simp
-  | cons x xs ih =>
-    simp only [List.flatMap_cons,List.length_cons,List.length_append,Frames.escape]
-    split <;> simp only [List.length_cons,List.length_nil] <;> omega
+  rw [Frames.wire_length]
+  omega
 
 def result (wire policy : List Word) (control : Word) : Option (List Word) :=
   (payload wire).bind fun batch => Natural.expected batch policy control

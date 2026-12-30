@@ -152,6 +152,13 @@ submission breaks exact ties. Use `certify` to examine just one file.
 
 ## What is compiled
 
+[Open plugins](Plugins.md) compile their loops, memory accesses and
+metered host calls. The [owning frame example](../experiments/review/owners/README.md)
+uses that path for a hand-written implementation of one exported
+procedure. Lean connects the compiled bytes to the source owner,
+including a retry and step refund. General lowering from `proc` remains
+open.
+
 A closed linked pool has no input arrays or external services. The only
 open values are its three allowances. Lorenz specializes the program on
 intervals of free cells, using the proof that all reservation decisions

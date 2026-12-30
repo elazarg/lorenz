@@ -12,6 +12,8 @@ import Proofs.Alarms
 import Proofs.Receive
 import Proofs.GatherFrame
 import Proofs.FrequenciesBytes
+import Proofs.FrameLowering
+import Proofs.FrequencyOffers
 import Proofs.FramedPayout
 import Proofs.ReturnPayout
 import Proofs.FramedHistogram

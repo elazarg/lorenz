@@ -308,3 +308,16 @@ path = "examples/plugins/alarms.lor"
 name = "AlarmSources"
 roots = ["Proofs.AlarmsBytes"]
 needs = ["alarmsClient"]
+
+[[input_file]]
+name = "ownerFrame"
+path = "examples/owners/frame.lorlib"
+
+[[input_file]]
+name = "ownerTarget"
+path = "examples/owners/frame-target.lor"
+
+[[lean_lib]]
+name = "OwnerSources"
+roots = ["Proofs.OwnedFrameModel", "Proofs.FrameTargetReplay"]
+needs = ["ownerFrame", "ownerTarget"]
