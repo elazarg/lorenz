@@ -2,6 +2,7 @@ import Lorenz.Plugin.Packing
 import Lorenz.Plugin.Ports
 import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Decode
+import Lorenz.Plugin.GatePattern
 
 /-!
 # Checking an open WebAssembly module against a plan
@@ -435,10 +436,23 @@ def checkModule (p : Plan) (entry : Parser Unit) (helpers : List Definition)
 end Binary
 
 /-- Check the entire binary against an independently supplied plan.
+Then decode the exported admission prefix as individual instructions.
 Plan well-formedness is a separate obligation of the caller. -/
 def readPorts (ports : Ports) (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
   let entry := Binary.gates p *> Binary.runBodyWith k p *> Binary.settlePorts ports k p
-  Binary.checkModulePorts ports k p entry [] none bytes
+  match Binary.checkModulePorts ports k p entry [] none bytes with
+  | .error err => .error err
+  | .ok () =>
+    if GateCode.checked p bytes k ports then .ok ()
+    else .error "decoded WebAssembly instructions disagree with the admission plan"
+
+theorem readPorts_gate {ports : Ports} {k : Packing} {p : Plan} {bytes : ByteArray}
+    (ok : readPorts ports k p bytes = .ok ()) : GateCode.checked p bytes k ports := by
+  unfold readPorts at ok
+  dsimp only at ok
+  split at ok
+  · contradiction
+  · split at ok <;> first | assumption | contradiction
 
 def readWith (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
   readPorts {} k p bytes

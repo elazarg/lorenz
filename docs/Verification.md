@@ -163,6 +163,23 @@ module under the requested limits. Search gives no optimality guarantee.
 | [`--word FN --sweep PARAM COUNT`](Compiler.md#budget-several-calls-to-one-word-function) | [`Sweep.checked`](../Lorenz/Wasm/Sweep.lean) covers the whole sequence using one operation balance, including each refund. `least_ops` and `refused_iff` cover the checked candidate list. [A complete price query](../Proofs/BatchQuoteSweep.lean) returns the proved account for any certified implementation. The shipped quote needs at most 576 guest operations. |
 | Open `--word FN` | [`Wasm.Kernel.paid`](../Lorenz/Wasm/WordCheck.lean) connects a call funded at the source price to the same result in the module for arbitrary arguments. `feedback` can tighten the published upper bound using the decoded result range. A cheaper target leaves the source price unchanged. |
 
+For a direct plugin with publication imports, [the reader](../Lorenz/Plugin/Read.lean)
+also checks a [second decoding](../Lorenz/Wasm/PrefixDecode.lean)
+of the admission instructions. The decoder resolves the exported function
+in the submitted bytes and reads both arms of every conditional. Its
+[instruction interpreter](../Lorenz/Wasm/Prefix.lean) has no memory or
+call instructions. [`GateCode.admission`](../Lorenz/Plugin/Prefix.lean)
+proves that every denied request of the correct arity returns zero within
+this prefix. An admitted request reaches the body with the predicted locals
+and an empty stack. For a single publication port, `GateCode.dispatch`
+continues with the structured memory and publication model.
+
+[`Booking.identical`](../Proofs/BookingGate.lean) checks both warehouse
+binaries for every combination of their seven i32 arguments. A denial
+takes 22 instructions for excessive lengths, 46 for short steps, 58 for
+short cells and 61 for missing frames. An admitted request spends 59
+instructions before the body. These counts exclude delimiters and host work.
+
 For a plugin, [`Plugin.replay`](../Lorenz/Plugin/Replay.lean) checks the
 source graph and the submitted bytes under a supplied target bill.
 [`Receive.swap`](../Proofs/Receive.lean) proves identical outcomes for
@@ -737,8 +754,12 @@ compiled into the CLI. Files passed directly to `lean` are read afresh.
 - **WebAssembly.** For plugins, [the reader](../Lorenz/Plugin/Read.lean)
   recognizes the bytes using a prepared plan. [`Memory.invoke`](../Lorenz/Plugin/Deployment.lean)
   executes the accepted plan with modeled instruction sequences and
-  costs. Relating those sequences to individual engine instructions is
-  a separate obligation. The host must use the certified bytes and ABI
+  costs. Direct plugin admission also has an instruction proof. The
+  decoder and evaluator share the integer readers and i32 operations
+  with the rest of the checker. Their agreement with standard Wasm and
+  the engine remains an assumption. The rest of the plugin still needs
+  a proof relating its modeled sequences to individual instructions.
+  The host must use the certified bytes and ABI
   and preserve initialized memory. [Engine tests](../experiments/compiler/REPORT.md)
   provide empirical evidence about execution outside the model.
 - **GPU.** Native validation covers a subset of `gfx90a` integer maps.

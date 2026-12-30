@@ -198,6 +198,24 @@ instruction grammar guided by the prepared plan. It reads operands
 and section sizes from the submitted bytes. It can reject equivalent
 binaries using a different loop structure.
 
+For a direct plugin the checker also [decodes the admission
+instructions](../Lorenz/Wasm/PrefixDecode.lean) from the exported
+function. This covers word, packed and byte-input layouts and one or
+more publication imports. An [instruction evaluator](../Lorenz/Wasm/Prefix.lean)
+runs the length, step, cell and frame gates. It has no load, store or
+call instruction. [`GateCode.admission`](../Lorenz/Plugin/Prefix.lean)
+proves agreement with the source decision for every representable input
+shape, scalar argument and grant of the right arity. On denial the
+function has returned zero. On admission the operand stack is empty
+and the locals are ready for the body.
+
+The [two warehouse images](../Proofs/BookingGate.lean) have the same
+admission cost on all arguments. A [separate engine test](../experiments/compiler/talos/README.md#distinguish-admission-from-validation)
+checks the four ways to deny a request. This proof stops before the body
+and excludes pipeline wrappers and lookup imports. The decoder shares
+the byte cursor and integer readers with the checker. Agreement with
+standard Wasm and each execution engine remains an assumption.
+
 [`Memory.invoke`](../Lorenz/Plugin/Deployment.lean) first requires
 the reader to accept the bytes. It then runs the plan in the
 [plugin machine](../Lorenz/Plugin/Machine.lean). That machine models

@@ -97,11 +97,11 @@ changes, and what work it takes to establish that guarantee.
    also fails it. Separate price failures from missing proofs, and use
    [lookup observations](PluginLookup.md#compare-lookup-receipts-for-one-message)
    to find concrete discrepancies.
-2. **Check the instruction model in parallel.** Start with the path from
-   function entry to a short-grant denial. Decode the actual instructions
-   and prove that control returns before the first load, store or import.
-   Compare the measured operation and stack costs. Extend that argument
-   across loops, updates and publication. [Current certification](PluginCompiler.md#what-the-checker-proves)
+2. **Check the instruction model in parallel.** The [direct plugin proof](../Lorenz/Plugin/Prefix.lean)
+   covers entry through admission. A short grant returns before any load,
+   store or import. The [warehouse replay](../experiments/compiler/talos/README.md#distinguish-admission-from-validation)
+   agrees on operation and stack costs. Extend this to pipeline admission,
+   then to loops, updates and publication. [Current certification](PluginCompiler.md#what-the-checker-proves)
    still relies on the correspondence between the recognized sequences
    and their execution by an engine. A mismatch takes priority over features.
 3. **Try suppliers the checker has never seen.** Before collecting new
