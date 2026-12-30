@@ -5,9 +5,10 @@ import Lorenz.Plugin.Meter
 # A pass over disjoint inputs in linear memory
 
 Run the emitted statement macros against a flat array of aligned words.
-Loads use the selected reader's base and a cursor local. Stores use the
-scratch base and emission count. Scalar operations use the WebAssembly
-expression semantics.
+Loads use the selected reader's base and a cursor local. A probe saves
+its index in the next available cursor and checks the unsigned bound
+before computing an address. Stores use the scratch base and emission
+count. Scalar operations use the WebAssembly expression semantics.
 
 The same execution succeeds with a watch on every load and store. The
 watch permits reads from initialized input and stores up to the largest
@@ -170,6 +171,13 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
     if t.stopped then some t else execute p a y cur t
   | .branch e x y, cur, m => do
     if (← e.eval m.env) = 0 then execute p a y cur m else execute p a x cur m
+  | .probe r i e y n, cur, m => do
+    let k ← e.eval m.env
+    let t := m.set cur k
+    if k.toNat < (t.env (lenSlot r)).toNat then
+      let v ← t.load p a r cur
+      execute p a y cur (t.set i v)
+    else execute p a n cur t
   | .scan r i b, cur, m =>
     loop p a r cur i (execute p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0)
 
@@ -269,6 +277,21 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
     | some v =>
       let b := if v = 0 then executeMeter p a y cur m else executeMeter p a x cur m
       (b.1,testCost.enter b.2)
+  | .probe r i e y n, cur, m =>
+    let c := e.spent m.env
+    match e.eval m.env with
+    | none => (none,c)
+    | some k =>
+      let t := m.set cur k
+      if k.toNat < (t.env (lenSlot r)).toNat then
+        match t.load p a r cur with
+        | none => (none,probeTest c)
+        | some v =>
+          let b := executeMeter p a y cur (t.set i v)
+          (b.1,(probeTest c).enter (probeHit b.2))
+      else
+        let b := executeMeter p a n cur t
+        (b.1,(probeTest c).enter b.2)
   | .scan r i b, cur, m =>
     loopMeter p a r cur i (executeMeter p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0) startScan
 
@@ -307,6 +330,17 @@ theorem executeMeter_execute (p : Plan) (a : Access) (b : Code) (cur : Nat) (m :
     | some v =>
       simp [executeMeter,execute,h]
       split <;> simp [hx,hy]
+  | probe r i e y n hy hn =>
+    simp only [executeMeter,execute,bind]
+    cases e.eval m.env with
+    | none => rfl
+    | some k =>
+      simp only [Option.bind_some]
+      split
+      · cases (m.set cur k).load p a r cur with
+        | none => rfl
+        | some v => exact hy _ _
+      · exact hn _ _
   | scan r i b ih => simp [executeMeter,loopMeter_loop,ih,execute]
 
 theorem meter_run (p : Plan) (m : Machine) (a : Access := {}) :

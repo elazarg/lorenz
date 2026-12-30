@@ -60,6 +60,7 @@ inductive Code where
   | finish (e : Wasm.Expr)
   | seq (first second : Code)
   | branch (test : Wasm.Expr) (yes no : Code)
+  | probe (reader i : Nat) (index : Wasm.Expr) (yes no : Code)
   | scan (reader i : Nat) (body : Code)
   deriving DecidableEq, Repr
 
@@ -67,13 +68,13 @@ inductive Code where
 def Code.needsMark : Code → Bool
   | .skip | .stop | .set .. | .emit .. => false
   | .finish .. => true
-  | .seq a b | .branch _ a b => a.needsMark || b.needsMark
+  | .seq a b | .branch _ a b | .probe _ _ _ a b => a.needsMark || b.needsMark
   | .scan _ _ b => b.needsMark
 
 /-- An exit in a nested scan ends that scan alone. -/
 def Code.exits : Code → Bool
   | .stop => true
-  | .seq a b | .branch _ a b => a.exits || b.exits
+  | .seq a b | .branch _ a b | .probe _ _ _ a b => a.exits || b.exits
   | .skip | .set .. | .emit .. | .finish .. | .scan .. => false
 
 def visits (i : Nat) (body : State → Option State) :
@@ -92,6 +93,11 @@ def Code.eval (rs : Stream.Readers) : Code → State → Option State
     if t.stopped then some t else b.eval rs t
   | .branch t y n, s => do
     if (← t.eval s.env) = 0 then n.eval rs s else y.eval rs s
+  | .probe reader i e y n, s => do
+    let k ← e.eval s.env
+    match (Stream.readAt rs reader)[k.toNat]? with
+    | some v => y.eval rs (s.write i v)
+    | none => n.eval rs s
   | .scan reader i body, s => visits i (body.eval rs) (Stream.readAt rs reader) s
 
 end Lorenz.Plugin

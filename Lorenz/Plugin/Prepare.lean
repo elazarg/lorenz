@@ -14,6 +14,9 @@ def Code.scoped (readers slots : Nat) : Code → Bool
   | .emit e | .finish e => readsBelow slots e
   | .seq a b => a.scoped readers slots && b.scoped readers slots
   | .branch t a b => readsBelow slots t && a.scoped readers slots && b.scoped readers slots
+  | .probe r i e a b =>
+    decide (r < readers ∧ 4 + readers ≤ i ∧ i < slots) && readsBelow slots e &&
+      a.scoped readers slots && b.scoped readers slots
   | .scan r i b => decide (r < readers ∧ 4 + readers ≤ i ∧ i < slots) && b.scoped readers slots
 
 structure Prepared (e : Entry) where

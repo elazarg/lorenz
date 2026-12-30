@@ -228,6 +228,27 @@ use `--bytes PATH` and then `--reader-bytes PATH` for each additional
 file. Use a single input format per request. The host checks all file
 lengths and budgets before reading any payload.
 
+## Read a table by index
+
+The [gather plugin](../examples/plugins/gather.lor) reads requested
+positions from a second input. It publishes only when all lookups
+succeed. A missing entry makes the request invalid and leaves the call
+credit unspent.
+
+```sh
+srcTable=examples/plugins/gather.lor
+"$l" compile "$srcTable" "$dir/gather.wasm" --pages 1
+node tools/plugin.mjs "$dir/gather.wasm" 35,17,42,3 --reader 2,0,2 29 10 1 1
+node tools/plugin.mjs "$dir/gather.wasm" 35,17,42,3 --reader 2,4,2 29 10 1 1
+```
+
+The first publishes `[42,35,42]`. The second requests position 4 in
+a four-word table. The guest evaluates an index once and checks it
+against that reader's length as an unsigned word before computing
+the byte offset. Only a hit can load a word and bind the name.
+[Measurements](../experiments/review/lookup/README.md) compare this
+with a scan that breaks at the requested position.
+
 ## Set a portable price
 
 ```text
@@ -343,7 +364,7 @@ A host that needs a deadline must enforce its own.
 
 This target supports ordinary scans of any reader, including nested
 scans, along with word parameters, linked scalar helpers, local
-assignments, conditionals and emissions. A `finish` uses one additional local per function
+assignments, conditionals, checked indexed reads and emissions. A `finish` uses one additional local per function
 for the output checkpoint. Both gates accept sums, products and `bits(n)`. The
 compiler also handles maxima inferred from branches. For example, a
 stream that copies the input or emits two words needs `n + max(n, 2)`
@@ -354,7 +375,7 @@ cannot find a single switch, the guest compares the two values. A
 The guest checks length before evaluating either price. Each expanded
 gate must fit the expression limits of 32,768 nodes and depth 512.
 The input, scratch and 32-bit step ceiling must fit at the declared
-limit. General owning pools, indexed probes, zip and
+limit. General owning pools, zip and
 merge are outside this open target. A closed pool still uses its
 [receipt ABI](Compiler.md). A comma-separated list of decimal words
 on the source command line is limited to 4,096 words. For byte files

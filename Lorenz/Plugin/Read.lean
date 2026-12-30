@@ -74,6 +74,13 @@ private def address (i : Nat) : Parser Unit := do
   constant 2
   tag 0x74
 
+private def loadWord (p : Plan) (cursor reader i : Nat) : Parser Unit := do
+  address cursor
+  tag 0x28
+  count 2
+  count (4 * p.base reader)
+  localSet i
+
 private def increment (i : Nat) : Parser Unit := do
   localGet i
   constant 1
@@ -111,6 +118,17 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     tag 0x05
     commands p cursor (exit+1) n
     tag 0x0b
+  | .probe reader i index y n => do
+    expression index
+    tag 0x22
+    count cursor
+    localGet (lenSlot reader)
+    literal [0x49,0x04,0x40]
+    loadWord p cursor reader i
+    commands p cursor (exit+1) y
+    tag 0x05
+    commands p cursor (exit+1) n
+    tag 0x0b
   | .scan reader i b => do
     constant 0
     localSet cursor
@@ -119,11 +137,7 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     localGet (lenSlot reader)
     literal [0x4f,0x0d]
     count 1
-    address cursor
-    tag 0x28
-    count 2
-    count (4 * p.base reader)
-    localSet i
+    loadWord p cursor reader i
     commands p (cursor+1) 1 b
     increment cursor
     tag 0x0c

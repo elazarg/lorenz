@@ -63,6 +63,8 @@ private def price (n : Nat) : Code → Paths
   | .stop => ⟨1, none⟩
   | .seq a b => (price n a).seq (price n b)
   | .branch e a b => branch (e.cost.ops + 1) (price n a) (price n b)
+  | .probe _ _ e a b =>
+    branch ((probeTest e.cost).ops + 1) ((plain 5).seq (price n a)) (price n b)
   | .scan _ _ b => plain (8 + (price n b).visits n)
   | p => plain (p.cost n).ops
 
@@ -111,11 +113,11 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (n k : Nat
   | skip | set | emit | finish =>
     simp [price, plain_bill]
     exact Nat.add_le_add (Code.spent_le rs _ s le).1 (suffix_le _ _)
-  | stop => simp [Code.meter, suffix, price, bill]
+  | stop => simp [Code.meter, Code.meterWith, suffix, price, bill]
   | seq a b ha hb =>
     rw [price, seq_bill]
     have first := ha s ((price n b).bill k)
-    simp only [Code.meter]
+    rw [Code.meter, Code.meterWith, ← Code.meter]
     cases state : (a.meter rs s).1 with
     | none => simpa [state, suffix] using first
     | some t =>
@@ -128,14 +130,29 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (n k : Nat
   | branch e a b ha hb =>
     rw [price, branch_bill]
     have test := (e.spent_le s.env).1
-    simp only [Code.meter]
+    rw [Code.meter, Code.meterWith, ← Code.meter]
     split
     · simp only [suffix]; omega
     · have left := ha s k
       have right := hb s k
       split <;> simp only [Cost.enter] <;> omega
+  | probe reader i e a b ha hb =>
+    rw [price, branch_bill, seq_bill, plain_bill]
+    have test := (e.spent_le s.env).1
+    rw [Code.meter, Code.meterWith, ← Code.meter]
+    simp only [probeTest]
+    split
+    · simp only [suffix]; omega
+    · split
+      · rename_i v _
+        have hit := ha (s.write i v) k
+        simp only [Cost.enter, probeHit, appendCost]
+        omega
+      · have miss := hb s k
+        simp only [Cost.enter]
+        omega
   | scan reader i b hb =>
-    rw [price, plain_bill, Code.meter]
+    rw [price, plain_bill, Code.meter, Code.meterWith, ← Code.meter]
     have len := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) le
     have visits := visits_le i (b.meter rs) (price n b) hb (Stream.readAt rs reader) s ⟨8,2,2⟩ n len
     exact Nat.add_le_add visits (suffix_le _ _)

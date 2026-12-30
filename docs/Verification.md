@@ -159,6 +159,13 @@ bounds the number of distinct bindings retained by the trace interpreter.
 Repeated writes cannot grow the map beyond the writable slots, even in
 a nested scan. This bound excludes the host representation overhead.
 
+For an indexed read the [memory simulation](../Lorenz/Plugin/Memory.lean)
+relates an unsigned bounds check and the conditional load to a single
+source lookup. A miss cannot read the table. The two paths keep the
+same enclosing scan cursors. [`Stream.Index`](../Lorenz/Stream/Index.lean)
+equates lazy, array-backed lookups with the specification's list indexing
+for the source evaluator, the fuel check and the trace interpreter.
+
 For independent inputs, [`Block.rates_ok`](../Lorenz/Stream/ByReader.lean)
 bounds a pass at every vector of lengths. [`Entry.pass_priced`](../Lorenz/Plugin/Entry.lean)
 relates that charge to actual work and peak scratch. The proof of

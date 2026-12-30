@@ -96,7 +96,7 @@ class _Memory:
                     raise ValueError("uninitialized reader prefix")
                 self.inputs.append(struct.pack(f"<{n}I", *xs[:n]))
 
-    def load(self, address, offset):
+    def load(self, address, offset, reads):
         # An effective address does not wrap at 32 bits. A cursor cannot
         # enter the next reader, even if both prefixes are completely full.
         if address + offset + 4 > self.end:
@@ -108,6 +108,8 @@ class _Memory:
         data = self.inputs[reader]
         if address + disp + 4 > len(data):
             raise ValueError("load outside initialized reader prefix")
+        if reads is not None:
+            reads.append((reader, address + disp))
         return struct.unpack_from("<I", data, address + disp)[0]
 
     def store(self, address, value):
@@ -181,9 +183,10 @@ class Module:
         if self.scratch > min(MASK, 65536 * self.pages):
             raise ValueError("input regions exceed memory")
 
-    def run(self, words, args, accept=True, *, limit=None):
+    def run(self, words, args, accept=True, *, limit=None, reads=None):
         """Use one flat vector or N vectors. Supply the raw guest arguments
         [length0, steps, cells, frames, calls, *other_lengths, *parameters].
+        Pass a list as reads to record each (reader, byte offset within reader).
         """
         if len(args) != self.arity or any(not isinstance(n, int) or not 0 <= n <= MASK for n in args):
             raise ValueError("expected unsigned plugin arguments")
@@ -237,7 +240,7 @@ class Module:
                 stack.append(yes if cond else no)
             elif op == "i32.load":
                 loads += 1
-                stack[-1] = memory.load(stack[-1], arg)
+                stack[-1] = memory.load(stack[-1], arg, reads)
             elif op == "i32.store":
                 stores += 1
                 value = stack.pop()

@@ -70,6 +70,13 @@ theorem Code.eval_scoped {readers slots : Nat} {rs : Stream.Readers} {s t : Stat
     split at arm
     · exact hb safe.2 before arm
     exact ha safe.1.2 before arm
+  | probe r i e a b ha hb =>
+    simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
+    simp only [Code.eval,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
+    obtain ⟨k,_,arm⟩ := run
+    split at arm
+    · exact ha safe.1.2 (before.write safe.1.1.1.2 _) arm
+    exact hb safe.2 before arm
   | scan reader i b body =>
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
     have loop (ys : List Word) (a : State) (ok : a.Scoped readers slots)

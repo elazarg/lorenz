@@ -1,0 +1,19 @@
+// Same validation and result as gather.lor. Locate each requested
+// value with the first matching cursor in a fresh table scan.
+stream gatherValid(mut array dst, array table, array indexes) returns word
+    budget steps 14*len(indexes)*len(table) + 9*len(indexes) + 7
+    width len(indexes)*len(table) {
+  let bad = 0;
+  for i in indexes {
+    let cursor = 0;
+    let found = 0;
+    for value in table {
+      if cursor == i { emit dst value; set found = 1; break; }
+      set cursor = cursor + 1;
+    }
+    if found == 0 { set bad = 1; }
+  }
+  return bad == 0;
+}
+
+plugin gatherValid upto 4096 publish with quota(Calls);

@@ -66,7 +66,8 @@ The caller's `upto` still limits the requested output allocation.
   visible only in the comparison. See `examples/merge.lor`.
 - `if index x = i in table { emit dst x; } else { set misses = misses + 1; }`
   binds the word at the zero-based index in the success branch. An invalid
-  index follows the else branch. See `examples/gather.lor`.
+  index follows the else branch. See `examples/gather.lor` or the
+  [compiled lookup example](Plugins.md#read-a-table-by-index).
 
 New bindings last until the end of their block. Active bindings cannot be
 shadowed. The parser allows 64 parameters after the destination, 16 block

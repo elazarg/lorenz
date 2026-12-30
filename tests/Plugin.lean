@@ -142,7 +142,30 @@ private def multiple : IO Unit := do
   let (denied,fee) := attempt [1,9,3] steps 14 closed
   check (decide (denied = some ⟨0,none⟩) && fee.ops == 20) "length gate skipped middle reader"
 
+private def lookup : IO Unit := do
+  let file := "examples/plugins/gather.lor"
+  let text ← IO.FS.readFile file
+  let some client := Plugin.client? ⟨file,[(file,text)]⟩ | throw (IO.userError "loading gather")
+  let c ← IO.ofExcept (prepare client.parsed)
+  let p := c.plan
+  let bytes := Emit.module p
+  let _ ← IO.ofExcept (certify c bytes)
+  -- A hit must read exactly the requested table position. An invalid
+  -- index must never touch the table, even if shifting it would wrap.
+  let attempt := fun k load store =>
+    let mem : Memory.Words := fun i => if i = p.limit then k else 53
+    let allowed : Memory.Access := ⟨fun i => i == p.limit || load i, store⟩
+    Memory.invokeMeter p bytes mem [3,1] 17 5 1 1 [] (fun _ => true) allowed
+  let yes := attempt 2 (· == 2) (· == p.scratch)
+  check (decide (yes.1 = some ⟨4,some [53]⟩)) "indexed load used an unexpected address"
+  check ((attempt 2 (fun _ => false) (fun _ => true)).1.isNone) "lookup skipped its load"
+  check ((attempt 2 (· == 2) (fun _ => false)).1.isNone) "lookup skipped its store"
+  for k in [3, 1073741824, 4294967295] do
+    let no := attempt k (fun _ => false) (fun _ => false)
+    check (decide (no.1 = some ⟨1,none⟩) && no.2.ops < yes.2.ops) "miss touched memory or published"
+
 def main : IO Unit := do
+  lookup
   multiple
   early
   prices

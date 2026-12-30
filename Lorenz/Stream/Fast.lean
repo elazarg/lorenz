@@ -1,4 +1,5 @@
 import Lorenz.Stream.Sound
+import Lorenz.Stream.Index
 
 /-!
 # Executing stream passes
@@ -6,6 +7,7 @@ import Lorenz.Stream.Sound
 Compile each block once before the first visit. A scan closes over its
 visit count and its body, so a nested scan need not recompute reader
 lengths. A break bypasses both the next advance and the remaining visits.
+All indexed probes share one lazy lookup table for the pass.
 
 Every stream instruction charges only steps. Accumulate their sum and
 construct the full usage once, at the end of the pass.
@@ -28,9 +30,10 @@ private def follow (x y : Exec) : Exec := fun f n =>
 @[macro_inline] private def guarded (exits : Bool) (x : Exec) : Exec :=
   if exits then fun f n => if f.stopped then (f, n) else x f n else x
 
-@[macro_inline] private def branch (rs : Readers) (g : Test) (x y : Exec) : Exec :=
+@[macro_inline] private def branch (rs : Readers) (cache : Index rs) (g : Test) (x y : Exec) : Exec :=
   let cost := g.cost
-  fun f n => match g.choose rs f with
+  let choose := cache.choose g
+  fun f n => match choose f with
     | .inl t => x t (n + cost)
     | .inr t => y t (n + cost)
 
@@ -42,20 +45,20 @@ private def loop (exits : Bool) (visit : Exec) : Nat → Exec
       loop exits visit left r.1 r.2
 
 /-- Compute the need for a guard while traversing the block once. -/
-private def compile (rs : Readers) : Block → Bool × Exec
+private def compile (rs : Readers) (cache : Index rs) : Block → Bool × Exec
   | .skip => (false, fun f n => (f, n))
   | .step a => ((Block.step a).exits, step a)
   | .seq a b =>
-    let x := compile rs a
-    let y := compile rs b
+    let x := compile rs cache a
+    let y := compile rs cache b
     if x.1 then (true, follow x.2 (guarded true y.2))
     else (y.1, follow x.2 y.2)
   | .branch g a b =>
-    let x := compile rs a
-    let y := compile rs b
-    (x.1 || y.1, branch rs g x.2 y.2)
+    let x := compile rs cache a
+    let y := compile rs cache b
+    (x.1 || y.1, branch rs cache g x.2 y.2)
   | .scan s b =>
-    let body := compile rs b
+    let body := compile rs cache b
     let visit := follow (step (.advance s)) body.2
     let visits := loop body.1 visit (s.visits rs)
     (false, follow (step (.enter (s.inputs rs))) (follow visits (step .leave)))
@@ -90,9 +93,9 @@ private theorem Correct.guard (a : Correct x p) (exits : Bool) :
   · exact a f k n
 
 private theorem branch_ok (rs : Readers) (g : Test) (a : Correct x p) (b : Correct y q) :
-    Correct (branch rs g x y) (.seq (.prim (.test rs g)) (.branch p q)) := by
+    Correct (branch rs (cached rs) g x y) (.seq (.prim (.test rs g)) (.branch p q)) := by
   intro f k n
-  simp only [Prog.run, Prog.thenRun, sem, branch]
+  simp only [Prog.run, Prog.thenRun, sem, branch, Index.choose_eq]
   cases g.choose rs f with
   | inl t =>
     obtain ⟨u, first, charged⟩ := a t ((Usage.tick g.cost).cells.remaining k) (n + g.cost)
@@ -119,7 +122,7 @@ private theorem loop_ok (a : Correct x p) (exits : Bool) (left : Nat) :
       exact ok
 
 private theorem compile_ok (rs : Readers) (b : Block) :
-    (compile rs b).1 = b.exits ∧ Correct (compile rs b).2 (b.code rs) := by
+    (compile rs (cached rs) b).1 = b.exits ∧ Correct (compile rs (cached rs) b).2 (b.code rs) := by
   induction b with
   | skip => exact ⟨rfl, fun _ _ _ => ⟨0, rfl, rfl⟩⟩
   | step a => exact ⟨rfl, step_ok a⟩
@@ -137,7 +140,7 @@ private theorem compile_ok (rs : Readers) (b : Block) :
     exact (step_ok (.enter (s.inputs rs))).seq (visits.seq (step_ok .leave))
 
 def eval (rs : Readers) (b : Block) (f : Frame) : Frame × Usage :=
-  let (out, ticks) := (compile rs b).2 f 0
+  let (out, ticks) := (compile rs (cached rs) b).2 f 0
   (out, .tick ticks)
 
 theorem eval_eq (rs : Readers) (b : Block) (f : Frame) (k : Nat) :

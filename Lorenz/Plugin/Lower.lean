@@ -27,7 +27,8 @@ def lower (slot : String → Option Nat) : Stream.Block → Except String Code
   | .branch (.cond e) y n => do
     return .branch (← lowerExpr slot e) (← lower slot y) (← lower slot n)
   | .branch .running _ _ => .error "stream plugin does not support explicit running tests"
-  | .branch (.probe ..) _ _ => .error "stream plugin does not support indexed probes"
+  | .branch (.probe reader e key) y n => do
+    return .probe reader (← localSlot slot key) (← lowerExpr slot e) (← lower slot y) (← lower slot n)
   | .scan (.each reader key) b => do return .scan reader (← localSlot slot key) (← lower slot b)
   | .scan _ _ => .error "stream plugin scans require a single loop variable"
 
@@ -192,7 +193,26 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
       exact ⟨r,finish,hr,cr.trans ct,fun h => by simp [Stream.Block.exits,hExit h]⟩
   | branch g y n hy hn =>
     cases g with
-    | probe | running => contradiction
+    | running => contradiction
+    | probe reader e key =>
+      rw [lower] at ok
+      obtain ⟨i,hs,tail⟩ := passed ok
+      obtain ⟨t,he,tail⟩ := passed tail
+      obtain ⟨p,hp,tail⟩ := passed tail
+      obtain ⟨q,hq,done⟩ := passed tail
+      cases done
+      intro s f known k active
+      let rest := (Usage.tick (Stream.Test.probe reader e key).cost).cells.remaining k
+      simp only [Stream.Block.code,Prog.run,Prog.thenRun,Stream.sem,Stream.Test.choose,
+        Code.eval,lowerExpr_sound he f.env s.env known.2.1,bind,Option.bind_some]
+      cases hit : (Stream.readAt rs reader)[(e.eval f.env).toNat]? with
+      | none =>
+        obtain ⟨r,run,hr,cr,exit⟩ := hn hq s f known rest active
+        exact ⟨r,run,hr,cr,fun h => by simp [Stream.Block.exits,exit h]⟩
+      | some v =>
+        have ready := known.write inj (localSlot_ok hs) v
+        obtain ⟨r,run,hr,cr,exit⟩ := hy hp _ _ ready rest active
+        exact ⟨r,run,hr,cr,fun h => by simp [Stream.Block.exits,exit h]⟩
     | cond e =>
       rw [lower] at ok
       obtain ⟨t,he,tail⟩ := passed ok

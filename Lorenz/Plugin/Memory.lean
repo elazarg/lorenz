@@ -383,9 +383,58 @@ private theorem visits_sound {reader i : Nat} {b : Code}
         intro a watch
         simpa only [visitBody a watch,halted,Bool.false_eq_true,ite_false] using finish a watch
 
+/-- The tee writes the temporary on both paths. A miss does no load, even
+for an index whose byte shift would wrap. Both arms can reuse the temporary. -/
+private theorem probe_sound {reader i : Nat} {e : Wasm.Expr} {y n : Code}
+    (high : d.p.first ≤ cur) (inside : cur < d.p.locals) (valid : reader < d.p.readers)
+    (binding : 4 + d.p.readers ≤ i ∧ i < d.p.slots) (read : readsBelow d.p.slots e = true)
+    (yes : Sim d cur (y.meter d.rs) (fun a => executeMeter d.p a y cur))
+    (no : Sim d cur (n.meter d.rs) (fun a => executeMeter d.p a n cur)) :
+    Sim d cur ((Code.probe reader i e y n).meter d.rs)
+      (fun a => executeMeter d.p a (.probe reader i e y n) cur) := by
+  intro s r fee run
+  rw [Code.meter,Code.meterWith,← Code.meter] at run
+  cases value : e.eval s.env with
+  | none => simp [value] at run
+  | some k =>
+    have saved (m : Machine) : Keeps d.p cur m (m.set cur k) :=
+      Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,inside⟩)
+    cases lookup : (Stream.readAt d.rs reader)[k.toNat]? with
+    | none =>
+      have miss := Nat.not_lt.mpr (List.getElem?_eq_none_iff.mp lookup)
+      simp only [value,lookup,Prod.mk.injEq] at run
+      obtain ⟨done,rfl⟩ := run
+      obtain ⟨size,exec⟩ := no (s := s) (r := r) (fee := (n.meter d.rs s).2) (Prod.ext done rfl)
+      refine ⟨size,?_⟩
+      intro m known _ fits
+      have tee := known.cursor d.reserved high k
+      obtain ⟨t,ok,kept,finish⟩ := exec tee trivial fits
+      refine ⟨t,ok,(saved m).trans kept,?_⟩
+      intro a watch
+      simp only [executeMeter,eval_eq read known.locals,value,spent_eq read known.locals,
+        length_eq tee valid,ite_eq_right miss,finish a watch]
+    | some v =>
+      have hit := (List.getElem?_eq_some_iff.mp lookup).choose
+      simp only [value,lookup,Prod.mk.injEq] at run
+      obtain ⟨done,rfl⟩ := run
+      obtain ⟨size,exec⟩ := yes (s := s.write i v) (r := r)
+        (fee := (y.meter d.rs (s.write i v)).2) (Prod.ext done rfl)
+      refine ⟨size,?_⟩
+      intro m known _ fits
+      have tee := known.cursor d.reserved high k
+      obtain ⟨t,ok,kept,finish⟩ := exec (tee.set binding v) trivial fits
+      have write : Keeps d.p cur (m.set cur k) ((m.set cur k).set i v) :=
+        Keeps.set _ _ _ (.inl (Nat.le_of_lt binding.2))
+      refine ⟨t,ok,(saved m).trans (write.trans kept),?_⟩
+      intro a watch
+      have load : (m.set cur k).load d.p a reader cur = some v :=
+        load_eq tee watch valid (by simpa [Machine.set,Wasm.store] using lookup)
+      simp only [executeMeter,eval_eq read known.locals,value,spent_eq read known.locals,
+        length_eq tee valid,ite_eq_left hit,load,finish a watch]
+
 private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p.readers d.p.slots = true)
     (marks : b.needsMark = true → d.p.body.needsMark = true)
-    (high : d.p.first ≤ cur) (space : cur + b.scans ≤ d.p.locals) :
+    (high : d.p.first ≤ cur) (space : cur + b.temps ≤ d.p.locals) :
     Sim d cur (b.meter d.rs) (fun a => executeMeter d.p a b cur) := by
   induction b generalizing cur with
   | skip =>
@@ -401,7 +450,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
   | set i e =>
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
     intro s r fee run
-    simp only [Code.meter,Code.eval,Prod.mk.injEq] at run
+    simp only [Code.meter,Code.meterWith,Code.eval,Prod.mk.injEq] at run
     obtain ⟨one,rfl⟩ := run
     obtain ⟨v,value,rfl⟩ := Option.map_eq_some_iff.mp one
     refine ⟨Nat.le_refl _,?_⟩
@@ -411,7 +460,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     simp [executeMeter,execute,eval_eq safe.2 known.locals,spent_eq safe.2 known.locals,value]
   | emit e =>
     intro s r fee run
-    simp only [Code.meter,Code.eval,Prod.mk.injEq] at run
+    simp only [Code.meter,Code.meterWith,Code.eval,Prod.mk.injEq] at run
     obtain ⟨one,rfl⟩ := run
     obtain ⟨v,value,rfl⟩ := Option.map_eq_some_iff.mp one
     refine ⟨Nat.le_max_left ..,?_⟩
@@ -432,7 +481,7 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
       rfl
   | finish e =>
     intro s r fee run
-    simp only [Code.meter,Code.eval,Prod.mk.injEq] at run
+    simp only [Code.meter,Code.meterWith,Code.eval,Prod.mk.injEq] at run
     obtain ⟨one,rfl⟩ := run
     obtain ⟨v,value,rfl⟩ := Option.map_eq_some_iff.mp one
     have enabled := marks rfl
@@ -446,11 +495,11 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
       have read : readsBelow d.p.slots e = true := safe
       simp [executeMeter,execute,eval_eq read known.locals,spent_eq read known.locals,value]
   | seq x y hx hy =>
-    rw [Code.scans] at space
+    rw [Code.temps] at space
     rw [Code.needsMark,Bool.or_eq_true] at marks
     obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp safe
     intro s r fee run
-    rw [Code.meter] at run
+    rw [Code.meter,Code.meterWith,← Code.meter] at run
     generalize one : x.meter d.rs s = pair at run
     rcases pair with ⟨(_ | u),c⟩
     · simp at run
@@ -476,12 +525,12 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
       intro a watch
       simp [executeMeter,chain,executeT a watch,ht.stop,halt,executeW a watch]
   | branch e x y hx hy =>
-    rw [Code.scans] at space
+    rw [Code.temps] at space
     rw [Code.needsMark,Bool.or_eq_true] at marks
     simp only [Code.scoped,Bool.and_eq_true] at safe
     obtain ⟨⟨read,left⟩,right⟩ := safe
     intro s r fee run
-    rw [Code.meter] at run
+    rw [Code.meter,Code.meterWith,← Code.meter] at run
     cases value : e.eval s.env with
     | none => simp [value] at run
     | some v =>
@@ -504,8 +553,16 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
       have taken := finish a watch
       dsimp only at taken
       simp only [executeMeter,eval_eq read known.locals,value,spent_eq read known.locals,taken]
+  | probe reader i e y n hy hn =>
+    rw [Code.temps] at space
+    rw [Code.needsMark,Bool.or_eq_true] at marks
+    simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
+    obtain ⟨⟨⟨⟨valid,binding⟩,read⟩,left⟩,right⟩ := safe
+    exact probe_sound high (by omega) valid binding read
+      (hy cur left (fun yes => marks (.inl yes)) high (by omega))
+      (hn cur right (fun yes => marks (.inr yes)) high (by omega))
   | scan reader i b ih =>
-    rw [Code.scans] at space
+    rw [Code.temps] at space
     simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
     have inside : cur < d.p.locals := by omega
     intro s r fee run

@@ -85,6 +85,10 @@ def main : IO Unit := do
   let gather ← exampleFile "gather"
   checkPass gather [[42,11],[1,3,0]] [] [11,42] 1 3 29
   checkPass gather [[],[0,4294967295]] [] [] 2 2 21
+  for inputs in [([[4,5,6],[2,0,2]] : Readers), [[],[0,4294967295]], [[9],[1,0,1]]] do
+    let used := (gather.pass inputs []).2.steps.peak
+    unless gather.fitsSteps inputs [] used && !gather.fitsSteps inputs [] (used-1) do
+      throw (IO.userError "indexed stream changed the exact fuel threshold")
   let zip ← inlineStream "stream dot(mut array d, array a, array b, word base) returns word steps infer {
     let sum = base;
     for x in a, y in b { emit d x * y; set sum = sum + x * y; }

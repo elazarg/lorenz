@@ -18,6 +18,10 @@ private def inc (out : ByteArray) (i : Nat) :=
   localSet ((lit (getLocal out i) 1).push 0x6a) i
 private def address (out : ByteArray) (i : Nat) := (lit (getLocal out i) 2).push 0x74
 
+private def loadWord (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
+  let read := putNat (address out cur ++ ByteArray.mk #[0x28,2]) (4 * p.base reader)
+  localSet read i
+
 /-- A scan's exit label lies immediately outside its loop label.
 Every enclosing conditional within the scan adds one to its index. -/
 private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteArray
@@ -38,12 +42,18 @@ private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteAr
     let start := ((test.encode out).push 0x04).push 0x40
     let other := (body p (exit+1) yes cur start).push 0x05
     (body p (exit+1) no cur other).push 0x0b
+  | .probe reader i index yes no, cur, out =>
+    -- Compare the unsigned word before shifting it to a byte address.
+    let saved := putNat ((index.encode out).push 0x22) cur
+    let test := getLocal saved (lenSlot reader) ++ ByteArray.mk #[0x49,0x04,0x40]
+    let hit := loadWord p test cur reader i
+    let other := (body p (exit+1) yes cur hit).push 0x05
+    (body p (exit+1) no cur other).push 0x0b
   | .scan reader i b, cur, out =>
     let init := localSet (lit out 0) cur
     let start := init ++ ByteArray.mk #[0x02,0x40,0x03,0x40]
     let test := getLocal (getLocal start cur) (lenSlot reader) ++ ByteArray.mk #[0x4f,0x0d,1]
-    let read := putNat (address test cur ++ ByteArray.mk #[0x28,2]) (4 * p.base reader)
-    let visit := body p 1 b (cur+1) (localSet read i)
+    let visit := body p 1 b (cur+1) (loadWord p test cur reader i)
     inc visit cur ++ ByteArray.mk #[0x0c,0,0x0b,0x0b]
 
 private def exitIf (out : ByteArray) (status : Nat) :=

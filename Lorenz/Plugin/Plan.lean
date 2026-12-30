@@ -11,10 +11,13 @@ use the next local for the mark. Each active scan has one cursor.
 -/
 namespace Lorenz.Plugin
 
-def Code.scans : Code → Nat
+/-- A scan keeps its cursor through its body. A checked index frees
+its temporary before entering either arm, so both arms can reuse it. -/
+def Code.temps : Code → Nat
   | .skip | .stop | .set .. | .emit .. | .finish .. => 0
-  | .seq a b | .branch _ a b => max a.scans b.scans
-  | .scan _ _ b => b.scans + 1
+  | .seq a b | .branch _ a b => max a.temps b.temps
+  | .probe _ _ _ y n => max 1 (max y.temps n.temps)
+  | .scan _ _ b => b.temps + 1
 
 structure Plan where
   readers : Nat
@@ -36,10 +39,10 @@ def Plan.base (p : Plan) (r : Nat) := r * p.limit
 def Plan.scratch (p : Plan) := p.readers * p.limit
 
 /-- Multiple inputs need a temporary for the maximum length before admission. -/
-def Plan.top (p : Plan) := if p.readers ≤ 1 then 0 else p.first + p.body.scans
+def Plan.top (p : Plan) := if p.readers ≤ 1 then 0 else p.first + p.body.temps
 
 def Plan.locals (p : Plan) :=
-  p.first + p.body.scans + (if p.readers ≤ 1 then 0 else 1)
+  p.first + p.body.temps + (if p.readers ≤ 1 then 0 else 1)
 
 def Plan.overhead (p : Plan) := if p.readers ≤ 1 then 0 else 2 + 6 * (p.readers-1)
 
