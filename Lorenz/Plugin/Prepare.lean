@@ -2,6 +2,7 @@ import Lorenz.Plugin.Layout
 import Lorenz.Plugin.Lower
 import Lorenz.Plugin.Optimize
 import Lorenz.Plugin.Countdown
+import Lorenz.Plugin.Unroll
 import Lorenz.Plugin.GateEnv
 
 /-! Resolve variables, budget formulas and memory layout once.
@@ -98,18 +99,31 @@ def prepareCountdown (e : Entry) : Except String (Prepared e) :=
   prepareWith e (fun p => p.countdown.optimize) fun p rs s =>
     (p.countdown.optimize_correct rs s).trans (p.countdown_correct rs s)
 
+def prepareUnrolled (e : Entry) : Except String (Prepared e) :=
+  prepareWith e (fun p => p.countdown.optimize.unroll) fun p rs s =>
+    (p.countdown.optimize.unroll_correct rs s).trans
+      ((p.countdown.optimize_correct rs s).trans (p.countdown_correct rs s))
+
 private def hasCountdown : Stream.Block → Bool
   | .step (.countDown _) => true
   | .seq a b | .branch _ a b => hasCountdown a || hasCountdown b
   | .scan _ b => hasCountdown b
   | _ => false
 
+private def hasLiteral : Stream.Block → Bool
+  | .scan (.times _) (.seq (.step (.countDown _)) b) => hasLiteral b
+  | .scan (.times n) b => (n = 0 || (2 ≤ n && n ≤ 8)) || hasLiteral b
+  | .scan _ b => hasLiteral b
+  | .seq a b | .branch _ a b => hasLiteral a || hasLiteral b
+  | _ => false
+
 /-- Generation and independent replay admit the same implementations.
-Skip the extra candidate when the source contains no dynamic repeat. -/
+Only consider repeated-loop variants when a stage contains a candidate. -/
 def implementations (baseline : Bool) (body : Stream.Block) :
     List ((e : Entry) → Except String (Prepared e)) :=
   if baseline then [prepare] else
   let common := [prepare,prepareOptimized,preparePredicated]
-  if hasCountdown body then common ++ [prepareCountdown] else common
+  let counted := if hasCountdown body then common ++ [prepareCountdown] else common
+  if hasLiteral body then counted ++ [prepareUnrolled] else counted
 
 end Lorenz.Plugin

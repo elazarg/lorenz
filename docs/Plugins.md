@@ -607,9 +607,12 @@ branch simplifications, and a plan that combines matching writes using
 `select`. For a computed repeat, a [checked countdown](../Lorenz/Plugin/Countdown.lean)
 can replace the static cursor and the separate test of the remaining
 count. The compiler checks the initial word bound and rechecks that
-the body preserves the private counter. The plans are ranked by the
-chosen cost (`--min ops` by
-default) and break ties by the remaining costs, starting with operations
+the body preserves the private counter. For two to eight literal
+visits, the compiler can [expand](../Lorenz/Plugin/Unroll.lean) a body
+without nested loops, up to 512 syntax nodes after copying. It keeps
+one exit around the copies so a `break` skips the remaining visits.
+Plans are ranked by the chosen cost (`--min ops` by default). The
+remaining costs break ties, starting with operations
 and bytes. Use `--baseline` to reproduce the reference bytes. The source
 gates are identical. Every generated module must
 pass the independent instruction reader. If none fit, the search
@@ -632,6 +635,20 @@ a branch, yielding 312 bytes. The two modules have the same operation
 ceiling. The [comparison](../experiments/review/OPTIMIZE.md) includes a
 case where `--min bytes` and `--min ops` choose different instructions for
 the same conditional.
+
+For the [integer encoder](../examples/plugins/varint.lor), a 350-byte
+limit keeps the 308-byte loop. A 350,000-instruction deployment limit
+selects a 443-byte expansion. Both builds reserve 77 steps, six cells,
+one frame and one call for a single input word. Both send `[229,142,38]`
+for 624485. No current plan fits both limits together.
+
+```sh
+integer=examples/plugins/varint.lor
+"$l" compile "$integer" "$dir/tiny.wasm" --bytes 350
+"$l" compile "$integer" "$dir/fast-int.wasm" --ops 350000
+node tools/plugin.mjs "$dir/tiny.wasm" 624485 77 6 1 1
+node tools/plugin.mjs "$dir/fast-int.wasm" 624485 77 6 1 1
+```
 
 ## Change the provider without editing the client
 

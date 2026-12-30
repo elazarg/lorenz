@@ -48,7 +48,8 @@ The second table distinguishes executed source steps from guest instructions.
 | RLE 8 repeat | 2,637 | 320 | 319 | 1 | 11,634 | 593,006 |
 | ULEB128 ladder | 3,911 | 384 | 408 | 1 | 7,021 | 297,615 |
 | ULEB128 repeat baseline | 4,487 | 384 | 319 | 1 | 10,861 | 461,415 |
-| ULEB128 repeat | 4,487 | 384 | 308 | 1 | 9,837 | 417,735 |
+| ULEB128 repeat compact | 4,487 | 384 | 308 | 1 | 9,837 | 417,735 |
+| ULEB128 repeat | 4,487 | 384 | 443 | 1 | 8,109 | 344,025 |
 | RLE 255 by bits | 34,957 | 16,384 | 4,921 | 2 | 150,130 | 295,520 |
 | RLE 255 repeat baseline | 65,869 | 8,256 | 336 | 1 | 393,971 | 775,581 |
 | RLE 255 repeat | 65,869 | 8,256 | 325 | 1 | 296,178 | 583,052 |
@@ -63,7 +64,8 @@ The second table distinguishes executed source steps from guest instructions.
 | RLE 8 repeat | 877 | 1,317 | 1,709 | 2,642 | 4,658 | 6,674 |
 | ULEB128 ladder | 583 | 2,101 | 3,911 | 1,901 | 4,196 | 7,021 |
 | ULEB128 repeat baseline | 775 | 2,386 | 4,231 | 2,477 | 6,206 | 10,861 |
-| ULEB128 repeat | 775 | 2,386 | 4,231 | 2,477 | 5,762 | 9,837 |
+| ULEB128 repeat compact | 775 | 2,386 | 4,231 | 2,477 | 5,762 | 9,837 |
+| ULEB128 repeat | 775 | 2,386 | 4,231 | 2,477 | 4,844 | 8,109 |
 | RLE 255 by bits | 1,613 | 5,797 | 17,869 | 2,770 | 21,598 | 75,922 |
 | RLE 255 repeat baseline | 877 | 9,237 | 33,325 | 2,931 | 53,127 | 197,907 |
 | RLE 255 repeat | 877 | 9,237 | 33,325 | 2,642 | 40,298 | 148,946 |
@@ -80,10 +82,11 @@ and check that the body leaves it alone. With the same source quote,
 the selected module takes 319 bytes and allows 593,006 operations.
 The eight-site ladder still has a lower instruction ceiling.
 
-Unrolling the four literal visits is a candidate when instruction limits
-dominate. The hand-written ULEB128 ladder saves 2,816 guest instructions
-at the 64-word ceiling for 100 additional bytes. This is evidence for
-trying a second checked build. It does not prove the same saving for
-a compiler transformation. The 255-word control illustrates the cost of
-expanding a larger bound. Any change of build must preserve the original
-source grant even when a hand-written control has a cheaper source price.
+The solver can [expand](../../Lorenz/Plugin/Unroll.lean) the four literal
+visits with their shared early exit. Choosing the default operation goal
+over `--min bytes` saves 1,728 guest instructions at the 64-word ceiling
+for 135 additional bytes. The measured saving ranges from zero for all
+one-byte encodings to 1,728 for all five-byte encodings. Both versions
+retain the exact same source grant and work. The hand-written ladder
+still has a cheaper source price. Expansion is limited to small, loop-free
+bodies. The 255-word control shows why a larger bound deserves a loop.

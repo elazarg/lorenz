@@ -67,9 +67,9 @@ def snapshot(words, seed):
     return out
 
 
-def check(tmp, source, limit, price, reference, cases, bulk=()):
-    wasm = tmp / (source.stem + ".wasm")
-    meter, bill = compile_checked(source, wasm, 1, limit=limit)
+def check(tmp, source, limit, price, reference, cases, bulk=(), *, limits=()):
+    wasm = tmp / (source.stem + (limits[0] if limits else "") + ".wasm")
+    meter, bill = compile_checked(source, wasm, 1, extra=limits, limit=limit)
     rows, replies = [], []
 
     def test(words, params, trace):
@@ -186,8 +186,14 @@ def main():
         check(tmp, REPEAT, 3276, lambda n: (41*n+13, 5*n), unpack,
               [(data, []) for data in pairs], small + [[8, MASK]*1638])
         edges = [v for k in (7, 14, 21, 28) for v in (2**k-1, 2**k)]
-        check(tmp, VARINT, 2730, lambda n: (70*n+7, 6*n), leb128,
-              [([], []), (edges, []), ([0, 1, 624485, MASK], [])], [[MASK]*2730])
+        samples = [([], []), (edges, []), ([0, 1, 624485, MASK], [])]
+        for goal, cap in [("ops", ("--ops", 350000)), ("bytes", ("--bytes", 350))]:
+            bill = check(tmp, VARINT, 2730, lambda n: (70*n+7, 6*n), leb128,
+                         samples, [[MASK]*2730], limits=cap)
+            assert bill == report(invoke("target", VARINT, "--min", goal))
+            assert bill[goal] <= cap[1]
+        no_fit = invoke("target", VARINT, "--ops", 350000, "--bytes", 350, reject=True)
+        expect("exceeds target limits", no_fit)
 
 
 if __name__ == "__main__":
