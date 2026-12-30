@@ -33,7 +33,7 @@ checked execution. A failed parse may still have written scratch.
 
 [Node and the independent meter](../../tests/plugins.py) agreed on 1,857
 requests per provider. [Talos and WABT](../compiler/talos/README.md)
-now replay 838 calls across the open programs. The first 32 cover these
+also replay these open programs. The first 32 calls cover these
 two decoders, including a refusal, an empty publication and a length above
 the limit. Later cases exercise provider swaps, two private helpers,
 counted loops, unequal input lengths and writes to earlier scratch words.
@@ -291,6 +291,24 @@ vacuous. The [new test](../../tests/Algebra.lean) needs the fact
 `x < k` to prove `x % k = x` on each arm. The 15-split control passes
 and 16 splits exhaust the configured depth.
 
+## Can archived clients still buy the same work?
+
+The [plugin study](../../trials/05-plugins/RESULTS.md) saved each
+author's source and a quote at 100 words. The [offline replay](replay_plugins.py)
+reads the last passing reply in each session. It calculates the grants
+from the saved client formulas, checks the quote at every tested length
+and compares the 100-word quote with the archive. Swaps use the original
+client unchanged.
+
+With the Linux x86-64 checker at `eea7f04` all 42 builds and all 42
+replacements passed both seeded sets. Node executed 132,714 requests
+on the examples the scorer could show an author and 132,330 on the
+held-out examples. These include denials one step or cell below the
+price and runs without a call credit. The nine original designs also
+passed their 143 author-supplied examples. The trial saved no binaries
+or full input traces. The replay recompiles the sources and regenerates
+the inputs. It involves no new author sessions.
+
 ## Does bulk append need a new growth contract?
 
 A copy stream already publishes `width len(src)`. When the caller
@@ -403,6 +421,7 @@ fixed=$(mktemp -d)
 git archive 68d08a0 examples lib | tar -x -C "$fixed"
 python3 -B "$review/scope.py" --corpus "$fixed" --details
 python3 -B "$review/publication.py"
+python3 -B "$review/replay_plugins.py"
 python3 -B "$review/locals.py"
 python3 -B "$review/reuse.py"
 python3 -B "$review/distance.py"
