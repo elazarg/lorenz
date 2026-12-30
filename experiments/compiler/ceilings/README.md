@@ -1,9 +1,16 @@
 # Prove a guest instruction ceiling from Wasm bytes
 
-A host can ask for a proof before deciding how many guest instructions
-to reserve. This experiment takes ordinary integer Wasm. It needs the
-bytes, the name `run` and a public upper limit for the first argument.
-It needs no source code, assumed loop counts or fixed input data.
+This source-tree experiment checks a restricted subset of integer Wasm.
+Supply the bytes, the export `run` and an upper limit for its first
+argument. It needs no source code, assumed loop counts or fixed input
+data. The theorem bounds guest instructions, including work on a
+prefix that ends in a trap.
+
+**Scope.** Ten distinct binaries have proofs developed after seeing
+the programs. In the [outside trial](../../review/outside/RESULTS.md)
+the frozen search and checker certified zero of ten existing library
+functions. We retain the proofs and replay tools as a research result.
+The downloadable `lorenz` executable checks programs in its own language.
 
 See [reserving by length](Prices.md), [comparison with Wanalyze](Wanalyze.md)
 and [why Shopify Functions fall outside this model](Host.md).
@@ -29,8 +36,7 @@ Expect a JSON record with the module SHA-256, export `run`, limit
 4,096 and 126,990 guest instructions. The hash identifies the build.
 The theorem embeds **the actual bytes**. Keep the length check in
 the caller, bind the quote to those bytes and use the same instruction
-accounting. The output is an experiment in the source tree. The
-downloaded `lorenz` command checks Lorenz plugins.
+accounting.
 
 To separate search and checking, redirect the output of
 `python3 -B "$tool/propose.py" "$work/frame.wasm" 4096` to a JSON file.

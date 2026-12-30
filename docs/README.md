@@ -61,7 +61,9 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 | [Lean](Lean.md) | Proving laws about Lorenz libraries in Lean |
 | [Refinement](Refinement.md) | From a Lorenz source file to an exact functional proof |
 | [Goal](Goal.md) | The research question and the commitments for 0.1 |
-| [Application roadmap](Roadmap.md) | A compiled workload, its delivery promises and the evidence required at each stage |
+| [Roadmap](Roadmap.md) | What the trials settled and what would justify further development |
+| [Refusal profiles](../experiments/review/partition/README.md) | A real library algorithm, different memory grants and the cost of knowing the payload |
+| [Wasm admission trial](../experiments/review/outside/RESULTS.md) | Ten outside functions compared under proof, fuel and measured estimates |
 | [Rattle](Rattle.md) | Comparison with Anthropic's Rattle |
 | [Research](Research.md) | Related work, evidence about AI authors and real failures, with how each was checked |
 | [Blood](../experiments/compiler/BLOOD.md) | How to check replacement implementations and backend decisions |

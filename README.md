@@ -4,14 +4,20 @@
 [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
 [![Dependencies: none](https://img.shields.io/badge/Lean_dependencies-none-brightgreen)](lake-manifest.json)
 
-**Lorenz checks a WebAssembly plugin's resource budget before the
-plugin reads the input.** Given the input lengths, a host can reserve
-memory, guest instructions and call credits. If the caller grants too
-few steps, cells or frames, the guest returns before loading data or
-calling the host. A shortage of call credits can surface later.
+**Lorenz is a research language for programs that can be refused
+resources.** A successful allocation can start work the caller cannot
+afford. For [closed programs](#when-more-memory-costs-more-steps)
+Lorenz can find every memory interval that pays for a required result.
 
-Try a frame decoder on a single Wasm page. Then change its implementation
-and see why a lower worst-case price can cost more on a particular input.
+For **Lorenz plugins compiled to WebAssembly**, the host can reserve
+memory, guest instructions and call credits from the input lengths.
+Given too few steps, cells or frames, the guest returns before loading
+data or calling the host. A shortage of call credits can surface later.
+
+Try the memory example below, then replace a frame decoder on a
+single Wasm page. A lower worst-case price can cost more on one input.
+See the [roadmap](docs/Roadmap.md) for what the experiments settled and
+why we have paused feature development.
 
 ## Try it
 
@@ -23,6 +29,7 @@ to execute the WebAssembly examples.
 curl -fL https://github.com/elazarg/lorenz/releases/download/nightly/lorenz-linux-x86_64.tar.gz | tar xz
 cd lorenz-linux-x86_64
 lorenz=./lorenz
+"$lorenz" explore examples/ingest.lor 7
 "$lorenz" check examples/plugins/receive.lor
 ```
 
@@ -39,9 +46,46 @@ version. There are no other Lean dependencies.
 git clone https://github.com/elazarg/lorenz && cd lorenz
 lake build lorenz       # the checker alone; `lake build` adds the library proofs
 lorenz=.lake/build/bin/lorenz
+"$lorenz" explore examples/ingest.lor 7
+"$lorenz" check examples/plugins/receive.lor
 ```
 
 </details>
+
+## When more memory costs more steps
+
+The `explore` command shows the exact budget and result of a closed
+program at every memory size from seven cells up.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/budget-dark.svg">
+  <img alt="Minimum steps for one program by memory size. With 7 or 8 cells it needs 49 steps, with 9 or 10 it needs 56, and from 11 up it needs 46. A 50-step budget fails only at 9 and 10." src="docs/assets/budget-light.svg">
+</picture>
+
+This [40-line program](examples/ingest.lor) runs on a 50-step budget with 7 cells
+of memory and with 11. **With 9 cells it is rejected.** The extra memory lets a
+retry succeed, and finishing that work costs more steps. Testing the smallest
+and largest sizes would miss it. Lorenz finds every such interval.
+
+```console
+minimum for cells>=7 draw=56 frames=2
+cells=7..8 draw=49 work=49 peak=7 frames=2 drops=[[99],[42],[11,23]]
+cells=9..10 draw=56 work=56 peak=9 frames=2 drops=[[99],[],[11,23,31]]
+cells=11..inf draw=46 work=46 peak=11 frames=2 drops=[[99],[],[11,23,31]]
+```
+
+`draw` is the exact minimum budget. `drops` is the data the program hands back.
+With 56 steps, every pool of 9 cells or more delivers sample `31`.
+[Related work on gas](docs/Research.md#success-in-separate-budget-ranges-is-already-described-for-ethereum-gas)
+also shows that successful budgets can form separate intervals.
+
+We saw a similar effect in [C++ stable partition](experiments/review/partition/README.md).
+On one batch of 4,096 records the library used 6,144 moves with no
+scratch, 12,289 with half a buffer and 10,241 with a full buffer.
+The input matters. Two other batches of the same length rule out
+every fixed capacity for a 10,500-move promise. Python supplied the
+branch prices from the readiness bits. Lorenz checked the resulting
+resource model.
 
 ## Decode a frame on a budget
 
@@ -97,12 +141,12 @@ suppliers](experiments/review/suppliers/RESULTS.md), all eight proved
 the client's prices. Only two proved the same behavior. Both compiled
 to the reference bytes.
 
-Does an instruction budget alone require a new source language?
-[Ordinary C compiled to Wasm](experiments/review/ceilings/RESULTS.md)
-received lower experimental bounds at every tested payment length.
-The harder question is what a funded call promises to do, including
-what happens when memory or a host request is refused. See the
-[plugin guide](docs/Plugins.md) and the [roadmap](docs/Roadmap.md).
+The download checks Lorenz programs. A separate [source-tree
+experiment](experiments/compiler/ceilings/README.md) proved instruction
+ceilings on ten known Wasm binaries compiled from C. In a [frozen test
+on ten outside library functions](experiments/review/outside/RESULTS.md)
+all ten ran and the checker certified none. We stopped pursuing a
+general Wasm deployment tool.
 
 <details>
 <summary>A larger example with host lookups and a retained audit</summary>
@@ -169,33 +213,7 @@ could not produce.
 </details>
 
 <details>
-<summary>Exact prices for closed programs and other language features</summary>
-
-## When more memory costs more steps
-
-For a closed program Lorenz can find the exact budget and the result
-at every memory size.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/budget-dark.svg">
-  <img alt="Minimum steps for one program by memory size. With 7 or 8 cells it needs 49 steps, with 9 or 10 it needs 56, and from 11 up it needs 46. A 50-step budget fails only at 9 and 10." src="docs/assets/budget-light.svg">
-</picture>
-
-This [40-line program](examples/ingest.lor) runs on a 50-step budget with 7 cells
-of memory and with 11. **With 9 cells it is rejected.** The extra memory lets a
-retry succeed, and finishing that work costs more steps. Testing the smallest
-and largest sizes would miss it. Lorenz finds every such interval.
-
-```console
-$ lorenz explore examples/ingest.lor 7
-minimum for cells>=7 draw=56 frames=2
-cells=7..8 draw=49 work=49 peak=7 frames=2 drops=[[99],[42],[11,23]]
-cells=9..10 draw=56 work=56 peak=9 frames=2 drops=[[99],[],[11,23,31]]
-cells=11..inf draw=46 work=46 peak=11 frames=2 drops=[[99],[],[11,23,31]]
-```
-
-`draw` is the exact minimum budget. `drops` is the data the program hands back.
-With 56 steps, every pool of 9 cells or more delivers sample `31`.
+<summary>Library prices, quotas and compiling a closed program</summary>
 
 ## What you can ask
 
@@ -291,7 +309,7 @@ found no hard skill for two stronger models and a few for a small one. In
 [another](trials/05-plugins/RESULTS.md), the same models built 42 small plugins
 and replaced their libraries without seeing the originals. No person has tried either yet.
 
-**Status:** version 0.1, a research prototype. The language is still changing.
+Version 0.1 is a research prototype. We maintain the compiler and proofs.
 The name honors Edward Lorenz, who showed how a small change in starting
 conditions can flip an outcome.
 

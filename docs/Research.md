@@ -7,14 +7,27 @@ No work we examined computes exact steps, memory and call frames at every
 memory size when an allocation can be refused. Close relatives exist for each
 part, so say "we did not find this combination", never "first".
 
-## What to do first
+## Where the evidence led
 
-1. Cite the Ethereum gas paper, CrossCheck I, Wanalyze, IrisFit and CakeML.
-2. Use Ethereum gas to explain the README chart.
+Update, 30 December 2026. The suggestions below record the original
+review. See the [roadmap](Roadmap.md) for current priorities.
 
-Two earlier suggestions have been followed. Trial 3 was
-[repeated ten times](../trials/03-sampler/runs/opus-5.6/RESULTS.md), and two compiled
-plugins were [replayed in Talos](../experiments/compiler/talos/README.md).
+- The [memory example](../README.md#when-more-memory-costs-more-steps)
+  now links to the gas comparison. A [library algorithm](../experiments/review/partition/README.md)
+  also exhibited separate affordable intervals. A caller able to choose
+  its grant faces a different problem from one that must accept every
+  larger grant.
+- We [repeated Trial 3 ten times](../trials/03-sampler/runs/opus-5.6/RESULTS.md)
+  and [replayed compiled plugins in Talos](../experiments/compiler/talos/README.md).
+  The [supplier trial](../experiments/review/suppliers/RESULTS.md) separated
+  price compatibility from behavioral matching.
+- We [ran Wanalyze](../experiments/compiler/ceilings/Wanalyze.md) on
+  the original ten distinct C binaries. After seeing them we proved
+  [fixed bounds](../experiments/compiler/ceilings/README.md) and three
+  [length formulas](../experiments/compiler/ceilings/Prices.md). The
+  [host check](../experiments/compiler/ceilings/Host.md) and [fresh
+  function trial](../experiments/review/outside/RESULTS.md) ended the
+  case for developing a general Wasm admission tool on this evidence.
 
 ## How far to trust this
 
@@ -174,7 +187,7 @@ Cabral, Antonino and Sampaio (January 2025) define the minimum gas limit over a 
 
 **Suggested action.** Cite it first when introducing the README chart. The difference: there the budget itself is what the program inspects, and the ranges are searched for by running, not computed and proved.
 
-I read the relevant section. [Source](https://arxiv.org/abs/2501.04483)
+I read the relevant section. [Source, page 18](https://arxiv.org/pdf/2501.04483#page=18)
 
 ### Precise peak-memory analysis for bounded loops exists
 

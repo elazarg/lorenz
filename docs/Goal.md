@@ -18,9 +18,11 @@ can be fixed across replacement, even when the client releases each
 array before starting the next call. The linked check can also inspect
 the entire release history.
 
-The [application roadmap](Roadmap.md) puts these questions together in
-a worker that must validate a binary batch, query a snapshot and either
-append a report or account for a refusal.
+The [worker example](../experiments/review/batch/README.md) validates a
+binary batch, queries a snapshot and either appends a report or accounts
+for a refusal. The [roadmap](Roadmap.md) records the decision to pause
+feature development. The following commitments describe the prototype.
+We have yet to show that an outside caller would adopt it.
 
 ## Five commitments for 0.1
 
