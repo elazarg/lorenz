@@ -15,6 +15,8 @@ structure Chain where
   first : Entry
   last : Entry
   extent : last.limit = max first.limit (first.provider.width first.limit)
+  /-- This two-pass view prices the intermediate from reader lengths alone. -/
+  plain : first.wordIndex = none
 
 namespace Chain
 

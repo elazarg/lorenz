@@ -7,10 +7,10 @@ import Lorenz.Plugin.Pipeline.Layout
 Every helper is bounded at its own limit. After the first call, reader
 zero is bounded by the previous pass's published width. All remaining
 external readers still fit the original stride. For a specific request
-we also inspect which readers the linked body actually scans.
+we can use checked word limits and the linked body's actual scans.
 -/
 namespace Lorenz.Plugin.Pipeline
-open Wasm (Cost)
+open Wasm (Cost Word)
 
 /-- All admission tests on the path that enters the first helper. -/
 def checks (p : Plan) : Cost :=
@@ -31,32 +31,33 @@ def bodyCeiling (p : Code) (limit stride : Nat) (prior : Option Nat)
 a tighter estimate than a uniform contract, for instance when only a
 short index vector drives emissions from a large table. This refinement
 affects only the request's guest cost. -/
-def requestWidth (e : Entry) (ns : List Nat) : Nat :=
+def requestWidth (e : Entry) (ns : List Nat) (priced : List Word := []) : Nat :=
   let len := fun i : Nat => ns[i]?.getD 0
-  min (e.provider.widthAt ns) (e.provider.body.priceAt false (Stream.Scan.allowance len))
+  min (e.handoffWidth ns priced) (e.provider.body.priceAt false (Stream.Scan.allowance len))
 
 def Lowered.ceiling {c : Pipeline} (g : Plan) (s : Slots) (b : Buffers) (prior : Option Nat)
-    (shape : Option (List Nat)) : Lowered c → Cost
+    (shape : Option (List Nat)) (priced : List Word) : Lowered c → Cost
   | @Lowered.last e a =>
     let work := bodyCeiling a.plan.body e.limit g.limit prior shape
     (atCall a s b g.pages).settle work 1 1
   | @Lowered.more e _ a rest =>
     let k := e.provider.readers.length
     let work := bodyCeiling a.plan.body e.limit g.limit prior (shape.map (·.take k))
-    let next := shape.map fun ns => requestWidth e (ns.take k) :: ns.drop k
+    let next := shape.map fun ns => requestWidth e (ns.take k) priced :: ns.drop k
     let tail := rest.ceiling g (s.next g.arity a.plan) b.next
-      (some (e.provider.width e.limit)) next
+      (some (e.provider.width e.limit)) next (priced.drop e.provider.params.length)
     (atCall a s b g.pages).forward work tail
 
 namespace Prepared
 variable {c : Pipeline} (a : Prepared c)
 
 def bound : Cost :=
-  appendCost (checks a.gate) (a.code.ceiling a.gate (Slots.start a.gate) c.buffers none none)
+  appendCost (checks a.gate) (a.code.ceiling a.gate (Slots.start a.gate) c.buffers none none [])
 
-def boundAt (ns : List Nat) : Cost :=
+/-- Omit the words for a ceiling independent of the request arguments. -/
+def boundAt (ns : List Nat) (priced : List Word := []) : Cost :=
   appendCost (checks a.gate)
-    (a.code.ceiling a.gate (Slots.start a.gate) c.buffers none (some ns))
+    (a.code.ceiling a.gate (Slots.start a.gate) c.buffers none (some ns) priced)
 
 end Prepared
 end Lorenz.Plugin.Pipeline

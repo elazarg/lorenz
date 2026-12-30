@@ -59,7 +59,7 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
     (mem : Memory.Words) (host : List Word → Bool)
     (len : span (sizes rs) < 2^32) (count : rs.length = r.client.parsed.readers)
     (arity : args.length = r.client.parsed.params)
-    (loaded : r.client.parsed.admitted (sizes rs) (allowance steps cells frames) = true →
+    (loaded : r.client.parsed.admitted (sizes rs) args (allowance steps cells frames) = true →
       Memory.Staged r.plan.gate mem rs) :
     let fee := r.plan.tally rs args steps cells frames calls
     let expected :=
@@ -81,7 +81,7 @@ theorem execute_single {funded : Prop} {expected : Outcome} {guarded : Watch}
     (mem : Memory.Words) (host : List Word → Bool)
     (len : xs.length < 2^32)
     (count : r.client.parsed.readers = 1) (arity : r.client.parsed.params = args.length)
-    (gate : r.client.parsed.admitted [xs.length] (allowance steps cells frames) = true ↔ funded)
+    (gate : r.client.parsed.admitted [xs.length] args (allowance steps cells frames) = true ↔ funded)
     (ran : r.client.parsed.run [xs] args (allowance steps cells frames) calls.toNat host = expected)
     (watched : r.client.parsed.watch r.plan [xs] args = guarded)
     (loaded : funded → Memory.Contains mem 0 xs) :
@@ -123,7 +123,7 @@ theorem execute_pair {stride : Nat} {funded : Prop} {expected : Outcome}
     (n : xs.length < 2^32) (p : ys.length < 2^32)
     (count : r.client.parsed.readers = 2) (arity : r.client.parsed.params = args.length)
     (limit : r.client.parsed.limit = stride)
-    (gate : r.client.parsed.admitted [xs.length,ys.length] (allowance steps cells frames) = true ↔ funded)
+    (gate : r.client.parsed.admitted [xs.length,ys.length] args (allowance steps cells frames) = true ↔ funded)
     (ran : r.client.parsed.run [xs,ys] args (allowance steps cells frames) calls.toNat host = expected)
     (loaded : funded → Memory.Contains mem 0 xs ∧ Memory.Contains mem stride ys) :
     r.Executes xs ys args steps cells frames calls mem host expected := by

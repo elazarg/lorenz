@@ -103,7 +103,7 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
     go {} = expected ∧ go (r.client.parsed.watch r.plan rs args) = expected ∧
       fee.Le (r.certificate.boundAt (sizes rs)) ∧
       (r.certificate.boundAt (sizes rs)).Le bill.toCost := by
-  have stage : r.client.parsed.pipeline.admitted (sizes rs) (allowance steps cells frames) = true →
+  have stage : r.client.parsed.pipeline.admitted (sizes rs) args (allowance steps cells frames) = true →
       Memory.Staged r.plan.gate mem rs := by
     rw [pipeline,Pipeline.admitted_two]
     exact loaded
@@ -115,7 +115,7 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
   rw [← Pipeline.run_two]
   exact ⟨go _ len count arity stage (fun _ => (r.covers rs args).1),
     go _ len count arity stage (fun _ => (r.covers rs args).2),
-    r.certificate.tally_le rs args steps cells frames calls len count arity,cap⟩
+    r.certificate.tally_le rs args steps cells frames calls len count arity [] (.inl rfl),cap⟩
 
 /-- A single external array begins at zero. A denial can be replayed
 without any staging premise. The second stage sees only the retained

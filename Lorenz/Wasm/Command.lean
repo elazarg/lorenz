@@ -40,6 +40,7 @@ structure Invocation where
   lengths : List Nat
   ops : Option Nat
   json : Bool := false
+  words : Option (List Word) := none
 
 structure Options where
   word : Option String
@@ -74,6 +75,7 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   let (args,word) ← take "--word" (rest.erase "--from-header")
   if fromHeader && word.isSome then throw "--from-header requires a named pool, incompatible with --word"
   let (args,sizes) ← take "--lengths" args
+  let (args,values) ← take "--words" args
   let (args,budget) ← take "--request-ops" args
   let json := args.contains "--quote-json"
   if args.count "--quote-json" > 1 then throw "duplicate --quote-json"
@@ -84,7 +86,9 @@ def parse (review : Bool) (args : List String) : Except String Options := do
     if word.isSome || fromHeader then throw "--lengths requires a plugin"
     let ns := (← CLI.parseArray raw).data.map BitVec.toNat
     let ops ← budget.mapM (CLI.natural "request operation limit")
-    invocation := some ⟨ns,ops,json⟩
+    let words ← values.mapM fun csv => return (← CLI.parseArray csv).data
+    invocation := some ⟨ns,ops,json,words⟩
+  else if values.isSome then throw "--words requires --lengths"
   else if budget.isSome then throw "--request-ops requires --lengths"
   let (args,bound) ← take "--result" args
   let mut result := none

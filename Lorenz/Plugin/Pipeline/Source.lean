@@ -76,20 +76,28 @@ theorem parse_sized {root : Modules.Project} {c : Pipeline} (h : parse root = .o
     cases a <;> cases h
     exact parseProgram_sized eq
 
-/-- Compare every stage's public signature and prices. A lower intermediate
-width also lowers the inferred limit of the next stage, so only the
-external limit is compared separately. -/
+/-- Compare each stage's signature and prices, including the word position
+used to cap each handoff. The final stage has no handoff. A lower width
+can lower the next stage's limit, so only the external limit is compared. -/
 private def fits : Pipeline → Pipeline → Bool
   | .last e, .last f => streamFits e.provider f.provider
-  | .more e a, .more f b => streamFits e.provider f.provider && fits a b
+  | .more e a, .more f b =>
+    e.wordIndex == f.wordIndex && (streamFits e.provider f.provider && fits a b)
   | _, _ => false
 
 def covers (a b : Pipeline) : Bool :=
   decide (b.limit ≤ a.limit) && fits a b
 
+private theorem handoff_le {e f : Entry} {ns : List Nat}
+    (index : e.wordIndex = f.wordIndex) (width : e.provider.widthAt ns ≤ f.provider.widthAt ns)
+    (args : List Scalar.Word) : e.handoffWidth ns args ≤ f.handoffWidth ns args := by
+  simp only [Entry.handoffWidth,index]
+  split <;> omega
+
 private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
     a.readers = b.readers ∧ a.params = b.params ∧ a.stages = b.stages ∧
-    ∀ ns, (a.amounts ns).1 ≤ (b.amounts ns).1 ∧ (a.amounts ns).2.Le (b.amounts ns).2 := by
+    ∀ ns args, (a.amounts ns args).1 ≤ (b.amounts ns args).1 ∧
+      (a.amounts ns args).2.Le (b.amounts ns args).2 := by
   induction a generalizing b with
   | last e =>
     cases b with
@@ -97,49 +105,54 @@ private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
     | last f =>
       have sig := (streamFits_sound h).1
       refine ⟨congrArg Signature.readers sig,congrArg Signature.words sig,rfl,?_⟩
-      intro ns
+      intro ns args
       obtain ⟨time,room⟩ := streamFitsAt_sound h ns
       exact ⟨time,Scratch.single_mono room⟩
   | more e a ih =>
     cases b with
     | last => contradiction
     | more f b =>
+      obtain ⟨index,h⟩ := Bool.and_eq_true_iff.mp h
       obtain ⟨head,tail⟩ := Bool.and_eq_true_iff.mp h
       have sig := (streamFits_sound head).1
       have cut : e.provider.readers.length = f.provider.readers.length := congrArg Signature.readers sig
       have words : e.provider.params.length = f.provider.params.length := congrArg Signature.words sig
       obtain ⟨rd,paramsEq,stagesEq,le⟩ := ih tail
       refine ⟨by simp [readers,cut,rd],by simp [params,words,paramsEq],by simp [stages,stagesEq],?_⟩
-      intro ns
+      intro ns args
       let n := f.provider.readers.length
-      obtain ⟨time,width⟩ := streamFitsAt_sound head (ns.take n)
-      have rest := le (e.provider.widthAt (ns.take n) :: ns.drop n)
-      have mono := b.amounts_mono (ns.drop n) width
-      simp only [amounts,cut]
+      let restArgs := args.drop f.provider.params.length
+      obtain ⟨time,room⟩ := streamFitsAt_sound head (ns.take n)
+      have width := handoff_le (e := e) (f := f) (eq_of_beq index) room args
+      have rest := le (e.handoffWidth (ns.take n) args :: ns.drop n) restArgs
+      have mono := b.amounts_mono (ns.drop n) restArgs width
+      simp only [amounts,cut,words]
       exact ⟨Nat.add_le_add time (Nat.le_trans rest.1 mono.1),
         Scratch.prepend_mono width (rest.2.trans mono.2)⟩
 
-theorem quote_le {a b : Pipeline} (h : a.covers b = true) (ns : List Nat) :
-    (a.quote ns).steps ≤ (b.quote ns).steps ∧ (a.quote ns).cells ≤ (b.quote ns).cells := by
+theorem quote_le {a b : Pipeline} (h : a.covers b = true) (ns : List Nat) (args : List Scalar.Word) :
+    (a.quote ns args).steps ≤ (b.quote ns args).steps ∧
+    (a.quote ns args).cells ≤ (b.quote ns args).cells := by
   obtain ⟨_,_,same,le⟩ := fits_sound (Bool.and_eq_true_iff.mp h).2
   simp only [quote,same]
-  exact ⟨Nat.add_le_add_right (le ns).1 _,Nat.add_le_add_left (le ns).2.2 _⟩
+  exact ⟨Nat.add_le_add_right (le ns args).1 _,Nat.add_le_add_left (le ns args).2.2 _⟩
 
 theorem covers_sound {a b : Pipeline} (h : a.covers b = true) :
     a.readers = b.readers ∧ a.params = b.params ∧
-    ∀ ns budget, b.admitted ns budget = true → a.admitted ns budget = true := by
+    ∀ ns args budget, b.admitted ns args budget = true → a.admitted ns args budget = true := by
   have bound : b.limit ≤ a.limit := of_decide_eq_true (Bool.and_eq_true_iff.mp h).1
   obtain ⟨r,p,_⟩ := fits_sound (Bool.and_eq_true_iff.mp h).2
   refine ⟨r,p,?_⟩
-  intro ns budget accepted
-  obtain ⟨len,steps,cells,frame⟩ := (b.admitted_iff ns budget).mp accepted
-  obtain ⟨work,room⟩ := quote_le h ns
-  exact (a.admitted_iff ns budget).mpr ⟨Nat.le_trans len bound, Nat.le_trans work steps,
+  intro ns args budget accepted
+  obtain ⟨len,steps,cells,frame⟩ := (b.admitted_iff ns args budget).mp accepted
+  obtain ⟨work,room⟩ := quote_le h ns args
+  exact (a.admitted_iff ns args budget).mpr ⟨Nat.le_trans len bound, Nat.le_trans work steps,
     Nat.le_trans room cells, frame⟩
 
 theorem same_gates {a b : Pipeline} (ab : a.covers b = true) (ba : b.covers a = true)
-    (ns : List Nat) (budget : Budget) : a.admitted ns budget = b.admitted ns budget :=
-  Bool.eq_iff_iff.mpr ⟨(covers_sound ba).2.2 ns budget, (covers_sound ab).2.2 ns budget⟩
+    (ns : List Nat) (args : List Scalar.Word) (budget : Budget) :
+    a.admitted ns args budget = b.admitted ns args budget :=
+  Bool.eq_iff_iff.mpr ⟨(covers_sound ba).2.2 ns args budget, (covers_sound ab).2.2 ns args budget⟩
 
 end Pipeline
 end Lorenz.Plugin

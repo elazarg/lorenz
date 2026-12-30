@@ -10,6 +10,10 @@ def service (c : Pipeline) : Service := ⟨c.readers,c.params,c.offer⟩
 
 abbrev Agrees (a b : Pipeline) := Agreement a.service b.service a.admitted b.admitted
 
+theorem Agrees.gates {a b : Pipeline} (h : a.Agrees b) (ns : List Nat) (args : List Word)
+    (budget : Budget) : a.admitted ns args budget = b.admitted ns args budget := by
+  rw [h.gateEq]
+
 /-- A failed pass never calls the remaining services. On success, the
 intermediate takes the first slot and the host supplies all others. -/
 theorem compose {e f : Entry} {a b : Pipeline} (head : e.service.Same f.service)
@@ -56,7 +60,7 @@ def compareGates {a b : Pipeline} (ok : b.covers a = true) :
     Except String (PLift (a.Agrees b)) := do
   if rev : a.covers b then
     let law ← a.compare b
-    return ⟨⟨law.down,same_gates rev ok⟩⟩
+    return ⟨⟨law.down,by funext ns args budget; exact same_gates rev ok ns args budget⟩⟩
   else throw "cannot prove identical admission gates, pin the client budget to keep the original thresholds"
 
 end Lorenz.Plugin.Pipeline

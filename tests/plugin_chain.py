@@ -109,16 +109,17 @@ def grants(steps, cells, full):
 
 
 def compare(source, wasm, extra, meter, bill, rows, replies, readers, params,
-            price, payload, *, full=True, trace=True, pending=False):
+            price, payload, *, full=True, trace=True, pending=False, priced=False):
     steps, cells, middle = price
     lengths = list(map(len, readers))
     data = readers[0] if len(readers) == 1 else readers
     cap = bill["ops"]
     if trace:
-        text = invoke("price", source, *lengths, *extra)
+        options = (*extra, "--words", ",".join(map(str, params))) if priced else extra
+        text = invoke("price", source, *lengths, *options)
         extra_room = "" if middle is None else f" intermediate<={middle}"
         expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1" + extra_room, text)
-        cap = request_ops(source, wasm, lengths, extra)
+        cap = request_ops(source, wasm, lengths, options)
     for work, room, depth, calls, ack in grants(steps, cells, full):
         denied = work < steps or room < cells or not depth
         status = 0 if denied else 1 if payload is None else 2 if not calls else 4 if ack else 3

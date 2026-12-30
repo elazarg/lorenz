@@ -1,0 +1,3 @@
+use "../../lib/topk.lorlib";
+
+plugin selectTop upto 4096 width <= arg(0) then descending accept 1 publish with quota(Calls);

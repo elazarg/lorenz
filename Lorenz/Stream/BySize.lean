@@ -4,10 +4,10 @@ import Lorenz.Stream.Preserve
 /-!
 # A second width bound from a counted scan
 
-Track words bounded by the longest reader. A countdown initialized from
-such a word can pay for one scratch slot per successful visit. If every
-path charges at most one such scan, intersect this bound with the earlier
-constant limit. The program keeps the same code and work allowance.
+Track words bounded by the longest reader or by a particular word argument.
+A countdown initialized from such a word can pay for one scratch slot per
+successful visit. When every path charges at most one such scan, its
+bound also covers the whole pass, including writes on a rejected path.
 -/
 namespace Lorenz.Stream.Width.BySize
 open Scalar
@@ -296,29 +296,101 @@ private theorem sound {b : Block} {e : Estimate} (ok : check keys b = some e) :
     obtain ⟨p,left,q,right,rfl⟩ := ok
     exact either (ha left) (hb right)
 
+/-- Use the same bounded analysis for each source of an upper bound. -/
+private def limited (keys : Keys) (b : Block) : Bool :=
+  (b.spend 512).isSome && match check keys b with
+    | some ⟨_,1⟩ => true
+    | _ => false
+
+private theorem high {names params rs args b} (ok : limited keys b = true)
+    (init : Tracks keys n (Frame.start names params rs args)) :
+    (exec rs b (Frame.start names params rs args)).sink.high ≤ n := by
+  have found := (Bool.and_eq_true_iff.mp ok).2
+  split at found <;> try contradiction
+  rename_i _ hit
+  have hi := (sound hit rs _ _ init).2
+  simpa only [Frame.start,Sink.empty,Nat.one_mul,Nat.zero_add] using hi
+
 /-- Refine a constant scratch certificate only after proving the second
 bound for all inputs, including passes that later reject their result. -/
 def offer {names params b} (w : Width names params b) : Option (Width names params b) := do
   match cap : w.bill with
   | .lit k =>
-    guard (0 < k && (b.spend 512).isSome)
+    guard (0 < k)
     let keys := names.map fun s => "len(" ++ s ++ ")"
     if fresh : ∀ x ∈ keys, x ∉ params then
-      match ok : check keys b with
-      | some ⟨_,1⟩ =>
+      if ok : limited keys b then
         return {
           inferred := .capped k
           witness := some .counted
           quote := .exact _
           valid := by
             intro rs args n hr
-            have hi := (sound ok rs _ n (start (names := names) (args := args) fresh hr)).2
             have old := Nat.le_trans (w.valid rs args n hr) (w.quote.valid n)
             rw [show w.quote.bill = _ from cap] at old
-            refine Nat.le_min.mpr ⟨?_,old⟩
-            simpa only [exec,Frame.start,Sink.empty,Nat.one_mul,Nat.zero_add] using hi }
-      | _ => none
+            exact Nat.le_min.mpr ⟨high ok (start (names := names) (args := args) fresh hr),old⟩ }
+      else none
     else none
   | _ => none
 
 end Lorenz.Stream.Width.BySize
+
+namespace Lorenz.Stream.Width.ByWord
+open Scalar
+
+/-- Check a bound by the unsigned value of parameter `i`. Parameters
+precede all reader lengths in the initial frame, even on hand-built
+terms. A duplicate name designates only its first occurrence. -/
+def check (_names params : List String) (b : Block) (i : Nat) : Bool :=
+  match params[i]? with
+  | none => false
+  | some x => params.idxOf? x == some i && BySize.limited [x] b
+
+variable {names params : List String} {b : Block} {i : Nat}
+
+theorem index (ok : check names params b i = true) : i < params.length := by
+  apply Decidable.byContradiction
+  intro h
+  simp [check,List.getElem?_eq_none (Nat.le_of_not_lt h)] at ok
+
+private theorem lookup {x : String} (args : List Word) (rest : List (String × Word))
+    (arg : i < args.length) (hit : params.idxOf? x = some i) :
+    ((params.zip args ++ rest).lookup x).getD 0 = args[i]?.getD 0 := by
+  induction params generalizing args i with
+  | nil => simp at hit
+  | cons p ps ih =>
+    cases args with
+    | nil => simp at arg
+    | cons a as =>
+      rw [List.idxOf?_cons] at hit
+      by_cases same : p = x
+      · subst p
+        simp at hit
+        simp [← hit]
+      · rw [ite_eq_right (by simpa using same)] at hit
+        obtain ⟨j,hj,rfl⟩ := Option.map_eq_some_iff.mp hit
+        simp only [List.zip_cons_cons,List.cons_append,List.lookup_cons,
+          beq_eq_false_iff_ne.mpr (Ne.symm same),List.getElem?_cons_succ]
+        exact ih as (by simpa using arg) hj
+
+/-- The peak counts every write, including rolled-back segments. No
+assumptions on reader lengths, data or final validity are required. -/
+theorem sound (ok : check names params b i = true) (rs : Readers) (args : List Word)
+    (arg : i < args.length) :
+    (Fold.exec rs b (Frame.start names params rs args)).sink.high ≤ (args[i]?.getD 0).toNat := by
+  unfold check at ok
+  split at ok <;> try contradiction
+  obtain ⟨first,checked⟩ := Bool.and_eq_true_iff.mp ok
+  apply BySize.high checked
+  intro x hx
+  obtain rfl := List.mem_singleton.mp hx
+  unfold Frame.env Frame.start
+  rw [lookup args _ arg (eq_of_beq first)]
+  exact Nat.le_refl _
+
+theorem pass {f : Func} (ok : check f.readers f.params f.body i = true)
+    (rs : Readers) (args : List Word) (arg : i < args.length) :
+    (f.pass rs args).1.sink.high ≤ (args[i]?.getD 0).toNat :=
+  sound ok rs args arg
+
+end Lorenz.Stream.Width.ByWord

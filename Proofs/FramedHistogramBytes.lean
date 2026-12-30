@@ -112,6 +112,10 @@ theorem signature :
   simp only [← Prod.mk.injEq]
   kernel_rfl
 
+theorem uncapped : decoder.wordIndex = none ∧ counter.wordIndex = none := by
+  simp only [← Prod.mk.injEq]
+  kernel_rfl
+
 theorem providers :
     decoder.provider.pass = Frames.decoder.provider.pass ∧
     counter.provider = Histogram.entry.provider ∧

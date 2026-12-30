@@ -9,13 +9,14 @@ open Scalar
 variable (c : Chain) (rs : Stream.Readers) (args : List Word) (b : Budget) (calls : Nat)
   (host : List Word → Bool)
 
-theorem quote_two (ns : List Nat) :
-    (more c.first (.last c.last)).quote ns = c.quote ns := by
-  simp [quote,amounts,stages,Scratch.two,Chain.quote,Chain.cut,Nat.add_assoc]
+theorem quote_two (ns : List Nat) (args : List Word) :
+    (more c.first (.last c.last)).quote ns args = c.quote ns := by
+  simp [quote,amounts,stages,Scratch.two,Entry.handoffWidth,c.plain,
+    Chain.quote,Chain.cut,Nat.add_assoc]
   omega
 
-theorem admitted_two (ns : List Nat) (b : Budget) :
-    (more c.first (.last c.last)).admitted ns b = c.admitted ns b := by
+theorem admitted_two (ns : List Nat) (args : List Word) (b : Budget) :
+    (more c.first (.last c.last)).admitted ns args b = c.admitted ns b := by
   rw [admitted,quote_two]
   rfl
 

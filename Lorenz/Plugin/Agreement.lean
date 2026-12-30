@@ -30,17 +30,20 @@ theorem Service.Same.trans {a b c : Service} (ab : a.Same b) (bc : b.Same c) : a
   ⟨ab.readers.trans bc.readers, ab.params.trans bc.params, fun rs args n k =>
     (ab.offer rs args n k).trans (bc.offer rs args (n.trans ab.readers) (k.trans ab.params))⟩
 
-/-- Agreement under every allowance, including a completely unfunded call.
-The equality on offers is independent of the admission thresholds. -/
-structure Agreement (a b : Service) (ga gb : List Nat → Budget → Bool) : Prop
+/-- Compare the entire admission function. A single entry needs lengths
+and a budget, while a pipeline can also use the caller's words. -/
+structure Agreement {Gate : Type} (a b : Service) (ga gb : Gate) : Prop
     extends a.Same b where
-  gates : ∀ ns budget, ga ns budget = gb ns budget
+  gateEq : ga = gb
 
-theorem Agreement.trans {a b c : Service} {ga gb gc} (ab : Agreement a b ga gb)
-    (bc : Agreement b c gb gc) : Agreement a c ga gc :=
-  ⟨ab.toSame.trans bc.toSame,fun ns t => (ab.gates ns t).trans (bc.gates ns t)⟩
+theorem Agreement.trans {Gate : Type} {a b c : Service} {ga gb gc : Gate}
+    (ab : Agreement a b ga gb) (bc : Agreement b c gb gc) : Agreement a c ga gc :=
+  ⟨ab.toSame.trans bc.toSame,ab.gateEq.trans bc.gateEq⟩
 
 abbrev Entry.Agrees (a b : Entry) := Agreement a.service b.service a.admitted b.admitted
+
+theorem Entry.Agrees.gates {a b : Entry} (h : a.Agrees b) (ns : List Nat) (budget : Budget) :
+    a.admitted ns budget = b.admitted ns budget := by rw [h.gateEq]
 
 theorem Entry.Agrees.run {a b : Entry} (h : a.Agrees b) (rs : Stream.Readers)
     (args : List Word) (budget : Budget) (calls : Nat) (host : List Word → Bool)

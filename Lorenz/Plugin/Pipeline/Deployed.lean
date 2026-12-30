@@ -24,7 +24,7 @@ include len count arity
 /-- The same submitted bytes, one ordinary memory and one with
 per-function access watches, agree on the result and the charge. -/
 theorem deployed (mem : Memory.Words) (host : List Word → Bool)
-    (loaded : c.admitted (sizes rs) (allowance steps cells frames) = true →
+    (loaded : c.admitted (sizes rs) args (allowance steps cells frames) = true →
       Memory.Staged a.image.gate mem rs) :
     let fee := a.image.tally rs args steps cells frames calls
     let expected := (some (c.run rs args (allowance steps cells frames) calls.toNat host),fee)
@@ -36,17 +36,18 @@ theorem deployed (mem : Memory.Words) (host : List Word → Bool)
   simp only [invokeMeter,a.decoded,Memory.fromWords_start]
   exact ⟨run [] len count arity loaded (fun _ => unrestricted _),
     run _ len count arity loaded (fun _ => restricted _),
-    a.tally_le rs args steps cells frames calls len count arity,a.boundAt_le _⟩
+    a.tally_le rs args steps cells frames calls len count arity [] (Or.inl rfl),a.boundAt_le _⟩
 
 end Certificate
 
 /-- A length-specific cap survives the selection of implementations
 throughout the pipeline. -/
-theorem Selection.covers {c req ns k} (a : Selection c req ns (some k))
+theorem Selection.covers {c req ns k priced} (a : Selection c req ns (some k) priced)
     (rs : Readers) (args : List Word) (steps cells frames calls : Word)
     (len : span (sizes rs) < 2^32) (count : rs.length = c.readers) (arity : args.length = c.params)
-    (shape : sizes rs = ns) : (a.checked.image.tally rs args steps cells frames calls).ops ≤ k := by
+    (shape : sizes rs = ns) (agree : priced = [] ∨ priced = args) :
+    (a.checked.image.tally rs args steps cells frames calls).ops ≤ k := by
   subst ns
-  exact Nat.le_trans (a.checked.tally_le rs args steps cells frames calls len count arity).1 a.request
+  exact Nat.le_trans (a.checked.tally_le rs args steps cells frames calls len count arity priced agree).1 a.request
 
 end Lorenz.Plugin.Pipeline

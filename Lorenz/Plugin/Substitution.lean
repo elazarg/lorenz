@@ -39,7 +39,7 @@ theorem Pipeline.Agrees.deployed {a b : Pipeline} (same : a.Agrees b)
     (m n : Memory.Words) (host : List Word → Bool)
     (len : span (sizes rs) < 2^32) (count : rs.length = a.readers)
     (arity : args.length = a.params)
-    (loaded : a.admitted (sizes rs) (allowance steps cells frames) = true →
+    (loaded : a.admitted (sizes rs) args (allowance steps cells frames) = true →
       Memory.Staged x.image.gate m rs ∧ Memory.Staged y.image.gate n rs) :
     let lens := (sizes rs).map (BitVec.ofNat 32)
     (invokeMeter x.image left m lens steps cells frames calls args host []).1 =
@@ -48,7 +48,7 @@ theorem Pipeline.Agrees.deployed {a b : Pipeline} (same : a.Agrees b)
     (fun h => (loaded h).1)).1
   have after := (y.deployed rs args steps cells frames calls len
     (count.trans same.readers) (arity.trans same.params) n host
-    (fun h => (loaded ((same.gates _ _).trans h)).2)).1
+    (fun h => (loaded ((same.gates _ _ _).trans h)).2)).1
   exact (congrArg Prod.fst before).trans
     ((congrArg some (same.run rs args _ calls.toNat host count arity)).trans
       (congrArg Prod.fst after).symm)

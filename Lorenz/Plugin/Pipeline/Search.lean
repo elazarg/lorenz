@@ -16,12 +16,13 @@ structure Artifact (c : Pipeline) where
   checked : Certificate c bytes
 
 def Artifact.bill {c} (a : Artifact c) := a.checked.bill
-def Artifact.opsAt {c} (a : Artifact c) (ns : List Nat) := (a.checked.boundAt ns).ops
+def Artifact.opsAt {c} (a : Artifact c) (ns : List Nat) (priced : List Wasm.Word) :=
+  (a.checked.boundAt ns priced).ops
 
 structure Selection (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
-    extends Artifact c where
+    (priced : List Wasm.Word) extends Artifact c where
   within : toArtifact.bill.Fits (req.limit toArtifact.bill)
-  request : toArtifact.opsAt ns ≤ ops.getD (toArtifact.opsAt ns)
+  request : toArtifact.opsAt ns priced ≤ ops.getD (toArtifact.opsAt ns priced)
 
 private def plans (c : Pipeline) (baseline : Bool) : List (Except String (Prepared c)) :=
   (choices c baseline).map (·.bind prepare)
@@ -41,9 +42,9 @@ private def generate {c : Pipeline} (p : Prepared c) : Except String (Artifact c
   return ⟨bytes,← certify p bytes⟩
 
 def select (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
-    (input : Option ByteArray) (extra : List Wasm.Proposal) :
-    Except String (Selection c req ns ops) := do
-  let ⟨a,h,r⟩ ← Search.choose (Artifact.bill (c := c)) Artifact.opsAt
+    (input : Option ByteArray) (extra : List Wasm.Proposal) (priced : List Wasm.Word := []) :
+    Except String (Selection c req ns ops priced) := do
+  let ⟨a,h,r⟩ ← Search.choose (Artifact.bill (c := c)) (fun a ns => a.opsAt ns priced)
     (fun bytes => return ⟨bytes,← validate c bytes⟩)
     (fun baseline => (plans c baseline).map (·.bind generate))
     req ns ops input extra

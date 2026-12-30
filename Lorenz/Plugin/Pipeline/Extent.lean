@@ -52,26 +52,26 @@ theorem next_le {e : Entry} {t : Pipeline} {ns : List Nat} {m : Nat}
   · exact Nat.le_trans width (Nat.le_max_right ..)
   · exact Nat.le_trans (span_le.mp valid _ (List.mem_of_mem_drop rest)) (Nat.le_max_left ..)
 
-theorem amounts_le {ns : List Nat} (sized : c.Sized) (valid : span ns ≤ c.limit) :
-    (c.amounts ns).1 + (2*c.stages + 2) ≤ c.work ∧
-    (c.amounts ns).2.first ≤ c.lanes.1 ∧
-    (c.amounts ns).2.peak ≤ c.lanes.1 + c.lanes.2 := by
-  induction c generalizing ns with
+theorem amounts_le (args : List Scalar.Word) {ns : List Nat} (sized : c.Sized) (valid : span ns ≤ c.limit) :
+    (c.amounts ns args).1 + (2*c.stages + 2) ≤ c.work ∧
+    (c.amounts ns args).2.first ≤ c.lanes.1 ∧
+    (c.amounts ns args).2.peak ≤ c.lanes.1 + c.lanes.2 := by
+  induction c generalizing ns args with
   | last e =>
     have h := e.provider.widthAt_le _ (span_le.mp valid)
     exact ⟨Nat.add_le_add_right (e.provider.costAt_le _ (span_le.mp valid)) _,h,h⟩
   | more e t ih =>
     have head := span_le.mp (prefix_le (.more e t) valid)
     simp only [cut,first,limit] at head
-    have width := e.provider.widthAt_le _ head
+    have width := Nat.le_trans (e.handoffWidth_le _ args) (e.provider.widthAt_le _ head)
     have time := e.provider.costAt_le _ head
-    obtain ⟨rest,front,space⟩ := ih sized.2 (next_le sized valid width)
+    obtain ⟨rest,front,space⟩ := ih (args.drop e.provider.params.length) sized.2 (next_le sized valid width)
     simp only [amounts,stages,work,lanes,Scratch.prepend]
     exact ⟨by omega,by omega,by omega⟩
 
-theorem quote_le_capacity {ns : List Nat} (sized : c.Sized) (count : ns.length = c.readers)
-    (valid : span ns ≤ c.limit) : (c.quote ns).steps ≤ c.work ∧ (c.quote ns).cells ≤ c.footprint := by
-  obtain ⟨steps,_,cells⟩ := c.amounts_le sized valid
+theorem quote_le_capacity (args : List Scalar.Word) {ns : List Nat} (sized : c.Sized) (count : ns.length = c.readers)
+    (valid : span ns ≤ c.limit) : (c.quote ns args).steps ≤ c.work ∧ (c.quote ns args).cells ≤ c.footprint := by
+  obtain ⟨steps,_,cells⟩ := c.amounts_le args sized valid
   have inputs : ns.sum ≤ c.intermediate := by
     rw [intermediate,← count]
     exact sum_le_regions valid

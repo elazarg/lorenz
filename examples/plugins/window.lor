@@ -1,0 +1,34 @@
+// Return unique unsigned IDs in an exact bounded window. Reject an
+// invalid interval as a unit before any report reaches the host.
+stream window(mut array part, array data, word start, word requested)
+    returns word steps infer {
+  let ok = (requested <= 512) & (start <= len(data)) & (requested <= len(data) - start);
+  let k = min(requested, len(data));
+  let i = start;
+  if ok {
+    repeat min(k,512) {
+      if index x = i in data { emit part x; }
+      else { set ok = 0; break; }
+      set i = i + 1;
+    }
+  }
+  return ok;
+}
+// Publish each word once, in the order of its first occurrence.
+stream distinct(mut array out, array input) returns word steps infer {
+  let position = 0;
+  for x in input {
+    // This search always finds x, at the latest at position.
+    let first = 0;
+    for y in input {
+      if y == x { break; }
+      set first = first + 1;
+    }
+    if position == first { emit out x; }
+    set position = position + 1;
+  }
+  return 1;
+}
+
+plugin window upto 4096 width <= arg(1)
+  then distinct publish with quota(Calls);

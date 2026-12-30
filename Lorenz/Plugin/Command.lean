@@ -28,18 +28,18 @@ private def single (e : Entry) :=
   s!"plugin {e.provider.name} {inputs}input<={e.limit} words={e.provider.params.length} " ++
     s!"steps<={work} cells<={room} frames<=1 Calls<=1{key}{labels}"
 
-private def providers : Pipeline → List Stream.Func
-  | .last e => [e.provider]
-  | .more e t => e.provider :: providers t
+private def stages : Pipeline → List Entry
+  | .last e => [e]
+  | .more e t => e :: stages t
 
 /-- Pass the quoted width to the next stage as its first length, just
 as in `Pipeline.amounts`. The final output is public. -/
-private def widths : Pipeline → List Nat → List Nat
-  | .last _, _ => []
-  | .more e t, ns =>
+private def widths : Pipeline → List Nat → List Word → List Nat
+  | .last _, _, _ => []
+  | .more e t, ns, args =>
     let n := e.provider.readers.length
-    let w := e.provider.widthAt (ns.take n)
-    w :: widths t (w :: ns.drop n)
+    let w := e.handoffWidth (ns.take n) args
+    w :: widths t (w :: ns.drop n) (args.drop e.provider.params.length)
 
 private def csv (ns : List Nat) := String.intercalate "," (ns.map toString)
 
@@ -50,39 +50,42 @@ private structure Host where
   readers : Nat
   params : Nat
   limit : Nat
-  quote : List Nat → Budget
-  admitted : List Nat → Budget → Bool
+  usesWords : Bool
+  quote : List Nat → List Word → Budget
+  admitted : List Nat → List Word → Budget → Bool
   run : Stream.Readers → List Word → Budget → Nat → (List Word → Bool) → Outcome
   usage : Stream.Readers → List Word → Budget → Nat → Usage
-  intermediate : List Nat → List Nat
+  intermediate : List Nat → List Word → List Nat
 
 private def host : Entry ⊕ Pipeline → Host
   | .inl e => ⟨e.provider.name, e.provider.readers.length, e.provider.params.length, e.limit,
-      e.quote, e.admitted, e.run, e.usage, fun _ => []⟩
-  | .inr c => ⟨String.intercalate " then " ((providers c).map (·.name)), c.readers, c.params,
-      c.limit, c.quote, c.admitted, c.run, c.usage, widths c⟩
+      false, (fun ns _ => e.quote ns), (fun ns _ => e.admitted ns), e.run, e.usage, fun _ _ => []⟩
+  | .inr c => ⟨String.intercalate " then " ((stages c).map (·.provider.name)), c.readers, c.params,
+      c.limit, (stages c).any (·.wordIndex.isSome), c.quote, c.admitted, c.run, c.usage, widths c⟩
 
-private def price (e : Host) (ns : List Nat) :=
-  let b := e.quote ns
-  let extra := match e.intermediate ns with
+private def price (e : Host) (ns : List Nat) (args : List Word) :=
+  let b := e.quote ns args
+  let extra := match e.intermediate ns args with
     | [] => ""
     | ws => s!" intermediate<={csv ws}"
   s!"steps<={b.steps} cells<={b.cells} frames<={b.frames} Calls<=1{extra}"
 
-private def stage (f : Stream.Func) :=
+private def stage (e : Entry) :=
+  let f := e.provider
+  let handoff := e.wordIndex.map (fun i => s!" handoff<=arg({i})") |>.getD ""
   let key := if f.stepRates.isSome && f.widthRates.isSome then "" else " n=max(lengths)"
   s!"{f.name} lengths=({String.intercalate "," f.readers}) words=({String.intercalate "," f.params}) " ++
-    s!"pass_steps<={f.formula} width<={f.widthFormula}{key}"
+    s!"pass_steps<={f.formula} width<={f.widthFormula}{key}{handoff}"
 
 private def summary : Entry ⊕ Pipeline → String
   | .inl e => single e
   | .inr c =>
     let e := host (.inr c)
-    let maxPrice := price e (List.replicate e.readers e.limit)
-    let rest := (providers c).tail.map fun f =>
-      s!"then {stage f} intermediate={f.readers.headD ""}"
+    let maxPrice := price e (List.replicate e.readers e.limit) []
+    let rest := (stages c).tail.map fun f =>
+      s!"then {stage f} intermediate={f.provider.readers.headD ""}"
     s!"plugin {e.name} readers={e.readers} input<={e.limit} words={e.params} {maxPrice}\n" ++
-      String.intercalate "\n" (s!"first {stage c.first.provider}" :: rest)
+      String.intercalate "\n" (s!"first {stage c.first}" :: rest)
 
 /-- One byte offset per private handoff, in issue order. A later
 handoff may reuse the storage of an earlier one. -/
@@ -101,17 +104,18 @@ private structure Build where
   layout : String
 
 private def select (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List Nat)
-    (ops : Option Nat) (input : Option ByteArray) (extra : List Proposal) : Except String Build := do
+    (ops : Option Nat) (input : Option ByteArray) (extra : List Proposal) (priced : List Word := []) :
+    Except String Build := do
   match client with
   | .inl e =>
     let a ← Plugin.select e req ns ops input extra
     let p := a.checked.plan
     return ⟨p, p.tally, a.bytes, a.bill, a.opsAt, s!"scratch_offset={4 * p.scratch}"⟩
   | .inr c =>
-    let a ← Pipeline.select c req ns ops input extra
+    let a ← Pipeline.select c req ns ops input extra priced
     let m := a.checked.image
     let layout := s!"scratch_offset={4 * m.last.scratch} intermediate_offset={csv (offsets m.route)}"
-    return ⟨m.gate, m.tally, a.bytes, a.bill, a.opsAt, layout ++ " guest_frames=2"⟩
+    return ⟨m.gate, m.tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced), layout ++ " guest_frames=2"⟩
 
 private def status : Nat → String
   | 0 => "denied"
@@ -291,7 +295,7 @@ private def files (e : Host) (trace : Option Build)
     catch _ => return .error s!"cannot read plugin input '{path}'"
   files := files.reverse
   let ns := files.map InputFile.length
-  unless e.admitted ns (allowance q.steps q.cells q.frames) do
+  unless e.admitted ns q.words (allowance q.steps q.cells q.frames) do
     return denied trace ns q
   let mut rs := []
   for f in files do
@@ -317,13 +321,20 @@ def file (e : Entry) (trace : Bool) (first : System.FilePath) (args : List Strin
     IO (Except String String) :=
   fileAny (.inl e) trace first args caps input format
 
-private def quoteAt (e : Host) (ns : List Nat) : Except String String := do
+private def quoteAt (e : Host) (ns : List Nat) (values : Option (List Word)) :
+    Except String String := do
   unless ns.length == e.readers do
     throw s!"expected {e.readers} plugin input lengths"
   let n := span ns
   unless n ≤ e.limit do throw s!"length exceeds plugin limit {e.limit}"
   let detail := if ns.length == 1 then "" else s!"lengths={ns} "
-  return s!"{detail}n={n} {price e ns}"
+  let labels ← match values with
+    | none => pure (if e.usesWords then " any-words" else "")
+    | some args => do
+      unless !args.isEmpty && args.length == e.params do
+        throw s!"--words expects {e.params} word arguments and a nonempty list"
+      pure s!" words=[{csv (args.map BitVec.toNat)}]"
+  return s!"{detail}n={n}{labels} {price e ns (values.getD [])}"
 
 def source (root : Modules.Project) (mode : String) (args : List String)
     (caps : Option Store.Spending) (input : Option ByteArray := none) : Except String String := do
@@ -339,8 +350,13 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     return ← simulate e (← tracePlan client (mode == "trace") input) rs q
   authorize caps 1
   if mode == "price" then
-    let ns ← args.mapM (CLI.natural "input length")
-    return s!"plugin {e.name} {← quoteAt e ns}"
+    let (sizes,tail) := args.span (· != "--words")
+    let values ← match tail with
+      | [] => pure none
+      | ["--words",raw] => pure (some (← CLI.parseArray raw).data)
+      | _ => throw "expected --words WORD_CSV after plugin lengths"
+    let ns ← sizes.mapM (CLI.natural "input length")
+    return s!"plugin {e.name} {← quoteAt e ns values}"
   unless args.isEmpty && (mode == "check" || mode == "portable" || mode == "interface") do
     throw "expected a plugin command"
   return summary client
@@ -348,8 +364,9 @@ def source (root : Modules.Project) (mode : String) (args : List String)
 /-- Machine-readable limits for exactly the submitted bytes and lengths.
 Only fixed field names and natural numbers enter this format. Keep the
 standalone checker independent of Lean's elaboration libraries. -/
-private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat) : String :=
-  let src := (host client).quote ns
+private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
+    (values : Option (List Word)) : String :=
+  let src := (host client).quote ns (values.getD [])
   let denied := a.gate.denialOps
   let depth := match client with | .inl _ => 1 | .inr _ => 2
   let fields := fun (items : List (String × Nat)) =>
@@ -358,7 +375,10 @@ private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat) 
   let guest := fields [("ops",a.opsAt ns),("frames",depth),("pages",a.bill.pages),
     ("bytes",a.bill.bytes),("locals",a.bill.locals),("stack",a.bill.stack),("control",a.bill.control)]
   let denial := fields [("steps",denied.steps),("cells",denied.cells),("frames",denied.frames)]
-  "{\"schema\":\"lorenz.plugin.v1\",\"lengths\":[" ++
+  let header := match values with
+    | none => "\"schema\":\"lorenz.plugin.v1\""
+    | some ws => "\"schema\":\"lorenz.plugin.v2\",\"words\":[" ++ csv (ws.map BitVec.toNat) ++ "]"
+  "{" ++ header ++ ",\"lengths\":[" ++
     csv ns ++ "],\"source\":{" ++ source ++
     "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
 
@@ -371,9 +391,13 @@ def target (root : Modules.Project) (opt : Wasm.Command.Options)
   let client ← parseProgram root
   let e := host client
   let ns := (opt.invocation.map (·.lengths)).getD []
-  let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths
-  let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra
-  if opt.invocation.any (·.json) then return ⟨quoteJson client a ns,a.bytes⟩
+  let values := opt.invocation.bind (·.words)
+  let json := opt.invocation.any (·.json)
+  if json && e.usesWords && values.isNone then
+    throw "--quote-json requires --words when an argument bounds a handoff"
+  let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths values
+  let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
+  if json then return ⟨quoteJson client a ns values,a.bytes⟩
   let detail := match quote with
     | none => ""
     | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"

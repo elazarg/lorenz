@@ -583,6 +583,59 @@ That client denies the grant shown above. Both versions publish the
 same three words when given the previous grant of 2,895,404 steps
 and 1,028 cells.
 
+### Price the count supplied by the caller
+
+The [counted client](../examples/plugins/topk-count.lor) uses the
+[same library](../lib/topk.lorlib) with one extra clause.
+
+```text
+plugin selectTop upto 4096 width <= arg(0) then descending accept 1 publish with quota(Calls);
+```
+
+The clause asks the compiler to prove that the first pass's scratch
+peak fits the requested count, even if that pass ultimately rejects.
+It cannot rely on words that have yet to be read from the array.
+The gate can now set `m = min(n,512,k)` before the first load. The
+selection step allowance stays fixed for a given input length. Both
+scratch buffers and the quadratic ordering pass are priced at `m`.
+
+```sh
+counted=examples/plugins/topk-count.lor
+"$l" compile "$counted" "$dir/top-count.wasm" --pages 1
+"$l" price "$counted" 4096 --words 8
+"$l" certify "$counted" "$dir/top-count.wasm" --lengths 4096 --words 8 --request-ops 2809973
+"$l" trace "$counted" --wasm "$dir/top-count.wasm" 0,4294967295,2,2 3775 10 1 1 3
+LORENZ="$l" node tools/plugin.mjs "$dir/top-count.wasm" 0,4294967295,2,2 3775 10 1 1 3 \
+  --certify "$counted" --words 3
+```
+
+The last two calls return `[4294967295,2,2]`. With 4,096 inputs and
+eight requested results, the grant falls to 986,540 steps and 4,112
+cells. The 935-byte module still fits one page. With 512 results the
+source grant is unchanged and the larger gate adds 32 guest instructions
+to the deployment ceiling.
+
+Write `width <= arg(i)` immediately before `then`. Count only the
+producer's word arguments, starting at zero. This position stays
+fixed if a replacement renames a parameter. The replacement must
+prove the same claim. The checker currently recognizes bounded
+countdowns such as `repeat min(k,512)` with at most one emission
+per iteration. It refuses an unproved claim.
+
+The [window client](../examples/plugins/window.lor) takes an offset
+and a count. It uses `arg(1)`, checks the interval and emits distinct
+values in order of first appearance. This request offers `[7,9,3]`.
+
+```sh
+win=examples/plugins/window.lor
+"$l" price "$win" 6 --words 1,4
+"$l" trace "$win" 5,7,9,7,3,2 6400 14 1 1 1 4
+```
+
+At the command line, pass every word in stage order to `--words`.
+Omitting it gives an upper bound for all words. A grant smaller than
+that bound may still succeed.
+
 ## Zip or merge two inputs
 
 The [interleaver](../examples/plugins/interleave.lor) reads a pair of
@@ -768,6 +821,20 @@ one frame and at most one call. `guest.ops` is the instruction ceiling
 for **this request shape**. The remaining guest fields give the program's
 `bytes`, fixed `pages`, `locals`, `stack`, `control` and live guest `frames`.
 
+For a client with `width <= arg(i)`, supply `--words` with `--quote-json`.
+This produces a `lorenz.plugin.v2` record that also binds the ordered
+`words`. Only these values and lengths license a prediction about the
+first failed gate. Other clients can opt into the same format. Without
+`--words` they keep `v1`.
+
+```sh
+"$l" certify "$counted" "$dir/top-count.wasm" --lengths 4 --words 3 --quote-json
+```
+
+In Node, use `loadCertified(bytes, source, [4], ['--words', '3'])`.
+The runner checks the words as well as the lengths before staging
+data, even for grants that cannot pay for execution.
+
 When serving a queue, reserve steps and instructions **before** running
 the guest. The same cells, frame slots and memory page can serve the next
 request. Debit calls by `reply.spent`, including refusals. A throwing
@@ -777,7 +844,7 @@ tell you how much work to refund. Two invalid requests with the same
 reply may have taken different paths.
 
 A source budget denial charges zero source steps and no credit. The
-guest still runs the gate. For certified lengths, take the first
+guest still runs the gate. For a matching certified request, take the first
 insufficient grant in order and reserve `guest.denialOps.steps`,
 `guest.denialOps.cells` or `guest.denialOps.frames`. All three are
 [instruction ceilings](../Lorenz/Plugin/Denial.lean). A shortage of

@@ -133,13 +133,32 @@ private def predicate (f : Stream.Func) : Parser Stream.Func := do
   let some g := applyPredicate f e | throw s!"invalid 'accept' for '{f.name}' ({scope})"
   return g.val
 
+/-- A client can ask for a second width proof at a private handoff.
+Word positions are local to the producer, independent of its chosen
+formal names. The ordinary width still bounds the physical layout. -/
+private def narrow (f : Stream.Func) :
+    Parser (Option {i : Nat // Stream.Width.ByWord.check f.readers f.params f.body i}) := do
+  unless ← accept "width" do return none
+  expect "<="
+  expect "arg"
+  expect "("
+  let some i := decimal? (← pop) | throw "expected the position of a word argument"
+  expect ")"
+  unless (← get).head? == some "then" do
+    throw "width <= arg(i) requires a following stage"
+  unless i < f.params.length do
+    throw s!"'{f.name}' has no word argument at position {i}"
+  if h : Stream.Width.ByWord.check f.readers f.params f.body i then
+    return some ⟨i,h⟩
+  throw s!"cannot prove '{f.name}' scratch width <= arg({i}) for every input"
+
 /-- The stage's limit comes from the client, independently of its prices. -/
 def stage (f : Stream.Func) (readers : List String) (limit : Nat) :
     Parser {e : Entry // e.limit = limit} := do
   let provider ← predicate (← contract f readers)
   if positive : 0 < provider.readers.length then
     if flag : provider.returnsWord = true then
-      return ⟨⟨provider,limit,positive,flag⟩,rfl⟩
+      return ⟨⟨provider,limit,positive,flag,← narrow provider⟩,rfl⟩
     else throw s!"'{f.name}' must return a validity word or use 'accept 1'"
   else throw s!"'{f.name}' must have at least one input array"
 

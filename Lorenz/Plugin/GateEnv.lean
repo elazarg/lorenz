@@ -27,6 +27,18 @@ theorem lengthArgument (ns : List Nat) (args : List Word) (steps cells frames ca
         List.getElem?_eq_getElem h]
       rfl
 
+/-- Word parameters follow the extra lengths. Unlike array payloads
+they are already available before any admission test. -/
+theorem wordArgument (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
+    (pos : 0 < ns.length) (i : Nat) :
+    Scalar.values (arguments ns args steps cells frames calls) (4 + ns.length + i) =
+      args[i]?.getD 0 := by
+  unfold arguments Scalar.values
+  rw [List.getElem?_append_right (by simp; omega)]
+  rw [List.getElem?_append_right (by simp; omega)]
+  simp only [List.length_cons,List.length_nil,List.length_map,List.length_tail]
+  rw [show 4 + ns.length + i - 5 - (ns.length-1) = i by omega]
+
 namespace Plan
 
 theorem lengths_arguments (p : Plan) (ns : List Nat) (args : List Word)

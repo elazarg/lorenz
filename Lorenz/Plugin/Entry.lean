@@ -1,5 +1,6 @@
 import Lorenz.Plugin.Input
 import Lorenz.Stream.Fast
+import Lorenz.Stream.BySize
 import Lorenz.Store
 
 /-!
@@ -18,6 +19,27 @@ structure Entry where
   limit : Nat
   positive : 0 < provider.readers.length
   returns : provider.returnsWord = true
+  /-- An optional bound on a private result, checked against the linked
+  implementation. Only a handoff to another stage may opt in. -/
+  handoff : Option {i : Nat // Stream.Width.ByWord.check provider.readers provider.params
+    provider.body i = true} := none
+
+/-- The argument position is part of a client's admission contract. -/
+def Entry.wordIndex (e : Entry) : Option Nat := e.handoff.map Subtype.val
+
+/-- A length-only quote retains the unconditional ceiling. -/
+def Entry.handoffWidth (e : Entry) (ns : List Nat) (args : List Word) : Nat :=
+  let w := e.provider.widthAt ns
+  match e.wordIndex.bind (args[·]?) with
+  | none => w
+  | some x => min w x.toNat
+
+theorem Entry.handoffWidth_le (e : Entry) (ns : List Nat) (args : List Word) :
+    e.handoffWidth ns args ≤ e.provider.widthAt ns := by
+  unfold handoffWidth
+  split
+  · exact Nat.le_refl _
+  · exact Nat.min_le_left _ _
 
 structure Outcome where
   status : Nat
@@ -127,6 +149,34 @@ theorem pass_priced :
     r.2.Le (.tick (e.provider.costAt (sizes rs))) ∧
       r.1.sink.high ≤ e.provider.widthAt (sizes rs) :=
   e.provider.pass_priced rs args
+
+/-- The scalar bound covers the peak even if a checkpoint discards
+the writes or validation fails. If the argument is absent, only the
+unconditional bound applies. -/
+theorem handoff_priced :
+    let r := e.provider.pass rs (args.take e.provider.params.length)
+    r.2.Le (.tick (e.provider.costAt (sizes rs))) ∧
+      r.1.sink.high ≤ e.handoffWidth (sizes rs) args := by
+  obtain ⟨work,room⟩ := e.pass_priced rs (args.take e.provider.params.length)
+  refine ⟨work,?_⟩
+  unfold Entry.handoffWidth
+  split
+  · exact room
+  · rename_i x hit
+    refine Nat.le_min.mpr ⟨room,?_⟩
+    obtain ⟨i,idx,get⟩ := Option.bind_eq_some_iff.mp hit
+    obtain ⟨key,_,rfl⟩ := Option.map_eq_some_iff.mp idx
+    have param := Stream.Width.ByWord.index key.property
+    have arg := (List.getElem?_eq_some_iff.mp get).choose
+    have peak := Stream.Width.ByWord.pass key.property rs (args.take e.provider.params.length)
+      (by rw [List.length_take]; exact Nat.lt_min.mpr ⟨param,arg⟩)
+    rw [List.getElem?_take_of_lt param,get] at peak
+    exact peak
+
+theorem handoffWidth_empty (ns : List Nat) :
+    e.handoffWidth ns [] = e.provider.widthAt ns := by
+  unfold handoffWidth
+  cases e.wordIndex <;> rfl
 
 /-- Borrow inputs and scratch around the framed pass and return them after
 the terminal checks. The check for admission itself is host work. -/

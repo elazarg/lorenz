@@ -131,8 +131,9 @@ function preflight(bytes, readers, arity, output) {
 
   for (const slot of [1, 2]) {
     get(slot)
-    // A price can contain result-producing conditionals. Walk instruction
-    // boundaries so a constant's LEB encoding cannot look like a gate.
+    // Lengths and word parameters both use local.get. Nested price
+    // comparisons use if (result i32), while the gate uses a void if.
+    // Walk instruction boundaries so LEB bytes cannot look like a gate.
     while (bytes[pos] !== 0x49 || bytes[pos + 1] !== 0x04 || bytes[pos + 2] !== 0x40) {
       const op = bytes[pos++]
       if (op === 0x20 || op === 0x41) leb()
@@ -266,11 +267,34 @@ function writePayload(path, width, payload) {
   }
 }
 
+function requestedWords(options) {
+  const at = options.indexOf('--words')
+  if (at < 0) return null
+  if (at !== options.lastIndexOf('--words')) throw Error('duplicate --words')
+  const csv = options[at + 1]
+  if (csv === undefined) throw Error('missing argument after --words')
+  // --words requires a nonempty CLI.parseArray. Match CLI.parseWord,
+  // including its digit bound and allowance for leading zeroes.
+  if (csv.length > 11 * 4096) throw Error('--words CSV exceeds the input size limit')
+  const values = csv.split(',')
+  if (values.length > 4096 || values.some(s => !/^[0-9]{1,10}$/.test(s))) {
+    throw Error('expected --words CSV of unsigned decimal words')
+  }
+  return values.map(s => word(Number(s)))
+}
+
+function sameVector(actual, expected) {
+  return Array.isArray(actual) && actual.length === expected.length &&
+    expected.every((n, i) => n === actual[i])
+}
+
 // The checker emits only fixed keys and natural numbers. Fail closed if
 // an older checker is selected or JS cannot represent a bound exactly.
 function certify(binary, check, required) {
-  const argv = ['certify', check.source, '-', '--lengths', required.join(','), '--quote-json',
-    ...check.options]
+  // Interpret precisely the option strings passed to the checker.
+  const options = Array.from(check.options, String)
+  const words = requestedWords(options)
+  const argv = ['certify', check.source, '-', '--lengths', required.join(','), '--quote-json', ...options]
   const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary, encoding: 'utf8' })
   if (result.error) throw result.error
   if (result.status !== 0) throw Error(result.stderr.trim() || 'plugin certification failed')
@@ -282,14 +306,16 @@ function certify(binary, check, required) {
   }
   const fields = (obj, names) => names.every(k => Number.isSafeInteger(obj?.[k]) && obj[k] >= 0)
   const limits = ['steps', 'cells', 'frames']
-  if (quote?.schema !== 'lorenz.plugin.v1' || !Array.isArray(quote.lengths) ||
-      quote.lengths.length !== required.length || required.some((n, i) => n !== quote.lengths[i]) ||
+  const schema = words === null ? 'lorenz.plugin.v1' : 'lorenz.plugin.v2'
+  if (quote?.schema !== schema || !sameVector(quote.lengths, required) ||
+      (words === null ? quote.words !== undefined : !sameVector(quote.words, words)) ||
       !fields(quote.source, [...limits, 'calls']) || quote.source.calls !== 1 ||
       !fields(quote.guest, ['ops', 'frames', 'pages', 'bytes', 'locals', 'stack', 'control']) ||
       quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
   Object.freeze(quote.lengths)
+  if (words !== null) Object.freeze(quote.words)
   Object.freeze(quote.source)
   Object.freeze(quote.guest.denialOps)
   Object.freeze(quote.guest)
@@ -338,6 +364,9 @@ function instantiate(bytes, check) {
   })
   const { memory, [match[0]]: run } = instance.exports
   if (readers + 4 > run.length) throw Error('plugin has too few parameters for its readers')
+  if (quote?.words && quote.words.length !== run.length - readers - 4) {
+    throw Error('certified word count differs from the plugin signature')
+  }
   const { limit, scratch, admitted } = preflight(binary, readers, run.length, instance.exports.scratch)
   if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
 
@@ -349,9 +378,14 @@ function instantiate(bytes, check) {
       if (args.length + readers !== run.length) throw Error(`expected ${run.length - readers} arguments after input`)
       const [steps, cells, frames, calls, ...words] = Array.from(
         { length: run.length - readers }, (_, i) => word(args[i]))
+      // Check the same snapshot that both admission and execution will use,
+      // before asking any reader for its elements or even its length.
+      if (quote?.words && !sameVector(words, quote.words)) {
+        throw Error('word arguments differ from the certified request')
+      }
       const sources = Array.from({ length: readers }, (_, i) => inputs[i])
       const lengths = sources.map(input => files ? fileLength(input) : word(input.length))
-      if (required && (lengths.length !== required.length || lengths.some((n, i) => n !== required[i]))) {
+      if (required && !sameVector(lengths, required)) {
         throw Error('input lengths differ from the certified request')
       }
       const params = [lengths[0], steps, cells, frames, calls, ...lengths.slice(1), ...words]
@@ -397,7 +431,9 @@ export function load(bytes) {
 }
 
 // Certify once and reuse the instance for arbitrary inputs of the same
-// lengths. Supply trusted source and compiler options from the host.
+// lengths. Passing ['--words', '10,8'] also binds the two word arguments
+// in order. Omit --words for universal pricing where the checker permits it.
+// Supply trusted source and compiler options from the host.
 export function loadCertified(bytes, source, lengths, options = []) {
   return runner(instantiate(bytes, { source, lengths, options }))
 }
@@ -426,7 +462,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       inputs.push(args.shift())
     }
     if (!path || inputs.some(x => !x) || args.length < 4) {
-      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH | --write-u32le PATH] [--certify SOURCE [CAPS]]')
+      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH | --write-u32le PATH] [--certify SOURCE [--words CSV] [CAPS]]')
     }
     let publish
     if (args.at(-1) === '--refuse') {

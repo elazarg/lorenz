@@ -52,7 +52,7 @@ private def finishing (valid : Bool) (calls : Nat) : Nat :=
 /-- Admission precedes any borrowing. A valid pipeline pays for one quota
 split attempt, then for the host invocation if credit was available. -/
 def usage : Usage :=
-  if c.admitted (sizes rs) b then
+  if c.admitted (sizes rs) args b then
     let p := c.passes rs args
     borrow ((sizes rs).sum + p.scratch.peak) (p.work.seq (.tick (finishing p.valid calls)))
   else .zero
@@ -92,7 +92,7 @@ private theorem append_steps {x y m n d : Nat} (first : x ≤ m) (next : y ≤ n
 
 private theorem priced :
     let p := c.passes rs args
-    let a := c.amounts (sizes rs)
+    let a := c.amounts (sizes rs) args
     p.work = charged p.work.steps.peak 0 ∧
       p.work.steps.peak ≤ a.1 + 2 * c.stages ∧ p.scratch.Le a.2 := by
   induction c generalizing rs args with
@@ -105,13 +105,13 @@ private theorem priced :
     let r := e.provider.pass (rs.take k) (args.take e.provider.params.length)
     let ys := r.1.output.reverse :: rs.drop k
     let rest := args.drop e.provider.params.length
-    obtain ⟨work,room⟩ := e.pass_priced (rs.take k) (args.take e.provider.params.length)
+    obtain ⟨work,room⟩ := e.handoff_priced (rs.take k) args
     simp only [sizes,List.map_take] at work room
-    have middle : r.1.output.reverse.length ≤ e.provider.widthAt ((sizes rs).take k) := by
+    have middle : r.1.output.reverse.length ≤ e.handoffWidth ((sizes rs).take k) args := by
       rw [List.length_reverse,Stream.Frame.output,Stream.Sink.length_eq]
       exact Nat.le_trans r.1.sink.bounded room
     obtain ⟨shape,steps,high⟩ := ih ys rest
-    have mono := t.amounts_mono ((sizes rs).drop k) middle
+    have mono := t.amounts_mono ((sizes rs).drop k) rest middle
     simp only [sizes,ys,List.map_cons,List.map_drop] at steps high
     have cost := Nat.le_trans steps (Nat.add_le_add_right mono.1 _)
     have scratch := high.trans mono.2
@@ -128,14 +128,14 @@ private theorem priced :
 Execution supplies just the retained prefix, no longer than that bound. -/
 theorem passes_priced :
     let p := c.passes rs args
-    let a := c.amounts (sizes rs)
+    let a := c.amounts (sizes rs) args
     p.work.Le ⟨.ofGate (a.1 + 2 * c.stages) 0, .zero, .ofGate 1 1⟩ ∧ p.scratch.Le a.2 := by
   obtain ⟨shape,steps,high⟩ := c.priced rs args
   refine ⟨?_,high⟩
   rw [shape]
   exact charged_le steps (Nat.le_refl 0)
 
-private theorem usage_eq (gate : c.admitted (sizes rs) b = true) :
+private theorem usage_eq (gate : c.admitted (sizes rs) args b = true) :
     let p := c.passes rs args
     c.usage rs args b calls =
       charged (p.work.steps.peak + finishing p.valid calls) ((sizes rs).sum + p.scratch.peak) := by
@@ -146,10 +146,10 @@ private theorem usage_eq (gate : c.admitted (sizes rs) b = true) :
 /-- Denial is free. On admission, the quote covers every executed pass
 and the supplied budget funds the result even after a host refusal. -/
 theorem usage_bounded :
-    let q := c.quote (sizes rs)
+    let q := c.quote (sizes rs) args
     let u := c.usage rs args b calls
     u.Le ⟨.ofGate q.steps 0,.ofGate q.cells q.cells,.ofGate q.frames q.frames⟩ ∧ u.Fits b := by
-  by_cases gate : c.admitted (sizes rs) b = true
+  by_cases gate : c.admitted (sizes rs) args b = true
   · obtain ⟨_,steps,high⟩ := c.priced rs args
     have fee : finishing (c.passes rs args).valid calls ≤ 2 := by
       unfold finishing
@@ -157,17 +157,17 @@ theorem usage_bounded :
       · split <;> decide
       · decide
     have bound : (c.usage rs args b calls).Le
-        (charged (c.quote (sizes rs)).steps (c.quote (sizes rs)).cells) := by
+        (charged (c.quote (sizes rs) args).steps (c.quote (sizes rs) args).cells) := by
       rw [c.usage_eq rs args b calls gate]
       apply charged_le
       · simpa only [quote,Nat.add_assoc] using Nat.add_le_add steps fee
       · exact Nat.add_le_add_left high.2 _
     refine ⟨bound,Usage.Fits.mono ?_ bound⟩
-    exact ((c.admitted_iff _ b).mp gate).2
+    exact ((c.admitted_iff _ args b).mp gate).2
   · simp [usage,gate,Usage.zero,Usage.Le,Usage.Fits,Demand.Le,Demand.zero,Demand.ofGate]
 
 /-- The scratch of a failing pass still counts. Skipped passes do not. -/
-theorem cells_eq (gate : c.admitted (sizes rs) b = true) :
+theorem cells_eq (gate : c.admitted (sizes rs) args b = true) :
     let n := (sizes rs).sum + (c.passes rs args).scratch.peak
     (c.usage rs args b calls).cells = .ofGate n n := by
   rw [c.usage_eq rs args b calls gate]
@@ -200,7 +200,7 @@ theorem transfers_eq (prev : Nat) :
 
 /-- The entry balance covers the external arrays, then the series of
 intermediate transfers. No intermediate remains live on return. -/
-theorem cells_transfers (gate : c.admitted (sizes rs) b = true) :
+theorem cells_transfers (gate : c.admitted (sizes rs) args b = true) :
     let n := (sizes rs).sum
     (c.usage rs args b calls).cells =
       (Demand.ofGate n 0).seq ((c.transfers rs args 0).seq (.ofGate 0 n)) := by
@@ -208,7 +208,7 @@ theorem cells_transfers (gate : c.admitted (sizes rs) b = true) :
   simp only [Demand.ofGate,Demand.seq,Demand.mk.injEq]
   omega
 
-theorem frames_eq (gate : c.admitted (sizes rs) b = true) :
+theorem frames_eq (gate : c.admitted (sizes rs) args b = true) :
     (c.usage rs args b calls).frames = .ofGate 1 1 := by
   rw [c.usage_eq rs args b calls gate]
   rfl
@@ -218,7 +218,7 @@ and frame grants again, including after failed validation. -/
 theorem usage_balance :
     let u := c.usage rs args b calls
     u.Valid ∧ u.remaining b = ⟨b.steps - u.steps.peak,b.cells,b.frames⟩ := by
-  by_cases gate : c.admitted (sizes rs) b = true
+  by_cases gate : c.admitted (sizes rs) args b = true
   · rw [c.usage_eq rs args b calls gate]
     simp only [charged,Usage.Valid,Usage.remaining,Demand.Valid,Demand.remaining,
       Demand.ofGate,Budget.mk.injEq]
@@ -228,8 +228,8 @@ theorem usage_balance :
 
 theorem sent_iff (payload : List Word) :
     (c.run rs args b calls host).sent = some payload ↔
-      c.admitted (sizes rs) b = true ∧ c.offer rs args = some payload ∧ 0 < calls := by
-  cases g : c.admitted (sizes rs) b <;> cases o : c.offer rs args <;>
+      c.admitted (sizes rs) args b = true ∧ c.offer rs args = some payload ∧ 0 < calls := by
+  cases g : c.admitted (sizes rs) args b <;> cases o : c.offer rs args <;>
     by_cases k : 0 < calls <;> simp [run,publication,g,o,Publication.finish,k]
 
 /-- Exactly one credit is spent per publication, including a host refusal. -/
@@ -245,14 +245,14 @@ theorem conservation :
     | some out => exact ((c.sent_iff rs args b calls host out).mp h).2.2
   exact ⟨by simp [Store.Quota.split,paid,Outcome.remaining],Nat.sub_add_cancel paid⟩
 
-theorem denied (gate : c.admitted (sizes rs) b = false) :
+theorem denied (gate : c.admitted (sizes rs) args b = false) :
     c.run rs args b calls host = ⟨0,none⟩ ∧ c.usage rs args b calls = .zero ∧
       (c.run rs args b calls host).remaining calls = calls := by
   simp [run,publication,Publication.finish,usage,gate,Outcome.remaining,Outcome.spent]
 
 /-- Each executed pass includes dispatch and a test. A valid final result
 adds one split attempt, and every publication adds a host invocation. -/
-theorem step_debit (gate : c.admitted (sizes rs) b = true) :
+theorem step_debit (gate : c.admitted (sizes rs) args b = true) :
     (c.usage rs args b calls).steps.net =
       (c.passes rs args).work.steps.net + (if (c.offer rs args).isSome then 1 else 0) +
       (c.run rs args b calls host).spent := by

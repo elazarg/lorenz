@@ -121,19 +121,19 @@ theorem Prepared.dispatch (a : Prepared c) (rs : Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) (host : List Word → Bool) (mask : Watch)
     (len : span (sizes rs) < 2^32) (count : rs.length = c.readers)
     (arity : args.length = c.params)
-    (loaded : c.admitted (sizes rs) (allowance steps cells frames) = true →
+    (loaded : c.admitted (sizes rs) args (allowance steps cells frames) = true →
       Memory.Staged a.image.gate mem rs)
-    (cover : c.admitted (sizes rs) (allowance steps cells frames) = true →
+    (cover : c.admitted (sizes rs) args (allowance steps cells frames) = true →
       permits (c.regions a.image.route rs args) mask) :
     a.image.dispatch (Memory.start rs args steps cells frames calls mem) host mask =
       (some (c.run rs args (allowance steps cells frames) calls.toNat host),
         a.image.tally rs args steps cells frames calls) := by
   simp only [Image.dispatch,Memory.start,Image.tally,run,publication,
-    a.gateMeter rs args steps cells frames calls len count]
-  cases h : c.admitted (sizes rs) (allowance steps cells frames) with
+    a.gateMeter rs args steps cells frames calls len count arity]
+  cases h : c.admitted (sizes rs) args (allowance steps cells frames) with
   | false => rfl
   | true =>
-    have size := ((c.admitted_iff _ _).mp h).1
+    have size := ((c.admitted_iff _ _ _).mp h).1
     have slots := Slots.ready a.gate rs args steps cells frames calls
       (by rw [count]; exact c.readers_pos) count.symm
       (by change c.arity = _; rw [arity]; rfl) rfl

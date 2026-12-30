@@ -1,3 +1,4 @@
+import Lorenz.Plugin.Pipeline.Gate
 import Lorenz.Plugin.Pipeline.Machine
 import Lorenz.Plugin.Pipeline.Certificate
 
@@ -101,30 +102,22 @@ theorem Pipeline.Certificate.denial_ops {c : Pipeline} {bytes : ByteArray} (a : 
     (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : List Word → Bool) (access : Pipeline.Watch)
     (valid : span ns ≤ c.limit) (count : ns.length = c.readers)
-    (_arity : args.length = c.params)
-    (denied : c.admitted ns (allowance steps cells frames) = false) :
+    (arity : args.length = c.params)
+    (denied : c.admitted ns args (allowance steps cells frames) = false) :
     let r := Pipeline.invokeMeter a.image bytes mem (ns.map (BitVec.ofNat 32))
       steps cells frames calls args host access
     r.1 = some ⟨0,none⟩ ∧ r.2.ops ≤
-      a.image.gate.denialOps.forBudget (c.quote ns) (allowance steps cells frames) := by
+      a.image.gate.denialOps.forBudget (c.quote ns args) (allowance steps cells frames) := by
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
   have len := Nat.lt_of_le_of_lt valid a.first_lt
   have top : ((p.gateEnv w) p.top).toNat = span ns := by
     rw [p.gateEnv_top w c.readers_pos,
       show p.lengths w = ns from p.lengths_arguments ns args steps cells frames calls len count]
-  have lengths : p.lengths (p.gateEnv w) = ns := by
-    rw [p.lengths_gateEnv w (show 4 + c.readers ≤ c.arity from Nat.le_add_right ..)]
-    exact p.lengths_arguments ns args steps cells frames calls len count
-  obtain ⟨work,space⟩ := c.quote_le_capacity a.sized count valid
-  have capacity := Nat.lt_of_le_of_lt space a.room
-  have priced := Pipeline.prices_ok a.fees (p := p) rfl (p.gateEnv w) (by rwa [lengths])
-  rw [lengths] at priced
-  obtain ⟨⟨u,hu,vu⟩,v,hv,vv⟩ := priced
+  obtain ⟨work,space⟩ := a.priced ns args steps cells frames calls valid count arity
   rw [Pipeline.admitted, ite_eq_left valid] at denied
-  obtain ⟨stop,cost⟩ := denied_gate p w (c.quote ns) (by rw [top]; exact valid)
-    ⟨u,hu,vu (Nat.lt_of_le_of_lt work a.clock)⟩
-    ⟨v,hv,vv capacity⟩ rfl denied
+  obtain ⟨stop,cost⟩ := denied_gate p w (c.quote ns args) (by rw [top]; exact valid)
+    work space rfl denied
   refine stopped cost ?_
   rw [Pipeline.invokeMeter,a.decoded]
   conv =>

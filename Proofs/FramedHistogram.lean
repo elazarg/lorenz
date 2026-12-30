@@ -20,17 +20,19 @@ private theorem widths (n : Nat) :
   simp [Entry.quote] at p
   omega
 
-theorem price (n : Nat) : pipeline.quote [n] = ⟨31*n + 32, 4*n + 2, 1⟩ := by
+theorem price (n : Nat) (args : List Word) : pipeline.quote [n] args = ⟨31*n + 32, 4*n + 2, 1⟩ := by
   obtain ⟨shape,_,_,_,first,second⟩ := signature
   have p := prices n
   simp [Entry.quote] at p
   rw [shape]
   simp [Pipeline.quote, Pipeline.amounts, Pipeline.stages, first, second,
+    Entry.handoffWidth, uncapped.1, uncapped.2,
     Pipeline.Scratch.single, Pipeline.Scratch.prepend,
     (widths n).1, (widths n).2]
   constructor <;> omega
 
-theorem admitted (n : Nat) (b : Budget) : pipeline.admitted [n] b = true ↔ Funded n b := by
+theorem admitted (n : Nat) (args : List Word) (b : Budget) :
+    pipeline.admitted [n] args b = true ↔ Funded n b := by
   rw [Pipeline.admitted_iff, signature.2.1, price]
   simp [Funded, span]
 
@@ -103,7 +105,7 @@ theorem sent_iff (wire out : List Word) (b : Budget) (calls : Nat) (host : List 
     (pipeline.run [wire] [] b calls host).sent = some out ↔
       Funded wire.length b ∧ 0 < calls ∧ ∃ keys, wire = Frames.frame keys ∧
         out = Frames.frame (Histogram.bins keys) := by
-  rw [Pipeline.sent_iff,offer_iff,← admitted]
+  rw [Pipeline.sent_iff,offer_iff,← admitted _ []]
   exact and_congr_right fun _ => and_comm
 
 /-- The zero-length payload is valid and still gets a terminator. -/
@@ -158,14 +160,15 @@ theorem reject_cost (wire : List Word) (steps cells frames calls : Word)
     deployed.plan.tally [wire] [] steps cells frames calls =
       appendCost (Memory.gateMeter deployed.plan.gate s.env).2
         (a.forward (a.plan.body.meter [wire] s).2 Memory.ret) := by
-  obtain ⟨_,_,readers,_,first,_⟩ := signature
+  obtain ⟨_,_,readers,words,first,_⟩ := signature
   obtain ⟨body,index,count,arity⟩ := initial_call
   have len : span (sizes [wire]) < 2^32 := by
     have limit := paid.1
     simp [span,sizes]
     omega
-  have entered := deployed.certificate.gateMeter [wire] [] steps cells frames calls len readers.symm
-  rw [show sizes [wire] = [wire.length] from rfl,(admitted _ _).mpr paid] at entered
+  have entered := deployed.certificate.gateMeter [wire] [] steps cells frames calls len
+    readers.symm words.symm
+  rw [show sizes [wire] = [wire.length] from rfl,(admitted _ [] _).mpr paid] at entered
   obtain ⟨s,ran,_,status,_⟩ := decoderPlan.pass [wire] [] steps cells frames calls
     (show [wire].length = decoder.provider.readers.length from first.symm)
     (show ([] : List Word).length = decoder.provider.params.length from arity.symm)

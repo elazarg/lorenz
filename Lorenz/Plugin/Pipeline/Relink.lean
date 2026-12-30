@@ -20,14 +20,15 @@ def relink (s : Named.Rebuilt files provider key) : Except String (Change s) :=
   | _, .error msg => .error s!"relinked client: {msg}"
   | .ok old, .ok new =>
     if ok : new.covers old then .ok ⟨old,new,a,b,ok⟩
-    else .error "relinked plugin does not preserve all stage signatures and resource ceilings"
+    else .error "relinked plugin does not preserve all stage signatures, handoff caps and resource ceilings"
 
-theorem Change.admission (c : Change s) (ns : List Nat) (b : Budget) :
-    c.before.admitted ns b = true → c.after.admitted ns b = true :=
-  (covers_sound c.compatible).2.2 ns b
+theorem Change.admission (c : Change s) (ns : List Nat) (args : List Scalar.Word) (b : Budget) :
+    c.before.admitted ns args b = true → c.after.admitted ns args b = true :=
+  (covers_sound c.compatible).2.2 ns args b
 
 theorem Change.identical (c : Change s) (reverse : c.before.covers c.after = true)
-    (ns : List Nat) (b : Budget) : c.before.admitted ns b = c.after.admitted ns b :=
-  same_gates reverse c.compatible ns b
+    (ns : List Nat) (args : List Scalar.Word) (b : Budget) :
+    c.before.admitted ns args b = c.after.admitted ns args b :=
+  same_gates reverse c.compatible ns args b
 
 end Lorenz.Plugin.Pipeline

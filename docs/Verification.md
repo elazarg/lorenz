@@ -203,6 +203,18 @@ bound still sizes the module. [`streamFitsAt_sound`](../Lorenz/Replace.lean)
 checks both bills across replacements. [`Entry.covers_sound`](../Lorenz/Plugin/Source.lean)
 then preserves admission, including for empty readers.
 
+For several stages, [`ByWord.pass`](../Lorenz/Stream/BySize.lean)
+checks a second scratch bound using one of the producer's scalar
+arguments. [`Entry.handoff_priced`](../Lorenz/Plugin/Entry.lean)
+intersects that bound with the usual width, including discarded writes.
+[`Pipeline.admitted_universal`](../Lorenz/Plugin/Pipeline/Mono.lean)
+proves that a length-only grant suffices for all argument values.
+[`Prepared.priced`](../Lorenz/Plugin/Pipeline/Gate.lean) identifies
+the expressions the wrapper actually evaluates before loading memory.
+The [guest bound](../Lorenz/Plugin/Pipeline/Bound.lean) supports
+either all words or the exact vector in the request. A host must
+match any quoted words before it can rely on the tighter bound.
+
 For explicit stream widths, [`Block.validWidthShape`](../Lorenz/Stream/ExitWidth.lean)
 charges at most one visit's growth if every continuing visit preserves
 the scratch peak. It keeps the original work schedule. The proof covers

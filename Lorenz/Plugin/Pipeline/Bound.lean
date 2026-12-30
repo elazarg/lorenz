@@ -76,25 +76,25 @@ variable {c : Pipeline} (d : Lowered c) (g : Plan) (s : Slots) (b : Buffers) (pr
 
 /-- A return on denial or invalid intermediate can always be paid
 from the unexecuted suffix, which includes a publication path. -/
-private theorem ret_le (shape : Option (List Nat)) :
-    ret.Le (d.ceiling g s b prior shape) := by
-  induction d generalizing s b prior shape with
+private theorem ret_le (shape : Option (List Nat)) (priced : List Word) :
+    ret.Le (d.ceiling g s b prior shape priced) := by
+  induction d generalizing s b prior shape priced with
   | last a =>
     rw [ceiling]
     exact (show ret.Le (terminal 1 1) by unfold Cost.Le; decide).trans (after ..)
   | more a rest ih =>
     rw [ceiling]
-    exact (ih _ _ _ _).trans (after ..)
+    exact (ih _ _ _ _ _).trans (after ..)
 
-private theorem ceiling_le (ns : List Nat) :
-    (d.ceiling g s b prior (some ns)).Le (d.ceiling g s b prior none) := by
-  induction d generalizing s b prior ns with
+private theorem ceiling_le (ns : List Nat) (priced : List Word) :
+    (d.ceiling g s b prior (some ns) priced).Le (d.ceiling g s b prior none []) := by
+  induction d generalizing s b prior ns priced with
   | last a =>
     simp only [ceiling]
     exact settle_mono _ (Code.withPaths_le ..) 1 1
   | more a rest ih =>
-    simp only [ceiling,Option.map_some,Option.map_none]
-    exact forward_mono _ (Code.withPaths_le ..) (ih _ _ _ _)
+    simp only [ceiling,Option.map_some,Option.map_none,List.drop_nil]
+    exact forward_mono _ (Code.withPaths_le ..) (ih _ _ _ _ _)
 
 end Lowered
 
@@ -146,13 +146,13 @@ private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code) (s : St
 /-- The retained prefix fits both scratch estimates, even when a
 checkpoint discarded earlier writes. The structural estimate uses
 the same upper bounds on reader lengths as the instruction meter. -/
-private theorem retained (h : Inputs limit stride prior xs rs n) (e : Entry) (args : List Word) :
-    (e.provider.run (xs :: rs) args).1.length ≤ requestWidth e (n :: sizes rs) := by
+private theorem retained (h : Inputs limit stride prior xs rs n) (e : Entry) (args priced : List Word)
+    (high : (e.provider.pass (xs :: rs) args).1.sink.high ≤ e.handoffWidth (sizes (xs :: rs)) priced) :
+    (e.provider.run (xs :: rs) args).1.length ≤ requestWidth e (n :: sizes rs) priced := by
   dsimp only [Stream.Func.run,Stream.Frame.output]
   rw [List.length_reverse,Stream.Sink.length_eq]
   refine Nat.le_trans (Stream.Sink.bounded _) (Nat.le_min.mpr ⟨?_,?_⟩)
-  · exact Nat.le_trans (e.pass_priced (xs :: rs) args).2
-      (e.provider.widthAt_cons_mono (sizes rs) h.size)
+  · exact Nat.le_trans high (e.handoffWidth_mono priced (e.provider.widthAt_cons_mono (sizes rs) h.size))
   · have peak := (e.provider.body.validFor (xs :: rs) _ h.lengths
       (e.provider.start (xs :: rs) args) 0).2
     rw [show (e.provider.start (xs :: rs) args).sink.high = 0 from rfl, Nat.zero_add] at peak
@@ -160,13 +160,18 @@ private theorem retained (h : Inputs limit stride prior xs rs n) (e : Entry) (ar
 
 private theorem next {e : Entry} {t : Pipeline} (h : Inputs e.limit stride prior xs rs n)
     (sized : (more e t).Sized) {k : Nat} (cut : e.provider.readers.length = k + 1)
-    (args : List Word) :
+    (args priced : List Word) (agree : priced = [] ∨ priced = args) :
     Inputs t.limit stride (some (e.provider.width e.limit))
-      (e.provider.run (xs :: rs.take k) args).1 (rs.drop k)
-      (requestWidth e (n :: sizes (rs.take k))) := by
-  have width : requestWidth e (n :: sizes (rs.take k)) ≤ e.provider.width e.limit :=
-    Nat.le_trans (Nat.min_le_left ..) (e.provider.widthAt_le _ (span_le.mp (h.take k).valid))
-  refine ⟨(h.take k).retained e args,?_,width,?_⟩
+      (e.provider.run (xs :: rs.take k) (args.take e.provider.params.length)).1 (rs.drop k)
+      (requestWidth e (n :: sizes (rs.take k)) priced) := by
+  have width : requestWidth e (n :: sizes (rs.take k)) priced ≤ e.provider.width e.limit :=
+    Nat.le_trans (Nat.min_le_left ..) (Nat.le_trans (e.handoffWidth_le _ _)
+      (e.provider.widthAt_le _ (span_le.mp (h.take k).valid)))
+  refine ⟨(h.take k).retained e _ _ ?_,?_,width,?_⟩
+  · rcases agree with rfl | rfl
+    · rw [e.handoffWidth_empty]
+      exact (e.pass_priced _ _).2
+    · exact (e.handoff_priced _ _).2
   · have valid := next_le sized h.valid width
     simpa only [cut,List.drop_succ_cons,sizes,List.map_drop] using valid
   · rw [sizes,List.map_drop]
@@ -178,10 +183,11 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
     (b : Buffers) (prior : Option Nat) (steps cells frames calls : Word)
     (xs : List Word) (rs : Readers) (args : List Word) (n : Nat)
     (sized : c.Sized) (count : (xs :: rs).length = c.readers) (arity : args.length = c.params)
-    (fit : Inputs c.limit g.limit prior xs rs n) :
+    (fit : Inputs c.limit g.limit prior xs rs n)
+    (priced : List Word) (agree : priced = [] ∨ priced = args) :
     ((d.route g s b).tally steps cells frames calls (xs :: rs) args).Le
-      (d.ceiling g s b prior (some (n :: sizes rs))) := by
-  induction d generalizing s b prior xs rs args n with
+      (d.ceiling g s b prior (some (n :: sizes rs)) priced) := by
+  induction d generalizing s b prior xs rs args n priced with
   | last a =>
     simp only [route,Route.tally,ceiling]
     exact settle_mono _ (fit.spent a.plan.body _) _ _
@@ -215,29 +221,31 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
         (initial (xs :: rs.take k) (args.take e.provider.params.length) steps cells frames calls)
         = some r := ran
     simp only [Code.meter_eval,result,Option.getD_some,out]
-    exact ih _ _ _ _ _ _ _ sized.2 (countOut _) arityOut (fit.next sized cut _)
+    apply ih _ _ _ _ _ _ _ sized.2 (countOut _) arityOut (fit.next sized cut args priced agree) _
+    rcases agree with eq | eq <;> simp [eq]
 
 namespace Prepared
 variable {c : Pipeline} (a : Prepared c)
 
-/-- The length-specific ceiling is never larger than the deployment bill,
+/-- The request ceiling is never larger than the deployment bill,
 even when the caller submits lengths outside the accepted domain. -/
-theorem boundAt_le (ns : List Nat) : (a.boundAt ns).Le a.bound :=
+theorem boundAt_le (ns : List Nat) (priced : List Word := []) : (a.boundAt ns priced).Le a.bound :=
   append_mono (.refl _) (a.code.ceiling_le ..)
 
 /-- The wrapper checks the whole request before entering the first helper.
 A rejected request requires no bound on a helper's input lengths. -/
 theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : Word)
-    (len : span (sizes rs) < 2^32) (count : rs.length = c.readers) (arity : args.length = c.params) :
-    (a.image.tally rs args steps cells frames calls).Le (a.boundAt (sizes rs)) := by
+    (len : span (sizes rs) < 2^32) (count : rs.length = c.readers) (arity : args.length = c.params)
+    (priced : List Word) (agree : priced = [] ∨ priced = args) :
+    (a.image.tally rs args steps cells frames calls).Le (a.boundAt (sizes rs) priced) := by
   have gate := gate_path a.image.gate (initial rs args steps cells frames calls).env
   dsimp only at gate
   simp only [Image.tally,boundAt]
   split
   · rename_i pass
     rw [ite_eq_left pass] at gate
-    rw [a.gateMeter rs args steps cells frames calls len count,Option.some.injEq] at pass
-    have valid := ((c.admitted_iff _ _).mp pass).1
+    rw [a.gateMeter rs args steps cells frames calls len count arity,Option.some.injEq] at pass
+    have valid := ((c.admitted_iff _ _ _).mp pass).1
     apply append_mono gate
     cases rs with
     | nil =>
@@ -247,7 +255,7 @@ theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : W
     | cons xs rs =>
       obtain ⟨head,tail⟩ := Nat.max_le.mp valid
       exact a.code.tally_le a.gate (Slots.start a.gate) c.buffers none steps cells frames calls
-        xs rs args xs.length a.sized count arity ⟨Nat.le_refl _,valid,head,tail⟩
+        xs rs args xs.length a.sized count arity ⟨Nat.le_refl _,valid,head,tail⟩ priced agree
   · rename_i deny
     rw [ite_eq_right deny] at gate
     exact gate.trans (append_mono (.refl _) (a.code.ret_le ..))

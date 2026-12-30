@@ -101,13 +101,19 @@ def program (fast once : Bool) : Pipeline :=
     (by cases fast <;> cases once <;> decide +kernel)).parsed
 
 def encoder : Entry :=
-  ⟨Frames.encoder.provider.accept (.lit 1),512,by decide +kernel,by decide +kernel⟩
+  ⟨Frames.encoder.provider.accept (.lit 1),512,by decide +kernel,by decide +kernel,none⟩
 
 theorem shape (fast once : Bool) :
     let c := FramedPayout.chain fast once
     program fast once = .more c.first (.more c.last (.last encoder)) := by
   dsimp only
   cases fast <;> cases once <;> kernel_rfl
+
+theorem uncapped (fast once : Bool) :
+    (FramedPayout.chain fast once).last.wordIndex = none := by
+  obtain ⟨_,_,_,last,_⟩ := FramedPayout.signature fast once
+  rw [last]
+  cases once <;> kernel_rfl
 
 theorem rates (n : Nat) :
     encoder.provider.costAt [n] = 10*n+11 ∧

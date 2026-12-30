@@ -28,8 +28,8 @@ private theorem ports (fast once : Bool) :
   · intro n
     simp [Func.widthAt,room,out,amount,Loan.Bound.eval]
 
-theorem price (fast once : Bool) (n p : Nat) :
-    (program fast once).quote [n,p] =
+theorem price (fast once : Bool) (n p : Nat) (args : List Word) :
+    (program fast once).quote [n,p] args =
       ⟨21*n*n + 10*n*p + 55*n + 53, 4*n+p+2, 1⟩ := by
   obtain ⟨cut,_,readers,_,width⟩ := ports fast once
   have bill : (FramedPayout.chain fast once).quote [n,p] =
@@ -39,12 +39,13 @@ theorem price (fast once : Bool) (n p : Nat) :
   have middle : (FramedPayout.chain fast once).last.provider.widthAt [n,p] = n := by omega
   rw [shape]
   simp [Pipeline.quote,Pipeline.amounts,Pipeline.stages,cut,width,readers,middle,
+    Entry.handoffWidth,(FramedPayout.chain fast once).plain,uncapped fast once,
     Pipeline.Scratch.single,Pipeline.Scratch.prepend,
     (rates n).1,(rates n).2]
   constructor <;> omega
 
-theorem admitted (fast once : Bool) (n p : Nat) (b : Budget) :
-    (program fast once).admitted [n,p] b = true ↔ Funded n p b := by
+theorem admitted (fast once : Bool) (n p : Nat) (args : List Word) (b : Budget) :
+    (program fast once).admitted [n,p] args b = true ↔ Funded n p b := by
   have size : (program fast once).limit = 512 := by
     rw [shape]
     exact (FramedPayout.signature fast once).1
@@ -192,7 +193,7 @@ theorem execute (wire policy : List Word) (control steps cells frames calls : Wo
     deployed.Executes wire policy [control] steps cells frames calls mem host
       ((decision wire policy control (allowance steps cells frames)).finish calls.toNat host) := by
   obtain ⟨src,count,arity,limit,_⟩ := signature
-  have gate := admitted false false wire.length policy.length (allowance steps cells frames)
+  have gate := admitted false false wire.length policy.length [control] (allowance steps cells frames)
   have ran := outcome false false wire policy control (allowance steps cells frames) calls.toNat host
   rw [← src] at gate ran
   exact deployed.execute_pair (stride := 512)

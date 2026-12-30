@@ -50,27 +50,28 @@ def Sized : Pipeline → Prop
   | .more e t => t.limit = max e.limit (e.provider.width e.limit) ∧ t.Sized
 
 /-- Sum the pass costs. Reserve the largest live pair of scratch buffers. -/
-def amounts : Pipeline → List Nat → Nat × Scratch
-  | .last e, ns => (e.provider.costAt ns, .single (e.provider.widthAt ns))
-  | .more e t, ns =>
+def amounts : Pipeline → List Nat → List Word → Nat × Scratch
+  | .last e, ns, _ => (e.provider.costAt ns, .single (e.provider.widthAt ns))
+  | .more e t, ns, args =>
     let left := ns.take e.provider.readers.length
-    let width := e.provider.widthAt left
+    let width := e.handoffWidth left args
     let rest := t.amounts (width :: ns.drop e.provider.readers.length)
+      (args.drop e.provider.params.length)
     (e.provider.costAt left + rest.1, .prepend width rest.2)
 
-def quote (c : Pipeline) (ns : List Nat) : Budget :=
-  let a := c.amounts ns
+def quote (c : Pipeline) (ns : List Nat) (args : List Word) : Budget :=
+  let a := c.amounts ns args
   ⟨a.1 + (2 * c.stages + 2), ns.sum + a.2.peak, 1⟩
 
-def admitted (c : Pipeline) (ns : List Nat) (b : Budget) : Bool :=
+def admitted (c : Pipeline) (ns : List Nat) (args : List Word) (b : Budget) : Bool :=
   if span ns ≤ c.limit then
-    let q := c.quote ns
+    let q := c.quote ns args
     decide (q.steps ≤ b.steps ∧ q.cells ≤ b.cells ∧ q.frames ≤ b.frames)
   else false
 
-theorem admitted_iff (c : Pipeline) (ns : List Nat) (b : Budget) :
-    c.admitted ns b = true ↔ span ns ≤ c.limit ∧ (c.quote ns).steps ≤ b.steps ∧
-      (c.quote ns).cells ≤ b.cells ∧ (c.quote ns).frames ≤ b.frames := by
+theorem admitted_iff (c : Pipeline) (ns : List Nat) (args : List Word) (b : Budget) :
+    c.admitted ns args b = true ↔ span ns ≤ c.limit ∧ (c.quote ns args).steps ≤ b.steps ∧
+      (c.quote ns args).cells ≤ b.cells ∧ (c.quote ns args).frames ≤ b.frames := by
   by_cases h : span ns ≤ c.limit <;> simp [admitted,h]
 
 def offer : Pipeline → Stream.Readers → List Word → Option (List Word)
@@ -80,7 +81,7 @@ def offer : Pipeline → Stream.Readers → List Word → Option (List Word)
       t.offer (xs :: rs.drop e.provider.readers.length) (args.drop e.provider.params.length)
 
 def publication (c : Pipeline) (rs : Stream.Readers) (args : List Word) (b : Budget) : Publication :=
-  if c.admitted (sizes rs) b then ((c.offer rs args).map Publication.offer).getD .invalid
+  if c.admitted (sizes rs) args b then ((c.offer rs args).map Publication.offer).getD .invalid
   else .denied
 
 def run (c : Pipeline) (rs : Stream.Readers) (args : List Word) (b : Budget) (calls : Nat)

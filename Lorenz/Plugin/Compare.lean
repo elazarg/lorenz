@@ -89,7 +89,7 @@ def Entry.compareGates {a b : Entry} (ok : b.covers a = true) :
     Except String (PLift (a.Agrees b)) := do
   if rev : a.covers b then
     let law ← a.compare b
-    return ⟨⟨law.down,same_gates rev ok⟩⟩
+    return ⟨⟨law.down,by funext ns budget; exact same_gates rev ok ns budget⟩⟩
   else throw changedGate
 
 end Lorenz.Plugin
