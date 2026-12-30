@@ -2,7 +2,7 @@ import Lorenz.Plugin.Packing
 import Lorenz.Plugin.Ports
 import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Decode
-import Lorenz.Plugin.GatePattern
+import Lorenz.Plugin.DirectPlan
 
 /-!
 # Checking an open WebAssembly module against a plan
@@ -436,14 +436,17 @@ def checkModule (p : Plan) (entry : Parser Unit) (helpers : List Definition)
 end Binary
 
 /-- Check the entire binary against an independently supplied plan.
-Then decode the exported admission prefix as individual instructions.
+Then independently decode the admission prefix and, in the supported
+word fragment, the whole instruction tree.
 Plan well-formedness is a separate obligation of the caller. -/
 def readPorts (ports : Ports) (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
   let entry := Binary.gates p *> Binary.runBodyWith k p *> Binary.settlePorts ports k p
   match Binary.checkModulePorts ports k p entry [] none bytes with
   | .error err => .error err
   | .ok () =>
-    if GateCode.checked p bytes k ports then .ok ()
+    if GateCode.checked p bytes k ports then
+      if DirectPlan.required ports k p → DirectPlan.Matches p bytes then .ok ()
+      else .error "decoded WebAssembly instructions disagree with the full word plan"
     else .error "decoded WebAssembly instructions disagree with the admission plan"
 
 theorem readPorts_gate {ports : Ports} {k : Packing} {p : Plan} {bytes : ByteArray}
@@ -453,6 +456,20 @@ theorem readPorts_gate {ports : Ports} {k : Packing} {p : Plan} {bytes : ByteArr
   split at ok
   · contradiction
   · split at ok <;> first | assumption | contradiction
+
+theorem readPorts_direct {p : Plan} {bytes : ByteArray}
+    (ok : readPorts {} .words p bytes = .ok ()) (good : DirectBody.supported p.body = true) :
+    DirectPlan.Matches p bytes := by
+  unfold readPorts at ok
+  dsimp only at ok
+  split at ok
+  · contradiction
+  · split at ok
+    · split at ok
+      · rename_i checked
+        exact checked ⟨rfl,rfl,good⟩
+      · contradiction
+    · contradiction
 
 def readWith (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
   readPorts {} k p bytes

@@ -174,6 +174,18 @@ this prefix. An admitted request reaches the body with the predicted locals
 and an empty stack. For a single publication port, `GateCode.dispatch`
 continues with the structured memory and publication model.
 
+For the [supported word fragment](../Lorenz/Plugin/DirectCode.lean)
+and the default publication port, the checker also compares every
+instruction of the module. [`DirectPlan.execute`](../Lorenz/Plugin/DirectDispatch.lean)
+composes [gate](../Lorenz/Plugin/GateCode.lean),
+[body](../Lorenz/Plugin/DirectBody.lean) and
+[settlement](../Lorenz/Plugin/DirectFinish.lean) with the instruction
+semantics. [`Receive.both`](../Proofs/ReceiveInstructions.lean) runs
+the two literal decoder modules with their respective ceilings.
+Each returns the same source outcome under the same grants and host.
+The [trace comparison](../tests/plugins.py) checks status and payload
+against Node and all three costs against the WABT-based meter.
+
 [`Booking.identical`](../Proofs/BookingGate.lean) checks both warehouse
 binaries for every combination of their seven i32 arguments. A denial
 takes 22 instructions for excessive lengths, 46 for short steps, 58 for
@@ -771,12 +783,13 @@ compiled into the CLI. Files passed directly to `lean` are read afresh.
 - **WebAssembly.** For plugins, [the reader](../Lorenz/Plugin/Read.lean)
   recognizes the bytes using a prepared plan. [`Memory.invoke`](../Lorenz/Plugin/Deployment.lean)
   executes the accepted plan with modeled instruction sequences and
-  costs. Instruction proofs cover direct and pipeline admission and
+  costs. Instruction proofs cover complete executions in the direct
+  word fragment, admission in other direct and pipeline guests and
   specific lookup guards. The decoder and evaluator
   share the integer readers and i32 operations
   with the rest of the checker. Their agreement with standard Wasm and
-  the engine remains an assumption. The rest of the plugin still needs
-  a proof relating its modeled sequences to individual instructions.
+  the engine remains an assumption. Other paths still need proofs
+  relating their modeled sequences to individual instructions.
   The host must use the certified bytes and ABI
   and preserve initialized memory. [Engine tests](../experiments/compiler/REPORT.md)
   provide empirical evidence about execution outside the model.

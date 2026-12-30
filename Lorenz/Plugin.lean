@@ -11,6 +11,7 @@ import Lorenz.Plugin.Lookup.Usage
 import Lorenz.Plugin.Lookup.Relink
 import Lorenz.Plugin.MemoryMeter
 import Lorenz.Plugin.GatePrice
+import Lorenz.Plugin.DirectDispatch
 import Lorenz.Plugin.Locals
 import Lorenz.Plugin.Relink
 import Lorenz.Plugin.Search

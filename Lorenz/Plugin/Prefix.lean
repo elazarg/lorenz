@@ -11,7 +11,7 @@ cannot access linear memory, run the suffix or contact the host.
 namespace Lorenz.Plugin.GateCode
 open Wasm
 
-private theorem sized {e : Entry} (c : Prepared e) : Sized c.plan := by
+theorem sized {e : Entry} (c : Prepared e) : Sized c.plan := by
   refine ⟨c.readers.symm ▸ e.positive,?_,?_,?_⟩
   · refine Nat.le_trans ?_ c.regs.1
     rw [c.readers,c.arity]

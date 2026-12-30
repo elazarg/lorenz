@@ -33,7 +33,7 @@ import Proofs.BookingRefusals
 import Proofs.BookingGate
 import Proofs.BatchSlots
 import Proofs.BatchSwapBudget
-import Proofs.Receive
+import Proofs.ReceiveInstructions
 import Proofs.GatherFrame
 import Proofs.FrequenciesBytes
 import Proofs.FrameLowering

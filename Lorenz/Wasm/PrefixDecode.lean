@@ -21,7 +21,7 @@ private structure Label where
   result : Bool
   yes : Option (List Op) := none
 
-private def simple (tag : UInt8) (locals : Nat) : Parser Op := do
+def simple (tag : UInt8) (locals : Nat) : Parser Op := do
   match tag with
   | 0x41 => return .const (← signed)
   | 0x20 | 0x21 =>
@@ -105,7 +105,7 @@ structure Entry where
   code : List Op
   deriving DecidableEq, Repr
 
-private def read (name : String) (count : Nat) : Parser Entry := do
+def readEntry (name : String) (count : Nat) : Parser Entry := do
   need ((← get).bytes.size ≤ maxModuleBytes) "module too large"
   literal [0,97,115,109,1,0,0,0]
   let arity ← part 1 do
@@ -169,7 +169,7 @@ private def read (name : String) (count : Nat) : Parser Entry := do
   return ⟨imports,arity,locals,pages,ops⟩
 
 def decode (bytes : ByteArray) (name : String) (count : Nat) : Except String Entry :=
-  ((read name count).run {bytes}).map Prod.fst
+  ((readEntry name count).run {bytes}).map Prod.fst
 
 /-- The entry's parameters occupy its first locals. All other locals
 are initialized to zero, including those modified during admission. -/

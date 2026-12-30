@@ -78,7 +78,19 @@ def samples():
             yield (xs, [paid, room, frame, calls], ack), (status, result if status >= 3 else None)
 
 
+def instruction_traces(file, bill, data):
+    requests = "".join(" ".join(map(str, [int(ack), *args, *xs])) + "\n"
+                       for (xs, args, ack), _ in data)
+    p = subprocess.run(["lake", "exe", "lorenzTrace", file, str(bill["ops"])], cwd=ROOT,
+                       text=True, capture_output=True, input=requests, timeout=90)
+    assert not p.returncode, (p.stderr, p.stdout[:500])
+    rows = [json.loads(line) for line in p.stdout.splitlines()]
+    assert len(rows) == len(data)
+    return rows
+
+
 def replay(file, bill, data):
+    traces = instruction_traces(file, bill, data)
     meter = Module(file.read_bytes()) if WABT else None
     if meter:
         assert (meter.locals, meter.pages) == (bill["locals"], bill["pages"])
@@ -89,6 +101,10 @@ def replay(file, bill, data):
             assert (denied.status, denied.ops, denied.loads, denied.stores) == (0, 6, 0, 0)
     received = engine(file, [case for case, _ in data]) if NODE else None
     for i, ((xs, args, ack), (status, sent)) in enumerate(data):
+        observed = traces[i]
+        assert observed[:2] == [status, sent], (i, observed)
+        for key, cost in zip(("ops", "stack", "control"), observed[2:], strict=True):
+            assert cost <= bill[key], (i, key, cost, bill)
         spent = int(sent is not None)
         expected = dict(status=status, sent=sent, spent=spent, remaining=args[3] - spent)
         if received is not None:
@@ -96,6 +112,7 @@ def replay(file, bill, data):
         if meter:
             r = meter.run(xs, [len(xs), *args], ack, limit=bill["ops"])
             assert (r.status, r.sent) == (status, sent)
+            assert observed[2:] == [r.ops, r.stack, r.control], (i, r, observed)
             assert r.stack <= bill["stack"] and r.control <= bill["control"]
             assert r.loads == (len(xs) if status else 0)
             assert r.stores <= len(xs)
@@ -104,6 +121,8 @@ def replay(file, bill, data):
             if sent is not None:
                 assert r.stores == len(sent)
     assert bill["bytes"] == file.stat().st_size
+    return next(traces[i][2] for i, ((xs, _, _), (status, _)) in enumerate(data)
+                if len(xs) == 4096 and status == 4)
 
 
 def cli_run(source, xs, args, ack, extra=()):
@@ -167,13 +186,16 @@ def framing(tmp):
     invoke("certify", ENTRY, builds[0][0], *SWAP, reject=True)
     invoke("certify", ENTRY, builds[1][0], reject=True)
     data = list(samples())
+    full_costs = []
     for file, bill, extra in builds:
-        replay(file, bill, data)
+        full_costs.append(replay(file, bill, data))
         subset = [(xs, args, ack) for (xs, args, ack), _ in data[-324::19]]
         subset += [([42, 0, 0, 7, 0, 1], [59, 12, 1, 1], True),
                    ([42, 0, 0, 7, 0, 1], [58, 12, 1, 1], True),
                    ([], [11, 0, 1, 1], True)]
         trace(ENTRY, file, subset, extra)
+    # The lower deployment ceiling still costs more on 4,094 ordinary words and a terminator.
+    assert full_costs == [110634, 127012], full_costs
     host_file(tmp, builds[0][0])
     # Well-typed unauthorized variants must fail even if our examples happen
     # to give the same result. Change a guard, loop, access or host operation.

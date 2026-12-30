@@ -11,9 +11,13 @@ name = "lorenz"
 root = "Main"
 
 [[lean_exe]]
+name = "lorenzTrace"
+root = "tests.DirectTrace"
+
+[[lean_exe]]
 name = "lorenzTests"
 root = "Tests"
-needs = ["lorenz", "Proofs"]
+needs = ["lorenz", "lorenzTrace", "Proofs"]
 
 [[lean_lib]]
 name = "Proofs"

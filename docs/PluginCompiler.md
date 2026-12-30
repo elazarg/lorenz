@@ -211,9 +211,27 @@ and the locals are ready for the body.
 
 The [two warehouse images](../Proofs/BookingGate.lean) have the same
 admission cost on all arguments. A [separate engine test](../experiments/compiler/talos/README.md#distinguish-admission-from-validation)
-checks the four ways to deny a request. This proof stops before the body
-and excludes pipeline wrappers and lookup imports. The decoder shares
-the byte cursor and integer readers with the checker. Agreement with
+checks the four ways to deny a request.
+[Pipeline wrappers](../Lorenz/Plugin/Pipeline/Admission.lean) have
+their own admission proof, including the lookup import and shared
+price calculations. Their helper bodies still use the structured model.
+
+For direct word guests with one `lorenz.publish` import the checker
+also compares the [whole instruction tree](../Lorenz/Plugin/DirectPlan.lean)
+on the [supported statement forms](../Lorenz/Plugin/DirectCode.lean).
+These include ordinary reader loops, fixed repetitions, conditional
+exits, emissions and checkpoints. [DirectPlan.execute](../Lorenz/Plugin/DirectDispatch.lean)
+starts the [interpreter](../Lorenz/Wasm/DirectInvoke.lean) from the bytes
+alone, with the ABI arguments, memory, host and a recursion bound. It
+proves the returned status, attempted publication, executed instructions
+and peak operand and label depths. The measured instruction count
+suffices for recursion. The interpreter does not accept a plan or
+source-level cost.
+
+[Both frame decoders](../Proofs/ReceiveInstructions.lean) have this
+proof for every input and grant. They may start with different stale
+memory. Their host replies depend only on the offered words.
+The decoder shares integer readers with the checker. Agreement with
 standard Wasm and each execution engine remains an assumption.
 
 [`Memory.invoke`](../Lorenz/Plugin/Deployment.lean) first requires
