@@ -104,7 +104,7 @@ example (p : Procedure) : CoversCalls p.invoke [p] := by
 -- An opaque supplier returns an array. The client must pay for dropping
 -- whatever was returned. It never sees the contents or allocation policy.
 private def supplier : Signature :=
-  ⟨"make",[],[("a",.buffer)],⟨4,⟨.lit 30,⟨15,0⟩,⟨1,0⟩⟩,[]⟩,[]⟩
+  ⟨"make",[],[("a",.buffer)],⟨4,⟨.lit 30,⟨15,0⟩,⟨1,0⟩⟩,[],.zero⟩,[]⟩
 
 private def client {api : List Signature} (pub : supplier ∈ api) : Prog (Import api) Unit Unit :=
   .seq (.prim (.invoke supplier pub))
@@ -122,7 +122,7 @@ private theorem verified {api : List Signature} (pub : supplier ∈ api) :
   rintro r hr
   change r = sem Op.drop b _ at hr
   subst r
-  simp only [Import.rules,Signature.contract,supplier,Bill.budget,Loan.Bound.eval,Usage.Fits,layout,
+  simp only [Import.rules,Signature.contract,supplier,Bill.budget,Bill.growAt,Width.eval_zero,Loan.Bound.eval,Usage.Fits,layout,
     Kind.measure,pair,unitSize,bufferSize,Balanced,Usage.Valid,Demand.Valid] at h
   simp only [Prog.transform, promise, Prog.follow, sem, release, Usage.Fits, Usage.seq, Usage.zero,
     Demand.seq,Demand.ofGate,Demand.zero]
