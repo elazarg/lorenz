@@ -104,10 +104,10 @@ number of visits unless interrupted. Each advance selects the same
 head(s) and leaves the same unread suffixes. -/
 private structure Traverses (slot : String → Option Nat) (scan : Stream.Scan) (t : Traversal) : Prop where
   inputs : ∀ rs, t.inputs rs = scan.inputs rs
-  count : ∀ rs, t.visits rs = scan.visits rs
-  advance : ∀ (rest : Tails) (outer : List Tails) (s : State) (f : Stream.Frame),
+  fuel : ∀ rs s, t.fuel rs s = scan.visits rs
+  advance : ∀ (remaining : Nat) (rest : Tails) (outer : List Tails) (s : State) (f : Stream.Frame),
     Models slot s f → f.cursors = rest :: outer →
-    ∃ next u, t.advance rest s = some (next,u) ∧ Models slot u (scan.advance f) ∧
+    ∃ next u, t.advance rest s remaining = some (next,u) ∧ Models slot u (scan.advance f) ∧
       (scan.advance f).cursors = next :: outer ∧ u.stopped = s.stopped
 
 private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
@@ -117,16 +117,16 @@ private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
   cases scan with
   | times n =>
     cases ok
-    refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
-    rintro ⟨l,r⟩ outer s f known cursor
+    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    rintro _ ⟨l,r⟩ outer s f known cursor
     simp only [Stream.Scan.advance,cursor,Traversal.advance]
     exact ⟨_,_,rfl,known,cursor,rfl⟩
   | each reader key =>
     rw [lowerScan] at ok
     obtain ⟨i,hi,done⟩ := passed ok
     cases done
-    refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
-    rintro ⟨l,r⟩ outer s f known cursor
+    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    rintro _ ⟨l,r⟩ outer s f known cursor
     simp only [Stream.Scan.advance,cursor,Traversal.advance]
     exact ⟨_,_,rfl,known.write inj (localSlot_ok hi) _,rfl,rfl⟩
   | zip a b x y =>
@@ -134,8 +134,8 @@ private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
     obtain ⟨i,hi,tail⟩ := passed ok
     obtain ⟨j,hj,done⟩ := passed tail
     cases done
-    refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
-    rintro ⟨l,r⟩ outer s f known cursor
+    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    rintro _ ⟨l,r⟩ outer s f known cursor
     simp only [Stream.Scan.advance,cursor,Traversal.advance]
     exact ⟨_,_,rfl,(known.write inj (localSlot_ok hi) _).write inj (localSlot_ok hj) _,rfl,rfl⟩
   | merge a b x y prefer item =>
@@ -145,8 +145,8 @@ private theorem lowerScan_sound {scan : Stream.Scan} {t : Traversal}
     obtain ⟨e,he,tail⟩ := passed tail
     obtain ⟨z,hz,done⟩ := passed tail
     cases done
-    refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
-    rintro ⟨l,r⟩ outer s f known cursor
+    refine ⟨fun _ => rfl,fun _ _ => rfl,?_⟩
+    rintro _ ⟨l,r⟩ outer s f known cursor
     -- The head bindings affect the comparison alone. Write the selected
     -- item into the original frame, even when names coincide.
     have heads := (known.write inj (localSlot_ok hi) (l.headD 0)).write inj (localSlot_ok hj) (r.headD 0)
@@ -182,7 +182,7 @@ private theorem visits_sound {rs : Stream.Readers} {scan : Stream.Scan} {t : Tra
   induction n generalizing rest s f k with
   | zero => exact ⟨s,rfl,⟨known.1,known.2.1,running⟩,congrArg List.tail cursor,running⟩
   | succ n ih =>
-    obtain ⟨next,u,advance,ready,progress,stable⟩ := correct.advance rest outer s f known cursor
+    obtain ⟨next,u,advance,ready,progress,stable⟩ := correct.advance n rest outer s f known cursor
     let step := (visit rs scan b).run Stream.sem f k
     obtain ⟨v,run,hv,cv,exit⟩ := body u (scan.advance f) ready
       ((Usage.tick scan.stepCost).cells.remaining k) (stable.trans running)
@@ -207,7 +207,7 @@ private theorem scan_sound {rs : Stream.Readers} {scan : Stream.Scan} {t : Trave
   obtain ⟨r,run,hr,cr,active⟩ := visits_sound correct body (scan.visits rs) input s start known
     running f.cursors rfl ((Usage.tick 1).cells.remaining k)
   refine ⟨r,?_,hr,cr,by simp [active]⟩
-  rw [Code.eval,correct.inputs rs,correct.count rs]
+  rw [Code.eval,correct.inputs rs,correct.fuel rs s]
   exact run
 
 private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = .ok code)

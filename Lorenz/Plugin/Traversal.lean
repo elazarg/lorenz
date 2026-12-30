@@ -20,6 +20,7 @@ def Traversal.scoped (readers slots : Nat) : Traversal → Bool
     decide (a < readers ∧ b < readers ∧ x < slots ∧ y < slots ∧
       4 + readers ≤ i ∧ i < slots) && readsBelow slots e
   | .times n => decide (n < 2^32)
+  | .down n i => decide (n < 2^32 ∧ 4 + readers ≤ i ∧ i < slots)
 
 def heads (cur x y : Nat) : Expr → Expr
   | .const w => .const w

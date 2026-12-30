@@ -81,7 +81,7 @@ private theorem visits_succ (p : Paths) (t : Traversal) (len : Nat → Nat) (n :
     cases h : p.fall <;> simp [visits, bill, h, Nat.succ_mul, lead_succ] <;> omega
 
 /-- Zip uses the shorter reader, merge the sum of both reader lengths,
-and a counted loop its own literal. -/
+and a counted loop its static cap. A countdown can finish sooner. -/
 private def price (len : Nat → Nat) : Code → Paths
   | .stop => ⟨1, none⟩
   | .seq a b => (price len a).seq (price len b)
@@ -117,7 +117,8 @@ private theorem within_inputs (t : Traversal) (rs : Stream.Readers) (len : Nat �
   | _ => trivial
 
 private theorem Within.next {t : Traversal} {len : Nat → Nat} {n : Nat} {rest tail : Tails}
-    {s u : State} (fit : Within t len (n+1) rest) (step : t.advance rest s = some (tail,u)) :
+    {s u : State} {remaining : Nat} (fit : Within t len (n+1) rest)
+    (step : t.advance rest s remaining = some (tail,u)) :
     Within t len n tail := by
   cases t with
   | merge a b x y e i =>
@@ -233,8 +234,8 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (len : Nat
   | loop t b hb =>
     rw [price, plain_bill, Code.meter, Code.meterWith, ← Code.meter]
     have visits := visits_le t (b.meter rs) (price len b) hb len
-      (t.visits rs) (t.inputs rs) s t.setup (t.trips len)
-      (t.visits_le rs len le) (within_inputs t rs len le)
+      (t.fuel rs s) (t.inputs rs) s t.setup (t.trips len)
+      (Nat.le_trans (t.fuel_le rs s) (t.visits_le rs len le)) (within_inputs t rs len le)
     exact Nat.add_le_add visits (suffix_le _ _)
 
 end Paths

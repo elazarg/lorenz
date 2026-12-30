@@ -51,6 +51,7 @@ private def constant (n : Nat) : Parser Unit := do
 
 def localGet (i : Nat) : Parser Unit := do tag 0x20; count i
 def localSet (i : Nat) : Parser Unit := do tag 0x21; count i
+private def localTee (i : Nat) : Parser Unit := do tag 0x22; count i
 
 private def expression : Wasm.Expr → Parser Unit
   | .const w => constant w.toNat
@@ -87,6 +88,32 @@ private def increment (i : Nat) : Parser Unit := do
   tag 0x6a
   localSet i
 
+/-- Check both operands of the unsigned minimum again at the comparison.
+Only an ascending loop initializes the first cursor to zero. -/
+private def startLoop (cursor : Nat) (t : Traversal) : Parser Unit := do
+  if let .down n i := t then
+    constant n
+    localGet i
+    constant n
+    localGet i
+    literal [0x49,0x1b]
+    localSet cursor
+    return
+  constant 0
+  localSet cursor
+  match t with
+  | .zip r s .. =>
+    localGet (lenSlot r)
+    localGet (lenSlot s)
+    localGet (lenSlot r)
+    localGet (lenSlot s)
+    literal [0x49,0x1b]
+    localSet (cursor+1)
+  | .merge .. =>
+    constant 0
+    localSet (cursor+1)
+  | _ => pure ()
+
 private def exhausted (cursor reader : Nat) : Parser Unit := do
   localGet cursor
   localGet (lenSlot reader)
@@ -106,6 +133,9 @@ private def finished (cursor : Nat) : Traversal → Parser Unit
     localGet cursor
     constant n
     tag 0x4f
+  | .down .. => do
+    localGet cursor
+    tag 0x45
 
 private def ifAvailable (cursor reader : Nat) : Parser Unit := do
   localGet cursor
@@ -125,6 +155,12 @@ private def advance (p : Plan) (cursor : Nat) : Traversal → Parser Unit
     loadWord p cursor a x
     loadWord p cursor b y
   | .times _ => pure ()
+  | .down _ i => do
+    localGet cursor
+    constant 1
+    tag 0x6b
+    localTee cursor
+    localSet i
   | .merge a b x y prefer item => do
     ifAvailable cursor a
     loadWord p cursor a (cursor+2)
@@ -175,8 +211,7 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     tag 0x0b
   | .probe reader i index y n => do
     expression index
-    tag 0x22
-    count cursor
+    localTee cursor
     localGet (lenSlot reader)
     literal [0x49,0x04,0x40]
     loadWord p cursor reader i
@@ -185,20 +220,7 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     commands p cursor (exit+1) n
     tag 0x0b
   | .loop t b => do
-    constant 0
-    localSet cursor
-    match t with
-    | .zip r s .. =>
-      localGet (lenSlot r)
-      localGet (lenSlot s)
-      localGet (lenSlot r)
-      localGet (lenSlot s)
-      literal [0x49,0x1b]
-      localSet (cursor+1)
-    | .merge .. =>
-      constant 0
-      localSet (cursor+1)
-    | _ => pure ()
+    startLoop cursor t
     literal [0x02,0x40,0x03,0x40]
     finished cursor t
     tag 0x0d
@@ -206,7 +228,7 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     advance p cursor t
     commands p (cursor+t.temps) 1 b
     match t with
-    | .merge .. => pure ()
+    | .merge .. | .down .. => pure ()
     | _ => increment cursor
     tag 0x0c
     count 0

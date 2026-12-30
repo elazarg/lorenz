@@ -600,7 +600,11 @@ instructions even though it has zero source charge.
 
 `compile` and `target` try the reference plan, checked scalar and
 branch simplifications, and a plan that combines matching writes using
-`select`. They rank fitting modules by the chosen cost (`--min ops` by
+`select`. For a computed repeat, a [checked countdown](../Lorenz/Plugin/Countdown.lean)
+can replace the static cursor and the separate test of the remaining
+count. The compiler checks the initial word bound and rechecks that
+the body preserves the private counter. The plans are ranked by the
+chosen cost (`--min ops` by
 default) and break ties by the remaining costs, starting with operations
 and bytes. Use `--baseline` to reproduce the reference bytes. The source
 gates are identical. Every generated module must

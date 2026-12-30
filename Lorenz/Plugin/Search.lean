@@ -89,7 +89,7 @@ def select (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
     Except String (Selection e req ns ops) := do
   let ⟨a,h,r⟩ ← Search.choose (Image.bill (e := e)) Image.opsAt
     (fun bytes => return ⟨bytes,← validate e bytes⟩)
-    (fun baseline => (implementations baseline).map fun plan => (plan e).bind generate)
+    (fun baseline => (implementations baseline e.provider.body).map fun plan => (plan e).bind generate)
     req ns ops input extra
   return ⟨a,h,r⟩
 

@@ -24,9 +24,8 @@ structure Selection (c : Chain) (req : Wasm.Request) (ns : List Nat) (ops : Opti
   request : toArtifact.opsAt ns ≤ ops.getD (toArtifact.opsAt ns)
 
 private def plans (c : Chain) (baseline : Bool) : List (Except String (Prepared c)) :=
-  let variants := Plugin.implementations baseline
-  let first := variants.map (· c.first)
-  let last := variants.map (· c.last)
+  let first := (Plugin.implementations baseline c.first.provider.body).map (· c.first)
+  let last := (Plugin.implementations baseline c.last.provider.body).map (· c.last)
   first.flatMap fun p => last.map fun q => do prepare (← p) (← q)
 
 /-- Try the reference pair first. Preserve its diagnostic if no combination

@@ -7,7 +7,7 @@ from plugin_chain import compare
 from plugin_meter import MASK
 from plugin_readers import compile_checked
 from plugin_width import unpack
-from plugins import EX, NODE, engine, expect, invoke
+from plugins import EX, NODE, engine, expect, invoke, report
 
 REPEAT = EX / "unpack-repeat.lor"
 VARINT = EX / "varint.lor"
@@ -91,6 +91,29 @@ def check(tmp, source, limit, price, reference, cases, bulk=()):
     return bill
 
 
+def count_down(tmp):
+    old, new = tmp / "before.wasm", tmp / "after.wasm"
+    base = invoke("compile", REPEAT, old, "--baseline")
+    cap = ("--ops", 600000)
+    invoke("target", REPEAT, "--baseline", *cap, reject=True)
+    best = invoke("compile", REPEAT, new, *cap)
+    assert base == invoke("certify", REPEAT, old)
+    assert best == invoke("certify", REPEAT, new, *cap)
+    assert report(best)["bytes"] < report(base)["bytes"]
+    for binary in old, new:
+        expect("steps<=2637 cells<=320", invoke("certify", REPEAT, binary, "--lengths", 64))
+        trace = invoke("trace", REPEAT, "--wasm", binary, "2,7,3,42", 177, 20, 1, 1)
+        expect("sent=[7,7,42,42,42]", trace)
+        expect("work=79 cells=9 frames=1", trace)
+    # Replacing the private cursor update with a different constant
+    # changes neither the syntax nor the Wasm type. Replay must reject it.
+    data = new.read_bytes()
+    decrement = bytes([0x41, 1, 0x6b, 0x22])
+    assert data.count(decrement) == 1
+    new.write_bytes(data.replace(decrement, bytes([0x41, 2, 0x6b, 0x22])))
+    invoke("certify", REPEAT, new, reject=True)
+
+
 def immediate_exit(tmp):
     # A retry limit is not an instruction trace. The compiled price
     # recognizes that no attempt can reach the back edge.
@@ -152,6 +175,7 @@ def main():
     with TemporaryDirectory() as path:
         tmp = Path(path)
         prices(tmp)
+        count_down(tmp)
         immediate_exit(tmp)
         src = tmp / "snapshot.lor"
         src.write_text(SNAPSHOT)

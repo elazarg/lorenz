@@ -62,6 +62,7 @@ inductive Traversal where
   | zip (a b x y : Nat)
   | merge (a b x y : Nat) (prefer : Wasm.Expr) (item : Nat)
   | times (n : Nat)
+  | down (n i : Nat)
   deriving DecidableEq, Repr
 
 namespace Traversal
@@ -69,31 +70,45 @@ namespace Traversal
 def inputs (rs : Stream.Readers) : Traversal → Tails
   | .each r _ => (Stream.readAt rs r, [])
   | .zip a b .. | .merge a b .. => (Stream.readAt rs a, Stream.readAt rs b)
-  | .times _ => ([],[])
+  | .times _ | .down .. => ([],[])
 
 def count (t : Traversal) (a b : Nat) : Nat :=
   match t with
   | .each .. => a
   | .zip .. => min a b
   | .merge .. => a + b
-  | .times n => n
+  | .times n | .down n _ => n
 
 def trips (len : Nat → Nat) : Traversal → Nat
   | .each r _ => len r
   | .zip a b .. => min (len a) (len b)
   | .merge a b .. => len a + len b
-  | .times n => n
+  | .times n | .down n _ => n
 
 def visits (t : Traversal) (rs : Stream.Readers) : Nat :=
   let u := t.inputs rs
   t.count u.1.length u.2.length
+
+/-- A countdown samples one unsigned local and never exceeds its
+static ceiling. The private cursor survives writes to the binding. -/
+def clamp (w : Wasm.Env) (n : Nat) : Traversal → Nat
+  | .down _ i => min n (w i).toNat
+  | _ => n
+
+def fuel (rs : Stream.Readers) (s : State) (t : Traversal) :=
+  t.clamp s.env (t.visits rs)
+
+theorem fuel_le (t : Traversal) (rs : Stream.Readers) (s : State) :
+    t.fuel rs s ≤ t.visits rs := by
+  cases t <;> simp [fuel,clamp,Nat.min_le_left]
 
 def temps : Traversal → Nat
   | .merge .. => 4
   | .zip .. => 2
   | _ => 1
 
-def advance (t : Traversal) (rest : Tails) (s : State) : Option (Tails × State) :=
+def advance (t : Traversal) (rest : Tails) (s : State) (remaining : Nat) :
+    Option (Tails × State) :=
   let l := rest.1
   let r := rest.2
   match t with
@@ -108,6 +123,7 @@ def advance (t : Traversal) (rest : Tails) (s : State) : Option (Tails × State)
     let pick ← prefer.eval env
     return if pick = 0 then right else left
   | .times _ => some (rest,s)
+  | .down _ i => some (rest,s.write i (BitVec.ofNat 32 remaining))
 
 end Traversal
 
@@ -144,7 +160,7 @@ def visits (t : Traversal) (body : State → Option State) :
     Nat → Tails → State → Option State
   | 0, _, s => some s
   | k+1, rest, s => do
-    let (next,u) ← t.advance rest s
+    let (next,u) ← t.advance rest s k
     let v ← body u
     if v.stopped then return {v with stopped := false}
     visits t body k next v
@@ -164,6 +180,6 @@ def Code.eval (rs : Stream.Readers) : Code → State → Option State
     match (Stream.readAt rs reader)[k.toNat]? with
     | some v => y.eval rs (s.write i v)
     | none => n.eval rs s
-  | .loop t b, s => visits t (b.eval rs) (t.visits rs) (t.inputs rs) s
+  | .loop t b, s => visits t (b.eval rs) (t.fuel rs s) (t.inputs rs) s
 
 end Lorenz.Plugin

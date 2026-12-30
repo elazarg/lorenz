@@ -12,6 +12,7 @@ namespace Lorenz.Plugin.Emit
 open Wasm
 
 def localSet (out : ByteArray) (i : Nat) := putNat (out.push 0x21) i
+private def localTee (out : ByteArray) (i : Nat) := putNat (out.push 0x22) i
 def getLocal (out : ByteArray) (i : Nat) := (Expr.get i).encode out
 private def lit (out : ByteArray) (n : Nat) := (Expr.const (BitVec.ofNat 32 n)).encode out
 private def inc (out : ByteArray) (i : Nat) :=
@@ -22,6 +23,20 @@ private def loadWord (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
   let read := putNat (address out cur ++ ByteArray.mk #[0x28,2]) (4 * p.base reader)
   localSet read i
 
+private def setMin (out : ByteArray) (i : Nat) (a b : Expr) :=
+  localSet ((Expr.select a b (.bin .lt a b)).encode out) i
+
+private def clearCursor (out : ByteArray) (i : Nat) := localSet (lit out 0) i
+
+/-- A countdown starts directly at the capped value. Its private cursor
+survives writes to the visible binding in the body. -/
+private def startLoop (out : ByteArray) (cur : Nat) : Traversal → ByteArray
+  | .down n i => setMin out cur (.const (BitVec.ofNat 32 n)) (.get i)
+  | .zip r s .. =>
+    setMin (clearCursor out cur) (cur+1) (.get (lenSlot r)) (.get (lenSlot s))
+  | .merge .. => clearCursor (clearCursor out cur) (cur+1)
+  | .each .. | .times .. => clearCursor out cur
+
 private def exhausted (cur reader : Nat) : Expr :=
   .bin .ge (.get cur) (.get (lenSlot reader))
 
@@ -30,6 +45,7 @@ private def finished (cur : Nat) : Traversal → Expr
   | .zip .. => .bin .ge (.get cur) (.get (cur+1))
   | .merge a b .. => .bin .band (exhausted cur a) (exhausted (cur+1) b)
   | .times n => .bin .ge (.get cur) (.const (BitVec.ofNat 32 n))
+  | .down .. => .eqz (.get cur)
 
 private def ifAvailable (out : ByteArray) (cur reader : Nat) :=
   getLocal (getLocal out cur) (lenSlot reader) ++ ByteArray.mk #[0x49,0x04,0x7f]
@@ -44,6 +60,9 @@ private def advance (p : Plan) (out : ByteArray) (cur : Nat) : Traversal → Byt
   | .each r i => loadWord p out cur r i
   | .zip a b x y => loadWord p (loadWord p out cur a x) cur b y
   | .times _ => out
+  | .down _ i =>
+    let dec := (lit (getLocal out cur) 1).push 0x6b
+    localSet (localTee dec cur) i
   | .merge a b x y prefer item =>
     let left := loadWord p (ifAvailable out cur a) cur a (cur+2)
     let both := loadWord p (ifAvailable left (cur+1) b) (cur+1) b (cur+3)
@@ -76,25 +95,17 @@ private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteAr
     (body p (exit+1) no cur other).push 0x0b
   | .probe reader i index yes no, cur, out =>
     -- Compare the unsigned word before shifting it to a byte address.
-    let saved := putNat ((index.encode out).push 0x22) cur
+    let saved := localTee (index.encode out) cur
     let test := getLocal saved (lenSlot reader) ++ ByteArray.mk #[0x49,0x04,0x40]
     let hit := loadWord p test cur reader i
     let other := (body p (exit+1) yes cur hit).push 0x05
     (body p (exit+1) no cur other).push 0x0b
   | .loop t b, cur, out =>
-    let init := localSet (lit out 0) cur
-    let init := match t with
-      | .zip r s .. =>
-        let a := Expr.get (lenSlot r)
-        let b := Expr.get (lenSlot s)
-        localSet ((Expr.select a b (.bin .lt a b)).encode init) (cur+1)
-      | .merge .. => localSet (lit init 0) (cur+1)
-      | _ => init
-    let start := init ++ ByteArray.mk #[0x02,0x40,0x03,0x40]
+    let start := startLoop out cur t ++ ByteArray.mk #[0x02,0x40,0x03,0x40]
     let test := (finished cur t).encode start ++ ByteArray.mk #[0x0d,1]
     let visit := body p 1 b (cur+t.temps) (advance p test cur t)
     let back := match t with
-      | .merge .. => visit
+      | .merge .. | .down .. => visit
       | _ => inc visit cur
     back ++ ByteArray.mk #[0x0c,0,0x0b,0x0b]
 

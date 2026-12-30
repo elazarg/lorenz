@@ -310,7 +310,9 @@ private theorem Position.inc {r : Nat} {xs : List Word}
 
 /-- The number of outstanding visits is tied to the unconsumed suffixes.
 Zip shares one position and keeps the shorter length in a second local.
-Merge maintains two positions, even when both readers are the same. -/
+Merge maintains two positions, even when both readers are the same.
+A countdown samples its binding once. Only the private cursor tracks
+remaining visits, so the body may freely overwrite the binding. -/
 private def Progress (d : Setup) (tr : Traversal) (cur k : Nat) (rest : Tails) (m : Machine) : Prop :=
   match tr with
   | .each r _ => Position d r cur rest.1 m ∧ k = rest.1.length
@@ -320,19 +322,22 @@ private def Progress (d : Setup) (tr : Traversal) (cur k : Nat) (rest : Tails) (
   | .merge r q .. => Position d r cur rest.1 m ∧ Position d q (cur+1) rest.2 m ∧
     k = rest.1.length + rest.2.length
   | .times n => (m.env cur).toNat + k = n
+  | .down .. => (m.env cur).toNat = k
 
 variable {tr : Traversal} {k : Nat} {rest : Tails}
 
-private theorem trips_eq (safe : tr.scoped d.p.readers d.p.slots = true)
+private theorem fuel_eq (safe : tr.scoped d.p.readers d.p.slots = true)
     (ok : Agrees d.p d.before s m) :
-    tr.trips (fun r => (m.env (lenSlot r)).toNat) = tr.visits d.rs := by
+    tr.clamp m.env (tr.trips (fun r => (m.env (lenSlot r)).toNat)) = tr.fuel d.rs s := by
   cases tr <;> simp only [Traversal.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
   · exact length_eq ok safe.1
-  · simp [Traversal.trips,Traversal.visits,Traversal.inputs,Traversal.count,length_eq ok safe.1,
-      length_eq ok safe.2.1]
-  · simp [Traversal.trips,Traversal.visits,Traversal.inputs,Traversal.count,length_eq ok safe.1.1,
-      length_eq ok safe.1.2.1]
+  · simp [Traversal.fuel,Traversal.clamp,Traversal.trips,Traversal.visits,Traversal.inputs,
+      Traversal.count,length_eq ok safe.1,length_eq ok safe.2.1]
+  · simp [Traversal.fuel,Traversal.clamp,Traversal.trips,Traversal.visits,Traversal.inputs,
+      Traversal.count,length_eq ok safe.1.1,length_eq ok safe.1.2.1]
   · rfl
+  · simp [Traversal.fuel,Traversal.clamp,Traversal.trips,Traversal.visits,Traversal.count,
+      ok.locals _ safe.2.2]
 
 private theorem Progress.done (pos : Progress d tr cur k rest m)
     (safe : tr.scoped d.p.readers d.p.slots = true) (ok : Agrees d.p d.before s m) :
@@ -348,6 +353,9 @@ private theorem Progress.done (pos : Progress d tr cur k rest m)
     omega
   · simp [Machine.done,BitVec.toNat_ofNat,Nat.mod_eq_of_lt safe]
     omega
+  · simp only [Machine.done,decide_eq_true_eq]
+    rw [← BitVec.toNat_inj,pos]
+    rfl
 
 private theorem Progress.resume (pos : Progress d tr cur k rest (m.next tr cur))
     (high : d.p.first ≤ cur) (kept : Keeps d.p (cur+tr.temps) m t) :
@@ -362,7 +370,7 @@ private theorem Progress.resume (pos : Progress d tr cur k rest (m.next tr cur))
     simp only [Progress,Position,Machine.next,Machine.inc,Machine.set,Wasm.store,ite_true,
       ite_eq_right (show cur+1 ≠ cur by omega),same,other] at pos ⊢
     exact pos
-  | each | times =>
+  | each | times | down =>
     simp only [Progress,Position,Machine.next,Machine.inc,Machine.set,Wasm.store,ite_true,same] at pos ⊢
     exact pos
 
@@ -374,7 +382,7 @@ private theorem begin_loop (ok : Agrees d.p d.before s m)
     (safe : tr.scoped d.p.readers d.p.slots = true)
     (high : d.p.first ≤ cur) (space : cur + tr.temps ≤ d.p.locals) :
     Agrees d.p d.before s (m.startLoop tr cur) ∧ Keeps d.p cur m (m.startLoop tr cur) ∧
-      Progress d tr cur (tr.visits d.rs) (tr.inputs d.rs) (m.startLoop tr cur) := by
+      Progress d tr cur (tr.fuel d.rs s) (tr.inputs d.rs) (m.startLoop tr cur) := by
   have one := ok.cursor d.reserved high 0
   have keep : Keeps d.p cur m (m.set cur 0) := Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,by
     cases tr <;> simp only [Traversal.temps] at space <;> omega⟩)
@@ -384,7 +392,7 @@ private theorem begin_loop (ok : Agrees d.p d.before s m)
     have two := one.cursor d.reserved (cur := cur+1) (by omega) 0
     refine ⟨two,keep.trans (Keeps.set _ _ _ (.inr (by omega))),?_⟩
     simp [Progress,Position,Machine.startLoop,Machine.set,Wasm.store,Traversal.inputs,
-      Traversal.visits,Traversal.count]
+      Traversal.fuel,Traversal.clamp,Traversal.visits,Traversal.count]
   | zip r q x y =>
     simp only [Traversal.temps] at space
     obtain ⟨vr,vq,_⟩ := of_decide_eq_true safe
@@ -392,17 +400,25 @@ private theorem begin_loop (ok : Agrees d.p d.before s m)
       (min (m.env (lenSlot r)) (m.env (lenSlot q)))
     refine ⟨two,keep.trans (Keeps.set _ _ _ (.inr (by omega))),?_⟩
     simp [Progress,Position,Machine.startLoop,Machine.set,Wasm.store,Traversal.inputs,
-      Traversal.visits,Traversal.count,toNat_min,length_eq ok vr,length_eq ok vq]
+      Traversal.fuel,Traversal.clamp,Traversal.visits,Traversal.count,toNat_min,
+      length_eq ok vr,length_eq ok vq]
   | each | times =>
     refine ⟨one,keep,?_⟩
     simp [Progress,Position,Machine.startLoop,Machine.set,Wasm.store,Traversal.inputs,
-      Traversal.visits,Traversal.count]
+      Traversal.fuel,Traversal.clamp,Traversal.visits,Traversal.count]
+  | down n i =>
+    obtain ⟨cap,_,binding⟩ := of_decide_eq_true safe
+    let value := min (BitVec.ofNat 32 n) (m.env i)
+    refine ⟨ok.cursor d.reserved high value,Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,space⟩),?_⟩
+    simp [Progress,Machine.startLoop,Machine.set,Wasm.store,Traversal.fuel,Traversal.clamp,
+      Traversal.visits,Traversal.count,toNat_min,BitVec.toNat_ofNat,Nat.mod_eq_of_lt cap,
+      ok.locals _ binding]
 
 private theorem next_loop (ok : Agrees d.p d.before s m)
     (high : d.p.first ≤ cur) (space : cur + tr.temps ≤ d.p.locals) :
     Agrees d.p d.before s (m.next tr cur) ∧ Keeps d.p cur m (m.next tr cur) := by
   cases tr with
-  | merge => exact ⟨ok,Keeps.refl _⟩
+  | merge | down => exact ⟨ok,Keeps.refl _⟩
   | each | zip | times =>
     simp only [Traversal.temps] at space
     exact ⟨ok.cursor d.reserved high _,Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,by omega⟩)⟩
@@ -474,7 +490,7 @@ private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v 
     (safe : (Traversal.merge r q x y e i).scoped d.p.readers d.p.slots = true)
     (ok : Agrees d.p d.before s m)
     (pos : Progress d (.merge r q x y e i) cur (k+1) rest m)
-    (step : (Traversal.merge r q x y e i).advance rest s = some (tail,v)) :
+    (step : (Traversal.merge r q x y e i).advance rest s k = some (tail,v)) :
     Advanced d (.merge r q x y e i) cur k rest s m tail v := by
   simp only [Traversal.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
   obtain ⟨⟨vr,vq,_,_,binding⟩,read⟩ := safe
@@ -566,7 +582,7 @@ private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v 
 private theorem advance_sound {tail : Tails} {v : State}
     (high : d.p.first ≤ cur) (space : cur+tr.temps ≤ d.p.locals)
     (safe : tr.scoped d.p.readers d.p.slots = true) (ok : Agrees d.p d.before s m)
-    (pos : Progress d tr cur (k+1) rest m) (step : tr.advance rest s = some (tail,v)) :
+    (pos : Progress d tr cur (k+1) rest m) (step : tr.advance rest s k = some (tail,v)) :
     Advanced d tr cur k rest s m tail v := by
   cases tr with
   | merge => exact merge_sound high space safe ok pos step
@@ -608,11 +624,30 @@ private theorem advance_sound {tail : Tails} {v : State}
     have inc : (m.env cur + 1).toNat = (m.env cur).toNat + 1 := increment_fits (by omega)
     simp only [Progress,Machine.next,Machine.inc,Machine.set,Wasm.store,ite_true,inc]
     omega
+  | down n i =>
+    obtain ⟨_,binding⟩ := of_decide_eq_true safe
+    change (m.env cur).toNat = k + 1 at pos
+    let value := m.env cur - 1
+    have dec : value.toNat = k := by
+      have live : 0 < (m.env cur).toNat := by omega
+      calc
+        value.toNat = (m.env cur).toNat - 1 := BitVec.toNat_sub_of_le (BitVec.le_def.mpr live)
+        _ = k := by rw [pos]; rfl
+    cases step
+    rw [← dec,BitVec.ofNat_toNat]
+    have saved := ok.cursor d.reserved high value
+    have kept : Keeps d.p cur m (m.set cur value) :=
+      Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,space⟩)
+    have out := (saved.bound cur).bind high binding value
+    refine ⟨_,out.ok,kept.trans out.keep,?_,fun _ _ => rfl⟩
+    change (((m.set cur value).set i value).env cur).toNat = value.toNat
+    rw [out.one]
+    simp [Machine.set,Wasm.store]
 
 private theorem advance_sink {tail : Tails} {v : State}
-    (step : tr.advance rest s = some (tail,v)) : v.sink = s.sink := by
+    (step : tr.advance rest s k = some (tail,v)) : v.sink = s.sink := by
   cases tr with
-  | each | zip | times => cases step; rfl
+  | each | zip | times | down => cases step; rfl
   | merge r q x y e i =>
     simp only [Traversal.advance] at step
     split at step
@@ -649,7 +684,7 @@ private theorem visits_sound {b : Code}
     intro s r fee run
     dsimp only at run
     rw [meterVisits] at run
-    generalize move : tr.advance rest s = o at run
+    generalize move : tr.advance rest s k = o at run
     rcases o with _ | ⟨tail,v⟩
     · simp at run
     dsimp only at run
@@ -881,14 +916,14 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     intro s r fee run
     obtain ⟨size,scan⟩ := visits_sound (b := b) high room allowed
       (ih (cur+tr.temps) good marks (by omega) (by omega))
-      (tr.visits d.rs) (tr.inputs d.rs) tr.setup run
+      (tr.fuel d.rs s) (tr.inputs d.rs) tr.setup run
     refine ⟨size,?_⟩
     intro m known _ fits
     obtain ⟨ready,init,pos⟩ := begin_loop known allowed high room
     obtain ⟨t,ht,ct,finish⟩ := scan ready pos fits
     refine ⟨t,ht,init.trans ct,?_⟩
     intro a watch
-    simpa only [executeMeter,trips_eq allowed known] using finish a watch
+    simpa only [executeMeter,fuel_eq allowed known] using finish a watch
 
 private theorem initial_agrees (p : Plan) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) (positive : 0 < p.readers)

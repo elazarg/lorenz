@@ -55,9 +55,10 @@ def profiles(bound):
             for pattern in ([1], counts, [bound])]
 
 
-def build(folder, src):
-    binary = folder / (src.stem + ".wasm")
-    caps = report(invoke("compile", src, binary))
+def build(folder, src, baseline=False):
+    binary = folder / (src.stem + ("-base.wasm" if baseline else ".wasm"))
+    opts = ["--baseline"] if baseline else []
+    caps = report(invoke("compile", src, binary, *opts))
     q = json.loads(invoke("certify", src, binary, "--lengths", N, "--quote-json"))
     guest, source = q["guest"], q["source"]
     assert guest["ops"] <= caps["ops"]
@@ -127,7 +128,11 @@ def main(folder):
         (None, [("ULEB128 ladder", HERE / "varint-unrolled.lor"), ("ULEB128 repeat", EX / "varint.lor")]),
         (255, large(folder)),
     ]:
-        builds = [(name, src, *build(folder, src)) for name, src in programs]
+        builds = []
+        for name, src in programs:
+            if name.endswith(" repeat"):
+                builds.append((name + " baseline", src, *build(folder, src, True)))
+            builds.append((name, src, *build(folder, src)))
         # Use identical grants within each family, including the unchanged client.
         grant = [max(row[i] for _, _, _, row in builds) for i in range(2)] + [1, 1]
         for label, src, binary, reservation in builds:

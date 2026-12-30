@@ -166,11 +166,13 @@ theorem Machine.settle_env (m : Machine) (p : Plan) (v : Word) {j : Nat}
   split <;> rfl
 
 /-- Zip computes its immutable stop position once. Merge keeps an
-independent position and one temporary head for each reader. -/
+independent position and one temporary head for each reader. A countdown
+samples its binding once, capped at the unsigned static limit. -/
 def Machine.startLoop (m : Machine) (t : Traversal) (cur : Nat) : Machine :=
   match t with
   | .zip r s .. => (m.set cur 0).set (cur+1) (min (m.env (lenSlot r)) (m.env (lenSlot s)))
   | .merge .. => (m.set cur 0).set (cur+1) 0
+  | .down n i => m.set cur (min (BitVec.ofNat 32 n) (m.env i))
   | _ => m.set cur 0
 
 /-- Zip stops at the shorter input. Merge continues until both end. -/
@@ -182,6 +184,7 @@ def Machine.done (m : Machine) (t : Traversal) (cur : Nat) : Bool :=
     decide ((m.env cur).toNat ≥ (m.env (lenSlot r)).toNat) &&
     decide ((m.env (cur+1)).toNat ≥ (m.env (lenSlot s)).toNat)
   | .times n => decide ((m.env cur).toNat ≥ (BitVec.ofNat 32 n).toNat)
+  | .down .. => decide (m.env cur = 0)
 
 /-- Perform the guarded loads in program order. On a merge with two
 heads, the comparator sees the temporary head locals and pays for only
@@ -198,6 +201,9 @@ def Machine.advance (m : Machine) (p : Plan) (a : Access) (t : Traversal) (cur :
     let w ← l.load p a s cur
     return (l.set y w,⟨10,2,2⟩)
   | .times _ => some (m,⟨0,0,2⟩)
+  | .down _ i =>
+    let v := m.env cur - 1
+    some ((m.set cur v).set i v,⟨5,2,2⟩)
   | .merge r s x y prefer item => do
     if (m.env cur).toNat < (m.env (lenSlot r)).toNat then
       let v ← m.load p a r cur
@@ -216,10 +222,10 @@ def Machine.advance (m : Machine) (p : Plan) (a : Access) (t : Traversal) (cur :
       let n := m.set (cur+3) w
       return ((n.set item (n.env (cur+3))).inc (cur+1),⟨17,2,3⟩)
 
-/-- A merge already incremented the selected cursor before its body. -/
+/-- Merge and countdown both update their private cursor before the body. -/
 def Machine.next (m : Machine) (t : Traversal) (cur : Nat) : Machine :=
   match t with
-  | .merge .. => m
+  | .merge .. | .down .. => m
   | _ => m.inc cur
 
 /-- A normal last visit reaches the final test. A break bypasses the
@@ -253,7 +259,7 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
     else execute p a n cur t
   | .loop t b, cur, m =>
     loop p a t cur (execute p a b (cur+t.temps))
-      (t.trips fun r => (m.env (lenSlot r)).toNat) (m.startLoop t cur)
+      (t.clamp m.env (t.trips fun r => (m.env (lenSlot r)).toNat)) (m.startLoop t cur)
 
 /-- The longest-reader preamble leaves its temporary live in the guest.
 Its instructions are accounted for by the gates. -/
@@ -358,7 +364,7 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
         (b.1,(probeTest c).enter b.2)
   | .loop t b, cur, m =>
     loopMeter p a t cur (executeMeter p a b (cur+t.temps))
-      (t.trips fun r => (m.env (lenSlot r)).toNat) (m.startLoop t cur) t.setup
+      (t.clamp m.env (t.trips fun r => (m.env (lenSlot r)).toNat)) (m.startLoop t cur) t.setup
 
 def meter (p : Plan) (m : Machine) (a : Access := {}) : Option Machine × Cost :=
   executeMeter p a p.body p.first (m.afterGates p)

@@ -45,12 +45,13 @@ theorem count (ok : s.Scoped readers slots) : s.locals.size ≤ slots - (4 + rea
 end State.Scoped
 
 theorem Traversal.advance_scoped {readers slots : Nat} {s u : State} {t : Traversal}
-    {rest next : Tails} (safe : t.scoped readers slots = true) (before : s.Scoped readers slots)
-    (run : t.advance rest s = some (next,u)) : u.Scoped readers slots := by
+    {rest next : Tails} {remaining : Nat}
+    (safe : t.scoped readers slots = true) (before : s.Scoped readers slots)
+    (run : t.advance rest s remaining = some (next,u)) : u.Scoped readers slots := by
   cases t <;> simp only [Traversal.scoped, Bool.and_eq_true, decide_eq_true_eq] at safe
-  case each =>
+  case each | down =>
     cases run
-    exact before.write (by omega) _
+    exact before.write safe.2 _
   case zip =>
     cases run
     exact (before.write (by omega) _).write (by omega) _
@@ -112,7 +113,7 @@ theorem Code.eval_scoped {readers slots : Nat} {rs : Stream.Readers} {s t : Stat
         split at tail
         · cases tail; exact middle
         exact ih next u middle tail
-    exact go (tr.visits rs) (tr.inputs rs) s before run
+    exact go (tr.fuel rs s) (tr.inputs rs) s before run
 
 theorem Prepared.meter_scoped {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) {t : State}

@@ -3,6 +3,8 @@
 Run `python3 -B experiments/repeat/compare.py` from the checkout root
 with a built Lorenz CLI, Node and WABT's `wasm2wat`. An optional final
 argument selects another Lorenz executable. The script prints both tables.
+Each `baseline` row compiles the same repeat with `--baseline` and
+replays the submitted bytes under the same grants.
 
 * **RLE 8** decodes (count, value) pairs. Compare the
   [original](../../examples/plugins/unpack.lor), a [ladder](unpack-ladder.lor)
@@ -42,11 +44,14 @@ The second table distinguishes executed source steps from guest instructions.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | RLE 8 original | 3,085 | 320 | 462 | 1 | 7,602 | 386,618 |
 | RLE 8 ladder | 1,741 | 320 | 462 | 1 | 7,602 | 386,618 |
-| RLE 8 repeat | 2,637 | 320 | 326 | 1 | 14,450 | 737,150 |
+| RLE 8 repeat baseline | 2,637 | 320 | 331 | 1 | 14,579 | 743,703 |
+| RLE 8 repeat | 2,637 | 320 | 319 | 1 | 11,634 | 593,006 |
 | ULEB128 ladder | 3,911 | 384 | 408 | 1 | 7,021 | 297,615 |
+| ULEB128 repeat baseline | 4,487 | 384 | 319 | 1 | 10,861 | 461,415 |
 | ULEB128 repeat | 4,487 | 384 | 308 | 1 | 9,837 | 417,735 |
 | RLE 255 by bits | 34,957 | 16,384 | 4,921 | 2 | 150,130 | 295,520 |
-| RLE 255 repeat | 65,869 | 8,256 | 331 | 1 | 393,842 | 775,328 |
+| RLE 255 repeat baseline | 65,869 | 8,256 | 336 | 1 | 393,971 | 775,581 |
+| RLE 255 repeat | 65,869 | 8,256 | 325 | 1 | 296,178 | 583,052 |
 
 ## Measured costs on 64 input words
 
@@ -54,19 +59,26 @@ The second table distinguishes executed source steps from guest instructions.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | RLE 8 original | 1,485 | 1,709 | 1,933 | 2,642 | 3,650 | 4,658 |
 | RLE 8 ladder | 621 | 953 | 1,261 | 1,874 | 3,314 | 4,658 |
-| RLE 8 repeat | 877 | 1,317 | 1,709 | 2,802 | 5,478 | 8,082 |
+| RLE 8 repeat baseline | 877 | 1,317 | 1,709 | 2,931 | 5,607 | 8,211 |
+| RLE 8 repeat | 877 | 1,317 | 1,709 | 2,642 | 4,658 | 6,674 |
 | ULEB128 ladder | 583 | 2,101 | 3,911 | 1,901 | 4,196 | 7,021 |
+| ULEB128 repeat baseline | 775 | 2,386 | 4,231 | 2,477 | 6,206 | 10,861 |
 | ULEB128 repeat | 775 | 2,386 | 4,231 | 2,477 | 5,762 | 9,837 |
 | RLE 255 by bits | 1,613 | 5,797 | 17,869 | 2,770 | 21,598 | 75,922 |
-| RLE 255 repeat | 877 | 9,237 | 33,325 | 2,802 | 52,998 | 197,778 |
+| RLE 255 repeat baseline | 877 | 9,237 | 33,325 | 2,931 | 53,127 | 197,907 |
+| RLE 255 repeat | 877 | 9,237 | 33,325 | 2,642 | 40,298 | 148,946 |
 
 ## Compiler tradeoff
 
-The compact RLE 8 loop saves source steps over the original and spends
-more guest instructions. Its generated inner loop tests a fixed limit
-and also decrements the runtime count. A single countdown is worth
-testing for both word bounds. Any rewrite must still evaluate the count
-once and preserve zero visits and early exit.
+The RLE 8 loop saves source steps over the original and spends more
+guest instructions. The reference loop tests a fixed limit and also
+decrements the runtime count. An earlier build that simplified only
+scalar expressions took 326 bytes and allowed 737,150 operations.
+The [countdown proof](../../Lorenz/Plugin/Countdown.lean) justifies
+one descending cursor when the compiler can bound the initial count
+and check that the body leaves it alone. With the same source quote,
+the selected module takes 319 bytes and allows 593,006 operations.
+The eight-site ladder still has a lower instruction ceiling.
 
 Unrolling the four literal visits is a candidate when instruction limits
 dominate. The hand-written ULEB128 ladder saves 2,816 guest instructions

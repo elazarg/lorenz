@@ -224,7 +224,8 @@ private def traversal : Traversal → Traversal
 private theorem visits_ok (t : Traversal) (body : State → Option State)
     (n : Nat) (rest : Tails) (s : State) :
     visits (traversal t) body n rest s = visits t body n rest s := by
-  have step (r : Tails) (u : State) : (traversal t).advance r u = t.advance r u := by
+  have step (r : Tails) (u : State) (k : Nat) :
+      (traversal t).advance r u k = t.advance r u k := by
     cases t <;> simp only [traversal, Traversal.advance, scalar_ok]
   induction n generalizing rest s with
   | zero => rfl

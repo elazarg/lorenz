@@ -40,18 +40,23 @@ def mergeFee (c : Cost) : Cost := ⟨25 + c.ops, max 2 c.stack, c.control + 4⟩
 namespace Traversal
 
 /-- Initialize the cursors, enter the block and loop, and check for exit.
-Zip pays seven operations once to select and save the shorter length. -/
+Zip pays seven operations once to select and save the shorter length.
+A countdown likewise clamps its initial word before testing for zero. -/
 def setup : Traversal → Cost
   | .each .. | .times .. => ⟨8,2,2⟩
   | .zip .. => ⟨15,4,2⟩
   | .merge .. => ⟨14,3,2⟩
+  | .down .. => ⟨12,4,2⟩
 
 /-- Continuing pays for the branch and next guard. A merge increments
-the cursor in the selected arm before the body. -/
-def back (_ : Traversal) : Nat := 9
+the cursor in the selected arm before the body. A countdown has already
+decremented its cursor and needs only a zero test. -/
+def back : Traversal → Nat
+  | .down .. => 4
+  | _ => 9
 
 def maxAdvance : Traversal → Cost
-  | .each .. => ⟨5,2,2⟩
+  | .each .. | .down .. => ⟨5,2,2⟩
   | .zip .. => ⟨10,2,2⟩
   | .merge _ _ _ _ prefer _ => mergeFee prefer.cost
   | .times .. => ⟨0,0,2⟩
@@ -68,7 +73,7 @@ def advanceFee (t : Traversal) (rest : Tails) (s : State) : Cost :=
 theorem advanceFee_le (t : Traversal) (rest : Tails) (s : State) :
     (t.advanceFee rest s).Le t.maxAdvance := by
   cases t with
-  | each | zip | times => exact Cost.Le.refl _
+  | each | zip | times | down => exact Cost.Le.refl _
   | merge _ _ x y prefer _ =>
     have h := prefer.spent_le (store (store s.env x (rest.1.headD 0)) y (rest.2.headD 0))
     simp only [advanceFee, maxAdvance]
@@ -86,7 +91,7 @@ theorem visits_le (t : Traversal) (rs : Stream.Readers) (len : Nat → Nat)
     simp only [visits, count, inputs, trips]
     omega
   | merge a b _ _ _ _ => exact Nat.add_le_add (le a) (le b)
-  | times _ => exact Nat.le_refl _
+  | times | down => exact Nat.le_refl _
 
 /-- Each visit adds work but can reuse the same operand and label stacks.
 The body runs inside the two labels, after the advance branches close. -/
@@ -115,7 +120,7 @@ def meterVisits (t : Traversal) (body : State → Option State × Cost) :
   | 0, _, s, c => (some s, c)
   | k+1, rest, s, c =>
     let next := appendCost c (t.advanceFee rest s)
-    match t.advance rest s with
+    match t.advance rest s k with
     | none => (none, next)
     | some (tail,u) =>
       let r := body u
@@ -161,7 +166,7 @@ def Code.meterWith (rs : Stream.Readers) (load : Nat → Nat → Option Word) : 
       | none =>
         let r := meterWith rs load z s
         (r.1, (probeTest c).enter r.2)
-  | .loop t b, s => meterVisits t (meterWith rs load b) (t.visits rs) (t.inputs rs) s t.setup
+  | .loop t b, s => meterVisits t (meterWith rs load b) (t.fuel rs s) (t.inputs rs) s t.setup
 
 /-- The logical meter reads the same lists as the reference interpreter. -/
 def Code.meter (rs : Stream.Readers) : Code → State → Option State × Cost :=
@@ -187,7 +192,7 @@ private theorem visits_state (t : Traversal) (body : State → Option State × C
   | zero => rfl
   | succ k ih =>
     rw [meterVisits, visits]
-    cases h : t.advance rest s with
+    cases h : t.advance rest s k with
     | none => rfl
     | some p =>
       obtain ⟨tail,u⟩ := p
@@ -316,7 +321,8 @@ theorem Code.spent_le (rs : Stream.Readers) (p : Code) (s : State) {n : Nat} (le
   | loop t b hb =>
     have len := t.visits_le rs (fun _ => n) fun i =>
       Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) le
-    exact visits_le t (meter rs b) (b.cost n) hb (t.visits rs) (t.inputs rs) s t.setup 0 _
-      (by simp [Cost.Le, Traversal.loopCost, appendCost, Nat.le_max_left]) (by simpa using len)
+    have fuel := Nat.le_trans (t.fuel_le rs s) len
+    exact visits_le t (meter rs b) (b.cost n) hb (t.fuel rs s) (t.inputs rs) s t.setup 0 _
+      (by simp [Cost.Le, Traversal.loopCost, appendCost, Nat.le_max_left]) (by simpa using fuel)
 
 end Lorenz.Plugin

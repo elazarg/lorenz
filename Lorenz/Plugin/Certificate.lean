@@ -137,7 +137,7 @@ def certify {e : Entry} (c : Prepared e) (bytes : ByteArray) :
 a complete match and preserve the first diagnostic if all plans fail. -/
 def validate (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes) := do
   let mut failure := none
-  for plan in implementations false do
+  for plan in implementations false e.provider.body do
     match (plan e).bind (certify · bytes) with
     | .ok c => return c
     | .error msg => if failure.isNone then failure := some msg

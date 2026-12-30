@@ -1,6 +1,7 @@
 import Lorenz.Plugin.Layout
 import Lorenz.Plugin.Lower
 import Lorenz.Plugin.Optimize
+import Lorenz.Plugin.Countdown
 import Lorenz.Plugin.GateEnv
 
 /-! Resolve variables, budget formulas and memory layout once.
@@ -93,8 +94,22 @@ def preparePredicated (e : Entry) : Except String (Prepared e) :=
   prepareWith e (fun p => p.optimize.predicate) fun p rs s =>
     (p.optimize.predicate_correct rs s).trans (p.optimize_correct rs s)
 
-/-- Generation and independent replay admit the same implementations. -/
-def implementations (baseline : Bool) : List ((e : Entry) → Except String (Prepared e)) :=
-  if baseline then [prepare] else [prepare,prepareOptimized,preparePredicated]
+def prepareCountdown (e : Entry) : Except String (Prepared e) :=
+  prepareWith e (fun p => p.countdown.optimize) fun p rs s =>
+    (p.countdown.optimize_correct rs s).trans (p.countdown_correct rs s)
+
+private def hasCountdown : Stream.Block → Bool
+  | .step (.countDown _) => true
+  | .seq a b | .branch _ a b => hasCountdown a || hasCountdown b
+  | .scan _ b => hasCountdown b
+  | _ => false
+
+/-- Generation and independent replay admit the same implementations.
+Skip the extra candidate when the source contains no dynamic repeat. -/
+def implementations (baseline : Bool) (body : Stream.Block) :
+    List ((e : Entry) → Except String (Prepared e)) :=
+  if baseline then [prepare] else
+  let common := [prepare,prepareOptimized,preparePredicated]
+  if hasCountdown body then common ++ [prepareCountdown] else common
 
 end Lorenz.Plugin
