@@ -1,10 +1,15 @@
 """Run the compiled worker against its independent model when Node is available."""
+from base64 import b64decode
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tests"))
+from embedded import image
 
 
 def main():
@@ -13,7 +18,16 @@ def main():
         print("Skipping batch worker because Node is unavailable")
         return
     env = dict(os.environ, LORENZ=str(ROOT / ".lake/build/bin/lorenz"))
-    for script in ("check.mjs", "retained.mjs"):
+    check = Path(__file__).with_name("check.mjs")
+    replay = json.loads(subprocess.check_output(
+        [node, check, "--replay"], env=env, cwd=ROOT, timeout=120))
+    expected = {"decode": image("VarintBytes", "decoderBytes"),
+                "allowance": image("AllowanceBytes"), "append": image("BatchAppendBytes")}
+    actual = {stage: b64decode(module["bytes"], validate=True)
+              for stage, module in replay["images"].items()}
+    assert actual == expected, "worker images differ from the kernel-checked deployment"
+    print("Matched all three batch images to the deployed-byte proofs")
+    for script in ("check.mjs", "retained.mjs", "funded.mjs"):
         subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
                        check=True, timeout=120)
 

@@ -128,7 +128,6 @@ export function openBatch(initial = [], capture = null) {
 
     // Later grants are checked only when the preceding result is known.
     // A later rejection cannot restore a credit already used.
-    const policy = new Map(limits)
     const n = bytes.length
     if (n > 13104) return finish('overflow')
     word(n)
@@ -138,6 +137,7 @@ export function openBatch(initial = [], capture = null) {
     const raw = stage('decode', n, (unpack, g) => unpack(bytes, args(g), accept))
     if (raw.status !== 4) return finish(reasons[raw.status])
     if (raw.sent.length > 512) return finish('overflow')
+    const policy = new Map(limits)
     const report = stage('allowance', raw.sent.length, (check, g) => check(raw.sent, [...args(g), control], {
       limits:charge(key => policy.has(key) ? policy.get(key) : null), publish:accept
     }))

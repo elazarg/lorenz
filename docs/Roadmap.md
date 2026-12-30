@@ -27,10 +27,14 @@ pay for a refusal with five steps returned. At 13 cells, success needs
 query and attempted publication. The open question is how much of the
 whole service a client can certify from interfaces alone.
 
-Try the [compiled worker](../experiments/review/batch/README.md) to
-reproduce the shared credit and storage boundary. Its host sequences
-three separately checked modules. The conventional model predicts the
-same outcomes in 173 tests.
+The [compiled worker](../experiments/review/batch/README.md) reproduces
+the boundary. A conventional model predicts the same outcomes in 173
+tests. [The delivery theorem](../Proofs/Batch.lean) joins the three
+emitted modules under a modeled host. The JavaScript schedule is tested
+separately, including [42 cross-engine requests](../experiments/compiler/talos/README.md).
+The [length forecast](../Proofs/BatchForecast.lean) lets the host reserve
+before it reads the payload. The remaining composition question is how
+much can be recovered from a provider's interface alone.
 
 ## Work in order
 

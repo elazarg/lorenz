@@ -5,11 +5,15 @@ how many callbacks will run and what the caller keeps? This is the
 [roadmap](../../../docs/Roadmap.md) reference experiment. All records
 are synthetic. No money moves.
 
-From the repository root with Node.js installed, run
+With Node.js installed, run from the unpacked download or checkout.
 
 ```sh
-lake build lorenz
-export LORENZ=.lake/build/bin/lorenz
+if [ -x ./lorenz ]; then
+  export LORENZ=./lorenz
+else
+  lake build lorenz
+  export LORENZ=.lake/build/bin/lorenz
+fi
 node experiments/review/batch/driver.mjs
 node experiments/review/batch/check.mjs
 ```
@@ -19,6 +23,57 @@ one at the input lengths it actually sees. The first command using Node
 shows two requests sharing an audit. [The comparison](check.mjs) predicts
 the outcomes in plain JavaScript using a map of totals, ordinary integer
 arithmetic, length formulas and a separate decoder.
+
+## Reserve before reading any data
+
+Run `node experiments/review/batch/funded.mjs`. The [budgeted driver](budget.mjs)
+asks for the current audit size and a byte count before reading any
+payload, taking a policy snapshot or contacting a sink. It declines a
+short grant without touching those inputs. The lower-level driver also
+allows a caller to test smaller grants one stage at a time.
+
+For `b` input bytes put `m = min(b,512)`, `k = floor(m/2)` and `t = 3*k`.
+Each decoded word needs at least one byte. Each new payee needs a complete
+pair. Its report consumes exactly three words. This gives a bound before
+the contents are known, including cases where a stage skips or refuses.
+
+| Resource | Bound from 12 bytes and 3 audit words | After the actual handoffs |
+| --- | ---: | ---: |
+| Transport step quotes added | 4,414 | 1,806 |
+| Peak borrowed cells | 60 | 30 |
+| Peak transport frames | 1 | 1 |
+| Sum of Wasm operation ceilings | 8,289 | 3,479 |
+| Calls | 9 | 5 |
+| Logical owner steps for success | 162 | 66 |
+| Logical owner peak cells for success | 44 | 20 |
+| Owner frames | 2 | 2 |
+
+The right column uses the three actual input lengths, 12 bytes, six
+decoded words and six report words. Both Wasm figures are ceilings.
+Transport steps add across calls and borrowed cells become available
+again. Owner accounting is separate. The same guest implements the
+logical append and transports its result. Adding the two step counts
+would charge parts of the same work twice.
+
+The worker needs at most `k+3` credits. Each distinct payee can cost one
+query. The other three cover decoding, the private report and the final
+owner offer. A missing limit stops the lookup. A declined offer still
+costs a credit. An empty valid report can succeed without growing the
+audit, so unchanged contents alone cannot distinguish refusal from
+successful publication.
+
+The [guest ceilings](../../../Proofs/BatchOperations.lean) for the three
+lengths are `58*b + 49`, `34*m² + 123*m + 148 + 31*min(256,floor(2*m/3))`
+and `23*t + 362`. Substitute the bounds above for a quote before decoding.
+For an **exact** length above 2,560 bytes no encoding of at most 512
+words can fill the message. [Only the decoder can run](../../../Proofs/BatchForecast.lean).
+Its quote and one credit suffice. If the last group is truncated, the
+decoder spends no credit. A complete oversized message spends one. The
+host can skip the policy snapshot in either case.
+
+This is why a one-byte increase from 2,560 to 2,561 lowers the reservation
+from 9,150,511 operations to 148,587. For an upper bound on length alone,
+the shorter, more expensive case must still be covered.
 
 ## Predict the next call
 
@@ -63,10 +118,34 @@ The run produced 41 accepted requests. The other 132 left the audit
 unchanged. The model checks the guest ceiling selected for each stage
 against its certificate. It does not predict instruction counts.
 
+[Replay the same binaries](../../compiler/talos/README.md) over 42
+fixed requests in Node, Talos and WABT. This part runs in a checkout
+and checks 91 actual guest calls. The maximum-size case and JavaScript
+exceptions stay in the Node run.
+
+## What is proved
+
 The [decoder](../../../Proofs/VarintRoundTrip.lean),
 [lookup](../../../Proofs/AllowanceBytes.lean) and
-[owner](../../../docs/OwnerAppend.md) have separate checked boundaries.
-This experiment tests their JavaScript orchestration. Each module has
+[owner](../../../Proofs/BatchAppendWire.lean) have separate checked
+boundaries. In a checkout, [`Batch.sent_iff`](../../../Proofs/Batch.lean)
+combines the emitted modules. For a given report, delivery is equivalent
+to all of the following.
+
+- The wire is canonical, its word list is a valid batch and each
+  distinct payee has enough allowance in the supplied snapshot.
+- The report gives the correct balances in order and fits the audit.
+  At least one credit remains after the two private transfers and queries.
+- All three source gates admit, the owner can fund a successful write,
+  and the external sink accepts that report.
+
+[`Batch.budget`](../../../Proofs/BatchBudget.lean) bounds the source
+quotes and credits on all paths. [`BatchMeter.checked`](../../../Proofs/BatchMeter.lean)
+relates guest instructions, memory watches and receipts to the modeled
+schedule. [`Example.frontier`](../../../Proofs/BatchExample.lean) proves
+the four decisions in the table for any previous memory contents.
+
+The JavaScript driver is tested against that schedule. Each module has
 its own one-page memory. A stage gets a fresh source grant and the
 remaining credits. Earlier callbacks stay charged on later failure.
 The owner grant separately pays for staging both dense arrays, planning
@@ -76,8 +155,10 @@ The reference driver compacts each accepted audit, reports the number
 of words copied and stages it afresh next time. The host supplies input
 bytes, takes a snapshot of the whole policy map, caches instances and
 copies payloads. The grants do not bound this host work, the sink's
-runtime, or any external effects before a sink throws. A single
-verified budget for the whole request remains an open goal.
+runtime, or any external effects before a sink throws. The proof models
+a synchronous Boolean sink. The Node tests also cover a throwing sink.
+The modeled schedule assumes a host that stages the reported data,
+supplies the stated grants and accepts both internal transfers.
 
 ## Keep spare capacity for the next report
 

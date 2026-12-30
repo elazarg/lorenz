@@ -70,6 +70,23 @@ the guest stops before its first input load and keeps the credit.
 Try [filtering 32 KiB of paths in one Wasm page](docs/PluginFiles.md#pack-input-and-output-bytes) or
 [returning an array after a failed allocation](docs/Owners.md#retry-a-frame-reservation).
 
+## Budget a batch before reading the data
+
+A [payment worker](experiments/review/batch/README.md) decodes a binary
+message, groups payees, checks a policy snapshot and appends a report
+to an audit buffer. It uses three compiled modules. In this example
+the caller knows only the message length and current audit size.
+
+```sh
+LORENZ="$lorenz" node experiments/review/batch/funded.mjs
+```
+
+Twelve bytes and a three-word audit need at most 4,414 transport steps,
+60 cells, one frame and nine host calls. The separate owner grant covers
+growth. This message uses five calls and appends `[501,3200,300,733,1200,0]`.
+Try [changing the grant by one cell](experiments/review/batch/README.md#predict-the-next-call)
+to see how a paid refusal becomes a denial and then a successful write.
+
 ## When more memory costs more steps
 
 For a closed program Lorenz can find the exact budget and the result

@@ -8,6 +8,14 @@ ROOT = Path(__file__).resolve().parents[1]
 EMBED = re.compile(r'\binclude_str\s+"([^"]+)"')
 
 
+def image(proof, name="bytes"):
+    """Extract the named hexadecimal ByteArray in a deployment proof."""
+    text = (ROOT / "Proofs" / f"{proof}.lean").read_text()
+    literal = text.split(f"def {name} : ByteArray := ", 1)[1]
+    data = literal.split("[", 1)[1].split("]", 1)[0]
+    return bytes(int(word.strip(), 0) for word in data.split(",") if word.strip())
+
+
 def check(config):
     inputs = {item["name"]: ROOT / item["path"] for item in config["input_file"]}
     # Package.findModule? searches libraries from the end. These libraries

@@ -11,8 +11,10 @@ mkdir -p "$dest/tools" "$dest/licenses"
 cp .lake/build/bin/lorenz "$dest/"
 cp -R lib examples docs README.md LICENSE "$dest/"
 cp tools/{run,plugin,owner}.mjs "$dest/tools/"
-# The owner and request guides also run these comparison clients.
-mkdir -p "$dest/experiments/review/"{owners,request}
+# Ship the runnable worker alongside the comparison clients used by the guides.
+mkdir -p "$dest/experiments/review/"{owners,request,batch}
+cp experiments/review/batch/{README.md,driver.mjs,check.mjs,budget.mjs,funded.mjs,retained.mjs} \
+  "$dest/experiments/review/batch/"
 cp experiments/review/owners/cases.lorlib "$dest/experiments/review/owners/"
 cp experiments/review/request/packet.lor "$dest/experiments/review/request/"
 # The executable statically links the Lean runtime.

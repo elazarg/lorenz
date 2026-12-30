@@ -3,10 +3,10 @@ import argparse
 import json
 from pathlib import Path
 import random
-import re
 from tempfile import TemporaryDirectory
 
 import source
+from embedded import image
 from plugin_chain import grants
 from plugin_csv import check_sent
 from plugin_meter import MASK, Module
@@ -19,10 +19,8 @@ LIMIT = 13104
 
 def check_image(name, wasm):
     """Match the exact binaries used in the kernel-checked round trip."""
-    lean = (ROOT / "Proofs/VarintBytes.lean").read_text()
-    body = lean.split(f"def {name}Bytes : ByteArray := ⟨#[", 1)[1].split("]", 1)[0]
-    image = bytes(int(byte, 16) for byte in re.findall(r"0x([0-9a-fA-F]{2})", body))
-    assert image == wasm.read_bytes(), f"{name} differs from the checked image"
+    assert image("VarintBytes", name+"Bytes") == wasm.read_bytes(), (
+        f"{name} differs from the checked image")
 
 
 def layout(tmp):
