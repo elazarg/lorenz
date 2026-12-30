@@ -12,7 +12,7 @@ are evaluated in the caller's environment, outside the loan registers.
 namespace Lorenz.Loan.Measured
 open Scalar Stream.Fold
 
-def safeName (k : String) : Bool := k != tally && !(slot "").toList.isPrefixOf k.toList
+def safeName (k : String) : Bool := k != "$width" && k != tally && !(slot "").toList.isPrefixOf k.toList
 
 @[simp] theorem safeName_slot (j : String) : safeName (slot j) = false := by
   simp [safeName,slot]
@@ -53,15 +53,15 @@ theorem safe_eval {e : Expr} {a b : Env} (h : Safe e)
   | call => contradiction
 
 -- Write from right to left to match the first binding selected by lookup.
-private def load : List (String × Expr) → Stream.Block
+def load : List (String × Expr) → Stream.Block
   | [] => .skip
   | (k,e)::rest => .seq (load rest) (.step (.assign (slot k) e))
 
-private theorem load_shape (bs : List (String × Expr)) :
+theorem load_shape (bs : List (String × Expr)) :
     (load bs).appends = true ∧ (load bs).exits = false := by
   induction bs <;> simp_all [load,Stream.Block.appends,Stream.Block.exits]
 
-private theorem load_exec (rs : Stream.Readers) (bs : List (String × Expr))
+theorem load_exec (rs : Stream.Readers) (bs : List (String × Expr))
     (frame : Stream.Frame) (empty : fetch frame.env = fun _ => 0)
     (safe : ∀ p ∈ bs, Safe p.2) :
     let t := exec rs (load bs) frame

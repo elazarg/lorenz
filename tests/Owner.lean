@@ -1,4 +1,7 @@
 import Lorenz.Owner.Optimize
+import Lorenz.Stream.Measured.Checkpoint
+import Lorenz.Stream.Measured.Instrument
+import Lorenz.Stream.Measured.Same
 
 /-! Tests of the proposal and fallback paths. The equivalence and grant
 theorems also cover scripts that the source compiler never generates. -/
@@ -41,5 +44,48 @@ example : binds external.share = false := by decide +kernel
 example : (match (Script.bind "x" (.lit 1) repeated).share with
   | .bind _ _ tail => binds tail
   | _ => true) = false := by decide +kernel
+
+section
+open Lorenz.Stream Lorenz.Stream.Measured
+
+private def send : Block := .step (.emit (.lit 7))
+
+-- Both arms emit the same word. One spends two more steps on a test.
+private def provider (flag : Word) : Func :=
+  let body := Block.branch (.cond (.lit flag)) send (.branch (.cond (.lit 1)) send .skip)
+  { name := "send", target := "out", readers := ["xs"], params := [], returnsWord := false,
+    body := body, work := .structural _ _ _, output := .structural _ _ _ }
+
+example : (provider 1).run [[]] [] = (provider 0).run [[]] [] ∧
+    (provider 1).cost 0 = (provider 0).cost 0 ∧
+    ((provider 1).pass [[]] []).2.steps.peak = 4 ∧
+    ((provider 0).pass [[]] []).2.steps.peak = 6 ∧
+    samePass (provider 1) (provider 1) ∧ samePass (provider 1) (provider 0) = false :=
+  by decide +kernel
+
+example : sameArgs [.var "k",.lit 1] [.var "k",.lit 1] ∧
+    sameArgs [.var "k",.lit 1] [.lit 1,.var "k"] = false ∧
+    sameArgs [.var "k"] [.var "k",.lit 1] = false := by decide +kernel
+
+-- Break skips the trailing emit and the remaining inner visits only.
+private def nested : Block :=
+  .scan (.each 0 "x") (.seq
+    (.scan (.times 3) (.seq send (.seq (.step .stop) send)))
+    (.step (.emit (.var "x"))))
+
+example : (do
+    let b ← instrument nested
+    let t := Fold.exec [[3,4]] b {vars := []}
+    return (t.output.reverse,t.env "$cost",t.env "$width",t.stopped)) =
+    some ([7,3,7,4],17,4,false) := by decide +kernel
+
+-- Discarded scratch can be reused, but its earlier peak still counts.
+private def peak (keep : Expr) (n : Nat) :=
+  (checkpointWidth ["xs"] ["keep"] (.scan (.each 0 "x") send)
+    (.seq (.step (.finish keep)) (.scan (.times 3) send))).bill.eval n
+
+example : peak (.lit 0) 5 = 5 ∧ peak (.lit 0) 1 = 3 ∧
+    peak (.lit 1) 5 = 8 ∧ peak (.var "keep") 5 = 8 := by decide +kernel
+end
 
 def main : IO Unit := pure ()

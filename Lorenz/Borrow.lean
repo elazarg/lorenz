@@ -1,5 +1,6 @@
 import Lorenz.Replace
 import Lorenz.Scope
+import Lorenz.Owner.Produce
 import Lorenz.Stream.Fast
 import Lorenz.Loan
 import Lorenz.Loan.Meter
@@ -408,8 +409,27 @@ def commit (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs)
 def stream (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
     (args : Scalar.Args) (limit : Nat) :
     Code (Packet xs) (.sum (.pair .word (Packet xs)) (Packet xs)) :=
-  .call (.seq (plan f xs key rs args limit)
+  let op := Block.call (.seq (plan f xs key rs args limit)
     (.branch (.seq (.first (.prim (.request limit))) (.seq .dist
       (.branch (.seq (commit f xs key rs args) .inl) .inr))) .inr))
+  { op with owner? := match h : rs with
+    | [r] => some ⟨.stream f xs key r.pos args limit, by
+      subst rs
+      rintro ⟨(b : Buffer),v⟩ space
+      change (Owner.Plan.stream f xs key r.pos args limit).eval
+        (.pair (.pair (.atom b.spare) (.words b.data)) ((layout xs).measure.view v)) space = _
+      simp only [Owner.Plan.eval, owner_env, r.exposes, ← arguments_eq, Usage.tick_seq]
+      refine congrArg some (Owner.Plan.produce_eq (layout xs).measure b v _ _ _ space
+        (plan f xs key [r] args limit).code (commit f xs key [r] args).code ?_ ?_)
+      · rw [← Usage.tick_seq]
+        rfl
+      · intro p saved s
+        let ws := arguments xs key args p.buf v
+        let out := f.run [r.read v] ws
+        let work := (f.pass [r.read v] ws).2.steps.peak
+        change ((out.2, write p (fun j => out.1.toArray[j]?.getD 0), v),
+          (Usage.tick args.cost).seq ((Usage.tick work).seq .zero)) = _
+        simp only [Usage.seq_zero (Usage.valid_tick _), Usage.tick_seq, out, work, ws, arguments, saved]⟩
+    | _ => none }
 
 end Lorenz.Named

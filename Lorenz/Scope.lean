@@ -117,6 +117,8 @@ structure Reader (xs : Fields) where
   lengthMark : Fact.Mark → Fact.Mark
   marked : ∀ v root m, Fact.Holds root m ((layout xs).measure.view v) →
     Fact.Holds root (lengthMark m) (.atom (read v).length)
+  pos : Nat
+  exposes : ∀ v, Owner.Plan.read pos ((layout xs).measure.view v) = read v
 
 def reader (name : String) : (xs : Fields) → Except String (Reader xs)
   | [] => .error s!"missing reader '{name}'"
@@ -126,11 +128,12 @@ def reader (name : String) : (xs : Fields) → Except String (Reader xs)
         return (by
           subst k
           exact ⟨fun v => v.1.data, fun _ => Nat.le_add_right _ _, fun m => m.fst.snd.size,
-            fun _ _ _ h => h.fst.snd.size⟩)
+            fun _ _ _ h => h.fst.snd.size, 0, fun _ => rfl⟩)
       throw s!"'{name}' is not a buffer"
     let r ← reader name xs
     return ⟨fun v => r.read v.2, fun v => Nat.le_trans (r.bound v.2) (Nat.le_add_left _ _),
-      fun m => r.lengthMark m.snd, fun v root m h => r.marked v.2 root m.snd h.snd⟩
+      fun m => r.lengthMark m.snd, fun v root m h => r.marked v.2 root m.snd h.snd,
+      r.pos + 1, fun v => r.exposes v.2⟩
 
 def inputs (rs : List (Reader xs)) (v : Value xs) := rs.map (fun r => r.read v)
 

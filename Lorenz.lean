@@ -23,6 +23,8 @@ import Lorenz.Loan.Adapter
 import Lorenz.Loan.Fixed
 import Lorenz.Loan.Measured.Init
 import Lorenz.Loan.Measured.Stream
+import Lorenz.Stream.Measured.Init
+import Lorenz.Stream.Measured.Same
 import Lorenz.Refinement
 import Lorenz.Cases
 import Lorenz.Stream.Merge

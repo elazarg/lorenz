@@ -1,6 +1,6 @@
 import Lorenz.Store
 import Lorenz.ScalarExpr
-import Lorenz.Loan.Program
+import Lorenz.Stream.Model
 
 /-!
 # Projection of an owning procedure
@@ -41,7 +41,10 @@ inductive Plan where
   | push
   | snapshot
   | scan (f : Loan.Func) (rest : List (String × Kind)) (key : String) (args : Scalar.Args)
-  deriving Repr
+  | newBuffer
+  | drop
+  | stream (f : Stream.Func) (rest : List (String × Kind)) (key : String)
+      (pos : Nat) (args : Scalar.Args) (limit : Nat)
 
 namespace Plan
 
@@ -74,6 +77,32 @@ def reserveAt (spare : Nat) (xs : List Word) (w s : Nat) (pack : Tree → Tree) 
         ⟨.ofGate draw 0, .ofGate c cap, .zero⟩)
     else
       (.inr (pack old), ⟨.ofGate draw (w+n), .zero, .zero⟩)
+
+/-- A reader position is resolved by the elaborator. -/
+def read : Nat → Tree → List Word
+  | 0, .pair (.pair _ (.words xs)) _ => xs
+  | k+1, .pair _ t => read k t
+  | _, _ => []
+
+/-- Plan once per attempt. On success, the prepaid write runs the same
+stream again. An oversized plan never reaches the allocation gate. -/
+def produce (target : List Word) (spare : Nat) (rest : Tree)
+    (out : List Word × Word) (limit : Nat) (pass : Usage) (space : Nat) : Tree × Usage :=
+  let n := out.1.length
+  let old := Tree.pair (.pair (.atom spare) (.words target)) rest
+  let decline := fun charge : Usage => (Tree.inr old, charge.invoke)
+  let accept := fun (left : Nat) (charge : Usage) =>
+    let buf := Tree.pair (.atom left) (.words (target ++ out.1))
+    (Tree.inl (.pair (.atom out.2.toNat) (.pair buf rest)), (pass.seq (charge.seq pass)).invoke)
+  if n ≤ limit ∧ n < 2^32 then
+    if n ≤ spare then accept (spare-n) (.tick (2+n))
+    else
+      let cap := target.length + spare
+      let c := max (target.length+n) (2*cap)
+      let draw := 2+n+target.length
+      if c ≤ space then accept (c-(target.length+n)) ⟨.ofGate draw 0,.ofGate c cap,.zero⟩
+      else decline (pass.seq ⟨.ofGate draw (n+target.length),.zero,.zero⟩)
+  else decline pass
 
 def eval : Plan → Tree → Nat → Option (Tree × Usage)
   | .skip, a, _ => some (a,.zero)
@@ -130,6 +159,16 @@ def eval : Plan → Tree → Nat → Option (Tree × Usage)
     let u := Usage.tick (f.execute xs [] ws).2.steps.peak
     some (.pair (.atom out.2.toNat) (.pair (.pair (.atom spare) (.words out.1)) t),
       (Usage.tick args.cost).seq u.invoke)
+  | .newBuffer, .atom 0, _ => some (.pair (.atom 0) (.words []), allocate)
+  | .drop, .pair (.atom spare) (.words xs), _ =>
+    some (.atom 0, Store.release (1 + (xs.length + spare)))
+  | .stream f fs key pos args limit, .pair (.pair (.atom spare) (.words target)) rest, s =>
+    let v := Scalar.put (env fs rest) s!"len({key})" (BitVec.ofNat 32 target.length)
+    let ws := (args.run v).1
+    let rs := [read pos rest]
+    let out := f.run rs ws
+    let pass := (Usage.tick args.cost).seq (.tick (f.pass rs ws).2.steps.peak)
+    some (produce target spare rest out limit pass s)
   | _, _, _ => none
 
 end Plan

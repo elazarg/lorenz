@@ -2,7 +2,7 @@ import Lorenz.Stream.Formula
 import Lorenz.Loan.Program
 import Lorenz.Stream.Rates
 import Lorenz.Stream.Sink
-import Lorenz.Scalar
+import Lorenz.ScalarOp
 import Lorenz.ScalarBound
 
 /-! A stream is a pure, bounded visit over immutable readers. The same program

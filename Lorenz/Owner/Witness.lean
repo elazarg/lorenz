@@ -35,6 +35,16 @@ variable {α β γ : Type} {i : Account α} {j : Account β} {k : Account γ}
 
 def prim : {α β : Type} → (op : Op α β) →
     Option (Witness (inputSize op) (outputSize op) (.prim op))
+  | _, _, .newBuffer => some ⟨.newBuffer, fun _ _ => rfl⟩
+  | _, _, .drop => some ⟨.drop, by
+    intro b s
+    have cap : b.data.length + b.spare = b.cap := by
+      have := b.fits
+      unfold Buffer.spare
+      omega
+    change some (Fact.Tree.atom 0, Store.release (1 + (b.data.length + b.spare))) = _
+    rw [cap]
+    rfl⟩
   | _, _, .reserve n => some ⟨.reserve n, fun b s =>
     congrArg some (Plan.reserveAt_eq b n s id)⟩
   | _, _, .save x => some ⟨.save x, fun _ _ => rfl⟩

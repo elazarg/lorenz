@@ -13,7 +13,7 @@ namespace Lorenz.Loan.Measured
 open Scalar Stream.Fold
 
 mutual
-private def rename : Expr → Expr
+def rename : Expr → Expr
   | .lit w => .lit w
   | .var k => .var (slot k)
   | .unary op x => .unary op (rename x)
@@ -21,13 +21,13 @@ private def rename : Expr → Expr
   | .select t x y => .select (rename t) (rename x) (rename y)
   | .call h xs => .call h (renameArgs xs)
 
-private def renameArgs : Args → Args
+def renameArgs : Args → Args
   | .nil => .nil
   | .cons x xs => .cons (rename x) (renameArgs xs)
 end
 
 mutual
-private theorem run_rename (v : Env) (e : Expr) : (rename e).run v = e.run (fetch v) := by
+theorem run_rename (v : Env) (e : Expr) : (rename e).run v = e.run (fetch v) := by
   cases e with
   | lit | var => rfl
   | unary op x => simp only [rename, Expr.run, run_rename v x]
@@ -35,13 +35,13 @@ private theorem run_rename (v : Env) (e : Expr) : (rename e).run v = e.run (fetc
   | select t x y => simp only [rename, Expr.run, run_rename v t, run_rename v x, run_rename v y]
   | call h xs => simp only [rename, Expr.run, args_rename v xs]
 
-private theorem args_rename (v : Env) (xs : Args) : (renameArgs xs).run v = xs.run (fetch v) := by
+theorem args_rename (v : Env) (xs : Args) : (renameArgs xs).run v = xs.run (fetch v) := by
   cases xs with
   | nil => rfl
   | cons x xs => simp only [renameArgs, Args.run, run_rename v x, args_rename v xs]
 end
 
-private theorem eval_rename (v : Env) (e : Expr) :
+theorem eval_rename (v : Env) (e : Expr) :
     (rename e).eval v = e.eval (fetch v) :=
   congrArg Prod.fst (run_rename v e)
 

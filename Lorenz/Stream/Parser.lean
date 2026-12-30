@@ -1,3 +1,4 @@
+import Lorenz.Scalar
 import Lorenz.Stream.Budget
 
 /-! Streams share the scalar lexer, word expressions and resolved helpers.
