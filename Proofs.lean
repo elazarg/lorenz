@@ -26,6 +26,7 @@ import Proofs.BatchForecast
 import Proofs.BatchChoices
 import Proofs.BatchQuoteSweep
 import Proofs.BatchRespond
+import Proofs.BatchInstall
 import Proofs.Booking
 import Proofs.BookingRefusals
 import Proofs.BookingGate

@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {installCertified, loadCertified, LookupError, PublicationError} from '../tools/plugin.mjs'
 import {installOwner, loadOwner, dense} from '../tools/owner.mjs'
+import {installSupplier, quoteBatch} from '../experiments/review/batch/budget.mjs'
 
 process.env.LORENZ ||= '.lake/build/bin/lorenz'
 const dir = mkdtempSync(join(tmpdir(), 'lorenz-install-'))
@@ -179,6 +180,28 @@ function plugins() {
   assert.throws(() => installCertified(bytes,two,2), /reader|length/)
 }
 
+function jointCharge() {
+  const src = 'examples/plugins/allowance-rows.lor'
+  const old = 'examples/plugins/allowance-rows.lorlib'
+  const supplier = 'experiments/review/batch/supplier.lorlib'
+  const flags = ['--replace',old,supplier,'--fit','--same','--pages','1']
+  const bytes = compile(src,flags)
+  installSupplier(supplier,bytes)
+  installCertified(bytes,src,512,flags)
+  // Synthetic cost rows isolate integer precision. The most expensive
+  // length can be in the middle, with a perfectly ordinary last row.
+  replay = structuredClone(table)
+  const high = Number.MAX_SAFE_INTEGER - 166555
+  replay.rows[7][4] = replay.imageOps = high
+  const policy = installSupplier(supplier,bytes)
+  assert.equal(quoteBatch(2560,0,policy).guestOps, Number.MAX_SAFE_INTEGER)
+  assert.equal(quoteBatch(2560,4096,policy).guestOps, Number.MAX_SAFE_INTEGER)
+  assert.equal(quoteBatch(2561,0,policy).guestOps, 58*2561 + 49)
+  replay.rows[7][4] = replay.imageOps = high + 1
+  assert.throws(() => installSupplier(supplier,bytes), /combined guest reservation/)
+  replay = undefined
+}
+
 function owners() {
   const src = 'lib/append.lorlib', flags = ['--owner','appendAll','--upto','4096']
   function check(extra, params) {
@@ -211,6 +234,7 @@ function owners() {
 try {
   readings()
   layouts()
+  jointCharge()
   plugins()
   owners()
   console.log('Checked one certification per installation, length-specific quotes, calls and owner moves')

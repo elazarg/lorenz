@@ -315,8 +315,21 @@ The host checks all 513 rows for equal source prices and lookup credits.
 It substitutes the highest certified guest cost up to the possible
 decoded length in the Rows quote. That covers a supplier even if shorter
 inputs cost more. Above 2,560 wire bytes only decoding is possible.
-The prefix calculation and scheduler are tested JavaScript. Installation
-trusts the host's fixed sources, [pinned components](deploy.mjs),
+[The reservation proof](../../../Proofs/BatchTable.lean) shows this is the
+least ceiling covering every shorter table entry. [`Installed.submitted`](../../../Proofs/BatchInstall.lean)
+links the supplier certificate to measured guest work, credits and
+delivery for the whole worker. It covers arbitrary prior scratch data
+and all wire lengths through 13,104 bytes. The host must give each
+reached stage its quote and supply enough owner budget and credits
+to guarantee delivery under the application and sink conditions.
+
+Before keeping a handle, the host checks that the combined guest charge
+at 2,560 bytes is a safe integer. At that length the decoder and owner
+reserve 166,555 operations together. [`Installed.safe_iff`](../../../Proofs/BatchInstall.lean)
+shows one such check covers every legal wire length. Beyond 2,560 only
+the decoder can run. The JavaScript implementation of this calculation
+and the scheduler remain trusted. Installation also trusts the host's
+fixed sources, [pinned components](deploy.mjs),
 checker and source loader. Later requests use the installed images and
 tables in memory. Host work and callback time remain outside the grants.
 

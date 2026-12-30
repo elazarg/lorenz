@@ -75,6 +75,11 @@ export function installSupplier(source, bytes, limits = {}) {
   }
   installPrices()
   adjustments.set(supplier,deltas)
+  // The largest wire that can reach the supplier also maximizes the
+  // joint charge on that branch (Installed.safe_iff). Checking the
+  // rows separately cannot guarantee exact addition in JavaScript.
+  if (!Number.isSafeInteger(quoteBatch(2560,0,supplier).guestOps))
+    throw RangeError('combined guest reservation exceeds the safe integer range')
   return supplier
 }
 
