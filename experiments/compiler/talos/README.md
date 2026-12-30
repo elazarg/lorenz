@@ -139,10 +139,12 @@ handoff the same region becomes a read-only prefix of the returned length.
 | Four input words | Reference operations | Selected operations | Loads | Stores |
 | --- | ---: | ---: | ---: | ---: |
 | Delta round-trip | 322 | 322 | 8 | 8 |
-| Top three | 4,367 | 4,222 | 146 | 8 |
+| Top three | 4,383 | 4,238 | 146 | 8 |
 
-Top k reserves room for both 512-word buffers when pricing the request.
-The selected four-word ceiling is 6,588,761 guest operations. Each build
+Top k reserves two buffers of up to `min(n,512)` words when pricing the
+request. The selected four-word ceiling is 13,733 guest operations.
+The [pinned control](../../topk/README.md#pricing-only-real-samples)
+reserves both buffers at 512 and allows 6,588,761 operations. Each build
 gets 13 calls, covering duplicate maxima, a tied threshold, zero, empty
 input, a request for 512 and invalid requests of 513 and 2³²−1. Invalid
 requests return `(0,0)` without loading memory or calling the consumer.

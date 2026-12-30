@@ -15,7 +15,8 @@ CAP = 512
 
 
 def price(n):
-    return 240*n + 2_894_444, n + 1024, CAP
+    m = min(n, CAP)
+    return 240*n + m*(11*m+16) + 2668, n + 2*m, m
 
 
 def answer(xs, k):

@@ -497,7 +497,7 @@ A request above 512 is invalid and cannot spend a call credit.
 pick=examples/plugins/topk.lor
 "$l" compile "$pick" "$dir/top.wasm" --pages 1 --ops 10000000
 "$l" price "$pick" 4
-node tools/plugin.mjs "$dir/top.wasm" 0,4294967295,2,2 2895404 1028 1 1 3
+node tools/plugin.mjs "$dir/top.wasm" 0,4294967295,2,2 3868 12 1 1 3
 ```
 
 Expect `[4294967295,2,2]`. The first stage uses 32 scans to find
@@ -505,15 +505,22 @@ the greatest cutoff reached by enough samples. It emits copies of the
 cutoff, then replaces a prefix with the readings strictly above it.
 The second stage orders only these candidates. At 4,096 readings this
 takes at most 3,877,484 source steps, 5,120 cells and one frame. The
-790-byte binary fits one page and at most 9,383,597 guest instructions.
+839-byte binary fits one page and at most 9,383,613 guest instructions.
 
 The [specification](../Proofs/TopKSpec.lean) takes a prefix of a
 descending merge sort. The [execution proof](../Proofs/TopKBytes.lean)
 checks the exact result and restricts scratch access to the actual
-number selected. The price still reserves both regions at 512 words
-on short inputs. The [comparison](../experiments/topk/README.md)
-separates the advantage for a large selection from the cost for
-a short one.
+number selected. For `n` readings set `m = min(n,512)`. The source gate
+reserves `240*n + m*(11*m + 16) + 2668` steps and `n + 2*m` cells.
+The example above uses 1,638 steps and ten cells. The host can quote
+before seeing `k`, so it allows for four results even when asked for three.
+
+The [comparison](../experiments/topk/README.md#pricing-only-real-samples)
+also tests a client that keeps the earlier gate by inserting
+`budget steps 240*n + 2655 width 512` just after `upto 4096`.
+That client denies the grant shown above. Both versions publish the
+same three words when given the previous grant of 2,895,404 steps
+and 1,028 cells.
 
 ## Zip or merge two inputs
 
@@ -951,7 +958,8 @@ Wasm implementation is tested separately. Run
 `python3 -B tests/plugin_update.py`
 `python3 -B tests/plugin_files.py`
 `python3 -B tests/plugin_delta.py`
-and `python3 -B tests/plugin_topk.py`
+`python3 -B tests/plugin_topk.py`
+and `python3 -B tests/plugin_cap.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
 checks 838 requests including both decoders, all four framed payout

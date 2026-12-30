@@ -85,3 +85,41 @@ reports a public loan ceiling of 3,620,867 steps and an expanded ceiling
 of 1,763,331. These cover the [loan](../../lib/heap.lorlib) alone. A host
 entry would also need to initialize scratch, dispatch and publish.
 The study measures no open guest cost for that hypothetical bridge.
+
+## Pricing only real samples
+
+The [application](../../examples/plugins/topk.lor) never selects more
+samples than it receives. The [width proof](../../Lorenz/Stream/BySize.lean)
+lets the first stage publish this fact. Admission uses `m = min(n,512)`
+for the length of the second input. This distinction would be wrong
+for the zero-padded experiment above.
+
+```sh
+python3 -B experiments/topk/bounds.py
+```
+
+The control pins the former first-stage budget. With `--previous PATH`
+pointing at the CLI from `2ba6c7e` the script also checks byte equality
+between the pinned control today and the original unpinned client then.
+
+| Readings | Pinned steps | Inferred steps | Pinned cells | Inferred cells | Pinned guest limit | Inferred guest limit |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 2,894,444 | 2,668 | 1,024 | 0 | 6,586,029 | 10,429 |
+| 4 | 2,895,404 | 3,868 | 1,028 | 12 | 6,588,761 | 13,733 |
+| 8 | 2,896,364 | 5,420 | 1,032 | 24 | 6,591,493 | 17,837 |
+| 256 | 2,955,884 | 789,100 | 1,280 | 768 | 6,760,877 | 1,834,685 |
+| 512 | 3,017,324 | 3,017,324 | 1,536 | 1,536 | 6,935,725 | 6,935,741 |
+| 4,096 | 3,877,484 | 3,877,484 | 5,120 | 5,120 | 9,383,597 | 9,383,613 |
+
+The new gate adds 49 bytes to the 790-byte binary and 16 guest
+instructions on the funded four-word example. Both builds select
+`[4294967295,2,2]` from `[0,4294967295,2,2]` with `k=3` using 1,638
+source steps and ten cells. At 3,868 steps and 12 cells the pinned
+client denies the request and keeps its call credit. The inferred gate
+admits it and makes one call.
+
+[Theorems `covered` and `cells`](../../Proofs/TopK.lean) give the
+one-way admission guarantee for the old **source** grant and exact
+peak usage on any funded input. An invalid count holds only the reader.
+Otherwise the peak is `n + 2*min(n,k)`. Deployment limits for guest
+operations and bytes need a new check. Both builds use one page.

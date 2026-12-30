@@ -35,6 +35,14 @@ def polynomial (atom : String → Parser α) (add mul : α → α → α) : Nat 
 
 def term : String → Parser Bound
   | "n" => pure .size
+  | "min" => do
+    expect "("
+    expect "n"
+    expect ","
+    let value ← pop
+    let some k := decimal? value | throw s!"expected a nonnegative cap, found '{value}'"
+    expect ")"
+    return .capped k
   | "bits" => do
     expect "("
     expect "n"
@@ -42,7 +50,7 @@ def term : String → Parser Bound
     return .depth
   | t => do
     let some k := decimal? t
-      | throw s!"expected a nonnegative coefficient, n or bits(n), found '{t}'"
+      | throw s!"expected a nonnegative coefficient, n, bits(n) or min(n, constant), found '{t}'"
     return .lit k
 
 /-- Read a size-indexed ceiling in a loan, stream or procedure budget. -/

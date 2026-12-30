@@ -662,9 +662,10 @@ def topk(meter, baseline):
     for xs, request in [([8, 3, 9, 4], 3), ([MASK, 0, 1 << 31, MASK, 1 << 31], 4),
                         ([0, 0, 3], 512), ([], 1), ([8], 0), ([7], 513), ([1], MASK)]:
         n = len(xs)
-        steps = (240*n + 2655) + (512*(11*512 + 16) + 7) + 6
-        cells = n + 1024
-        expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<=512",
+        m = min(n, 512)
+        steps = (240*n + 2655) + (m*(11*m + 16) + 7) + 6
+        cells = n + 2*m
+        expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={m}",
                invoke("price", TOPK, n))
         valid = request <= 512
         out = sorted(xs, reverse=True)[:request] if valid else []

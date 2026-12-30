@@ -1,6 +1,6 @@
 # Which guarantees survive composition?
 
-Results of the [review plan](PLAN.md) through `2ba6c7e`. The main design
+Results of the [review plan](PLAN.md) through the top-k admission study. The main design
 change was to separate **the result a client promises** from the account
 of **everything released while producing it**. The main change in deployment
 was to admit inputs the compiler has never seen. A small binary for a
@@ -170,10 +170,16 @@ consumer can see at most 512 candidates, yet the original deployment
 price allowed it to order 4,096. Keeping the two extents separate
 reduced the whole-module ceiling from 422,414,509 to 9,383,597
 instructions with identical bytes. The [general proof](../../Lorenz/Plugin/Chain/Certificate.lean)
-preserves all previously sufficient instruction caps. At four readings,
-selecting three still reserves 2,895,404 source steps and 1,028 cells
-for a path measured at 1,638 steps and ten cells. The next test is
-to infer a smaller output width before sizing the second stage.
+preserves all previously sufficient instruction caps.
+
+At four readings, selecting three still reserved 2,895,404 source
+steps and 1,028 cells for a path measured at 1,638 steps and ten cells.
+Proving a [second width bound](../../Lorenz/Stream/BySize.lean)
+from the repeat count brings the reservation down to 3,868 steps
+and 12 cells. The price determines whether the host sees a call.
+The [control](../topk/README.md#pricing-only-real-samples) pins the
+old budget and recovers the old bytes. A full-size request pays 16
+more guest instructions to compute the new gate.
 
 ## Client evidence
 
@@ -263,6 +269,7 @@ python3 -B "$review/pipeline/reservations.py"
 python3 -B experiments/histogram/compare.py
 python3 -B experiments/histogram/replay.py
 python3 -B experiments/topk/study.py
+python3 -B experiments/topk/bounds.py
 ```
 
 Pass `--baseline-only --lorenz PATH` to `scope.py` and `publication.py`

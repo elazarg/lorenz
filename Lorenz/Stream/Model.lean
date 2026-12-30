@@ -313,6 +313,7 @@ inductive Width.Reason where
   | table (cert : Width.Cert)
   | prefix (peaks : List Nat) (rate : Nat)
   | onExit
+  | counted
   deriving Repr
 
 /-- A width must cover the highest scratch position on every run.

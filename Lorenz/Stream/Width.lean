@@ -1,5 +1,6 @@
 import Lorenz.Stream.Potential
 import Lorenz.Stream.Prefix
+import Lorenz.Stream.BySize
 
 /-!
 # Finding a width proof
@@ -150,6 +151,7 @@ private def solve? (readers params : List String) (b : Block) (limit : Loan.Boun
 visits can emit several words or leave a final flush to be priced. -/
 def infer (readers params : List String) (b : Block) : Width readers params b := Id.run do
   let q := structural readers params b
+  if let some sized := BySize.offer q then return sized
   if q.bill.eval 1 ≤ 1 then return q
   let some better := solve? readers params b q.bill | return q
   if better.bill.eval 0 < q.bill.eval 0 || better.bill.eval 1 < q.bill.eval 1 then
@@ -162,6 +164,8 @@ def publish? (readers params : List String) (b : Block) (requested : Loan.Bound)
     Option {q : Width readers params b // q.bill = requested} := do
   let q := structural readers params b
   if ok : q.bill.fits requested = true then return ⟨q.publish requested ok,rfl⟩
+  if let some sized := BySize.offer q then
+    if ok : sized.bill.fits requested = true then return ⟨sized.publish requested ok,rfl⟩
   let proved ← solve? readers params b requested
   if ok : proved.bill.fits requested = true then return ⟨proved.publish requested ok,rfl⟩
   none

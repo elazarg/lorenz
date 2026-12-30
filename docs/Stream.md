@@ -157,8 +157,8 @@ budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy)
 ```
 
 Use nonnegative coefficients, addition, multiplication and parentheses.
-Each ceiling can use reader lengths or the existing `n` and `bits(n)`,
-separately. Only array readers are eligible. An ordinary scan charges
+Each ceiling can use named reader lengths or the common size terms
+`n`, `bits(n)` and `min(n,K)`, separately. Here `K` is a natural literal. Only array readers are eligible. An ordinary scan charges
 its own length and a merge charges the sum. A zip can price exactly
 the visits to the shorter prefix using `min(len(a),len(b))`. The order
 of the names makes no difference. This factor can occur in products
@@ -227,6 +227,35 @@ scan. The full visit count still contributes to work. `price` reports
 `width proof by break` and the original structural estimate. Inference
 keeps the original behavior because reserving one word can cost more
 than the structural price on an empty table.
+
+### When a repeat fits the input
+
+A pass with a constant scratch bound `K` can sometimes use
+`width min(n,K)`. For example, a caller may request any number of
+copies, and this pass limits it by both the input length and seven.
+
+```text
+stream copies(mut array d, array a, word request)
+    budget steps 100 width min(n,7) {
+  let count = min(request, len(a));
+  repeat min(count,7) { emit d request; }
+}
+```
+
+The [checker](../Lorenz/Stream/BySize.lean) tracks words bounded by
+the longest reader. A choice retains a fact only if it holds on both
+paths. A scan can invalidate a fact by writing the word. The actual
+repeat count is saved privately, so a later change to `count` cannot
+extend the run. Each counted visit may use at most one more slot,
+including writes that are later discarded. Sequential costs add and
+branch costs take the greater value. For bodies up to 512 nodes the
+checker tries to prove at most one slot per input word this way.
+
+`price` reports `width proof by repeat count` on success. The saved
+space can lower the **next** pass's work allowance too. The original
+loop still pays for its scheduled probes. Unconstrained counts,
+two writes in a visit or two consecutive emitting loops can defeat
+the proof. The original width remains available in those cases.
 
 ### Saving capacity across visits
 

@@ -195,8 +195,9 @@ does not increase this charge. The public ceiling `5 + n*(2 + 7*n)`
 still covers all inputs. Host interpreter data structures, wall time
 and host memory are outside the resource model.
 
-`steps at_most` checks a sum of products of natural constants, `n` and
-`bits(n)`, with parentheses. It leaves the inferred price available to
+`steps at_most` checks a sum of products of natural constants, `n`,
+`bits(n)` and `min(n,K)`, with parentheses. A natural literal `K` caps
+the size factor at that value. It leaves the inferred price available to
 clients. For example, `9*n` fails on encode at zero, and `9*n+1` passes.
 Use [`budget steps P`](Modules.md#publishing-a-price) to publish P itself.
 A loan calling an earlier definition uses its published price even

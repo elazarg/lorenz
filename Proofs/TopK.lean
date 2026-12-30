@@ -130,7 +130,7 @@ theorem signature :
 
 private def Prices (c : Chain) : Prop :=
     c.first.provider.work.bill = .add (.mul (.lit 240) .size) (.lit 2655) ∧
-    c.first.provider.output.bill = .lit 512 ∧
+    c.first.provider.output.bill = .capped 512 ∧
     c.last.provider.work.bill =
       .add (.mul .size (.add (.mul (.lit 11) .size) (.lit 16))) (.lit 7) ∧
     c.last.provider.output.bill = .size ∧
@@ -142,22 +142,38 @@ private theorem rates : Prices chain := by
   simp only [← Prod.mk.injEq]
   kernel_rfl
 
+/-- The second stage needs to order at most one candidate per input reading. -/
+def stepsFor (n : Nat) :=
+  let m := min n 512
+  240*n + m*(11*m + 16) + 2668
+
 private theorem cost (q : Chain) (one : q.cut = 1) (r : Prices q) (n : Nat) :
-    q.quote [n] = ⟨240*n + 2894444, n + 1024, 1⟩ := by
+    q.quote [n] = ⟨stepsFor n, n + 2*min n 512, 1⟩ := by
   obtain ⟨a,b,c,d,e,f,g,h⟩ := r
-  simp [Chain.quote,one,Func.costAt,Func.widthAt,amount,a,b,c,d,e,f,g,h,Loan.Bound.eval,Nat.add_assoc]
+  simp [Chain.quote,one,Func.costAt,Func.widthAt,amount,a,b,c,d,e,f,g,h,Loan.Bound.eval,stepsFor]
+  constructor <;> omega
 
 theorem price (n : Nat) :
-    chain.quote [n] = ⟨240*n + 2894444, n + 1024, 1⟩ :=
+    chain.quote [n] = ⟨stepsFor n, n + 2*min n 512, 1⟩ :=
   cost chain signature.2.1 rates n
 
 abbrev Funded (n : Nat) (b : Budget) : Prop :=
-  n ≤ 4096 ∧ 240*n + 2894444 ≤ b.steps ∧ n+1024 ≤ b.cells ∧ 1 ≤ b.frames
+  n ≤ 4096 ∧ stepsFor n ≤ b.steps ∧ n + 2*min n 512 ≤ b.cells ∧ 1 ≤ b.frames
 
 theorem admitted (n : Nat) (b : Budget) :
     chain.admitted [n] b = true ↔ Funded n b := by
   rw [Chain.admitted_iff, signature.1, price]
   simp [Funded, span]
+
+/-- The old flat reservation still buys admission at every supported size. -/
+theorem covered (n : Nat) (b : Budget) (valid : n ≤ 4096)
+    (work : 240*n + 2894444 ≤ b.steps) (room : n + 1024 ≤ b.cells) (frame : 1 ≤ b.frames) :
+    chain.admitted [n] b = true := by
+  have bill := Nat.mul_le_mul (Nat.min_le_right n 512)
+    (show 11*min n 512 + 16 ≤ 11*512 + 16 by omega)
+  apply (admitted _ _).mpr
+  simp only [Funded,stepsFor]
+  omega
 
 def top (xs : List Word) (k : Nat) := (xs.mergeSort (fun x y => decide (y ≤ x))).take k
 
@@ -215,5 +231,26 @@ theorem middle_length (xs : List Word) (p : Word) (small : xs.length < 2^32) :
   by_cases ok : p.toNat ≤ 512
   · simpa [used,ok] using (select_spec xs _ (Nat.min_le_right p.toNat xs.length)).1
   · simp [used,ok]
+
+/-- Count live readers and both scratch regions, including rejected
+requests. The first stage produces no candidates when k is invalid. -/
+theorem cells (xs : List Word) (p : Word) (b : Budget) (calls : Nat)
+    (paid : Funded xs.length b) :
+    let held := xs.length + 2 * used xs.length p
+    (chain.usage [xs] [p] b calls).cells = .ofGate held held := by
+  obtain ⟨_,cut,splitAt,_,_,a,z⟩ := signature
+  have ok : chain.admitted (sizes [xs]) b = true := (admitted _ _).mpr paid
+  have small : xs.length < 2^32 := Nat.lt_of_le_of_lt paid.1 (by decide)
+  have first := first_run xs p small
+  obtain ⟨data,valid⟩ := Prod.mk.inj first
+  have size := (select_spec xs _ (Nat.min_le_right p.toNat xs.length)).1
+  have len : (select xs (min p.toNat xs.length)).length < 2^32 := by omega
+  have ordered := (order_spec (select xs (min p.toNat xs.length))).1.length_eq
+  rw [chain.cells_eq _ _ _ _ ok]
+  simp only [cut,splitAt,List.take_succ_cons,List.take_zero,List.drop_succ_cons,List.drop_zero,
+    Func.peak_eq _ _ _ a,Func.peak_eq _ _ _ z,first,valid,data]
+  by_cases within : p.toNat ≤ 512
+  · simp [within,flag,descending_run _ len,ordered,size,used,sizes,Nat.two_mul,Nat.add_assoc]
+  · simp [within,flag,used,sizes]
 
 end Lorenz.Library.TopK

@@ -34,7 +34,7 @@ private def atom (readers : List String) (t : String) : Parser Part := do
   if t == "len" then
     let i ← reader readers
     return ⟨.size,true,false,fun f => some (Rates.reader i, f)⟩
-  if t == "min" then
+  if t == "min" && (← get).take 2 != ["(","n"] then
     expect "("
     expect "len"
     let i ← reader readers
@@ -59,7 +59,8 @@ private def combine (multiply : Bool) (a b : Part) : Part :=
 def ceiling (readers : List String) : Parser Ceiling := do
   let p ← Loan.Elab.polynomial (atom readers) (combine false) (combine true) 32
   if p.named then
-    if p.common then throw "use either reader lengths or n and bits(n) within one price"
+    if p.common then
+      throw "use either reader lengths or the common terms n, bits(n), min(n,K) within one price"
     let some (terms,_) := p.expand Polynomial.workLimit
       | throw "reader price exceeds polynomial comparison work limit"
     unless Loan.Compare.affordable (Rates.uniform terms) do
