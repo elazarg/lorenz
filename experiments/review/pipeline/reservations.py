@@ -242,7 +242,9 @@ if __name__ == "__main__":
         tmp = Path(folder)
         controls(tmp)
         manifest = tmp / "manifest.lor"
-        streams = (f.read_text().split("\nplugin ")[0] for f in (SOURCE, EX / "paths.lor"))
-        manifest.write_text("\n".join(streams) + "plugin csvColumn upto 4096 then keepPaths publish with quota(Calls);")
+        (tmp / "paths.lorlib").write_bytes((EX.parents[1] / "lib/paths.lorlib").read_bytes())
+        csv = SOURCE.read_text().split("\nplugin ")[0]
+        manifest.write_text('use "paths.lorlib";\n' + csv +
+                            "\nplugin csvColumn upto 4096 then keepPaths publish with quota(Calls);")
         report("payout", list(payouts()))
         report("manifest", list(manifests(manifest)))

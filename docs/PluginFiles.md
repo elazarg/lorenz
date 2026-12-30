@@ -1,7 +1,7 @@
 # Process files with a plugin
 
-Read a column from CSV, [keep matching records](#filter-records-in-one-scan)
-or [count keys](#update-pending-output). The host can write a new
+Read a column from CSV, [keep matching records](#filter-records-in-one-scan),
+[pack bytes](#pack-input-and-output-bytes) or [count keys](#update-pending-output). The host can write a new
 file only after the whole input has passed validation.
 
 Run the blocks in order from the root of the [download or checkout](../README.md).
@@ -86,6 +86,45 @@ sample and subtracts a background level with a floor of zero.
 It rejects split records, malformed lengths and truncated input before
 calling the host. Both examples accept up to 8,192 bytes in one Wasm
 page. [Reproduce the comparison with rescanning](../experiments/review/FINISH.md).
+
+## Pack input and output bytes
+
+The [larger filter](../examples/plugins/paths32.lor) uses the same
+[stream](../lib/paths.lorlib) with room for 32,768 input bytes.
+`--packed` puts one byte in each input and scratch cell. Even if
+every name matches, the input and output together fit one 64 KiB page.
+
+```sh
+paths=examples/plugins/paths32.lor
+"$l" target "$paths" --lengths 32768
+"$l" compile "$paths" "$dir/packed.wasm" --packed --pages 1 --lengths 32768
+printf 'a.csv\0b.txt\0' > "$dir/batch"
+"$l" trace "$paths" --wasm "$dir/packed.wasm" --bytes "$dir/batch" 317 24 1 1 778269558
+LORENZ="$l" node tools/plugin.mjs "$dir/packed.wasm" --bytes "$dir/batch" 317 24 1 1 778269558 --write "$dir/matches" --certify "$paths" --packed --pages 1
+od -An -c "$dir/matches"
+```
+
+Both runs select `a.csv` and its NUL. At the maximum length, either
+layout asks for 819,217 steps, 65,536 logical cells, one frame and
+one publication credit. Both cap the guest at 1,605,684 instructions.
+
+| Layout | Module bytes | Scratch byte offset | Wasm pages |
+| --- | ---: | ---: | ---: |
+| Words | 326 | 131,072 | 4 |
+| Packed | 339 | 32,768 | 1 |
+
+Use `--packed` on `target`, `compile` and `certify` for a single-stage
+plugin. `trace --wasm` reads the layout from the module. The host accepts
+`--bytes` files and numeric arrays with elements in 0–255. It rejects
+out-of-range elements on admission and rejects `--u32le` inputs.
+The default word layout still widens each input file byte to a word.
+
+Scalar arguments such as the suffix and all arithmetic stay 32-bit.
+The checker must prove **every** stored value fits a byte, even when
+a later `finish` discards it. For a byte `b`, `(b & 127) + 128` works.
+Adding 129 can yield 256. No store can silently truncate that result.
+See the [interface](PluginHost.md#the-wasm-interface) and
+[verification scope](Verification.md).
 
 ## Update pending output
 

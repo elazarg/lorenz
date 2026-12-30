@@ -40,7 +40,7 @@ def terminal (flag calls : Word) : Cost :=
     let both := appendCost wordTest wordTest
     if calls = 0 then appendCost both ret else appendCost both ⟨6,2,1⟩
 
-private def dispatch (p : Plan) (m : Machine) (host : List Word → Bool) (a : Access) :
+def dispatch (p : Plan) (m : Machine) (host : List Word → Bool) (a : Access) :
     Option Outcome × Cost :=
   let gates := gateMeter p m.env
   match gates.1 with
@@ -187,7 +187,8 @@ private theorem dispatch_billed (p : Plan) (m : Machine) (host : List Word → B
     obtain ⟨out,pass,result,quota⟩ := ok rfl
     simp only [dispatch,billed,gate,pass,result,quota,ite_true]
 
-variable {e : Entry} {bytes : ByteArray} (c : Certificate e bytes)
+section
+variable {e : Entry} (c : Prepared e)
     (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
     (mem : Words) (host : List Word → Bool)
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
@@ -197,11 +198,10 @@ include len count arity loaded
 
 /-- Even if all memory accesses would trap, a denial executes and pays
 only the preamble and the gates reached by that invocation. -/
-theorem invokeMeter_tally_for (a : Access)
+theorem dispatch_tally (a : Access)
     (cover : e.admitted (sizes rs) (allowance steps cells frames) = true →
       a.Covers c.plan (sizes rs) (e.provider.pass rs args).1.sink.high) :
-    (invokeMeter c.plan bytes mem ((sizes rs).map (BitVec.ofNat 32)) steps cells frames calls
-      args host a).2 = c.plan.tally rs args steps cells frames calls := by
+    (dispatch c.plan (start rs args steps cells frames calls mem) host a).2 = c.plan.tally rs args steps cells frames calls := by
   let s := initial rs args steps cells frames calls
   let m := start rs args steps cells frames calls mem
   let permit := e.admitted (sizes rs) (allowance steps cells frames)
@@ -210,14 +210,31 @@ theorem invokeMeter_tally_for (a : Access)
   have price := billed_tally c.plan rs args steps cells frames calls len
     (count.trans c.readers.symm) (c.readers.symm ▸ e.positive)
     (fun bad => Option.some_ne_none _ (gate.symm.trans bad))
-  rw [invokeMeter,c.decoded,fromWords_start]
   refine (dispatch_billed c.plan m host a _ _ _ gate ?_).trans price
   intro yes
-  obtain ⟨r,out,src,charged,flag,quota,_⟩ := prepared_access c.toPrepared rs args steps cells frames
+  obtain ⟨r,out,src,charged,flag,quota,_⟩ := prepared_access c rs args steps cells frames
     calls mem len count arity ((e.admitted_iff _ _).mp yes).1 (loaded yes)
   refine ⟨out,charged a (cover yes),?_,quota⟩
   rw [Code.meter_eval,src]
   exact flag
+
+end
+
+variable {e : Entry} {bytes : ByteArray} (c : Certificate e bytes)
+    (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
+    (mem : Words) (host : List Word → Bool)
+    (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
+    (arity : args.length = e.provider.params.length)
+    (loaded : e.admitted (sizes rs) (allowance steps cells frames) = true → Staged c.plan mem rs)
+include len count arity loaded
+
+theorem invokeMeter_tally_for (a : Access)
+    (cover : e.admitted (sizes rs) (allowance steps cells frames) = true →
+      a.Covers c.plan (sizes rs) (e.provider.pass rs args).1.sink.high) :
+    (invokeMeter c.plan bytes mem ((sizes rs).map (BitVec.ofNat 32)) steps cells frames calls
+      args host a).2 = c.plan.tally rs args steps cells frames calls := by
+  rw [invokeMeter,c.decoded,fromWords_start]
+  exact dispatch_tally c.toPrepared rs args steps cells frames calls mem host len count arity loaded a cover
 
 /-- Specialize a certified deployment to the lengths of this invocation.
 The cost at these lengths covers every path including early denial and

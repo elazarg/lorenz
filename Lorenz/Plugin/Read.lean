@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Plan
+import Lorenz.Plugin.Packing
 import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Decode
 
@@ -71,27 +71,33 @@ private def expression : Wasm.Expr → Parser Unit
     expression n
     tag 0x0b
 
-private def address (i : Nat) : Parser Unit := do
+private def address (k : Packing) (i : Nat) : Parser Unit := do
   localGet i
-  constant 2
-  tag 0x74
+  match k with
+  | .words => constant 2; tag 0x74
+  | .bytes => constant 1073741823; tag 0x71
 
-private def loadAt (cursor base i : Nat) : Parser Unit := do
-  address cursor
-  tag 0x28
-  count 2
-  count (4 * base)
+/-- Decode both immediates as unsigned integers, including valid padding.
+The access width fixes the opcode and natural alignment together. -/
+private def memoryOp (k : Packing) (op32 op8 : UInt8) (base : Nat) : Parser Unit := do
+  match k with
+  | .words => tag op32; count 2
+  | .bytes => tag op8; count 0
+  count (k.offset base)
+
+private def loadAt (k : Packing) (cursor base i : Nat) : Parser Unit := do
+  address k cursor
+  memoryOp k 0x28 0x2d base
   localSet i
 
-private def loadWord (p : Plan) (cursor reader i : Nat) : Parser Unit :=
-  loadAt cursor (p.base reader) i
+private def loadWord (k : Packing) (p : Plan) (cursor reader i : Nat) : Parser Unit :=
+  loadAt k cursor (p.base reader) i
 
-private def storeScratch (p : Plan) (cursor : Nat) (value : Wasm.Expr) : Parser Unit := do
-  address cursor
+private def storeScratch (k : Packing) (p : Plan) (cursor : Nat) (value : Wasm.Expr) :
+    Parser Unit := do
+  address k cursor
   expression value
-  tag 0x36
-  count 2
-  count (4 * p.scratch)
+  memoryOp k 0x36 0x3a p.scratch
 
 private def increment (i : Nat) : Parser Unit := do
   localGet i
@@ -160,11 +166,11 @@ private def takeHead (cursor item : Nat) : Parser Unit := do
 
 /-- Both loads of the right head must use its own cursor and region.
 Only the arm with both heads available may evaluate the comparison. -/
-private def advance (p : Plan) (cursor : Nat) : Traversal → Parser Unit
-  | .each r i => loadWord p cursor r i
+private def advance (k : Packing) (p : Plan) (cursor : Nat) : Traversal → Parser Unit
+  | .each r i => loadWord k p cursor r i
   | .zip a b x y => do
-    loadWord p cursor a x
-    loadWord p cursor b y
+    loadWord k p cursor a x
+    loadWord k p cursor b y
   | .times _ => pure ()
   | .down _ i => do
     localGet cursor
@@ -174,14 +180,14 @@ private def advance (p : Plan) (cursor : Nat) : Traversal → Parser Unit
     localSet i
   | .merge a b x y prefer item => do
     ifAvailable cursor a
-    loadWord p cursor a (cursor+2)
+    loadWord k p cursor a (cursor+2)
     ifAvailable (cursor+1) b
-    loadWord p (cursor+1) b (cursor+3)
+    loadWord k p (cursor+1) b (cursor+3)
     expression (heads cursor x y prefer)
     tag 0x05
     constant 1
     literal [0x0b,0x05]
-    loadWord p (cursor+1) b (cursor+3)
+    loadWord k p (cursor+1) b (cursor+3)
     constant 0
     literal [0x0b,0x04,0x40]
     takeHead cursor item
@@ -189,7 +195,7 @@ private def advance (p : Plan) (cursor : Nat) : Traversal → Parser Unit
     takeHead (cursor+1) item
     tag 0x0b
 
-private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
+private def commands (k : Packing) (p : Plan) (cursor exit : Nat) : Code → Parser Unit
   | .skip => pure ()
   | .stop => do
     need (p.first < cursor) "branch outside a plugin loop"
@@ -197,7 +203,7 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     count exit
   | .set i e => do expression e; localSet i
   | .emit e => do
-    storeScratch p p.slots e
+    storeScratch k p p.slots e
     increment p.slots
   | .update index old value hit => do
     expression index
@@ -207,8 +213,8 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     localGet cursor
     localGet p.slots
     literal [0x49,0x71,0x04,0x40]
-    loadAt cursor p.scratch old
-    storeScratch p cursor value
+    loadAt k cursor p.scratch old
+    storeScratch k p cursor value
     constant 1
     localSet hit
     tag 0x05
@@ -224,23 +230,23 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     localGet (p.slots+1)
     localSet p.slots
     tag 0x0b
-  | .seq a b => do commands p cursor exit a; commands p cursor exit b
+  | .seq a b => do commands k p cursor exit a; commands k p cursor exit b
   | .branch t y n => do
     expression t
     literal [0x04,0x40]
-    commands p cursor (exit+1) y
+    commands k p cursor (exit+1) y
     tag 0x05
-    commands p cursor (exit+1) n
+    commands k p cursor (exit+1) n
     tag 0x0b
   | .probe reader i index y n => do
     expression index
     localTee cursor
     localGet (lenSlot reader)
     literal [0x49,0x04,0x40]
-    loadWord p cursor reader i
-    commands p cursor (exit+1) y
+    loadWord k p cursor reader i
+    commands k p cursor (exit+1) y
     tag 0x05
-    commands p cursor (exit+1) n
+    commands k p cursor (exit+1) n
     tag 0x0b
   | .loop t b => do
     startLoop cursor t
@@ -248,8 +254,8 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     finished cursor t
     tag 0x0d
     count 1
-    advance p cursor t
-    commands p (cursor+t.temps) 1 b
+    advance k p cursor t
+    commands k p (cursor+t.temps) 1 b
     match t with
     | .merge .. | .down .. => pure ()
     | _ => increment cursor
@@ -317,22 +323,26 @@ def gates (p : Plan) (saves : Batches := {}) : Parser Unit := do
   tag 0x45
   returnIf 0
 
-def runBody (p : Plan) := commands p p.first 0 p.body
+private def runBodyWith (k : Packing) (p : Plan) := commands k p p.first 0 p.body
 
-def settle (p : Plan) : Parser Unit := do
+def runBody (p : Plan) := runBodyWith .words p
+
+private def settleWith (k : Packing) (p : Plan) : Parser Unit := do
   localGet p.result
   tag 0x45
   returnIf 1
   localGet 4
   tag 0x45
   returnIf 2
-  constant (4 * p.scratch)
+  constant (k.offset p.scratch)
   localGet p.slots
   tag 0x10
   count 0
   returnIf 4
   constant 3
   literal [0x0f,0x0b]
+
+def settle (p : Plan) := settleWith .words p
 
 structure Definition where
   arity : Nat
@@ -341,7 +351,7 @@ structure Definition where
 
 /-- The plan fixes every count, including the private functions, the
 optional global and the export directory. Never loop on a submitted count. -/
-private def module (p : Plan) (entry : Parser Unit) (helpers : List Definition)
+private def module (k : Packing) (p : Plan) (entry : Parser Unit) (helpers : List Definition)
     (scratch : Option Nat) : Parser Unit := do
   let defs := ⟨p.arity,1,entry⟩ :: helpers
   literal [0,97,115,109,1,0,0,0]
@@ -365,8 +375,8 @@ private def module (p : Plan) (entry : Parser Unit) (helpers : List Definition)
   sized do
     count 1
     tag 1
-    count p.pages
-    count p.pages
+    count (k.pages p)
+    count (k.pages p)
   if let some offset := scratch then
     tag 6
     sized do
@@ -377,7 +387,7 @@ private def module (p : Plan) (entry : Parser Unit) (helpers : List Definition)
   tag 7
   sized do
     count (if scratch.isSome then 3 else 2)
-    name p.exportName
+    name (k.exportName p)
     tag 0
     count 1
     name "memory"
@@ -394,16 +404,23 @@ private def module (p : Plan) (entry : Parser Unit) (helpers : List Definition)
   let r ← get
   need (r.pos == r.bytes.size) "trailing bytes"
 
+private def checkModuleWith (k : Packing) (p : Plan) (entry : Parser Unit)
+    (helpers : List Definition) (scratch : Option Nat) (bytes : ByteArray) : Except String Unit :=
+  ((module k p entry helpers scratch).run {bytes}).map Prod.fst
+
 def checkModule (p : Plan) (entry : Parser Unit) (helpers : List Definition)
     (scratch : Option Nat) (bytes : ByteArray) : Except String Unit :=
-  ((module p entry helpers scratch).run {bytes}).map Prod.fst
+  checkModuleWith .words p entry helpers scratch bytes
 
 end Binary
 
 /-- Check the entire binary against an independently supplied plan.
 Plan well-formedness is a separate obligation of the caller. -/
+def readWith (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
+  let entry := Binary.gates p *> Binary.runBodyWith k p *> Binary.settleWith k p
+  Binary.checkModuleWith k p entry [] none bytes
+
 def read (guide : Plan) (bytes : ByteArray) : Except String Unit :=
-  Binary.checkModule guide (Binary.gates guide *> Binary.runBody guide *> Binary.settle guide)
-    [] none bytes
+  readWith .words guide bytes
 
 end Lorenz.Plugin

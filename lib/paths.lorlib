@@ -1,0 +1,24 @@
+export keepPaths;
+
+// Filter nonempty, NUL-terminated paths from find -print0. Pack the desired
+// four-byte suffix in big-endian order, e.g. 778269558 for ".csv".
+stream keepPaths(mut array dst, array input, word suffix) returns word steps infer {
+  let valid = 1;
+  let length = 0;
+  let tail = 0;
+
+  for b in input {
+    if b > 255 { set valid = 0; }
+    emit dst b;
+    if b == 0 {
+      if length == 0 { set valid = 0; }
+      finish dst (length >= 4) & (tail == suffix);
+      set length = 0;
+      set tail = 0;
+    } else {
+      set length = length + 1;
+      set tail = (tail << 8) | b;
+    }
+  }
+  return valid & (length == 0);
+}

@@ -1,6 +1,7 @@
 import Lorenz.Public
 import Proofs.DeltaBytes
 import Proofs.Append
+import Proofs.PathsBytes
 import Proofs.InsertProof
 import Proofs.InsertControl
 import Proofs.InsertClient

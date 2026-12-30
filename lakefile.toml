@@ -62,6 +62,19 @@ roots = ["Proofs.Append"]
 needs = ["appendSource"]
 
 [[input_file]]
+name = "pathsSource"
+path = "lib/paths.lorlib"
+
+[[input_file]]
+name = "pathsPlugin"
+path = "examples/plugins/paths32.lor"
+
+[[lean_lib]]
+name = "PathsSources"
+roots = ["Proofs.Paths"]
+needs = ["pathsSource", "pathsPlugin"]
+
+[[input_file]]
 name = "stackSource"
 path = "lib/stack.lorlib"
 

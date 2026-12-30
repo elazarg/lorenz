@@ -1,5 +1,6 @@
 import Lorenz.Plugin.Correct
 import Lorenz.Plugin.InputCost
+import Lorenz.Plugin.Packed.Write
 
 /-!
 # Meter the decoded operations and relate the result to the source
@@ -145,11 +146,14 @@ def execute (p : Plan) (bytes : ByteArray) (rs : Stream.Readers) (args : List Wo
   | .ok () => p.execute rs args steps cells frames calls host
   | .error _ => none
 
-structure Certificate (e : Entry) (bytes : ByteArray) extends Prepared e where
-  decoded : read plan bytes = .ok ()
+structure Certificate (e : Entry) (bytes : ByteArray) (k : Packing := .words) extends Prepared e where
+  parsed : readWith k plan bytes = .ok ()
+  writable : k = .bytes → Packed.Write.check plan.slots [] plan.body
 
 namespace Certificate
-variable {e : Entry} {bytes : ByteArray}
+variable {e : Entry} {bytes : ByteArray} {k : Packing}
+
+theorem decoded (c : Certificate e bytes) : read c.plan bytes = .ok () := c.parsed
 
 /-- Replay accepts arbitrary vectors of readers. Keep the unrestricted
 bill for such uses, including calls outside the declared ABI. -/
@@ -158,17 +162,17 @@ def bill (c : Certificate e bytes) : Bill := c.plan.bill bytes.size
 /-- A selected module has a fixed reader arity. This permits using every
 length slot in its deployment ceiling, including the extra lengths that
 would overlap word arguments in a malformed invocation. -/
-def deployment (c : Certificate e bytes) : Bill :=
-  ⟨c.plan.boundFor c.plan.limit c.plan.readers,c.plan.locals,c.plan.pages,bytes.size⟩
+def deployment (c : Certificate e bytes k) : Bill :=
+  ⟨c.plan.boundFor c.plan.limit c.plan.readers,c.plan.locals,k.pages c.plan,bytes.size⟩
 
-theorem boundAt_le_deployment (c : Certificate e bytes) (ns : List Nat)
+theorem boundAt_le_deployment (c : Certificate e bytes k) (ns : List Nat)
     (count : ns.length = e.provider.readers.length) :
     (c.plan.boundAt ns).Le c.deployment.toCost := by
   have h := c.plan.boundAt_le_for ns
   rw [count, ← c.readers] at h
   exact h
 
-theorem tally_le_deployment (c : Certificate e bytes) (rs : Stream.Readers)
+theorem tally_le_deployment (c : Certificate e bytes k) (rs : Stream.Readers)
     (args : List Word) (steps cells frames calls : Word) (count : rs.length = e.provider.readers.length) :
     (c.plan.tally rs args steps cells frames calls).Le c.deployment.toCost :=
   (c.plan.tally_le_boundAt rs args steps cells frames calls).trans
@@ -191,23 +195,34 @@ theorem checked (c : Certificate e bytes) (rs : Stream.Readers) (args : List Wor
 
 end Certificate
 
-def certify {e : Entry} (c : Prepared e) (bytes : ByteArray) :
-    Except String (Certificate e bytes) :=
+def certifyWith {e : Entry} (k : Packing) (c : Prepared e) (bytes : ByteArray) :
+    Except String (Certificate e bytes k) :=
   if bytes.size > Wasm.maxModuleBytes then .error "WebAssembly module too large" else
-  match ok : read c.plan bytes with
+  match ok : readWith k c.plan bytes with
   | .error msg => .error msg
-  | .ok () => .ok ⟨c,ok⟩
+  | .ok () =>
+    match k with
+    | .words => .ok ⟨c,ok,by simp⟩
+    | .bytes =>
+      if safe : Packed.Write.check c.plan.slots [] c.plan.body then .ok ⟨c,ok,fun _ => safe⟩
+      else .error "--packed cannot prove that every scratch write fits a byte"
+
+def certify {e : Entry} (c : Prepared e) (bytes : ByteArray) : Except String (Certificate e bytes) :=
+  certifyWith .words c bytes
 
 /-- Discover the implementation from the submitted bytes. Accept only
 a complete match and preserve the first diagnostic if all plans fail. -/
-def validate (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes) := do
+def validateWith (k : Packing) (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes k) := do
   let mut failure := none
   let body := e.provider.body
   let past := if hasQuery body then implementations false body false else []
   for plan in implementations false body ++ past do
-    match (plan e).bind (certify · bytes) with
+    match (plan e).bind (certifyWith k · bytes) with
     | .ok c => return c
     | .error msg => if failure.isNone then failure := some msg
   throw (failure.getD "no plugin implementation")
+
+def validate (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes) :=
+  validateWith .words e bytes
 
 end Lorenz.Plugin

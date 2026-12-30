@@ -209,8 +209,9 @@ a flat vector for one reader and an array of vectors for more than one.
 Use `load(bytes)([batch, policy], [1369, 16, 1, 1, 4400], publish)` for
 the payout example.
 
-Each reader starts at four times the sum of all preceding capacities
-in the fixed, exported `memory`. Scratch follows the last reservation.
+In the default word layout each reader starts at four times the sum of
+all preceding capacities in the fixed, exported `memory`. Scratch
+follows the last reservation.
 For a common limit, reader `i` starts at byte `4 * i * limit`, counting
 from zero, and scratch starts at `4 * k * limit`. With multiple passes,
 the immutable i32 global `scratch` gives the byte offset of final output.
@@ -220,7 +221,17 @@ at least one input stride for the first buffer. With a tuple either
 buffer can have zero width. Only the initialized reader prefixes
 and the required scratch count toward the source reservation. The target
 page bill covers every reserved region in full. The only import
-is `lorenz.publish(byteOffset,wordCount) -> i32`. A zero reply refuses.
+is `lorenz.publish(byteOffset,elementCount) -> i32`. A zero reply refuses.
+
+[Packed modules](PluginFiles.md#pack-input-and-output-bytes) export
+`runBytes`, `runBytes2` and so on, with the same arguments. Each reader
+and scratch element occupies one byte, so offsets are the sum of preceding
+capacities. This layout is available for single-stage plugins. The checker
+binds the export, byte accesses and page count to `--packed`. Pass
+`loadCertified(bytes, source, [n], ['--packed', '--pages', '1'])`.
+The resulting `run.quote.elementBytes` is 1. Word quotes omit this field.
+Both layouts pass arrays of unsigned numbers to the host callback.
+
 The [Node host](../tools/plugin.mjs) runs a copy of the admission
 instructions in a separate Wasm function without memory or imports
 before staging data. This extra work belongs to the host. The actual

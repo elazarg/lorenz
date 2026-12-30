@@ -1,6 +1,6 @@
 import Lorenz.Proof.Client
 import Lorenz.Plugin.Source
-import Lorenz.Plugin.MemoryMeter
+import Lorenz.Plugin.Packed.Deployment
 
 /-!
 # Checking source texts and submitted bytes together
@@ -15,37 +15,46 @@ open Wasm (Word Bill)
 
 abbrev Client (src : Source) := src.Program (P := fun _ => Entry) parse
 
-structure Replay (src : Source) (bytes : ByteArray) (cap : Bill) where
+structure Replay (src : Source) (bytes : ByteArray) (cap : Bill) (k : Packing := .words) where
   client : Client src
-  certificate : Certificate client.parsed bytes
+  certificate : Certificate client.parsed bytes k
   within : certificate.deployment.Fits cap
 
 def client? (src : Source) : Option (Client src) := src.program? (P := fun _ => Entry) parse
 
-def validate? (e : Entry) (bytes : ByteArray) (cap : Bill) :
-    Option {c : Certificate e bytes // c.deployment.Fits cap} := do
-  let .ok c := validate e bytes | none
+def validate? (e : Entry) (bytes : ByteArray) (cap : Bill) (k : Packing := .words) :
+    Option {c : Certificate e bytes k // c.deployment.Fits cap} := do
+  let .ok c := validateWith k e bytes | none
   if h : c.deployment.Fits cap then return ⟨c,h⟩ else none
 
 /-- Keep source projections independent of binary validation. In
 particular, reducing `entry` never needs to recheck the binary. -/
+def replayWith (k : Packing) (src : Source) (bytes : ByteArray) (cap : Bill)
+    (loaded : (client? src).isSome)
+    (accepted : (validate? ((client? src).get loaded).parsed bytes cap k).isSome) :
+    Replay src bytes cap k :=
+  let x := (client? src).get loaded
+  let c := (validate? x.parsed bytes cap k).get accepted
+  ⟨x,c.val,c.property⟩
+
 def replay (src : Source) (bytes : ByteArray) (cap : Bill)
     (loaded : (client? src).isSome)
     (accepted : (validate? ((client? src).get loaded).parsed bytes cap).isSome) :
     Replay src bytes cap :=
-  let x := (client? src).get loaded
-  let c := (validate? x.parsed bytes cap).get accepted
-  ⟨x,c.val,c.property⟩
+  replayWith .words src bytes cap loaded accepted
 
 namespace Replay
-variable {src : Source} {bytes : ByteArray} {cap : Bill} (r : Replay src bytes cap)
+variable {src : Source} {bytes : ByteArray} {cap : Bill}
+
+section
+variable {k : Packing} (r : Replay src bytes cap k)
 
 abbrev entry : Entry := r.client.parsed
 abbrev plan : Plan := r.certificate.plan
 
 /-- One bill for this path, including the full fixed memory and binary. -/
 def bill (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word) : Bill :=
-  ⟨r.plan.tally rs args steps cells frames calls,r.plan.locals,r.plan.pages,bytes.size⟩
+  ⟨r.plan.tally rs args steps cells frames calls,r.plan.locals,k.pages r.plan,bytes.size⟩
 
 /-- Use the same fixed-arity ceiling as the deployment checker. -/
 theorem bounded (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
@@ -54,6 +63,35 @@ theorem bounded (rs : Stream.Readers) (args : List Word) (steps cells frames cal
   have small := r.certificate.tally_le_deployment rs args steps cells frames calls count
   obtain ⟨ops,stack,control,rest⟩ := r.within
   exact ⟨Nat.le_trans small.1 ops,Nat.le_trans small.2.1 stack,Nat.le_trans small.2.2 control,rest⟩
+
+end
+
+/-- A single packed reader starts at byte zero. The fixed memory and
+operation ceiling in the deployment grant apply on both denial and success. -/
+theorem packed_single (r : Replay src bytes cap .bytes) (xs args : List Word)
+    (steps cells frames calls : Word) (mem : Packed.Bytes) (host : List Word → Bool)
+    (length : xs.length < 2^32) (count : r.entry.provider.readers.length = 1)
+    (arity : args.length = r.entry.provider.params.length)
+    (loaded : r.entry.admitted [xs.length] (allowance steps cells frames) = true →
+      Memory.Contains (Packed.expand mem) 0 xs) :
+    let lens := [BitVec.ofNat 32 xs.length]
+    let result := some (r.entry.run [xs] args (allowance steps cells frames) calls.toNat host)
+    let charge := r.bill [xs] args steps cells frames calls
+    Packed.invoke r.plan bytes mem lens steps cells frames calls args host = result ∧
+      Packed.invokeMeter r.plan bytes mem lens steps cells frames calls args host =
+        (result,charge.toCost) ∧ charge.Fits cap := by
+  have staged : r.entry.admitted (sizes [xs]) (allowance steps cells frames) = true →
+      Memory.Staged r.plan (Packed.expand mem) [xs] := by
+    intro permit i hi
+    rw [r.certificate.readers,count] at hi
+    have : i = 0 := by omega
+    subst i
+    simpa [Plan.base,r.certificate.dense,Stream.readAt] using loaded permit
+  have ok := Packed.deployed r.certificate [xs] args steps cells frames calls mem host
+    (by simpa [span,sizes] using length) count.symm arity staged
+  exact ⟨ok.1.1,ok.1.2,r.bounded [xs] args steps cells frames calls count.symm⟩
+
+variable (r : Replay src bytes cap)
 
 /-- Guest execution from just the staged words, numeric arguments and callback. -/
 def invoke (mem : Memory.Words) (lens : List Word)

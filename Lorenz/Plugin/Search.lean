@@ -11,35 +11,35 @@ module limits and an optional instruction limit for one request.
 -/
 namespace Lorenz.Plugin
 
-structure Image (e : Entry) where
+structure Image (e : Entry) (packing : Packing := .words) where
   bytes : ByteArray
-  checked : Certificate e bytes
+  checked : Certificate e bytes packing
 
-def Image.bill {e} (a : Image e) := a.checked.deployment
-def Image.opsAt {e} (a : Image e) (ns : List Nat) := (a.checked.plan.boundAt ns).ops
+def Image.bill {e packing} (a : Image e packing) := a.checked.deployment
+def Image.opsAt {e packing} (a : Image e packing) (ns : List Nat) := (a.checked.plan.boundAt ns).ops
 
 /-- The request price uses only the length slots available at this arity. -/
-theorem Image.opsAt_le {e} (a : Image e) (ns : List Nat)
+theorem Image.opsAt_le {e packing} (a : Image e packing) (ns : List Nat)
     (count : ns.length = e.provider.readers.length) : a.opsAt ns ≤ a.bill.ops :=
   (a.checked.boundAt_le_deployment ns count).1
 
 structure Selection (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
-    extends Image e where
+    (packing : Packing := .words) extends Image e packing where
   within : toImage.bill.Fits (req.limit toImage.bill)
   request : toImage.opsAt ns ≤ ops.getD (toImage.opsAt ns)
 
 /-- The instruction allowance covers the actual trace on any contents
 of these lengths, even if the source gate refuses the request. -/
-theorem Selection.covers {e req ns k} (a : Selection e req ns (some k))
+theorem Selection.covers {e req ns k packing} (a : Selection e req ns (some k) packing)
     (rs : Stream.Readers) (args : List Wasm.Word) (steps cells frames calls : Wasm.Word)
     (shape : sizes rs = ns) :
     (a.checked.plan.tally rs args steps cells frames calls).ops ≤ k := by
   subst ns
   exact Nat.le_trans (a.checked.plan.tally_le_boundAt rs args steps cells frames calls).1 a.request
 
-private def generate {e : Entry} (p : Prepared e) : Except String (Image e) := do
-  let bytes := Emit.module p.plan
-  return ⟨bytes,← certify p bytes⟩
+private def generate {e : Entry} (k : Packing) (p : Prepared e) : Except String (Image e k) := do
+  let bytes := Emit.moduleWith k p.plan
+  return ⟨bytes,← certifyWith k p bytes⟩
 
 namespace Search
 
@@ -111,13 +111,18 @@ def choose {α : Type} (bill : α → Wasm.Bill) (opsAt : α → List Nat → Na
 
 end Search
 
-def select (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+def selectWith (k : Packing) (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
     (input : Option ByteArray) (extra : List Wasm.Proposal) :
-    Except String (Selection e req ns ops) := do
-  let ⟨a,h,r⟩ ← Search.choose (Image.bill (e := e)) Image.opsAt
-    (fun bytes => return ⟨bytes,← validate e bytes⟩)
-    (fun baseline => (implementations baseline e.provider.body).map fun plan => (plan e).bind generate)
+    Except String (Selection e req ns ops k) := do
+  let ⟨a,h,r⟩ ← Search.choose (Image.bill (e := e) (packing := k)) Image.opsAt
+    (fun bytes => return ⟨bytes,← validateWith k e bytes⟩)
+    (fun baseline => (implementations baseline e.provider.body).map fun plan => (plan e).bind (generate k))
     req ns ops input extra
   return ⟨a,h,r⟩
+
+def select (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+    (input : Option ByteArray) (extra : List Wasm.Proposal) :
+    Except String (Selection e req ns ops) :=
+  selectWith .words e req ns ops input extra
 
 end Lorenz.Plugin

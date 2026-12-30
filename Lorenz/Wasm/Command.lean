@@ -53,6 +53,7 @@ structure Options where
   fromHeader : Bool := false
   invocation : Option Invocation := none
   owner : Option (String × Nat) := none
+  packed : Bool := false
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
@@ -110,11 +111,15 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   let suggest := args.contains "--suggest"
   if suggest && word.isNone then throw "--suggest requires --word"
   if args.count "--suggest" > 1 then throw "duplicate --suggest"
-  let search ← request review (args.erase "--suggest")
+  let packed := args.contains "--packed"
+  if args.count "--packed" > 1 then throw "duplicate --packed"
+  if packed && (word.isSome || owner.isSome || fromHeader) then
+    throw "--packed requires a single-stage plugin"
+  let search ← request review ((args.erase "--suggest").erase "--packed")
   if search.minimizeRequest && invocation.isNone then throw "--min request-ops requires --lengths"
   if word.isSome && search.receiptBytes.isSome then throw "--receipt-bytes requires a pool"
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
-  return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation,owner⟩
+  return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation,owner,packed⟩
 
 structure Result where
   message : String
@@ -139,6 +144,7 @@ def poolSolution (p : Verify.Program) (req : Request) (input : Option ByteArray)
 
 def pool (p : Verify.Program) (opt : Options) (list : Bool) (input : Option ByteArray)
     (submitted : List Proposal) : Except String Result := do
+  if opt.packed then throw "--packed requires a single-stage plugin"
   if opt.invocation.isSome then throw "--lengths requires a plugin"
   if opt.fromHeader then throw "--from-header requires a named pool with explicit steps, cells and frames"
   let s ← poolSolution p opt.search input submitted
@@ -147,6 +153,7 @@ def pool (p : Verify.Program) (opt : Options) (list : Bool) (input : Option Byte
 def namedPool {root} (p : Named.Parsed root) (opt : Options) (limits : Option Store.Spending)
     (check : Unit → Except String { _msg : String // p.Honors })
     (list : Bool) (input : Option ByteArray) (submitted : List Proposal) : Except String Result := do
+  if opt.packed then throw "--packed requires a single-stage plugin"
   if opt.invocation.isSome then throw "--lengths requires a plugin"
   if opt.fromHeader then
     let d ← Pool.deployFromHeader p opt.search limits check fun start => do

@@ -36,7 +36,7 @@ function sizeBytes(n) {
 // Run just the four admission gates before accessing any input. Copy the
 // original instructions into a function with no memory or imports. This
 // keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
-function preflight(bytes, readers, arity, output) {
+function preflight(bytes, readers, arity, output, elementBytes) {
   let pos = 8, end = bytes.length
   function require(ok) {
     if (!ok) throw Error('unexpected Lorenz plugin header')
@@ -130,6 +130,7 @@ function preflight(bytes, readers, arity, output) {
   const count = leb()
   require(count > 0 && count <= functionsEnd - pos)
   const stages = count - 1
+  require(!stages || elementBytes === 4)
   pos = functionsEnd
   pos = section(5)
   // A pipeline exports one immutable i32 byte offset. Verify the
@@ -175,7 +176,7 @@ function preflight(bytes, readers, arity, output) {
   require(limit >= 0)
   expect(0x4b)
   // The wrapper checks all external readers here, including those
-  // supplied to later stages. Prefix sums count reserved words.
+  // supplied to later stages. Both layouts use 30-bit element indices.
   const shaped = bytes[pos] === 0x20
   const offsets = [0]
   let largest = 0
@@ -250,7 +251,7 @@ function preflight(bytes, readers, arity, output) {
   // Odd stages write immediately after the inputs. The checker verifies
   // the first buffer's exact width. A shaped pipeline can reserve zero
   // words there, while a scalar pipeline reserves at least one stride.
-  const base = 4 * offsets[readers]
+  const base = elementBytes * offsets[readers]
   const scratch = stages ? output.value >>> 0 : base
   if (stages && stages % 2 === 0) {
     const minimum = shaped ? base : base + 4 * limit
@@ -276,8 +277,7 @@ function preflight(bytes, readers, arity, output) {
   return { offsets, scratch, admitted: new WebAssembly.Instance(module).exports.ok }
 }
 
-// The checker, admission gates and memory layout all count words. Only
-// the host's file transfers count bytes.
+// Admission counts elements. File width and guest storage width can differ.
 function fileLength({ path, width }) {
   const info = statSync(path)
   if (!info.isFile()) throw Error('expected a regular plugin input file')
@@ -288,9 +288,10 @@ function fileLength({ path, width }) {
 const chunkSize = 65536
 
 // After admission, bound reads by the original size and probe for EOF.
-// WebAssembly memory is little endian. Copy those bytes directly, even
-// when a short read splits a word. Each single byte expands to one i32.
-function stageFile(view, offset, { path, width }, length) {
+// Copy matching representations directly, even when a short read splits
+// a little-endian word. Expand bytes for an ordinary word plugin.
+function stageFile(view, offset, { path, width }, length, elementBytes) {
+  if (width > elementBytes) throw Error('--u32le is unsupported for packed plugins. Use --bytes')
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     const bytes = length * width
@@ -304,7 +305,7 @@ function stageFile(view, offset, { path, width }, length) {
       const n = readSync(fd, buffer, 0, Math.min(left + 1, buffer.length), null)
       if (n === 0 && left === 0 && fstatSync(fd).size === bytes) return
       if (n === 0 || n > left) throw Error(changed)
-      if (width === 4) {
+      if (width === elementBytes) {
         new Uint8Array(view.buffer, view.byteOffset + offset, n).set(buffer.subarray(0, n))
         offset += n
       } else {
@@ -388,6 +389,7 @@ function certify(binary, check, required) {
   const limits = ['steps', 'cells', 'frames']
   const schema = words === null ? 'lorenz.plugin.v1' : 'lorenz.plugin.v2'
   if (quote?.schema !== schema || !sameVector(quote.lengths, required) ||
+      quote.elementBytes !== (options.includes('--packed') ? 1 : undefined) ||
       (words === null ? quote.words !== undefined : !sameVector(quote.words, words)) ||
       !fields(quote.source, [...limits, 'calls']) || quote.source.calls !== 1 ||
       !fields(quote.guest, guestFields) ||
@@ -395,8 +397,9 @@ function certify(binary, check, required) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
   if (Object.hasOwn(quote, 'ownerABI') &&
-      (!['append-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) || !options.includes('--owner') ||
-       required.length !== 1 || !Number.isInteger(quote.wordCount) || quote.wordCount < 3)) {
+      (quote.elementBytes === 1 || !['append-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) ||
+       !options.includes('--owner') || required.length !== 1 ||
+       !Number.isInteger(quote.wordCount) || quote.wordCount < 3)) {
     throw Error('invalid owner certificate')
   }
   Object.freeze(quote.lengths)
@@ -424,9 +427,13 @@ function instantiate({ binary, required, quote }) {
   const keepPrefix = quote && Object.hasOwn(quote, 'ownerABI') && quote.ownerABI === 'append-v1'
   const module = new WebAssembly.Module(binary)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
-  const match = names.length === 1 && /^run([1-9][0-9]*)?$/.exec(names[0].name)
-  if (!match || match[1] === '1') throw Error('expected run or runN for N readers')
-  const readers = Number(match[1] ?? 1)
+  const match = names.length === 1 && /^run(Bytes)?([1-9][0-9]*)?$/.exec(names[0].name)
+  if (!match || match[2] === '1') throw Error('expected run or runBytes with optional reader count')
+  const readers = Number(match[2] ?? 1)
+  const elementBytes = match[1] ? 1 : 4
+  if (quote && (quote.lengths.length !== readers || (quote.elementBytes ?? 4) !== elementBytes)) {
+    throw Error('certified reader count or element size differs from the plugin export')
+  }
   let active
   const instance = new WebAssembly.Instance(module, {
     lorenz: {
@@ -435,9 +442,11 @@ function instantiate({ binary, required, quote }) {
         if (!active || active.spent || !active.calls) throw Error('unfunded host call')
         active.spent = 1
         const view = new DataView(memory.buffer)
-        if (offset !== scratch || offset + 4 * size > view.byteLength ||
+        if (offset !== scratch || offset + elementBytes * size > view.byteLength ||
             active.input + size > active.cells) throw Error('invalid publication interval')
-        const payload = Array.from({ length: size }, (_, i) => view.getUint32(offset + 4 * i, true))
+        const payload = elementBytes === 1
+          ? Array.from(new Uint8Array(view.buffer, offset, size))
+          : Array.from({ length: size }, (_, i) => view.getUint32(offset + 4 * i, true))
         active.sent = Object.freeze(payload)
         const { calls, publish } = active
         let ok
@@ -461,7 +470,8 @@ function instantiate({ binary, required, quote }) {
       (quote?.words && quote.words.length !== params)) {
     throw Error('certified word count differs from the plugin signature')
   }
-  const { offsets, scratch, admitted } = preflight(binary, readers, run.length, instance.exports.scratch)
+  const { offsets, scratch, admitted } =
+    preflight(binary, readers, run.length, instance.exports.scratch, elementBytes)
   if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
 
   function invoke(inputs, args, publish = () => true, files = false) {
@@ -490,11 +500,17 @@ function instantiate({ binary, required, quote }) {
       if (!keepPrefix) {
         const view = new DataView(memory.buffer)
         for (let i = 0; i < readers; i++) {
-          const offset = 4 * offsets[i]
-          if (files) stageFile(view, offset, sources[i], lengths[i])
+          const offset = elementBytes * offsets[i]
+          if (files) stageFile(view, offset, sources[i], lengths[i], elementBytes)
           else {
             const xs = sources[i]
-            for (let j = 0; j < lengths[i]; j++) view.setUint32(offset + 4 * j, word(xs[j]), true)
+            for (let j = 0; j < lengths[i]; j++) {
+              const x = word(xs[j])
+              if (elementBytes === 1) {
+                if (x > 255) throw Error('expected a byte in packed plugin input')
+                view.setUint8(offset + j, x)
+              } else view.setUint32(offset + 4 * j, x, true)
+            }
           }
         }
       }
@@ -529,7 +545,7 @@ export function load(bytes) {
 // Certify once and reuse the instance for arbitrary inputs of the same
 // lengths. Passing ['--words', '10,8'] also binds the two word arguments
 // in order. Omit --words for universal pricing where the checker permits it.
-// Supply trusted source and compiler options from the host.
+// Supply trusted source and compiler options, including --packed for bytes.
 export function loadCertified(bytes, source, lengths, options = []) {
   return runner(instantiate(prepare(bytes, { source, lengths, options })))
 }
@@ -619,7 +635,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       inputs.push(args.shift())
     }
     if (!path || inputs.some(x => !x) || args.length < 4) {
-      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH | --write-u32le PATH] [--certify SOURCE [--words CSV] [CAPS]]')
+      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH | --write-u32le PATH] [--certify SOURCE [--packed] [--words CSV] [CAPS]]')
     }
     let publish
     if (args.at(-1) === '--refuse') {

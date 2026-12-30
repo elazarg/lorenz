@@ -96,11 +96,14 @@ def price(source, n):
     return tuple(map(int, re.search(r"steps<=(\d+) cells<=(\d+) frames<=(\d+)", text).groups()))
 
 
-def check(tmp, oracle, defaults):
+def check(tmp, oracle, defaults, *, packed=False):
     source = EX / f"{oracle.__name__}.lor"
     wasm = tmp / source.with_suffix(".wasm").name
     caps = ("--pages", 1, "--allow", "Calls=1")
+    if packed:
+        caps += ("--packed",)
     compiled = invoke("compile", source, wasm, *caps)
+    binary = ("--wasm", wasm) if packed else ()
     assert invoke("certify", source, wasm, *caps) == compiled
     bill = report(compiled)
     assert bill["pages"] == 1
@@ -128,6 +131,10 @@ def check(tmp, oracle, defaults):
         expected = dict(status=status, sent=list(payload) if spent else None,
                         spent=spent, remaining=calls - spent)
         caps = [*budget, calls, *args]
+        if packed and any(x > 255 for x in data):
+            expect("fit a byte", invoke("trace", source, *binary, ",".join(map(str, data)),
+                                        *caps, reject=True))
+            return
         cases.append(((list(data), caps, accept), expected))
         if not replay:
             return
@@ -137,7 +144,7 @@ def check(tmp, oracle, defaults):
             wire = ("--bytes", file)
         else:
             wire = (",".join(map(str, data)),)
-        text = invoke("trace", source, *wire, *caps, *([] if accept else ["--refuse"]))
+        text = invoke("trace", source, *binary, *wire, *caps, *([] if accept else ["--refuse"]))
         check_sent(text, expected)
         if meter and n <= 512:
             ran = meter.run(data, [n, *caps], accept, limit=bill["ops"])
@@ -158,7 +165,7 @@ def check(tmp, oracle, defaults):
     for flags in ([False] * 4, [True, False, False, False], [False, False, True, True]):
         data = batch(oracle, flags)
         wire = ",".join(map(str, data))
-        trace = invoke("trace", source, wire, *price(source, len(data)), 1, *defaults)
+        trace = invoke("trace", source, *binary, wire, *price(source, len(data)), 1, *defaults)
         used = 16 * (sum(flags[:-1]) + 1)
         expect(f"cells={len(data) + used} frames=1", trace)
     print(f"Checked {len(cases) + 3} source requests for {source.name}")

@@ -171,6 +171,7 @@ destination keeps its previous contents and capacity.
 
 | Module | Operation | Pass steps | Maximum appended words |
 | --- | --- | --- | --- |
+| [paths](paths.lorlib) | `keepPaths` keeps nonempty NUL-terminated names with a specified four-byte suffix | `25n+13` | `n` |
 | [varint](varint.lorlib) | `varint` emits unsigned LEB128, one byte per word | `70n+1` | `5n` |
 | [framing](framing.lorlib) | `stuffFrame` doubles zeros, appends `0,1` and returns the payload length | `10n+9` | `2n+2` |
 | [gather](gather.lorlib) | `gather` appends the words at valid indices in request order and returns the miss count | `8n+5` | `n` |
@@ -178,6 +179,11 @@ destination keeps its previous contents and capacity.
 | [merge](merge.lorlib) | `mergeSorted` merges two ascending readers, choosing the left on ties | `14n+1` | `2n` |
 | [topk](topk.lorlib) | `selectTop` keeps up to 512 largest unsigned readings, returning zero for a larger request | `240n+2655` | `min(n,512)` |
 | [topk](topk.lorlib) | `descending` orders readings from largest to smallest, including ties | `n(11n+16)+5` | `n` |
+
+The [pathname filter](../examples/plugins/paths32.lor) uses
+`keepPaths` with a 32,768-byte cap. Its word counter assumes fewer
+than 2³² input elements to recognize incomplete names.
+See [packed file processing](../docs/PluginFiles.md#pack-input-and-output-bytes).
 
 The [top-k client](../examples/plugins/topk.lor) feeds the selection
 to the ordering pass. The [proof](../Proofs/TopK.lean) recovers the

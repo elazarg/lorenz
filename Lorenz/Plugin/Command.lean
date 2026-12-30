@@ -113,23 +113,28 @@ private structure Build where
   bill : Bill
   opsAt : List Nat → Nat
   layout : String
+  packing : Packing
 
 private def select (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List Nat)
-    (ops : Option Nat) (input : Option ByteArray) (extra : List Proposal) (priced : List Word := []) :
+    (ops : Option Nat) (input : Option ByteArray) (extra : List Proposal) (priced : List Word := [])
+    (packing : Packing := .words) :
     Except String Build := do
   match client with
   | .inl e =>
-    let a ← Plugin.select e req ns ops input extra
+    let a ← Plugin.selectWith packing e req ns ops input extra
     let p := a.checked.plan
-    return ⟨p, {}, p.tally, a.bytes, a.bill, a.opsAt, s!"scratch_offset={4 * p.scratch}"⟩
+    let suffix := if packing == .bytes then " element_bytes=1" else ""
+    return ⟨p, {}, p.tally, a.bytes, a.bill, a.opsAt,
+      s!"scratch_offset={packing.offset p.scratch}{suffix}", packing⟩
   | .inr c =>
+    if packing == .bytes then throw "--packed requires a single-stage plugin"
     let a ← Pipeline.select c req ns ops input extra priced
     let m := a.checked.image
     let extra := match offsets m.route with
       | [] => ""
       | xs => s!" intermediate_offset={csv xs}"
     let layout := s!"scratch_offset={4 * m.last.scratch}{extra}"
-    return ⟨m.gate, m.saves, m.tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced), layout ++ " guest_frames=2"⟩
+    return ⟨m.gate, m.saves, m.tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced), layout ++ " guest_frames=2", .words⟩
 
 private def status : Nat → String
   | 0 => "denied"
@@ -176,11 +181,18 @@ private def details (first : String) (u : Usage) (m : Cost) :=
 private def tracePlan (client : Entry ⊕ Pipeline) (trace : Bool) (input : Option ByteArray) :
     Except String (Option Build) := do
   unless trace do return none
-  return some (← select client {} [] none input [])
+  match select client {} [] none input [] with
+  | .ok build => return some build
+  | .error why =>
+    if input.isSome && client.isLeft then
+      if let .ok build := select client {} [] none input [] [] .bytes then return some build
+    throw why
 
 private def simulate (e : Host) (trace : Option Build) (rs : Stream.Readers) (q : Request) :
     Except String String := do
   let b := allowance q.steps q.cells q.frames
+  if trace.any (·.packing == .bytes) && e.admitted (sizes rs) q.words b then
+    if rs.any (·.any (fun x => x.toNat > 255)) then throw "packed input must fit a byte"
   let first := report (e.run rs q.words b q.calls.toNat (fun _ => !q.refuse)) q.calls
   let some p := trace | return first
   let u := e.usage rs q.words b q.calls.toNat
@@ -311,6 +323,8 @@ private def files (e : Host) (trace : Option Build)
   let ns := files.map InputFile.length
   unless e.admitted ns q.words (allowance q.steps q.cells q.frames) do
     return denied trace ns q
+  if trace.any (·.packing == .bytes) && files.any (fun f => f.format.width != 1) then
+    return .error "packed plugins require byte files"
   let mut rs := []
   for f in files do
     try
@@ -398,7 +412,8 @@ private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
   let abi := match owner with
     | none => ""
     | some kind => ",\"ownerABI\":\"" ++ kind.name ++ "\""
-  "{" ++ header ++ abi ++ ",\"wordCount\":" ++ toString (host client).params ++ ",\"lengths\":[" ++
+  let memory := if a.packing == .bytes then ",\"elementBytes\":1" else ""
+  "{" ++ header ++ abi ++ memory ++ ",\"wordCount\":" ++ toString (host client).params ++ ",\"lengths\":[" ++
     csv ns ++ "],\"source\":{" ++ source ++
     "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
 
@@ -417,6 +432,7 @@ private def targetEntry (client : Entry ⊕ Pipeline) (owner : Option Owner.Form
     throw "--quote-json requires --words when an argument bounds scratch"
   let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths values
   let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
+    (if opt.packed then .bytes else .words)
   if json then return ⟨quoteJson client a ns values owner,a.bytes⟩
   let detail := match quote with
     | none => ""

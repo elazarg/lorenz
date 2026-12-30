@@ -129,6 +129,9 @@ outside the byte range. A refused call has already used the credit.
 The host owns file permissions and handles I/O failures. Lorenz makes
 no guarantee of rollback, durability or elapsed time in the host.
 
+For larger files, [pack input and output bytes](PluginFiles.md#pack-input-and-output-bytes).
+A plugin can filter 32,768 input bytes in one Wasm page.
+
 ## Set a portable price
 
 The [framed message client](../examples/plugins/receive.lor) fixes its price

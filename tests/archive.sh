@@ -25,6 +25,13 @@ run_bundled "$node" tools/plugin.mjs receive.wasm 42,0,0,7,0,1 59 12 1 1 |
   grep -Fx '{"status":4,"sent":[42,0,7],"spent":1,"remaining":0}'
 run_bundled "$node" tools/plugin.mjs receive.wasm 42,0,0,7,0,1 58 12 1 1 |
   grep -Fx '{"status":0,"sent":null,"spent":0,"remaining":1}'
+packed=examples/plugins/paths32.lor
+run_bundled ./lorenz compile "$packed" paths.wasm --packed --pages 1
+printf 'a.csv\0b.txt\0' > names
+run_bundled "$node" tools/plugin.mjs paths.wasm --bytes names 317 24 1 1 778269558 \
+  --write selected --certify "$packed" --packed --pages 1
+printf 'a.csv\0' | cmp - selected
+
 run_bundled ./lorenz check experiments/review/request/packet.lor
 run_bundled ./lorenz target experiments/review/owners/cases.lorlib --owner insort_right --upto 4096
 

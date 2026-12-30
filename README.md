@@ -65,7 +65,7 @@ the guest stops before its first input load and keeps the credit.
 {"status":0,"sent":null,"spent":0,"remaining":1}
 ```
 
-Try [reading a file](docs/Plugins.md#write-a-byte-file) or
+Try [filtering 32 KiB of paths in one Wasm page](docs/PluginFiles.md#pack-input-and-output-bytes) or
 [returning an array after a failed allocation](docs/Owners.md#retry-a-frame-reservation).
 
 ## When more memory costs more steps

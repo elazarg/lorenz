@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Plan
+import Lorenz.Plugin.Packing
 import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Encode
 
@@ -18,18 +18,29 @@ def getLocal (out : ByteArray) (i : Nat) := (Expr.get i).encode out
 private def lit (out : ByteArray) (n : Nat) := (Expr.const (BitVec.ofNat 32 n)).encode out
 private def inc (out : ByteArray) (i : Nat) :=
   localSet ((lit (getLocal out i) 1).push 0x6a) i
-private def address (out : ByteArray) (i : Nat) := (lit (getLocal out i) 2).push 0x74
 
-private def loadAt (out : ByteArray) (cur base i : Nat) :=
-  let read := putNat (address out cur ++ ByteArray.mk #[0x28,2]) (4 * base)
-  localSet read i
+/-- The word shift discards the two high index bits. Mask them explicitly
+in packed mode so the same index selects the same element. -/
+private def address (k : Packing) (out : ByteArray) (i : Nat) :=
+  let index := getLocal out i
+  match k with
+  | .words => (lit index 2).push 0x74
+  | .bytes => (lit index 1073741823).push 0x71
 
-private def loadWord (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
-  loadAt out cur (p.base reader) i
+private def memoryOp (k : Packing) (out : ByteArray) (op32 op8 : UInt8) (base : Nat) :=
+  let op := match k with
+    | .words => (out.push op32).push 2
+    | .bytes => (out.push op8).push 0
+  putNat op (k.offset base)
 
-private def storeScratch (p : Plan) (out : ByteArray) (cur : Nat) (value : Expr) :=
-  let push := value.encode (address out cur)
-  putNat ((push.push 0x36).push 2) (4 * p.scratch)
+private def loadAt (k : Packing) (out : ByteArray) (cur base i : Nat) :=
+  localSet (memoryOp k (address k out cur) 0x28 0x2d base) i
+
+private def loadWord (k : Packing) (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
+  loadAt k out cur (p.base reader) i
+
+private def storeScratch (k : Packing) (p : Plan) (out : ByteArray) (cur : Nat) (value : Expr) :=
+  memoryOp k (value.encode (address k out cur)) 0x36 0x3a p.scratch
 
 private def setMin (out : ByteArray) (i : Nat) (a b : Expr) :=
   localSet ((Expr.select a b (.bin .lt a b)).encode out) i
@@ -64,37 +75,37 @@ private def takeHead (out : ByteArray) (cur item : Nat) :=
 /-- Each merge cursor has a corresponding head two locals above it.
 Only compare when both heads exist. A nonzero result takes the left
 head, and only the chosen cursor advances. -/
-private def advance (p : Plan) (out : ByteArray) (cur : Nat) : Traversal → ByteArray
-  | .each r i => loadWord p out cur r i
-  | .zip a b x y => loadWord p (loadWord p out cur a x) cur b y
+private def advance (k : Packing) (p : Plan) (out : ByteArray) (cur : Nat) : Traversal → ByteArray
+  | .each r i => loadWord k p out cur r i
+  | .zip a b x y => loadWord k p (loadWord k p out cur a x) cur b y
   | .times _ => out
   | .down _ i =>
     let dec := (lit (getLocal out cur) 1).push 0x6b
     localSet (localTee dec cur) i
   | .merge a b x y prefer item =>
-    let left := loadWord p (ifAvailable out cur a) cur a (cur+2)
-    let both := loadWord p (ifAvailable left (cur+1) b) (cur+1) b (cur+3)
+    let left := loadWord k p (ifAvailable out cur a) cur a (cur+2)
+    let both := loadWord k p (ifAvailable left (cur+1) b) (cur+1) b (cur+3)
     let compared := (heads cur x y prefer).encode both
     let onlyLeft := (lit (compared.push 0x05) 1).push 0x0b
-    let right := loadWord p (onlyLeft.push 0x05) (cur+1) b (cur+3)
+    let right := loadWord k p (onlyLeft.push 0x05) (cur+1) b (cur+3)
     let choice := (lit right 0).push 0x0b
     let yes := takeHead (choice ++ ByteArray.mk #[0x04,0x40]) cur item
     (takeHead (yes.push 0x05) (cur+1) item).push 0x0b
 
 /-- A loop's exit label lies immediately outside its back edge label.
 Every enclosing conditional within the loop adds one to its index. -/
-private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteArray
+private def body (k : Packing) (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteArray
   | .skip, _, out => out
   | .stop, _, out => putNat (out.push 0x0c) exit
   | .set i e, _, out => localSet (e.encode out) i
-  | .emit e, _, out => inc (storeScratch p out p.slots e) p.slots
+  | .emit e, _, out => inc (storeScratch k p out p.slots e) p.slots
   | .update index old value hit, cur, out =>
     -- Check mark ≤ index < count before either memory access or the replacement expression.
     let saved := localTee (index.encode out) cur
     let lower := (getLocal saved (p.slots+1)).push 0x4f
     let inside := getLocal (getLocal lower cur) p.slots ++ ByteArray.mk #[0x49,0x71,0x04,0x40]
-    let loaded := loadAt inside cur p.scratch old
-    let stored := storeScratch p loaded cur value
+    let loaded := loadAt k inside cur p.scratch old
+    let stored := storeScratch k p loaded cur value
     let yes := localSet (lit stored 1) hit
     (localSet (lit (yes.push 0x05) 0) hit).push 0x0b
   | .finish e, _, out =>
@@ -102,22 +113,22 @@ private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteAr
     let saved := localSet (getLocal start p.slots) (p.slots+1)
     let restored := localSet (getLocal (saved.push 0x05) (p.slots+1)) p.slots
     restored.push 0x0b
-  | .seq a b, cur, out => body p exit b cur (body p exit a cur out)
+  | .seq a b, cur, out => body k p exit b cur (body k p exit a cur out)
   | .branch test yes no, cur, out =>
     let start := ((test.encode out).push 0x04).push 0x40
-    let other := (body p (exit+1) yes cur start).push 0x05
-    (body p (exit+1) no cur other).push 0x0b
+    let other := (body k p (exit+1) yes cur start).push 0x05
+    (body k p (exit+1) no cur other).push 0x0b
   | .probe reader i index yes no, cur, out =>
-    -- Compare the unsigned word before shifting it to a byte address.
+    -- Compare the unsigned word before converting it to a byte address.
     let saved := localTee (index.encode out) cur
     let test := getLocal saved (lenSlot reader) ++ ByteArray.mk #[0x49,0x04,0x40]
-    let hit := loadWord p test cur reader i
-    let other := (body p (exit+1) yes cur hit).push 0x05
-    (body p (exit+1) no cur other).push 0x0b
+    let hit := loadWord k p test cur reader i
+    let other := (body k p (exit+1) yes cur hit).push 0x05
+    (body k p (exit+1) no cur other).push 0x0b
   | .loop t b, cur, out =>
     let start := startLoop out cur t ++ ByteArray.mk #[0x02,0x40,0x03,0x40]
     let test := (finished cur t).encode start ++ ByteArray.mk #[0x0d,1]
-    let visit := body p 1 b (cur+t.temps) (advance p test cur t)
+    let visit := body k p 1 b (cur+t.temps) (advance k p test cur t)
     let back := match t with
       | .merge .. | .down .. => visit
       | _ => inc visit cur
@@ -159,14 +170,19 @@ def gates (p : Plan) (saves : Batches := {}) :=
   let cells := exitIf ((p.cells.encode (getLocal room 2)).push 0x49) 0
   exitIf ((getLocal cells 3).push 0x45) 0
 
-def runBody (p : Plan) (out : ByteArray) := body p 0 p.body p.first out
+private def runBodyWith (k : Packing) (p : Plan) (out : ByteArray) :=
+  body k p 0 p.body p.first out
 
-def settle (p : Plan) (out : ByteArray) :=
+def runBody (p : Plan) (out : ByteArray) := runBodyWith .words p out
+
+private def settleWith (k : Packing) (p : Plan) (out : ByteArray) :=
   let valid := exitIf ((getLocal out p.result).push 0x45) 1
   let funded := exitIf ((getLocal valid 4).push 0x45) 2
-  let args := getLocal (lit funded (4 * p.scratch)) p.slots
+  let args := getLocal (lit funded (k.offset p.scratch)) p.slots
   let reply := exitIf (args ++ ByteArray.mk #[0x10,0]) 4
   lit reply 3 ++ ByteArray.mk #[0x0f,0x0b]
+
+def settle (p : Plan) (out : ByteArray) := settleWith .words p out
 
 private def sized (out payload : ByteArray) := putNat out payload.size ++ payload
 private def putSection (out : ByteArray) (id : UInt8) (bs : ByteArray) := sized (out.push id) bs
@@ -182,7 +198,7 @@ structure Definition where
 /-- Function zero imports publication. Each definition gets its own type
 at the same index. Only function one is exported. When present, the immutable
 scratch global gives the byte offset of the final publication buffer. -/
-def assemble (p : Plan) (entry : ByteArray) (helpers : List Definition)
+private def assembleWith (k : Packing) (p : Plan) (entry : ByteArray) (helpers : List Definition)
     (scratch : Option Nat) : ByteArray :=
   let defs := ⟨p.arity,1,entry⟩ :: helpers
   let start := ByteArray.mk #[0,0x61,0x73,0x6d,1,0,0,0]
@@ -192,17 +208,26 @@ def assemble (p : Plan) (entry : ByteArray) (helpers : List Definition)
   let imports := putSection (putSection start 1 signatures) 2 (host ++ ByteArray.mk #[0,0])
   let count := putNat .empty defs.length
   let fn := putSection imports 3 ((List.range' 1 defs.length).foldl putNat count)
-  let mem := putSection fn 5 (putNat (putNat (ByteArray.mk #[1,1]) p.pages) p.pages)
+  let pages := k.pages p
+  let mem := putSection fn 5 (putNat (putNat (ByteArray.mk #[1,1]) pages) pages)
   let globals := match scratch with
     | none => mem
     | some offset => putSection mem 6 ((lit (ByteArray.mk #[1,0x7f,0]) offset).push 0x0b)
   let n := putNat .empty (if scratch.isSome then 3 else 2)
-  let run := sized n p.exportName.toUTF8 ++ ByteArray.mk #[0,1]
+  let run := sized n (k.exportName p).toUTF8 ++ ByteArray.mk #[0,1]
   let exports := sized run "memory".toUTF8 ++ ByteArray.mk #[2,0]
   let names := if scratch.isSome then sized exports "scratch".toUTF8 ++ ByteArray.mk #[3,0] else exports
   putSection (putSection globals 7 names) 10 (defs.foldl (fun out f => sized out f.code) count)
 
-def module (p : Plan) : ByteArray :=
-  assemble p (settle p (runBody p (gates p))) [] none
+def assemble (p : Plan) (entry : ByteArray) (helpers : List Definition)
+    (scratch : Option Nat) : ByteArray :=
+  assembleWith .words p entry helpers scratch
+
+/-- The single-pass ABI has no private helpers or scratch global. -/
+def moduleWith (k : Packing) (p : Plan) : ByteArray :=
+  let entry := settleWith k p (runBodyWith k p (gates p))
+  assembleWith k p entry [] none
+
+def module (p : Plan) : ByteArray := moduleWith .words p
 
 end Lorenz.Plugin.Emit

@@ -54,6 +54,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz certify FILE MODULE.wasm [CAPS]     check bytes independently against the source",
   "For certify, use - in place of MODULE.wasm to read the bytes from standard input.",
   "Use --owner PROC --upto MAX_INPUT to compile an exported procedure on a dense array.",
+  "Use --packed to store byte inputs and checked byte outputs in a single-stage plugin.",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
   "Use --from-header to deny storage below a named pool's cell minimum and keep all other decisions.",
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",

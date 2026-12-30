@@ -21,6 +21,7 @@ PRICES = {
     "histogram": dict(histogram=(56, 4)),
     "insert": dict(insort_right=(71, 11, 2)),
     "matrix": dict(multiplySquare=659),
+    "paths": dict(keepPaths=(113, 4)),
     "merge": dict(mergeSorted=(57, 8)),
     "search": dict(bisect_left=18, bisect_right=18, closed_interval_count=53,
                    contains_key=48, has_exactly=62),

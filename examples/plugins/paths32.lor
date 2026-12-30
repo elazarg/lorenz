@@ -1,0 +1,2 @@
+use "../../lib/paths.lorlib";
+plugin keepPaths upto 32768 publish with quota(Calls);
