@@ -28,7 +28,9 @@ def main(folder, cli, previous):
     old, new = folder / "pinned.wasm", folder / "sized.wasm"
     src = folder / "pinned.lor"
     assert APP.read_text().count(PIN) == 1
-    src.write_text(APP.read_text().replace(PIN, PIN + " budget steps 240*n + 2655 width 512"))
+    (folder / "topk.lorlib").write_bytes((ROOT / "lib/topk.lorlib").read_bytes())
+    client = APP.read_text().replace("../../lib/topk.lorlib", "topk.lorlib")
+    src.write_text(client.replace(PIN, PIN + " budget steps 240*n + 2655 width 512"))
     pinned = measure(cli, src, old)
     sized = measure(cli, APP, new)
     if previous:

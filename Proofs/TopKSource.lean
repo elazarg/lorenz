@@ -8,7 +8,11 @@ import Lorenz.Stream.Repeat
 /-! The two stages use the same bounded unsigned input and a shared quota. -/
 namespace Lorenz.Library.TopK
 
-def source : Named.Source := .single (include_str "../examples/plugins/topk.lor")
+def library := include_str "../lib/topk.lorlib"
+
+def source : Named.Source :=
+  ⟨"topk.lor", [("../../lib/topk.lorlib", library),
+    ("topk.lor", include_str "../examples/plugins/topk.lor")]⟩
 
 def client := (source.program? (P := fun _ => Plugin.Chain) Plugin.Chain.parse).get (by decide +kernel)
 

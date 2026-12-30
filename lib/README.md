@@ -1,8 +1,8 @@
 # Lorenz libraries
 
 Each `.lorlib` is ordinary Lorenz source. Its first line lists the public names.
-Use a path relative to the client. All 12 modules can be imported together.
-They export 19 fixed-length functions, three streams and five owning
+Use a path relative to the client. All 14 modules can be imported together.
+They export 19 fixed-length functions, six streams and five owning
 procedures, plus the opaque `Stack` type.
 
 ## Sort and search
@@ -147,6 +147,13 @@ destination keeps its previous contents and capacity.
 | [gather](gather.lorlib) | `gather` appends the words at valid indices in request order and returns the miss count | `8n+5` | `n` |
 | [histogram](histogram.lorlib) | `histogram` appends one bin per key and counts keys in range | `13n+4` | `n` |
 | [merge](merge.lorlib) | `mergeSorted` merges two ascending readers, choosing the left on ties | `14n+1` | `2n` |
+| [topk](topk.lorlib) | `selectTop` keeps up to 512 largest unsigned readings, returning zero for a larger request | `240n+2655` | `min(n,512)` |
+| [topk](topk.lorlib) | `descending` orders readings from largest to smallest, including ties | `n(11n+16)+5` | `n` |
+
+The [top-k client](../examples/plugins/topk.lor) feeds the selection
+to the ordering pass. The [proof](../Proofs/TopK.lean) recovers the
+requested prefix of a descending merge sort, including when fewer
+readings exist than the requested count.
 
 The [histogram proof](../Proofs/Histogram.lean) identifies each bin with
 the number of occurrences of its index. Updates count only within the

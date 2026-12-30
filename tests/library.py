@@ -23,6 +23,7 @@ PRICES = {
     "search": dict(bisect_left=18, bisect_right=18, closed_interval_count=53,
                    contains_key=48, has_exactly=62),
     "selection-sort": dict(selectionSort=519),
+    "topk": dict(selectTop=(3615, 4), descending=(245, 4)),
     "stack": dict(asStack=(5, 8, 1), stackItems=(5, 8, 1),
                   stackPush=(11, 11, 1), stackPop=(12, 8, 1)),
 }
@@ -83,6 +84,9 @@ def check_prices(library):
                 steps, cells, frames = price
                 expected = f"proc {name} size=4 steps<={steps} cells<={cells} frames<={frames}"
             elif isinstance(price, tuple):
+                if name == "selectTop":
+                    got, proof = got.splitlines()
+                    assert proof == "width proof by repeat count structural=512"
                 expected = f"stream {name} n=4 pass_steps={price[0]} width={price[1]}"
             else:
                 expected = f"loan {name} n=4 steps={price}"
@@ -99,6 +103,16 @@ def client(path, body, *drops):
 
 
 def programs(path):
+    client(path, """
+        array data; push data 2; push data 7; push data 7; push data 3;
+        array part; array report; word ok = 0;
+        call selectTop(part, data, 3) into ok upto 3 {
+          call descending(report, part) upto 3 {} else { push report 0; }
+          push report ok;
+        } else { push report 99; }
+        drop ok; drop report; drop part; drop data;
+    """, [7, 7, 3, 1], [7, 7, 3], [2, 7, 7, 3])
+
     client(path, """
         array keys; push keys 2; push keys 0; push keys 2; push keys 9;
         array bins; push bins 42;
