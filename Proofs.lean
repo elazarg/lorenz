@@ -1,4 +1,5 @@
 import Lorenz.Public
+import Proofs.IngestFunding
 import Proofs.DeltaBytes
 import Proofs.Append
 import Proofs.PathsBytes

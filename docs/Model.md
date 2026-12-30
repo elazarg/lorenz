@@ -153,7 +153,8 @@ The reference interpreter can compute a hypothetical demand even
 when the caller lacks the peak. [Admission](../Lorenz/Admission.lean)
 requires every peak to fit. This explains how a larger storage grant
 can select a more expensive path. Price composition on a fixed path
-does not imply monotone behavior across paths.
+does not imply monotone behavior across paths. [Exact funding](Funding.md)
+shows how to check every path selected by a larger memory grant.
 
 ### Where does physical distance enter?
 

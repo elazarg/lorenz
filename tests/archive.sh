@@ -23,6 +23,15 @@ grep -Fq "]($repo/blob/$rev/experiments/review/lookup/README.md#asking-the-host-
 
 run_bundled ./lorenz explore examples/ingest.lor 7 > result.txt
 grep -q '^cells=9\.\.10 draw=56 ' result.txt
+# The entry text in Proofs.IngestFunding ships unchanged in each download.
+run_bundled ./lorenz require examples/ingest.lor 56 2 | grep '^minimum cells=7 '
+run_bundled ./lorenz require examples/ingest.lor 56 2 --drops 99 - 11,23,31 | grep '^minimum cells=9 '
+run_bundled ./lorenz require examples/ingest.lor 50 2 --drops 99 - 11,23,31 | grep '^minimum cells=11 '
+if run_bundled ./lorenz require examples/ingest.lor 45 2 --drops 99 - 11,23,31 > result.txt 2>&1; then
+  echo "Unexpected delivery guarantee at 45 steps" >&2
+  exit 1
+fi
+grep -q 'no sufficient minimum storage' result.txt
 run_bundled ./lorenz check examples/telemetry.lor
 run_bundled ./lorenz compile examples/ingest.lor ingest.wasm
 run_bundled "$node" tools/run.mjs ingest.wasm 56 9 2

@@ -6,7 +6,7 @@ language expansion and stop developing the separate Wasm instruction
 checker into a general deployment tool. The [outside test](../experiments/review/outside/RESULTS.md)
 fell short on coverage. We found no reason to rewrite the core.
 
-The strongest result is an exact answer to a question about refusal.
+The strongest result is [exact funding under refusal](Funding.md).
 **If a larger memory grant lets a program start more work, which grants
 still pay for the result I need?** The answer can be several disjoint
 intervals. The practical value depends on who controls the grant and

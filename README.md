@@ -76,6 +76,8 @@ cells=11..inf draw=46 work=46 peak=11 frames=2 drops=[[99],[],[11,23,31]]
 
 `draw` is the exact minimum budget. `drops` is the data the program hands back.
 With 56 steps, every pool of 9 cells or more delivers sample `31`.
+[The proof for this source file](docs/Funding.md) separates funding a
+refusal from guaranteeing delivery.
 [Related work on gas](docs/Research.md#success-in-separate-budget-ranges-is-already-described-for-ethereum-gas)
 also shows that successful budgets can form separate intervals.
 

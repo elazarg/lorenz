@@ -56,6 +56,7 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 
 | Guide | What it covers |
 | --- | --- |
+| [Exact funding](Funding.md) | Why a funded refusal and guaranteed delivery have different storage thresholds |
 | [Model](Model.md) | Ownership, demand and what survives replacement |
 | [Verification](Verification.md) | The theorem and premises behind each command |
 | [Lean](Lean.md) | Proving laws about Lorenz libraries in Lean |
