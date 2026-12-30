@@ -53,7 +53,7 @@ theorem verified : Verified equal deployed := by
       kernel_rfl
     rw [flat.1,flat.2]
     simp [Within,span,equal,Nat.max_le]
-  all_goals kernel_rfl
+  kernel_rfls
 
 theorem Compact.verified : Verified compact Compact.deployed := by
   constructor
@@ -68,7 +68,7 @@ theorem Compact.verified : Verified compact Compact.deployed := by
       t ≤ 16000 ∧ l ≤ 128 ∧ h ≤ 128
     simp [span]
     omega
-  all_goals kernel_rfl
+  kernel_rfls
 
 private instance validDecidable (times lows highs : List Word) :
     Decidable (Valid times lows highs) := by

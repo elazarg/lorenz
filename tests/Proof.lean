@@ -22,6 +22,31 @@ example : ∀ (dst : Saved) (value : Word) (free : Nat) (post : assign.api.Outpu
 #guard_msgs in
 #lorenz_cases assign.provider
 
+-- One reduction checks several results of different types.
+example : (2 + 2 : Nat) = 4 ∧ (true && true) = true ∧ [1,2].length = 2 := by
+  refine ⟨?_,?_,?_⟩
+  kernel_rfls
+
+-- A bad pair must leave both proof obligations open.
+example : (0 + 1 : Nat) = 1 ∧ (1 : Nat) ≤ 2 := by
+  constructor
+  fail_if_success kernel_rfls
+  · rfl
+  · decide
+
+-- A false equation cannot be hidden between true ones.
+example (h : (2 : Nat) = 3) : (1 : Nat) = 1 ∧ (2 : Nat) = 3 ∧ (3 : Nat) = 3 := by
+  refine ⟨?_,?_,?_⟩
+  fail_if_success kernel_rfls
+  · rfl
+  · exact h
+  · rfl
+
+-- Open terms must stay in the local context.
+example (n : Nat) : n + 0 = n := by
+  fail_if_success kernel_rfls
+  rfl
+
 -- A clause readback carries a kernel proof, including an empty contract.
 example : assign.api.clauses = [] := lorenz_clauses assign
 

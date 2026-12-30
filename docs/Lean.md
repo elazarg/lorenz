@@ -100,6 +100,9 @@ the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
    Then `Stream.Fold.scanned` replaces the loop by a left fold, including
    when one visit reads another table. The [frame codecs](../Proofs/Frames.lean)
    and [indexed gather](../Proofs/Gather.lean) use the same lemma.
+   For a paired scan, `Stream.Fold.ImplementsZip` and `scannedZip`
+   reduce the loop to a fold over the shorter prefix. The [range
+   counter](../Proofs/Ranges.lean) reads a third table on each visit.
    When a visit can break, use [`Stream.Fold.ImplementsUntil`](../Lorenz/Stream/Until.lean)
    and `scannedUntil`. They handle the loop cursor and the lifetime of
    each break. Use `open scoped Fold.Steps in` to simplify one transition.
@@ -114,6 +117,12 @@ the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
    constructor term so that each visit proof need only simplify its own
    statements. Prove a separate closed equation with `kernel_rfl`.
    [PayoutSource](../Proofs/PayoutSource.lean) does both.
+   When several fields depend on the same closed computation, leave
+   the equations as separate goals and call `kernel_rfls` once. The
+   tactic pairs their left and right sides, checks one reflexivity
+   proof in the kernel and recovers the fields by product injectivity.
+   It requires closed equations. See the two [range
+   deployments](../Proofs/RangesBytes.lean) and [tests](../tests/Proof.lean).
 2. Use [`Plugin.replay`](../Lorenz/Plugin/Replay.lean) with a source
    graph, a literal byte array and a target bill. The kernel checks
    parsing, binary structure and costs. For large byte sequences, build the
@@ -123,7 +132,8 @@ the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
 3. Prove the admission gate and the attempted payload independently.
    `Entry.run_publication` handles the call credit and host response.
    `Replay.staged_pair` packages the two initialized prefixes for a
-   two-reader client. `Replay.metered` connects the source outcome to
+   two-reader client with a uniform stride. For unequal reservations,
+   check each `plan.base` as in `Ranges.Verified`. `Replay.metered` connects the source outcome to
    both ordinary and access-checked execution and bounds the charge.
    See [Payout](../Proofs/Payout.lean) for both sides of a replacement.
 

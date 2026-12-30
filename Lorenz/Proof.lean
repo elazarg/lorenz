@@ -125,4 +125,32 @@ elab "kernel_rfl" : tactic => do
     let lemmaName ← withOptions (Elab.async.set · false) do mkAuxLemma [] ty pf
     return mkConst lemmaName
 
+/- Check a group of closed equations in one kernel reduction. The
+shared computation often includes loading and checking a whole program.
+The projections recover the individual proofs by product injectivity. -/
+open Lean.Elab.Tactic in
+elab "kernel_rfls" : tactic => withMainContext do
+  let last :: rest := (← getUnsolvedGoals).reverse | throwNoGoalsToBeSolved
+  let equation (g : MVarId) : TacticM (Expr × Expr) := do
+    let ty ← instantiateMVars (← g.getType)
+    let some (_,lhs,rhs) := ty.eq? | throwError "expected closed equations"
+    if ty.hasFVar || ty.hasMVar then throwError "expected closed equations"
+    return (lhs,rhs)
+  let (first,second) ← equation last
+  let mut lhs := first
+  let mut rhs := second
+  for g in rest do
+    let (x,y) ← equation g
+    lhs ← mkAppM ``Prod.mk #[x,lhs]
+    rhs ← mkAppM ``Prod.mk #[y,rhs]
+  let name ← withOptions (Elab.async.set · false) do
+    mkAuxLemma [] (← mkEq lhs rhs) (← mkEqRefl rhs)
+  let mut eq := Lean.mkConst name
+  for g in rest.reverse do
+    let sides ← mkAppM ``Prod.mk.inj #[eq]
+    g.assign (← mkAppM ``And.left #[sides])
+    eq ← mkAppM ``And.right #[sides]
+  last.assign eq
+  setGoals []
+
 end Lorenz.Proof
