@@ -297,6 +297,42 @@ recover an exact source formula, prove it again without LLVM and use it
 in another compilation. The same option works on
 [certified GPU maps](Gpu.md#what-the-checks-establish).
 
+## Budget several calls to one word function
+
+Suppose a host reads eight fields of the [worker's request quote](../experiments/review/batch/README.md#how-the-host-gets-a-quote).
+Each call passes the next field number in `axis`. Tell the checker
+`--sweep axis 8`. The other arguments can change on every call.
+The [analyzer](../Lorenz/Wasm/Sweep.lean) specializes the decoded
+instructions to indices 0 through 7 and adds their operation ceilings.
+
+```sh
+src=examples/compiler/batch-quote.lorlib
+"$lorenz" target "$src" --word quote --sweep axis 8
+"$lorenz" compile "$src" "$out/quote.wasm" --word quote --sweep axis 8 \
+  --min request-ops --request-ops 576
+"$lorenz" certify "$src" "$out/quote.wasm" --word quote --sweep axis 8 --request-ops 576
+node tools/run.mjs "$out/quote.wasm" 0 12 3 0
+```
+
+The last command asks for field zero of the Rows quote for 12 bytes
+and three audit words. It returns 2,434 transport steps.
+
+| Objective and caps | Operations per call | All eight calls | Module bytes | Stack |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 126 | 830 | 635 | 4 |
+| `--min request-ops` | 130 | 576 | 1,498 | 5 |
+| `--min request-ops --stack 4` | 134 | 608 | 1,525 | 4 |
+
+The shortest total uses more instructions on its longest path. A cap
+of 575 rules out all candidates in this search. `--ops` still bounds
+a single call on **any** arguments. Result promises also hold outside
+the sweep. `--request-ops` applies to the specified sequence. Repeating
+a costly field eight times is a different request.
+
+Use a named parameter and a count from 1 through 256. The caller
+issues the calls. No host loop or automatic result collection is
+inserted into the binary.
+
 ## Evidence and assumptions
 
 1. [Specialization](../Lorenz/Wasm/Pool.lean) proves coverage and exact behavior

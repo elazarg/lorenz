@@ -78,16 +78,17 @@ the shorter, more expensive case must still be covered.
 ## How the host gets a quote
 
 [The planner](budget.mjs) runs a [Lorenz word function](../../../examples/compiler/batch-quote.lorlib)
-compiled to a 635-byte module. It asks for eight numbers per candidate,
+compiled to a 1,498-byte module. It asks for eight numbers per candidate,
 three transport dimensions, three owner dimensions, calls and guest
 operations. The host checks ranges before converting arguments to
-words. [The byte proof](../../../Proofs/BatchQuote.lean) covers every
+words. [The byte proof](../../../Proofs/BatchQuoteSweep.lean) covers every
 wire length from 0 to 13,104 and audit length from 0 to 4,096 for all
 three candidates. The [arithmetic proof](../../../Lorenz/Proof/Natural.lean)
 rules out wraparound in the price calculation on those inputs.
 
-One complete quote costs at most 1,248 source steps and 1,008 guest
-operations. Count this separately from execution. Planning across three
+[Optimizing all eight calls together](../../../docs/Compiler.md#budget-several-calls-to-one-word-function)
+limits one complete quote to 1,248 source steps and 576 guest operations.
+Count this separately from execution. Planning across three
 eligible candidates can take three quotes. The worker checks its own
 quote again when called. Compilation, certification, module loading and
 the JavaScript comparisons are host work.
@@ -95,9 +96,8 @@ the JavaScript comparisons are host work.
 From a checkout with WABT, `python3 -B experiments/review/batch/meter_quote.py`
 counts the instructions in eight calls for each of 150 quotes. Both
 binaries agree with the host. On the 12-byte request with Rows, the
-default module uses 808 operations. Restricting the compiler to four
-locals changes the code. It uses 550 operations for this request while
-its one-call ceiling rises from 126 to 130.
+635-byte default module uses 808 operations. The installed module
+uses 550 operations while its one-call ceiling rises from 126 to 130.
 
 ## Predict the next call
 

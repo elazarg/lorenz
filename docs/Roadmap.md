@@ -53,9 +53,10 @@ an algorithm changes, and what work it takes to establish that guarantee.
 2. **Can admission itself be cheap and predictable?** The worker now
    runs [compiled prices](../Proofs/BatchQuote.lean) and checks the
    [deployment](../experiments/review/batch/README.md#try-a-cheaper-incorrect-policy).
-   The quote costs up to 1,008 operations per candidate, a large cost
-   on short messages. Compare a single pass and shared calculations
-   across candidates. Account for installation separately.
+   [Optimizing all eight calls](Compiler.md#budget-several-calls-to-one-word-function)
+   cuts the ceiling from 830 to 576 operations per candidate. This can
+   still cost more than a short request. Test sharing work across
+   candidates and account for installation separately.
 3. **Which language feature earns its cost?** Compare record scans with
    the mutable table on repeated, grouped and distinct keys. Count
    source complexity, proof obligations, memory, reserved work and

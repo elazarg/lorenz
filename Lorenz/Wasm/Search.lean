@@ -87,31 +87,41 @@ theorem Solution.run {spec req} (s : Solution spec req) (env : Env) :
 def insertBest (dominates : α → α → Bool) (xs : List α) (x : α) : List α :=
   if xs.any (dominates · x) then xs else x :: xs.filter (!dominates x ·)
 
-private def explainMiss (req : Request) (bills : List String) : String :=
+def explainMiss (req : Request) (bills : List String) : String :=
   let machine := req.limits.map fun (k,v) => s!"{k.name}<={v}"
   let host := req.receiptBytes.toList.map fun n => s!"receipt_bytes<={n}"
   let limits := String.intercalate " " (machine ++ host)
   s!"no validated candidate fits {limits}\n" ++ String.intercalate "\n" bills
 
-def solve {spec : Spec} (req : Request) (proposals : List Proposal)
+/-- Validate explicit submissions first. Each search decides how to
+retain verified proposals. The ordinary search prunes as it goes,
+whereas a sweep needs to price eligible images before pruning. -/
+def validated {spec : Spec} (keep : List (Artifact spec) → Artifact spec → List (Artifact spec))
+    (proposals : List Proposal)
     (validate : (bytes : ByteArray) → Except String (Certificate spec bytes))
-    (submitted : List Proposal := []) :
-    Except String (Solution spec req) := do
-  let mut frontier : List (Artifact spec) := []
+    (submitted : List Proposal) : Except String (List (Artifact spec)) := do
+  let mut images : List (Artifact spec) := []
   -- Explicit submissions must all validate. An invalid file cannot be
   -- hidden by a successful internally generated candidate.
   for plan in submitted do
     let cert ← (validate plan.bytes).mapError (fun e => s!"{plan.label} rejected: {e}")
     let candidate : Artifact spec := ⟨plan,cert⟩
-    frontier := insertBest Artifact.dominates frontier candidate
+    images := keep images candidate
   let mut failure := "empty target search"
   for plan in proposals do
     match validate plan.bytes with
     | .ok cert =>
       let candidate : Artifact spec := ⟨plan,cert⟩
-      frontier := insertBest Artifact.dominates frontier candidate
+      images := keep images candidate
     | .error e => failure := e
-  if frontier.isEmpty then throw failure
+  if images.isEmpty then throw failure
+  return images
+
+def solve {spec : Spec} (req : Request) (proposals : List Proposal)
+    (validate : (bytes : ByteArray) → Except String (Certificate spec bytes))
+    (submitted : List Proposal := []) :
+    Except String (Solution spec req) := do
+  let frontier ← validated (insertBest Artifact.dominates) proposals validate submitted
   let ordered := frontier.mergeSort fun x y => !(y.bill.rank req.minimize).lex (x.bill.rank req.minimize)
   for a in ordered do
     if h : a.bill.Fits (req.limit a.bill) then

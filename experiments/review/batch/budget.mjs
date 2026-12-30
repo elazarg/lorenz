@@ -8,12 +8,13 @@ function natural(n) {
   return n
 }
 
-// The selector uses the exact byte image in Proofs/BatchQuoteBytes.lean.
-// Key order and the eight fields follow Batch.Quote.exact_reserve.
+// The selector uses the exact byte image in Proofs/BatchQuoteSweep.lean.
+// Key order and the eight fields follow Batch.Quote.Fast.complete.
 // Installation and the eight price queries are outside the worker grant.
 let installedQuote
 function loadQuote() {
-  const {bytes} = compileChecked('quote','examples/compiler/batch-quote.lorlib',['--word','quote'])
+  const {bytes} = compileChecked('quote','examples/compiler/batch-quote.lorlib',
+    ['--word','quote','--sweep','axis','8','--min','request-ops','--request-ops','576'])
   return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.run
 }
 

@@ -1,6 +1,6 @@
 import Lorenz.Wasm.Encode
 import Lorenz.Wasm.WordCheck
-import Lorenz.Wasm.Search
+import Lorenz.Wasm.Sweep
 import Lorenz.Wasm.Reuse
 
 /-!
@@ -256,13 +256,15 @@ def check {h : Scalar.Helper} (original : Source h) (goal : Option Nat) (bytes :
   checkProgram ⟨⟨[],original.val⟩,original.property⟩ goal bytes
 
 def compile (h : Scalar.Helper) (req : Request) (goal : Option Nat := none)
-    (input : Option ByteArray := none) (submitted : List Proposal := []) :
+    (input : Option ByteArray := none) (submitted : List Proposal := []) (sweep : Option Sweep := none) :
     Except String (Solution (spec h) req) := do
   let original ← program h
   let candidates := match input with
     | some bytes => [⟨"binary",bytes⟩]
     | none => plans h.params.length original.val req.baseline h.result
-  solve req candidates (checkProgram original goal) submitted
+  match sweep with
+  | some s => s.solve req candidates (checkProgram original goal) submitted
+  | none => solve req candidates (checkProgram original goal) submitted
 
 structure Witness (h : Scalar.Helper) where
   bytes : ByteArray

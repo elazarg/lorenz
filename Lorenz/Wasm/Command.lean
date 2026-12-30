@@ -48,6 +48,11 @@ structure Invocation where
 /-- Export name, maximum input length and optional maximum incoming spare. -/
 abbrev OwnerRequest := String × Nat × Option Nat
 
+structure SweepRequest where
+  parameter : String
+  count : Nat
+  limit : Option Nat := none
+
 structure Options where
   word : Option String
   result : Option Nat
@@ -58,6 +63,7 @@ structure Options where
   invocation : Option Invocation := none
   owner : Option OwnerRequest := none
   packing : Plugin.Packing := .words
+  sweep : Option SweepRequest := none
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
@@ -78,6 +84,17 @@ def takePacking (args : List String) : Except String (List String × Plugin.Pack
         packing := mode
   return ((packing.flag.map args.erase).getD args,packing)
 
+private def takeSweep (args : List String) : Except String (List String × Option SweepRequest) := do
+  let (before,after) := args.span (· != "--sweep")
+  if after.isEmpty then return (args,none)
+  if after.tail.contains "--sweep" then throw "duplicate --sweep"
+  let _ :: param :: raw :: rest := after | throw "expected --sweep PARAM COUNT"
+  if param.isEmpty || param.startsWith "--" || raw.startsWith "--" then
+    throw "expected --sweep PARAM COUNT"
+  let count ← CLI.natural "sweep count" raw
+  if count < 1 || count > 256 then throw "sweep count must be between 1 and 256"
+  return (before ++ rest,some { parameter := param, count })
+
 def parse (review : Bool) (args : List String) : Except String Options := do
   let (args,resume) ← take "--resume" args
   let mut rest := args
@@ -93,7 +110,9 @@ def parse (review : Bool) (args : List String) : Except String Options := do
     rest := before ++ tail
   let fromHeader := rest.contains "--from-header"
   if rest.count "--from-header" > 1 then throw "duplicate --from-header"
-  let (args,word) ← take "--word" (rest.erase "--from-header")
+  let (args,series) ← takeSweep (rest.erase "--from-header")
+  let (args,word) ← take "--word" args
+  if series.isSome && word.isNone then throw "--sweep requires --word"
   if fromHeader && word.isSome then throw "--from-header requires a named pool, incompatible with --word"
   let (args,procName) ← take "--owner" args
   let (args,capacity) ← take "--upto" args
@@ -114,15 +133,16 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if args.count "--quote-json" > 1 then throw "duplicate --quote-json"
   if json && (!review || sizes.isNone) then throw "--quote-json requires certify with --lengths"
   let args := args.erase "--quote-json"
+  let ops ← budget.mapM (CLI.natural "request operation limit")
+  let sweep := series.map fun s => {s with limit := ops}
   let mut invocation := none
   if let some raw := sizes then
     if word.isSome || fromHeader then throw "--lengths requires a plugin"
     let ns := (← CLI.parseArray raw).data.map BitVec.toNat
-    let ops ← budget.mapM (CLI.natural "request operation limit")
     let words ← values.mapM fun csv => return (← CLI.parseArray csv).data
     invocation := some ⟨ns,ops,json,words⟩
   else if values.isSome then throw "--words requires --lengths"
-  else if budget.isSome then throw "--request-ops requires --lengths"
+  else if budget.isSome && sweep.isNone then throw "--request-ops requires --lengths or --sweep"
   let (args,bound) ← take "--result" args
   let mut result := none
   if let some n := bound then
@@ -136,20 +156,25 @@ def parse (review : Bool) (args : List String) : Except String Options := do
     if word.isSome || owner.isSome || fromHeader then
       throw s!"{flag} requires a single-stage plugin"
   let search ← request review args
-  if search.minimizeRequest && invocation.isNone then throw "--min request-ops requires --lengths"
+  if search.minimizeRequest && invocation.isNone && sweep.isNone then
+    throw "--min request-ops requires --lengths or --sweep"
   if word.isSome && search.receiptBytes.isSome then throw "--receipt-bytes requires a pool"
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
-  return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation,owner,packing⟩
+  return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation,owner,packing,sweep⟩
 
 structure Result where
   message : String
   bytes : ByteArray
 
-def report {spec req} (s : Solution spec req) (kind : String) (list : Bool) : Result :=
+def report {spec req} (s : Solution spec req) (kind : String) (list : Bool)
+    (sweep : Option Sweep := none) : Result :=
+  let describe := fun (a : Artifact spec) => match sweep with
+    | none => a.describe
+    | some t => s!"{a.describe} request_ops={t.ops a.checked}"
   let alternatives := if list then
-    (s.frontier.filter (fun a => decide (a.bill ≠ s.best.bill))).map fun a => "alternative " ++ a.describe
+    (s.frontier.filter (fun a => decide (a.bill ≠ s.best.bill))).map fun a => "alternative " ++ describe a
     else []
-  let heading := s!"certified {kind} {s.best.describe}"
+  let heading := s!"certified {kind} {describe s.best}"
   ⟨String.intercalate "\n" (heading :: alternatives),s.best.bytes⟩
 
 def poolSolution (p : Verify.Program) (req : Request) (input : Option ByteArray)
@@ -186,10 +211,15 @@ def namedPool {root} (p : Named.Parsed root) (opt : Options) (limits : Option St
 
 def word (h : Scalar.Helper) (opt : Options) (list : Bool) (input : Option ByteArray)
     (submitted : List Proposal) : Except String Result := do
-  let s ← Kernel.compile h opt.search opt.result input submitted
+  let sweep ← opt.sweep.mapM fun param => do
+    let some slot := h.params.idxOf? param.parameter
+      | throw s!"unknown sweep parameter '{param.parameter}' in '{h.name}'"
+    return ({slot, count := param.count, limit := param.limit} : Sweep)
+  let s ← Kernel.compile h opt.search opt.result input submitted sweep
   let upper := (Kernel.feedback s.best.checked).val
   let label := s!"word {h.name} result<={upper} lorenz_steps<={h.cost}"
-  let out := report s label list
+  let scope := (opt.sweep.map fun p => s!" sweep={p.parameter} calls={p.count}").getD ""
+  let out := report s (label ++ scope) list sweep
   unless opt.suggest do return out
   let advice ← Kernel.fromModule s.best.checked
   return {out with message := out.message ++ "\n" ++ advice.clauses}

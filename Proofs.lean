@@ -23,7 +23,7 @@ import Proofs.BatchExample
 import Proofs.BatchMeter
 import Proofs.BatchForecast
 import Proofs.BatchChoices
-import Proofs.BatchQuote
+import Proofs.BatchQuoteSweep
 import Proofs.BatchSwapBudget
 import Proofs.Receive
 import Proofs.GatherFrame

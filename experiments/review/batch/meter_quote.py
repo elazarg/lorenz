@@ -17,8 +17,9 @@ SOURCE = "examples/compiler/batch-quote.lorlib"
 def build(folder, label, *caps):
     module = folder / f"{label}.wasm"
     for mode in ("compile", "certify"):
-        subprocess.run([CLI, mode, SOURCE, module, "--word", "quote", *caps],
-                       cwd=ROOT, check=True, timeout=30)
+        submit = caps if mode == "compile" else ()
+        subprocess.run([CLI, mode, SOURCE, module, "--word", "quote", "--sweep", "axis", "8",
+                        *submit], cwd=ROOT, check=True, timeout=30)
     return Machine(module)
 
 
@@ -49,12 +50,13 @@ def main():
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         default = build(folder, "default")
-        small = build(folder, "four-locals", "--locals", "4")
+        swept = build(folder, "swept", "--min", "request-ops")
         cases = prices()
-        print("provider wire audit default four-locals")
+        print("provider wire audit default swept")
         for key, b, d, expected in cases:
             a = measure(default, key, b, d, expected)
-            z = measure(small, key, b, d, expected)
+            z = measure(swept, key, b, d, expected)
+            assert a <= 830 and z <= 576
             if (b, d) in ((0, 0), (12, 3), (13104, 0)):
                 print(key, b, d, a, z)
         print(f"WABT disassembly agrees with Node on {len(cases)} complete quotes per build")

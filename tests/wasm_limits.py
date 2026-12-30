@@ -578,6 +578,73 @@ pool with (quota(Work) q = 0) {
         assert engine(out, [args]) == [expected]
 
 
+def sweeps(root):
+    # Price one call per field, even when per-call optimization would
+    # pick different code. Replay the actual bytes at both limits.
+    src = Path("examples/compiler/batch-quote.lorlib")
+    query = ["--word", "quote", "--sweep", "axis", 8]
+    minimize = ["--min", "request-ops"]
+    fast = root / "sweep.wasm"
+    short = root / "small-quote.wasm"
+    a = call("compile", src, short, *query)
+    b = call("compile", src, fast, *query, *minimize)
+    assert price(a)["ops"] == 126 and a.endswith("request_ops=830")
+    assert price(b)["ops"] == 130 and b.endswith("request_ops=576")
+    assert price(a)["bytes"] < price(b)["bytes"]
+    for path, text, cost in [(short, a, 830), (fast, b, 576)]:
+        replay = call("certify", src, path, *query, "--request-ops", cost)
+        assert price(replay) == price(text) and replay.endswith(f"request_ops={cost}")
+        call("certify", src, path, *query, "--request-ops", cost-1, error=f"ceiling of {cost}")
+    both = call("target", src, *query, *minimize, "--candidate", short)
+    assert both.splitlines()[0].endswith("request_ops=576")
+    assert any(line.endswith("request_ops=830") for line in both.splitlines()[1:])
+    assert "request_ops=576" in call("target", src, *query, "--request-ops", 576)
+    call("target", src, *query, "--request-ops", 575, error="ceiling of 576")
+    for cap, n, need in [("--stack", 4, 608), ("--ops", 126, 830), ("--control", 10, 830)]:
+        cmd = ["target", src, *query, *minimize, cap, n]
+        assert call(*cmd).splitlines()[0].endswith(f"request_ops={need}")
+        call(*cmd, "--request-ops", need-1, error=f"ceiling of {need}")
+    call("target", src, *query, "--ops", 1, error="no validated candidate")
+    wrong = root / "wrong-sweep.wasm"
+    wrong.write_bytes(b"not a module")
+    call("target", src, *query, "--candidate", wrong, error="rejected")
+    for flags, msg in [
+        (["--sweep", "axis", 8], "requires --word"),
+        (["--word", "quote", "--sweep", "missing", 8], "unknown sweep parameter"),
+        (["--word", "quote", "--sweep", "axis"], "PARAM COUNT"),
+        (["--word", "quote", "--sweep", "axis", 0], "between 1 and 256"),
+        (["--word", "quote", "--sweep", "axis", 257], "between 1 and 256"),
+        ([*query, "--sweep", "axis", 8], "duplicate"),
+        ([*query, "--lengths", 4], "requires a plugin"),
+        ([*query, "--request-ops", 800, "--request-ops", 600], "duplicate"),
+        (["--word", "quote", "--request-ops", 660], "requires --lengths or --sweep"),
+    ]:
+        call("target", src, *flags, error=msg)
+
+    # A variable shift takes two fewer operations at positions >=32.
+    # Make the other argument change on every call. A host cannot
+    # replace the fixed positions with arbitrary repeated indices.
+    fields = Path("examples/compiler/fields.lorlib")
+    for count in (1, 32, 33, 256):
+        args = ["--word", "shiftWord", "--sweep", "position", count]
+        bound = 8*min(count,32) + 6*max(count-32,0)
+        path = root / f"shift-{count}.wasm"
+        text = call("compile", fields, path, *args, *minimize, "--request-ops", bound)
+        assert text.endswith(f"request_ops={bound}")
+        call("certify", fields, path, *args, "--request-ops", bound-1, error=f"ceiling of {bound}")
+        if shutil.which("wasm2wat"):
+            machine = Machine(path)
+            outputs, visits = zip(*(machine.run([MAX-i, i]) for i in range(count)))
+            assert list(outputs) == [(MAX-i) >> i for i in range(count)]
+            assert sum(v.ops for v in visits) == bound
+    assert "result<=15" in call("target", fields, "--word", "lane", "--sweep", "header", 8,
+                                "--result", 15, *minimize)
+    # The feedback clause is universal even when every swept argument
+    # happens to fit a tighter result range.
+    call("target", fields, "--word", "lane", "--sweep", "header", 1, "--result", 0,
+         *minimize, error="insufficient")
+
+
 def files(root):
     src = root / "boundary.lor"
     text = b"pool {} //"
@@ -609,5 +676,6 @@ if __name__ == "__main__":
         result_contract(root)
         publication_replay(root)
         staging(root)
+        sweeps(root)
         refusals(root)
     print("Checked WebAssembly decoding, symbolic work, staging and refusal boundaries")

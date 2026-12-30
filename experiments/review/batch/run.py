@@ -20,12 +20,15 @@ def main():
         return
     env = dict(os.environ, LORENZ=str(ROOT / ".lake/build/bin/lorenz"))
     with TemporaryDirectory() as tmp:
-        price = Path(tmp) / "quote.wasm"
         src = "examples/compiler/batch-quote.lorlib"
-        for op in ("compile", "certify"):
-            subprocess.run([env["LORENZ"], op, src, price, "--word", "quote",
-                            "--ops", "126", "--pages", "0"], cwd=ROOT, check=True, timeout=30)
-        assert price.read_bytes() == image("BatchQuoteBytes"), "different quote helper"
+        for proof, ops, total, options in [("BatchQuoteBytes", 126, 830, []),
+                                          ("BatchQuoteSweep", 130, 576, ["--min", "request-ops"])]:
+            price = Path(tmp) / (proof + ".wasm")
+            for op in ("compile", "certify"):
+                subprocess.run([env["LORENZ"], op, src, price, "--word", "quote", "--sweep", "axis", "8",
+                                "--ops", str(ops), "--pages", "0", "--request-ops", str(total),
+                                *(options if op == "compile" else [])], cwd=ROOT, check=True, timeout=30)
+            assert price.read_bytes() == image(proof), "different quote helper"
     check = Path(__file__).with_name("check.mjs")
     for proof, flags in (("AllowanceBytes", []), ("AllowanceFastBytes", ["--fast"]),
                          ("AllowanceRowsBytes", ["--rows"])):
