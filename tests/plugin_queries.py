@@ -94,14 +94,15 @@ def scopes(tmp):
     # The second call reads its own destination and declares a local count.
     src, old, new = (tmp / name for name in ("probe.lor", "search.lorlib", "new.lorlib"))
     src.write_text(SCOPES)
-    old.write_text(SEARCH.read_text())
+    library = SEARCH.read_text()
+    old.write_text(library)
     names = r"\b(sorted_words|key|item|position|lower|upper|left|right|count|expected)\b"
-    new.write_text(re.sub(names, r"fresh_\1", old.read_text()))
-    expect("identical admission gates", invoke("relink", src, old, new))
+    new.write_text(re.sub(names, r"fresh_\1", library))
+    expect("identical admission gates and offers", invoke("relink", src, old, new, "--same"))
     readers = [[2, 3, 4, MASK], [2, 2, 3, 5, 5, MASK]]
     sent = [3, 0, 2, 1, 1, 3, 2, 0, 4, 0, 0, MASK, 13, 14, 1]
     args = [MASK, MASK, 1, 1, 1]
-    for extra in ((), ("--replace", old, new)):
+    for extra in ((), ("--replace", old, new, "--same")):
         wasm = tmp / ("renamed.wasm" if extra else "probe.wasm")
         meter, bill = compile_checked(src, wasm, 2, extra, limit=8)
         text = invoke("trace", src, "--wasm", wasm, *wire(readers), *args, *extra)
@@ -109,6 +110,14 @@ def scopes(tmp):
         compare_meter(meter, bill, readers, args, True, 4, sent, text)
         if NODE:
             assert node(wasm, *wire(readers), *args, "--certify", src, *extra)["sent"] == sent
+
+    # Equal prices alone cannot certify a changed predicate, argument or destination.
+    for before, after in (("item < key", "item <= key"),
+                          ("bisect_right(sorted_words, upper)", "bisect_right(sorted_words, lower)"),
+                          ("into right;", "into left;")):
+        new.write_text(library.replace(before, after))
+        expect("identical admission gates", invoke("relink", src, old, new))
+        expect("cannot prove matching", invoke("relink", src, old, new, "--same", reject=True))
 
 
 def named_prices(tmp):

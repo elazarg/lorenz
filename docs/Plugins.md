@@ -1225,9 +1225,20 @@ comparison allows 32,768 block and expression nodes per side. The
 symbolic check tracks up to 64 carried words including the reader length.
 An unchanged stage with nested loops, indexed reads or several readers
 can also pass by [direct comparison](../Lorenz/Stream/Identity.lean)
-of the resolved code. This shortcut requires primitive expressions.
+of the resolved code. This shortcut requires primitive scalar expressions.
 Two calls to a private helper with the same name can compute different
-results. Unsupported shapes, exhausted analysis limits and unproved
+results.
+
+For [read-only array calls](#call-a-read-only-array-function), the
+[comparison](../Lorenz/Loan/Alpha.lean) follows the resolved functions
+and any nested calls. Private bindings can change names if each use
+still refers to the corresponding binding. The caller must use the same
+reader and destination. All the array calls in one stage share 32,768
+checks, including lookups through earlier bindings. The [tests](../tests/plugin_queries.py)
+accept a renamed search library and reject changing `<` to `<=`, even
+though both searches have the same price.
+
+Unsupported shapes, exhausted analysis limits and unproved
 equalities all stop `--same`. Failure alone does not show that the
 providers disagree.
 
