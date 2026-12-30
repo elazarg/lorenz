@@ -64,13 +64,16 @@ class Observation(NamedTuple):
     handoff: list[int]  # returned validity flag and retained length, if reached
 
 
-def replay(code, sources, params, ack, meter):
+def replay(code, sources, params, ack, meter, seed=()):
     wat = code + HOST.format(ack=int(ack))
-    for i, xs in enumerate(sources):
-        assert len(xs) <= meter.input_limit
+    regions = [(4*i*meter.input_limit, xs) for i, xs in enumerate(sources)]
+    assert all(len(xs) <= meter.input_limit for xs in sources)
+    if seed:
+        regions.append((meter.scratch, seed))
+    for address, xs in regions:
         raw = struct.pack(f"<{len(xs)}I", *xs)
         image = "".join(f"\\{x:02x}" for x in raw)
-        wat += f'(data (i32.const {4 * i * meter.input_limit}) "{image}")'
+        wat += f'(data (i32.const {address}) "{image}")'
     binary = subprocess.check_output(["wat2wasm", "-", "--output=-"], input=(wat + ")").encode(), timeout=10)
     flags = [flag for x in params for flag in ("-a", f"i32:{x}")]
     entry = "run" if meter.readers == 1 else f"run{meter.readers}"

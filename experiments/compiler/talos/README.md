@@ -134,26 +134,61 @@ pairs with the expected selectors, including misses.
 
 ## Zip and merge
 
-[Interleave](../../../examples/plugins/interleave.lor) and
-[merge](../../../examples/plugins/merge.lor) run the same asymmetric,
+[Interleave](../../../examples/plugins/interleave.lor), its
+[length-specific client](../../../examples/plugins/interleave-lengths.lor)
+and [merge](../../../examples/plugins/merge.lor) run the same asymmetric,
 empty, tied and unsigned inputs. A [separate traversal](../../../tests/plugin_traversal.py)
 predicts each load and output word. Both reference and selected builds
 give these results for `[1,4]` and `[2,4,7]`.
 
 | Client | Output | Loads | Stores | Guest operations | Request ceiling |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Interleave | `[1,2,4,4]` | 4 | 4 | 136 | 136 |
+| Interleave, uniform | `[1,2,4,4]` | 4 | 4 | 136 | 136 |
+| Interleave, length-specific | `[1,2,4,4]` | 4 | 4 | 146 | 146 |
 | Merge | `[1,2,4,4,7]` | 8 | 5 | 269 | 284 |
 
-With reader lengths (4096,1), interleave reads only the words at bytes
-0 and 16,384. It finishes in 99 operations, the same as at (1,4).
+For lengths (2,3), the uniform grant is 25 steps and 11 cells.
+Charging for the two complete pairs takes 19 steps and 9 cells.
+Only the length-specific client admits grants (19,11) and (25,9).
+Checking both minima costs ten extra guest instructions. With lengths
+(4096,1), both clients read only the words at bytes 0 and 16,384.
+They finish in 99 and 109 operations respectively, the same as at (1,4).
 Merge drains either remaining tail. Unsorted inputs `[2,1]` and `[2,0]`
 make the left tie rule observable in the output `[2,1,2,0]`.
 
-The 16 interleave and 15 merge calls per build include both over-limit
-positions and a shortfall in each admission grant. A denial makes zero
-memory accesses. With no call credit the output is written privately.
-A refusal logs the attempted payload and spends one credit.
+Each build gets 18 calls per interleave client and 15 for merge,
+including both over-limit positions and a shortfall in each admission grant.
+A denial makes zero memory accesses. With no call credit the output is
+written privately. A refusal logs the attempted payload and spends one credit.
+
+## Updating pending output
+
+[Histogram](../../../examples/plugins/histogram.lor) initializes one bin
+per key, then counts keys that fall within the array. For `n` keys the
+source price is `13*n + 10` steps and `2*n` cells. On `[0,0,0,3]` the guest
+sends `[3,0,0,1]` and reaches the 293-operation ceiling with 12 loads
+and eight stores. The 12 requests per build include empty input, large
+unsigned misses, a shortfall at each gate and an 8,193-word request.
+The last request fails the 8,192-word length gate before any memory
+access. Admitted examples use at most four keys.
+
+The [guarded update](../../../tests/plugin_update.py) commits 7, writes 11
+and 13, rolls back and appends 17. Only index 1 remains pending.
+The guest can read and replace 17 at byte 20, sending `[7,19,1]` in
+115 operations. A second rollback leaves `[7,1,13]` in memory and sends
+only `[7,1]`. Index 0 is committed. Index 2 addresses the discarded
+word 13. Both miss without a scratch load, as do 3, 2³⁰+1 and 2³²−1.
+Each build gets 17 calls, including both rollback decisions, denials,
+exhausted credit and a refusal.
+
+Talos and WABT prefill eight scratch words with `0xfeedface` on each
+request. The second Node instance starts with the same pattern and
+retains previous writes between calls. Talos recovers the count local
+from the guest's publication arguments. On each update it checks
+`mark ≤ index < count` and requires that this call has written the
+entire counted prefix. The loaded value must match the most recent
+store to the word. A replacement must write back to the same live
+address. Every other store appends at the current count.
 
 ## Gather then frame
 
@@ -203,9 +238,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 692 calls check
+## What the 790 calls check
 
-The script runs 321 calls on the reference builds and repeats them on
+The script runs 370 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 
@@ -213,10 +248,11 @@ Each `trace --wasm` uses the actual file handed to the other engines.
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
-  A second Node instance runs both chains, interleave, merge, unpack and
-  varint directly. It records the address and count at publication.
-  The harness compares every memory page after each return with the
-  staged inputs and stores observed by Talos and WABT.
+  A second Node instance runs both chains, both interleave clients, merge,
+  histogram, guarded update, unpack and varint directly. It records
+  the address and count at publication. The harness compares every
+  memory page after each return with the initial memory, staged inputs
+  and stores observed by Talos and WABT.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
   Its host reads live memory and returns the requested acknowledgement.
   Charge the explicit [return](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1060-L1064)
@@ -236,11 +272,11 @@ Each `trace --wasm` uses the actual file handed to the other engines.
 
 Node reuses one instance per binary. Talos and WABT stage the same
 reader prefixes and stale suffixes for admitted calls. Denied calls
-receive their declared lengths with no staged data in these two engines.
+receive their declared lengths with no staged input words in these two engines.
 
 Talos, WABT and the Python meter must agree on status, attempted payload,
-operations, operand and control peaks, ordered load addresses and store
-counts. Talos and WABT also compare every store address and value, both
+operations, operand and control peaks, and ordered load and store
+addresses. Talos and WABT also compare every store value, both
 words returned by the producer and the final parameter and local slots
 of each executed function. For multiple readers the
 last temporary must hold the maximum length even on denial. Each read
@@ -258,5 +294,7 @@ the four grants before any word parameters. The harness selects `run`
 or `runN` and stages the vectors at the compiled stride. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
 addresses, store count, final scratch contents and `local.tee` slots and values.
+For single-pass updates, use `pending=True` with expected `reads` and
+`writes`. Each write is an absolute byte address and word value.
 For chains, `intermediate` specifies the words left by the first helper
 and `handoff` specifies its validity flag and retained length.

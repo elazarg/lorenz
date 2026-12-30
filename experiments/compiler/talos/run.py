@@ -16,6 +16,7 @@ import plugin_lookup as lookup
 import plugin_readers as multi
 from plugin_repeat import REPEAT, VARINT, leb128
 import plugin_traversal as traversal
+import plugin_update as update
 from plugin_width import unpack
 from plugins import ENTRY, NODE, SWAP, engine, expect, invoke, report, wire
 from wabt import Observation, instrument, replay
@@ -24,6 +25,7 @@ PROBE = Path(__file__).with_name("Probe.lean")
 CHAIN = multi.EX / "framed-payout.lor"
 GATHER_FRAME = multi.EX / "gather-frame.lor"
 INTERLEAVE = multi.EX / "interleave.lor"
+PAIRS = multi.EX / "interleave-lengths.lor"
 MERGE = multi.EX / "merge.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
@@ -43,6 +45,7 @@ class Case:
     intermediate: list[int] | None = None
     handoff: list[int] | None = None
     reaches_cap: bool = False
+    writes: list[tuple[int, int]] | None = None
 
     @property
     def params(self):
@@ -171,8 +174,9 @@ def boundaries(row):
         args = row.args.copy()
         args[i] -= 1
         yield Case(name, row.readers, args, 0)
-    yield replace(row, name="no calls", args=[*row.args[:3], 0], status=2, sent=None)
-    yield replace(row, name="refused", args=[*row.args[:3], 2], status=3)
+    yield replace(row, name="no calls", args=[*row.args[:3], 0, *row.args[4:]],
+                  status=2, sent=None, reaches_cap=False)
+    yield replace(row, name="refused", args=[*row.args[:3], 2, *row.args[4:]], status=3)
 
 
 def walks(source):
@@ -188,7 +192,7 @@ def walks(source):
         ("empty right", [0, MASK], []),
         ("both empty", [], []),
     ]
-    if source == INTERLEAVE:
+    if source in (INTERLEAVE, PAIRS):
         pairs.append(("one pair", [7]*LIMIT, [8]))
     for name, a, b in pairs:
         (steps, cells, _), visits, out = traversal.oracle(source.stem, a, b)
@@ -197,6 +201,14 @@ def walks(source):
         yield row
         if name == "mixed":
             yield from boundaries(row)
+            if source in (INTERLEAVE, PAIRS):
+                expect(f"steps<={steps} cells<={cells} frames<=1", invoke("price", source, len(a), len(b)))
+                # For lengths (2,3), independently distinguish the two admission gates.
+                for work, room in ((19, 11), (25, 9)):
+                    args = [work, room, 1, 1]
+                    label = f"cross-price {work}/{room}"
+                    yield (replace(row, name=label, args=args) if source == PAIRS else
+                           Case(label, [a, b], args, 0))
     for i, inputs in enumerate([[[7]*(LIMIT+1), []], [[], [8]*(LIMIT+1)]]):
         yield Case(f"reader {i} over capacity", inputs, [MASK, MASK, 1, 1], 0)
 
@@ -253,7 +265,7 @@ def indexed(source, cases, meter):
         yield Case(f"probe {i}", inputs, args, status, sent, scratch, reads, stores=stores, tees=tees)
 
 
-def talos(path, staged, meter):
+def talos(path, staged, meter, seed):
     def csv(xs):
         return ",".join(map(str, xs)) or "-"
 
@@ -268,6 +280,8 @@ def talos(path, staged, meter):
     tests = [f"{';'.join(map(csv, mem))}|{csv(s.params)}|{int(s.ack)}" for s, mem in staged]
     manifest.write_text("\n".join(tests))
     cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), str(meter.input_limit)]
+    if seed:
+        cmd.append(csv(seed))
     output = subprocess.check_output(cmd, text=True, timeout=120)
     for line in output.splitlines():
         status, ops, stack, control, pages, reads, writes, tees, frames, pair, log = line.split()
@@ -328,7 +342,7 @@ def trace(file, source, extra, sample):
     return invoke("trace", source, "--wasm", file, *data, *sample.args, *extra, *([] if sample.ack else ["--refuse"]))
 
 
-def check_access(sample, meter, observed):
+def check_access(sample, meter, observed, pending):
     entry, *helpers = observed.slots
     lengths = list(map(len, sample.readers))
     stride = 4 * meter.input_limit
@@ -366,12 +380,17 @@ def check_access(sample, meter, observed):
         assert observed.reads == sample.reads
     if sample.stores is not None:
         assert len(observed.writes) == sample.stores
+    if sample.writes is not None:
+        assert observed.writes == sample.writes
     if sample.tees is not None:
         assert observed.tees == sample.tees
     for addr in observed.reads:
         if addr < middle:
             i, offset = divmod(addr, stride)
             assert offset % 4 == 0 and offset < 4 * lengths[i]
+        elif addr >= meter.scratch:
+            # The independent interpreters check the live mark and count at each load.
+            assert pending and sample.reads is not None and addr % 4 == 0
         else:
             assert observed.handoff and observed.handoff[0]
             assert addr % 4 == 0 and addr < middle + 4 * observed.handoff[1]
@@ -393,7 +412,7 @@ def check_access(sample, meter, observed):
         assert scratch[:len(sample.sent)] == sample.sent
 
 
-def check_node_memory(file, meter, staged, stores):
+def check_node_memory(file, meter, staged, stores, seed):
     """Observe the inputs and all scratch bytes, including stale regions."""
     program = """
 import {readFileSync} from 'node:fs'
@@ -405,7 +424,9 @@ const exports = new WebAssembly.Instance(module, {lorenz: {
 }}).exports
 const {memory} = exports
 const view = new DataView(memory.buffer)
-for (const [sources, params, reply] of JSON.parse(readFileSync(0, 'utf8'))) {
+const [scratch, seed, rows] = JSON.parse(readFileSync(0, 'utf8'))
+seed.forEach((x, i) => view.setUint32(scratch + 4*i, x, true))
+for (const [sources, params, reply] of rows) {
   sources.forEach((xs, i) => xs.forEach((x, j) => view.setUint32(i*stride + 4*j, x, true)))
   calls = []
   ack = reply
@@ -417,8 +438,10 @@ for (const [sources, params, reply] of JSON.parse(readFileSync(0, 'utf8'))) {
     stride = 4 * meter.input_limit
     rows = [(mem, s.params, s.ack) for s, mem in staged]
     cmd = [NODE, "--input-type=module", "-e", program, file, str(stride)]
-    output = subprocess.check_output(cmd, input=json.dumps(rows), text=True, timeout=30)
+    data = json.dumps([meter.scratch, seed, rows])
+    output = subprocess.check_output(cmd, input=data, text=True, timeout=30)
     image = bytearray(meter.pages * 65536)
+    struct.pack_into(f"<{len(seed)}I", image, meter.scratch, *seed)
     for (s, mem), writes, line in zip(staged, stores, output.splitlines(), strict=True):
         status, calls, page = json.loads(line)
         assert status == s.status
@@ -430,7 +453,7 @@ for (const [sources, params, reply] of JSON.parse(readFileSync(0, 'utf8'))) {
         assert image == b64decode(page), (file.stem, s.name)
 
 
-def check(file, source, extra, bill, meter, samples):
+def check(file, source, extra, bill, meter, samples, *, pending=False):
     path = file.with_suffix(".wat")
     subprocess.run(["wasm2wat", "--no-debug-names", file, "-o", path], check=True)
     code = instrument(path.read_text())
@@ -438,29 +461,32 @@ def check(file, source, extra, bill, meter, samples):
     rows = [(host_input(s.readers), s.args, s.ack) for s in samples]
     native = engine(file, rows)
     staged = list(stage(samples, meter.readers))
-    matches = zip(staged, native, talos(path, staged, meter), strict=True)
+    seed = [0xFEEDFACE] * 8 if pending else []
+    matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores = {}, []
-    snapshot = source in (CHAIN, GATHER_FRAME, INTERLEAVE, MERGE, REPEAT, VARINT)
+    snapshot = pending or source in (CHAIN, GATHER_FRAME, INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
         spent = int(s.sent is not None)
         remaining = s.args[3] - spent
         assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
-        reads = []
+        reads, writes = [], []
         lengths = tuple(map(len, s.readers))
         if (snapshot or meter.chain) and max(lengths) <= meter.input_limit and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads)
-        assert external.reads == [4*r*meter.input_limit + offset for r, offset in reads], key
+        actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads,
+                           writes=writes, pending=pending)
+        assert external.reads == [off if r == -1 else 4*r*meter.input_limit + off for r, off in reads], key
+        assert writes == [addr for addr, _ in external.writes], key
         assert (actual.status, actual.sent) == (s.status, s.sent), key
         assert actual.stack <= bill["stack"] and actual.control <= bill["control"], key
         assert actual == external.result, (key, actual, external.result)
         if s.reaches_cap:
             assert actual.ops == limit, (key, actual.ops, limit)
-        observed = replay(code, mem, s.params, s.ack, meter)
+        observed = replay(code, mem, s.params, s.ack, meter, seed)
         assert observed == external, key
-        check_access(s, meter, observed)
+        check_access(s, meter, observed, pending)
         if snapshot:
             stores.append(observed.writes)
         if max(lengths) > meter.input_limit:
@@ -473,7 +499,7 @@ def check(file, source, extra, bill, meter, samples):
             print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
                   f"certified limit {bill['ops']}")
     if snapshot:
-        check_node_memory(file, meter, staged, stores)
+        check_node_memory(file, meter, staged, stores, seed)
     print(f"{file.stem}: {len(rows)} calls agreed")
     return caps
 
@@ -554,6 +580,51 @@ def check_chains(folder, baseline):
         check(*built, list(chains(replacement)))
 
 
+def histograms(meter):
+    assert meter.input_limit == 8192 and meter.scratch == 32768
+    for i, xs in enumerate(([0, 0, 0, 3], [2, 0, 2, 9], [1 << 30, MASK, 2], [1], [0], [])):
+        n = len(xs)
+        steps, cells = 13*n + 10, 2*n
+        expect(f"steps<={steps} cells<={cells} frames<=1", invoke("price", update.HIST, n))
+        out = update.histogram(xs)
+        reads = list(range(0, 4*n, 4))
+        writes = [(meter.scratch + 4*j, 0) for j in range(n)]
+        bins = [0] * n
+        for j, x in enumerate(xs):
+            reads.append(4*j)
+            if x < n:
+                addr = meter.scratch + 4*x
+                reads.append(addr)
+                bins[x] += 1
+                writes.append((addr, bins[x]))
+        tees = [(meter.locals-1, x) for x in xs]
+        row = Case(f"histogram {i}", [xs], [steps, cells, 1, 1], 4, out, out, reads,
+                   tees=tees, writes=writes, reaches_cap=all(x < n for x in xs))
+        yield row
+        if not i:
+            yield from boundaries(row)
+    yield Case("over capacity", [[7]*(meter.input_limit+1)], [MASK, MASK, 1, 1], 0)
+
+
+def guarded(meter):
+    assert meter.input_limit == 4 and meter.scratch == 16
+    # Word 0 is committed. Word 2 physically contains 13 after rollback.
+    # The pending word 1 is overwritten at byte 20 only on a hit.
+    for i, keep in product((1, 0, 2, 3, (1 << 30) + 1, MASK), (1, 0)):
+        hit = int(i == 1)
+        out = [7] + ([19 if hit else 17] if keep else []) + [hit]
+        writes = [(16, 7), (20, 11), (24, 13), (20, 17)]
+        if hit:
+            writes.append((20, 19))
+        writes.append((24 if keep else 20, hit))
+        row = Case(f"guard {i}/{keep}", [[]], [35, 5, 1, 1, i, keep], 4, out,
+                   out if keep else [7, hit, 13], [20]*hit, tees=[(meter.locals-1, i)],
+                   writes=writes, reaches_cap=bool(hit))
+        yield row
+        if hit and keep:
+            yield from boundaries(row)
+
+
 def check_builds(folder, baseline):
     for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
         swap = SWAP if entry == ENTRY else multi.SWAP
@@ -563,8 +634,13 @@ def check_builds(folder, baseline):
             samples = frames() if entry == ENTRY else payouts(entry, replacement)
             check(*built, list(samples))
     check_chains(folder, baseline)
-    for entry in (INTERLEAVE, MERGE):
+    for entry in (INTERLEAVE, PAIRS, MERGE):
         check(*build(folder, entry, baseline=baseline), list(walks(entry)))
+    guard = folder / "guarded.lor"
+    guard.write_text(update.GUARDED)
+    for entry, cases in ((update.HIST, histograms), (guard, guarded)):
+        built = build(folder, entry, baseline=baseline)
+        check(*built, list(cases(built.meter)), pending=True)
     gathered = build(folder, GATHER_FRAME, baseline=baseline)
     check(*gathered, list(gather_frames(gathered.meter)))
     follow = folder / "follow.lor"

@@ -42,7 +42,20 @@ private def put (words : Array UInt32) (base stop addr : Nat) (v : UInt32) : IO 
     throw <| IO.userError "write outside scratch prefix"
   return if i == words.size then words.push v else words.set! i v
 
-private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (row : String) : IO Unit := do
+-- Recover the live count from the guest's own publication arguments.
+private def counter : Program → Option Nat
+  | .localGet i :: .call 0 :: _ => some i
+  | _ :: rest => counter rest
+  | [] => none
+
+private def bounds (locals : Locals) (slot high : Nat) : IO (Nat × Nat) := do
+  let some (.i32 n) := locals.get slot | throw <| IO.userError "missing output count"
+  let some (.i32 k) := locals.get (slot+1) | throw <| IO.userError "missing checkpoint"
+  unless k ≤ n && n.toNat ≤ high do throw <| IO.userError "unwritten output prefix"
+  return (k.toNat, n.toNat)
+
+private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (seed : Array UInt32)
+    (row : String) : IO Unit := do
   let [input,params,reply] := row.splitOn "|" | throw <| IO.userError "malformed test"
   let sources ← (input.splitOn ";").mapM numbers
   let args ← numbers params
@@ -56,12 +69,17 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (row : 
   let stop := s.mem.pages * 65536
   unless base ≤ output && output ≤ stop && sources.all (·.length ≤ limit) do
     throw <| IO.userError "input too large"
+  let slot ← if seed.isEmpty then pure none else do
+    let some i := counter f.body | throw <| IO.userError "missing publication count"
+    unless !chain && output + 4*seed.size ≤ stop do throw <| IO.userError "invalid scratch seed"
+    pure (some i)
   -- A short prefix may leave earlier words in the same reader region.
   -- A denied call receives its real lengths but can have no staged data.
   let xs := (sources.map List.toArray).toArray
   let mem := { s.mem with bytes := fun i =>
     let words := xs[i/4/limit]?.getD #[]
-    ((words[i/4%limit]?.getD 0) >>> (8 * (i%4)).toUInt32).toUInt8 }
+    let word := if i ≥ output then seed[(i-output)/4]? else words[i/4%limit]?
+    ((word.getD 0) >>> (8 * (i%4)).toUInt32).toUInt8 }
   let host : HostEnv Log := { funcs := [publisher ack] }
   let start ← match initSingleModuleConfig m host 1 { s with mem } (args.reverse.map Value.i32) with
     | .ok c => pure c
@@ -74,7 +92,8 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (row : 
   let mut reads : List Nat := []
   let mut writes : List Nat := []
   let mut intermediate : Array UInt32 := #[]
-  let mut scratch : Array UInt32 := #[]
+  let mut scratch : Array UInt32 := #[]  -- seeding never authorizes reads
+  let mut pending : Option Nat := none
   let mut frames : List String := []
   let mut handoff := "-"
   -- Independent safety stop. Include transitions for exiting control labels.
@@ -102,7 +121,19 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (row : 
       | .instruction (.load32 off) =>
         if chain && t.calls.isEmpty then throw <| IO.userError "wrapper load"
         let .i32 a :: _ := t.locals.values | throw <| IO.userError "load without address"
-        reads := (a.toNat + off.toNat) :: reads
+        let address := a.toNat + off.toNat
+        if pending.isSome then throw <| IO.userError "load before write-back"
+        if address ≥ output then
+          let some i := slot | throw <| IO.userError "unexpected scratch load"
+          let (mark, count) ← bounds t.locals i scratch.size
+          let k := a.toNat / 4
+          unless off.toNat == output && a.toNat % 4 == 0 && mark ≤ k && k < count do
+            throw <| IO.userError "load outside pending interval"
+          let .running after := next.expr | throw <| IO.userError "missing loaded word"
+          let .i32 v :: _ := after.locals.values | throw <| IO.userError "empty load result"
+          unless scratch[k]? == some v do throw <| IO.userError "stale scratch word"
+          pending := some address
+        reads := address :: reads
       | .instruction (.store32 off) =>
         let .i32 v :: .i32 a :: _ := t.locals.values | throw <| IO.userError "bad store"
         let address := a.toNat + off.toNat
@@ -110,6 +141,16 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (row : 
         if chain && frames.isEmpty then
           intermediate ← put intermediate base output address v
         else
+          if let some i := slot then
+            let (mark, count) ← bounds t.locals i scratch.size
+            let k := (address - output) / 4
+            match pending with
+            | some saved =>
+              unless saved == address && mark ≤ k && k < count do
+                throw <| IO.userError "invalid write-back"
+              pending := none
+            | none =>
+              unless address == output + 4*count do throw <| IO.userError "invalid append"
           scratch ← put scratch output stop address v
         writes := v.toNat :: address :: writes
       | .instruction _ => pure ()
@@ -146,7 +187,11 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (row : 
       let out := match c.store.wasm.host with
         | none => "-"
         | some (off, values) => toString off ++ "|" ++ csv (values.map UInt32.toNat)
+      if pending.isSome then throw <| IO.userError "missing write-back"
       let final := c.store.wasm.mem
+      for i in [scratch.size:seed.size] do
+        unless final.read32 (output + 4*i).toUInt32 == seed[i]! do
+          throw <| IO.userError "changed scratch suffix"
       for (words,r) in sources.zipIdx do
         for (word,i) in words.zipIdx do
           unless final.read32 (4*(r*limit+i)).toUInt32 == word do
@@ -165,7 +210,12 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (row : 
   throw <| IO.userError "probe step cap exhausted"
 
 def main (argv : List String) : IO Unit := do
-  let [file, tests, count, stride] := argv | throw <| IO.userError "expected WAT, inputs, readers and limit"
+  let file :: tests :: count :: stride :: extra := argv
+    | throw <| IO.userError "expected WAT, inputs, readers and limit"
+  let seed ← match extra with
+    | [] => pure #[]
+    | [xs] => (·.toArray) <$> numbers xs
+    | _ => throw <| IO.userError "expected one scratch seed"
   let readers := (← u32 count).toNat
   let limit := (← u32 stride).toNat
   let entry := if readers == 1 then "run" else s!"run{readers}"
@@ -191,4 +241,4 @@ def main (argv : List String) : IO Unit := do
       pure off.toNat
     | _, _, _ => throw <| IO.userError "unexpected functions or globals"
   for row in (← IO.FS.readFile tests).splitOn "\n" do
-    unless row.isEmpty do measurePlugin m readers limit output row
+    unless row.isEmpty do measurePlugin m readers limit output seed row
