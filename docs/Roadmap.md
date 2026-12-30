@@ -1,8 +1,39 @@
 # Roadmap for a checked application
 
-**Can a reviewer predict what a service will deliver, when it can refuse
-and what resources the caller gets back, before running an unfamiliar
-provider?** Test that prediction on compiled code after a replacement.
+**Can a host accept an unfamiliar implementation with less review than
+a conventional metered Wasm plugin, while preserving the service the
+caller bought?** A host needs to predict admission, what a supplier can
+publish, which calls it can attempt and how much budget comes back.
+
+Use a replaceable validator as the first application. Keep the language
+core general. The first test of a new feature is whether it removes a
+real obstacle to writing, checking or installing such a validator.
+[Exact prices for closed pools](Model.md) remain a separate research
+result. Defer further GPU work, new owner features and tuning over a
+fixed list of algorithms until the replacement test can distinguish
+what they would buy.
+
+## First test, a warehouse handoff
+
+The [first eight pairs](../experiments/review/booking/RESULTS.md)
+all completed their handoffs. Only one supplier changed the scan
+structure. The pilot was inconclusive under its original decision rule.
+The following results come from developing the checker **after seeing
+these programs**. They measure coverage on known cases.
+
+| Check | Unchanged combinations accepted, out of 64 |
+| --- | ---: |
+| Compare each supplier's published price with each client's | 12 |
+| [Prove the old price from the supplier's checked body](Fit.md) | 61 |
+| Require the same price and [matching offers](PluginReplacement.md#require-identical-behavior-on-every-input) | 56 |
+
+Run `python3 -B experiments/review/booking/fit.py ./lorenz` in a download.
+The supplier with two separate scans accounts for all eight differences.
+At 24 low-stock bins, its work [exceeds three client budgets](../Proofs/BookingRefusals.lean).
+The other five fit. For the fourth pair, a [separate proof](../Proofs/Booking.lean)
+shows the two actual images agree even though a late error can leave
+different private output. A reusable checker should reach this conclusion
+without a new proof for each supplier.
 
 ## The demonstration
 
@@ -57,28 +88,41 @@ changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 
-1. **Can the compiler justify a tighter installation price?** Eight
-   independent [warehouse handoffs](../experiments/review/booking/RESULTS.md)
-   passed. Only one supplier changed the scan structure. Crossing
-   suppliers with all clients admitted 12 of 64 advertised contracts,
-   or 61 when inferring a price for the same code. Try proving the
-   stronger bound at installation without changing the public promise.
-   Also check which suppliers preserve outputs on every input. The
-   pinned compiler proved this for just two of the eight pairs.
-2. **Can admission itself be cheap and predictable?** The worker now
-   runs [compiled prices](../Proofs/BatchQuote.lean) and checks the
-   [deployment](../experiments/review/batch/README.md#try-a-cheaper-incorrect-policy).
-   [Optimizing all eight calls](Compiler.md#budget-several-calls-to-one-word-function)
-   cuts the ceiling from 830 to 576 operations per candidate. This can
-   still cost more than a short request. Test sharing work across
-   candidates and account for installation separately.
-3. **Which language feature earns its cost?** A [grouping experiment](../experiments/review/grouping/README.md)
-   cut a six-word reservation from 83,958 steps to 924 by pricing nested
-   scans from record counts. The same change cut the telemetry example
-   from 80,535 to 793. Named fields also work for reads and updates.
-   The ordinary payment scan needs just 577 steps. Compare the cost of
-   repeated scans and mutable tables on sparse and clustered inputs
-   before choosing a default.
+1. **Install an unlisted supplier.** Keep a reference contract for the
+   [payment worker](../experiments/review/batch/README.md). Its current
+   [deployment](../experiments/review/batch/deploy.mjs) recognizes
+   particular images backed by individual proofs. Accept new binaries
+   through the same checks for every supplier. Keep the client's budget
+   and independently check target limits. Compare ordered lookups,
+   credits, refusals and deliveries. Require a proof to claim behavioral
+   agreement. Use tests and counterexamples to diagnose failures.
+2. **Check the instruction model in parallel.** Start with the path from
+   function entry to a short-grant denial. Decode the actual instructions
+   and prove that control returns before the first load, store or import.
+   Compare the measured operation and stack costs. Extend that argument
+   across loops, updates and publication. [Current certification](PluginCompiler.md#what-the-checker-proves)
+   still relies on the correspondence between the recognized sequences
+   and their execution by an engine. A mismatch takes priority over features.
+3. **Try suppliers the checker has never seen.** Before collecting new
+   solutions, freeze the client, contract, compiler, tests and scoring rule.
+   Aim for eight correct implementations spanning at least four distinct
+   algorithms. An initial target is six installations without supplier or
+   client edits, custom proofs or a list of approved supplier hashes.
+   Include wrong balances, unconditional refusal, stale data, extra queries
+   and work beyond the grant as negative controls. Accepting any one
+   of them invalidates the claim for that contract.
+4. **Compare review effort.** Give a conventional C or Rust implementation
+   the same opportunity to reserve before touching data. Record reviewer
+   time, code inspected, edits required, installation and host work, and
+   reserved versus used resources by workload. Involve an outside author
+   with an existing validation task. A trial with AI authors alone cannot
+   establish how much time a human reviewer saves.
+
+If the automatic checker only accepts near copies, narrow the claim to
+checked resource ceilings. If conventional review is equally reliable
+and cheaper, keep the exact cost semantics as the research result and
+reconsider the deployment goal. A large gap between a ceiling and actual
+work is a reason to test staged admission before optimizing the planner.
 
 ## What counts as evidence
 

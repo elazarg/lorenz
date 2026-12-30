@@ -4,14 +4,13 @@
 [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
 [![Dependencies: none](https://img.shields.io/badge/Lean_dependencies-none-brightgreen)](lake-manifest.json)
 
-**Lorenz compiles programs to WebAssembly and checks their resource
-budgets in Lean 4.** A [plugin](docs/Plugins.md) can read new input,
-process it in a loop and [query its host](docs/PluginLookup.md) before
-publishing a result. Each call costs a credit, including a
-[backup attempt](docs/PluginDelivery.md). You can check the compiled
-bytes against the source and
-[replace a library](docs/Owners.md#replace-an-imported-stream) without
-editing the client.
+**Lorenz lets a host check a plugin's budget before the plugin reads
+the input.** It compiles to WebAssembly. When you change the implementation,
+you can also require a proof that the new plugin denies the same requests
+and offers the same data to the host.
+
+Try one frame decoder, then replace it. Both fit a single Wasm page.
+Lean checks the resource bounds and the agreement between the decoders.
 
 ## Try it
 
@@ -67,8 +66,37 @@ the guest stops before its first input load and keeps the credit.
 {"status":0,"sent":null,"spent":0,"remaining":1}
 ```
 
-Try [filtering 32 KiB of paths in one Wasm page](docs/PluginFiles.md#pack-input-and-output-bytes) or
-[returning an array after a failed allocation](docs/Owners.md#retry-a-frame-reservation).
+## Replace the decoder without changing the client
+
+The [first decoder](examples/plugins/decode-frame.lorlib) tests for
+ordinary data first. The [second](examples/plugins/decode-frame-fast.lorlib)
+tests for an escape first. Run these commands in the same shell.
+
+```sh
+old=examples/plugins/decode-frame.lorlib
+new=examples/plugins/decode-frame-fast.lorlib
+"$lorenz" relink "$src" "$old" "$new" --same
+"$lorenz" compile "$src" "$out/other.wasm" --pages 1 --replace "$old" "$new" --same
+"$lorenz" trace "$src" --wasm "$out/read.wasm" 42,0,0,7,0,1 59 12 1 1
+"$lorenz" trace "$src" --wasm "$out/other.wasm" 42,0,0,7,0,1 59 12 1 1 --replace "$old" "$new" --same
+```
+
+Both offer `[42,0,7]` and spend one credit. The second has a lower
+operation ceiling over the full input range, 127,023 versus 135,215.
+On these six words it does **more** work, 215 guest operations versus 203.
+
+[`--same`](docs/PluginReplacement.md) checks admission and offers for
+every input and grant, including malformed frames and host refusals.
+Without it, a cheaper plugin can pass the price check and give a wrong
+answer. [`--fit`](docs/Fit.md) can prove the original budget against
+a new body even when its published price is higher. You can combine both.
+
+Read the [plugin guide](docs/Plugins.md) to write a validator. The
+[roadmap](docs/Roadmap.md) asks how much review a new supplier needs
+compared with conventional metered Wasm.
+
+<details>
+<summary>A larger example with host lookups and a retained audit</summary>
 
 ## Budget a batch before reading the data
 
@@ -114,6 +142,15 @@ can be faster when two payees dominate. It has a higher worst-case price.
 LORENZ="$lorenz" node experiments/review/batch/providers.mjs
 ```
 
+The demo currently accepts a [fixed list of policy images](experiments/review/batch/deploy.mjs).
+Each has its own functional proof. Installing a previously unseen policy
+with the same guarantee is an open goal.
+
+</details>
+
+<details>
+<summary>Exact prices for closed programs and other language features</summary>
+
 ## When more memory costs more steps
 
 For a closed program Lorenz can find the exact budget and the result
@@ -154,7 +191,7 @@ fn encode(mut array buf, word previous) steps at_most 9*n + 1 {
 }
 ```
 
-**Can I swap this dependency?** The replacement below passes the interface and
+**What if a closed program promises a particular result?** This replacement passes the interface and
 price check, and gives the right answer in small pools. It writes a wrong word
 only once there is *more* memory. Lorenz rechecks the client's promise at every size
 and names the first one that breaks:
@@ -190,6 +227,8 @@ out=$(mktemp -d)
 node tools/run.mjs "$out/ingest.wasm" 56 9 2
 ```
 
+</details>
+
 ## What the proofs cover
 
 | Lean proves | Outside the proofs |
@@ -197,10 +236,10 @@ node tools/run.mjs "$out/ingest.wasm" 56 9 2
 | Accepted budgets suffice at every covered memory size | Elapsed time. A step is an abstract unit with a [published price](docs/Prices.md) |
 | Promised data and quota spending hold for the linked program | That a promise says what its author meant |
 | Portable budgets hold for every conforming library | The file loader and command-line formatting |
-| Certified WebAssembly agrees with the source in Lorenz's model of the instructions it uses | The WebAssembly runtime, JIT and hardware, which are [tested](tests/wasm.py) instead |
+| The [plugin checker](docs/PluginCompiler.md#what-the-checker-proves) recognizes the submitted bytes against a plan. The model proves the plan's outcome, memory accesses and operation ceiling. | The correspondence of the modeled sequences to individual Wasm instructions, the runtime and the host. [Independent engines](experiments/compiler/talos/README.md) test this boundary. |
 
 Every push rebuilds the proofs, runs the examples against independent Python
-models, and [audits the axioms](tests/Audit.lean): only Lean's standard
+models and [audits the axioms](tests/Audit.lean). Only Lean's standard
 `propext`, `Classical.choice` and `Quot.sound` are allowed.
 [Verification](docs/Verification.md) names the theorem behind each command.
 

@@ -196,11 +196,20 @@ checks the capacities declared by the entry.
 [The binary reader](../Lorenz/Plugin/Read.lean) recognizes a structured
 instruction grammar guided by the prepared plan. It reads operands
 and section sizes from the submitted bytes. It can reject equivalent
-binaries using a different loop structure. [The proof](../Lorenz/Plugin/Certificate.lean)
-uses the semantics of those instruction sequences and the existing
-scalar machine. [The memory proof](../Lorenz/Plugin/Memory.lean) relates the result,
-access restrictions and bill in one simulation. [Deployment](../Lorenz/Plugin/Deployment.lean)
-starts with the lengths and a flat memory. On admission only each
+binaries using a different loop structure.
+
+[`Memory.invoke`](../Lorenz/Plugin/Deployment.lean) first requires
+the reader to accept the bytes. It then runs the plan in the
+[plugin machine](../Lorenz/Plugin/Machine.lean). That machine models
+some sequences as one action. For example, an ordinary reader advance
+does a guarded load, updates a local and charges five operations.
+[The memory proof](../Lorenz/Plugin/Memory.lean) relates the result,
+access restrictions and bill in one simulation. A matching mistake
+in the reader, emitter and model could survive these checks. The
+[external replays](../experiments/compiler/talos/README.md) independently
+test instruction behavior and counts on examples.
+
+Execution starts with lengths and flat memory. On admission only each
 input prefix must be initialized. A reader load stays within its
 initialized prefix. An update can load a scratch word only between the
 current checkpoint and output length. It writes to that same position.
