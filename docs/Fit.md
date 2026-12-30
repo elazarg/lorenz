@@ -87,4 +87,14 @@ cell or frame short.
 Three pairs fail for a concrete reason. Supplier 4 uses two scans.
 With 24 copies of `[1,0,0]`, no holds and level one, its body uses 1,700
 steps. Clients 3, 7 and 8 allow only 1,648, 1,568 and 1,696. These numbers
-exclude the four steps the plugin charges outside the stream.
+exclude the four steps the plugin charges outside the stream. The
+[lower bound](../Proofs/BookingRefusals.lean) rules out every sound
+repricing of this unchanged body under those three limits.
+
+For the fourth handoff, the supplier validates every bin before
+processing any. The original starts emitting before validation finishes.
+[The proof for these two images](../Proofs/Booking.lean) establishes equal
+outcomes under the same grant and host reply. It uses a
+[general rule](../Lorenz/Stream/Precheck.lean) for moving validation ahead
+of a scan. This is a separate Lean proof. The automatic checker can still
+report an inconclusive result for these two implementations.

@@ -77,7 +77,7 @@ def main : IO Unit := do
       "plugin_repeat.py", "repeat_rows.py", "plugin_scans.py", "plugin_visits.py", "plugin_update.py", "plugin_files.py",
       "plugin_packed.py", "plugin_packed_host.py", "plugin_delta.py", "plugin_topk.py", "plugin_cap.py",
       "plugin_same.py", "plugin_bit_conditions.py", "plugin_rename.py", "plugin_ranges.py",
-      "plugin_polarity.py", "plugin_observable.py", "plugin_fit.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_queries.py", "plugin_caps.py", "plugin_telemetry.py", "plugin_infer.py",
+      "plugin_polarity.py", "plugin_observable.py", "plugin_fit.py", "booking.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_queries.py", "plugin_caps.py", "plugin_telemetry.py", "plugin_infer.py",
       "plugin_frequencies.py", "plugin_choice.py", "plugin_objective.py",
       "plugin_handoff.py", "plugin_cascade.py", "plugin_alarms.py",
       "plugin_ports.py", "plugin_ports_host.py", "plugin_ports_meter.py",

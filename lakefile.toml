@@ -439,3 +439,20 @@ path = "examples/plugins/unvarint.lor"
 name = "VarintSources"
 roots = ["Proofs.Varint", "Proofs.VarintEncoder"]
 needs = ["varintStream", "varintWriter", "varintReader"]
+
+[[input_file]]
+name = "bookingClient"
+path = "experiments/review/booking/attempts/4/design/client.lor"
+
+[[input_file]]
+name = "bookingFused"
+path = "experiments/review/booking/attempts/4/design/bins.lorlib"
+
+[[input_file]]
+name = "bookingSeparate"
+path = "experiments/review/booking/attempts/4/supply/swap.lorlib"
+
+[[lean_lib]]
+name = "BookingSources"
+roots = ["Proofs.BookingSource"]
+needs = ["bookingClient", "bookingFused", "bookingSeparate"]
