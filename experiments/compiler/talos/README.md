@@ -111,6 +111,44 @@ and the policy stays unread. A length or budget denial executes no
 private calls. Every in-range request checks the length-specific
 operation ceiling for the exact submitted bytes.
 
+## Two one-page pipelines
+
+[Delta round-trip](../../../examples/plugins/delta-roundtrip.lor) gives
+each pass its own word parameter for the previous sample. For `n` readings
+the grant is `20*n + 12` steps and `3*n` cells. The first helper stores
+differences at byte 21,844 and the second stores restored readings at
+43,688. With equal starting values the original words survive unsigned
+wraparound. With input `[9,8,3,4]` and starting values 2 and 5, the first
+helper leaves `[7,4294967295,4294967291,1]` and returns `(1,4)`. The
+consumer sends `[12,11,6,7]`. The helper parameters finish at 4 and 7.
+The wrapper still holds 2 and 5. Empty input leaves both copies unchanged.
+
+Each build gets 11 calls. Every accepted publication reaches its
+`60*n + 82` guest operation ceiling. The replay uses short admitted
+inputs and separately denies a 5,462-word request before any staging.
+
+[Top k](../../../examples/plugins/topk.lor) selects up to 512 unsigned
+readings, then sorts the retained prefix in descending order. For
+`[8,3,9,4]` and a request for three, the producer scans the input
+32 times to find the threshold 4. It fills three bins with 4, then
+replaces the first two at bytes 16,384 and 16,388. The consumer receives
+`[8,9,4]` with length 3 and publishes `[9,8,4]` at byte 32,768. The
+probe checks each replacement against the producer's live count. After
+handoff the same region becomes a read-only prefix of the returned length.
+
+| Four input words | Reference operations | Selected operations | Loads | Stores |
+| --- | ---: | ---: | ---: | ---: |
+| Delta round-trip | 322 | 322 | 8 | 8 |
+| Top three | 4,367 | 4,222 | 146 | 8 |
+
+Top k reserves room for both 512-word buffers when pricing the request.
+The selected four-word ceiling is 6,588,761 guest operations. Each build
+gets 13 calls, covering duplicate maxima, a tied threshold, zero, empty
+input, a request for 512 and invalid requests of 513 and 2³²−1. Invalid
+requests return `(0,0)` without loading memory or calling the consumer.
+Both pipelines check all three budget denials, the length gate, exhausted
+credit and publication refusal.
+
 ## Indexed reads
 
 The 15 [gather](../../../examples/plugins/gather.lor) requests and four
@@ -238,9 +276,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 790 calls check
+## What the 838 calls check
 
-The script runs 370 calls on the reference builds and repeats them on
+The script runs 394 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 
@@ -248,7 +286,7 @@ Each `trace --wasm` uses the actual file handed to the other engines.
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
-  A second Node instance runs both chains, both interleave clients, merge,
+  A second Node instance runs all chains, both interleave clients, merge,
   histogram, guarded update, unpack and varint directly. It records
   the address and count at publication. The harness compares every
   memory page after each return with the initial memory, staged inputs
@@ -294,7 +332,9 @@ the four grants before any word parameters. The harness selects `run`
 or `runN` and stages the vectors at the compiled stride. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
 addresses, store count, final scratch contents and `local.tee` slots and values.
-For single-pass updates, use `pending=True` with expected `reads` and
-`writes`. Each write is an absolute byte address and word value.
+For updates in the first pass, use `pending=True` with expected `reads`,
+`writes` and final scratch or intermediate contents. Each write gives
+an absolute byte address and word value.
 For chains, `intermediate` specifies the words left by the first helper
-and `handoff` specifies its validity flag and retained length.
+and `handoff` specifies its validity flag and retained length. Use
+`helper_words` for the final word parameters of each executed helper.

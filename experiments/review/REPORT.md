@@ -1,6 +1,6 @@
 # Which guarantees survive composition?
 
-Results of the [review plan](PLAN.md) through `4d42c64`. The main design
+Results of the [review plan](PLAN.md) through `2ba6c7e`. The main design
 change was to separate **the result a client promises** from the account
 of **everything released while producing it**. The main change in deployment
 was to admit inputs the compiler has never seen. A small binary for a
@@ -33,7 +33,7 @@ checked execution. A failed parse may still have written scratch.
 
 [Node and the independent meter](../../tests/plugins.py) agreed on 1,857
 requests per provider. [Talos and WABT](../compiler/talos/README.md)
-now replay 790 calls across the open programs. The first 32 cover these
+now replay 838 calls across the open programs. The first 32 cover these
 two decoders, including a refusal, an empty publication and a length above
 the limit. Later cases exercise provider swaps, two private helpers,
 counted loops, unequal input lengths and writes to earlier scratch words.
@@ -148,8 +148,32 @@ varies what the language or the compiler can express.
   and last bins separately because a reversed list favored the last bin.
 
 The histogram needed no pointer type and no public read access to scratch.
-The remaining question is how much of the existing library can use the
-same private storage without asking authors to rewrite their algorithms.
+The [codec](../../lib/codec.lorlib) also runs unchanged when its input
+must survive the call. Each original word is touched once per pass.
+The [adapter](../../Lorenz/Loan/Adapter.lean) retains the function's
+published price and adds two steps per output word. Early exit would
+leave the rest of the input in place, so this translation checks for
+a complete forward visit. [The byte proof](../../Proofs/DeltaBytes.lean)
+covers the composition at a cost of `20*n + 12` steps and `3*n` cells.
+
+A harder application challenged the need for a general heap compiler.
+Select 512 out of 4,096 readings in four million steps, 5,120 cells
+and a single page. Two ordinary streams [met the target](../topk/README.md).
+The [application](../../examples/plugins/topk.lor) takes only real samples,
+including zeros and duplicates. The mathematical specification takes
+a prefix of a [descending merge sort](../../Proofs/TopKSpec.lean).
+Direct rescanning with a separate reader of eight slots is still cheaper
+for a small selection.
+
+The 790-byte build in `2ba6c7e` demonstrated a different loss. The
+consumer can see at most 512 candidates, yet the original deployment
+price allowed it to order 4,096. Keeping the two extents separate
+reduced the whole-module ceiling from 422,414,509 to 9,383,597
+instructions with identical bytes. The [general proof](../../Lorenz/Plugin/Chain/Certificate.lean)
+preserves all previously sufficient instruction caps. At four readings,
+selecting three still reserves 2,895,404 source steps and 1,028 cells
+for a path measured at 1,638 steps and ten cells. The next test is
+to infer a smaller output width before sizing the second stage.
 
 ## Client evidence
 
@@ -238,6 +262,7 @@ python3 -B "$review/pipeline/check.py"
 python3 -B "$review/pipeline/reservations.py"
 python3 -B experiments/histogram/compare.py
 python3 -B experiments/histogram/replay.py
+python3 -B experiments/topk/study.py
 ```
 
 Pass `--baseline-only --lorenz PATH` to `scope.py` and `publication.py`

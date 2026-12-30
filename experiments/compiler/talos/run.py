@@ -23,6 +23,8 @@ from wabt import Observation, instrument, replay
 
 PROBE = Path(__file__).with_name("Probe.lean")
 CHAIN = multi.EX / "framed-payout.lor"
+DELTA = multi.EX / "delta-roundtrip.lor"
+TOPK = multi.EX / "topk.lor"
 GATHER_FRAME = multi.EX / "gather-frame.lor"
 INTERLEAVE = multi.EX / "interleave.lor"
 PAIRS = multi.EX / "interleave-lengths.lor"
@@ -46,6 +48,7 @@ class Case:
     handoff: list[int] | None = None
     reaches_cap: bool = False
     writes: list[tuple[int, int]] | None = None
+    helper_words: list[list[int]] | None = None
 
     @property
     def params(self):
@@ -361,10 +364,15 @@ def check_access(sample, meter, observed, pending):
         assert not any(entry[meter.arity:stop])
     if meter.chain and sample.status:
         flag, count = observed.handoff
+        assert entry[:meter.arity] == sample.params  # helper writes cannot change the caller
         assert len(helpers) == 1 + int(bool(flag))
         assert entry[meter.arity] == count
         cut = meter.cut
         assert helpers[0][:4+cut] == sample.params[:4+cut]
+        if sample.helper_words is not None:
+            starts = (4 + cut, 5 + meter.readers - cut)
+            final = [frame[lo:fn.arity] for frame, lo, fn in zip(helpers, starts, meter.functions[1:])]
+            assert final == sample.helper_words
         if cut > 1:
             assert helpers[0][-1] == max(lengths[:cut])
         if flag:
@@ -388,9 +396,11 @@ def check_access(sample, meter, observed, pending):
         if addr < middle:
             i, offset = divmod(addr, stride)
             assert offset % 4 == 0 and offset < 4 * lengths[i]
-        elif addr >= meter.scratch:
-            # The independent interpreters check the live mark and count at each load.
-            assert pending and sample.reads is not None and addr % 4 == 0
+        elif pending:
+            # The probe checks live bounds before handoff and the retained count afterwards.
+            words = sample.intermediate if meter.chain else sample.scratch
+            assert sample.reads is not None and words is not None
+            assert addr % 4 == 0 and addr < middle + 4*len(words)
         else:
             assert observed.handoff and observed.handoff[0]
             assert addr % 4 == 0 and addr < middle + 4 * observed.handoff[1]
@@ -438,10 +448,11 @@ for (const [sources, params, reply] of rows) {
     stride = 4 * meter.input_limit
     rows = [(mem, s.params, s.ack) for s, mem in staged]
     cmd = [NODE, "--input-type=module", "-e", program, file, str(stride)]
-    data = json.dumps([meter.scratch, seed, rows])
+    first = meter.readers * stride
+    data = json.dumps([first, seed, rows])
     output = subprocess.check_output(cmd, input=data, text=True, timeout=30)
     image = bytearray(meter.pages * 65536)
-    struct.pack_into(f"<{len(seed)}I", image, meter.scratch, *seed)
+    struct.pack_into(f"<{len(seed)}I", image, first, *seed)
     for (s, mem), writes, line in zip(staged, stores, output.splitlines(), strict=True):
         status, calls, page = json.loads(line)
         assert status == s.status
@@ -464,7 +475,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
     seed = [0xFEEDFACE] * 8 if pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores = {}, []
-    snapshot = pending or source in (CHAIN, GATHER_FRAME, INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
+    snapshot = pending or meter.chain or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
         spent = int(s.sent is not None)
@@ -472,7 +483,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
         reads, writes = [], []
         lengths = tuple(map(len, s.readers))
-        if (snapshot or meter.chain) and max(lengths) <= meter.input_limit and lengths not in caps:
+        if snapshot and max(lengths) <= meter.input_limit and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
         actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads,
@@ -625,6 +636,72 @@ def guarded(meter):
             yield from boundaries(row)
 
 
+def deltas():
+    # Distinct initial samples expose swapped arguments. The two copies of
+    # "previous" change independently and stay untouched on the empty scan.
+    for i, (xs, start, restore) in enumerate([
+            ([0, MASK, 0, 1 << 31], MASK, MASK), ([9, 8, 3, 4], 2, 5),
+            ([0, MASK, MASK], 1, 0), ([7], 7, 0), ([], 17, 42)]):
+        n = len(xs)
+        steps, cells = 20*n + 12, 3*n
+        expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={n}",
+               invoke("price", DELTA, n))
+        codes = [(x-y) & MASK for x, y in zip(xs, [start, *xs[:-1]])]
+        out = [(x-start+restore) & MASK for x in xs]
+        words = [[xs[-1] if xs else start], [out[-1] if out else restore]]
+        reads = [base + 4*j for base in (0, 21844) for j in range(n)]
+        row = Case(f"delta {i}", [xs], [steps, cells, 1, 1, start, restore], 4, out, out,
+                   reads, stores=2*n, intermediate=codes, handoff=[1, n], helper_words=words,
+                   reaches_cap=True)
+        yield row
+        if not i:
+            yield from boundaries(row)
+
+
+def topk(meter, baseline):
+    for xs, request in [([8, 3, 9, 4], 3), ([MASK, 0, 1 << 31, MASK, 1 << 31], 4),
+                        ([0, 0, 3], 512), ([], 1), ([8], 0), ([7], 513), ([1], MASK)]:
+        n = len(xs)
+        steps = (240*n + 2655) + (512*(11*512 + 16) + 7) + 6
+        cells = n + 1024
+        expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<=512",
+               invoke("price", TOPK, n))
+        valid = request <= 512
+        out = sorted(xs, reverse=True)[:request] if valid else []
+        k = len(out)
+        selected, reads, writes, tees = [], [], [], []
+        if k:
+            # All 32 threshold scans precede any writes. The producer
+            # overwrites the first bins in input order, before sorting.
+            floor = out[-1]
+            selected = [floor]*k
+            first = 4*meter.input_limit
+            addrs = [first + 4*j for j in range(k)]
+            reads = list(range(0, 4*n, 4))*32
+            writes = list(zip(addrs, selected))
+            cursor = meter.functions[1].locals - 1
+            if not baseline:
+                tees = [(cursor-1, j) for j in reversed(range(k))]
+            pos = 0
+            for j, x in enumerate(xs):
+                reads.append(4*j)
+                if x > floor:
+                    tees.append((cursor, pos))
+                    reads.append(addrs[pos])
+                    writes.append((addrs[pos], x))
+                    selected[pos] = x
+                    pos += 1
+            for j, x in enumerate(out):
+                reads.extend([addrs[j], *addrs])
+                writes.append((meter.scratch + 4*j, x))
+        row = Case(f"top {request}", [xs], [steps, cells, 1, 1, request], 4 if valid else 1,
+                   out if valid else None, out, reads, tees=tees, writes=writes, intermediate=selected,
+                   handoff=[int(valid), k], helper_words=[[request], []] if valid else [[request]])
+        yield row
+        if request == 3:
+            yield from boundaries(row)
+
+
 def check_builds(folder, baseline):
     for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
         swap = SWAP if entry == ENTRY else multi.SWAP
@@ -634,6 +711,14 @@ def check_builds(folder, baseline):
             samples = frames() if entry == ENTRY else payouts(entry, replacement)
             check(*built, list(samples))
     check_chains(folder, baseline)
+    for entry, limit, params in ((DELTA, 5461, [0, 0]), (TOPK, 4096, [1])):
+        built = build(folder, entry, baseline=baseline)
+        meter = built.meter
+        assert meter.chain and (meter.pages, meter.readers, meter.input_limit) == (1, 1, limit)
+        assert meter.scratch == 8*limit
+        rows = list(deltas() if entry == DELTA else topk(meter, baseline))
+        rows.append(Case("over capacity", [[7]*(limit+1)], [MASK, MASK, 1, 1, *params], 0))
+        check(*built, rows, pending=entry == TOPK)
     for entry in (INTERLEAVE, PAIRS, MERGE):
         check(*build(folder, entry, baseline=baseline), list(walks(entry)))
     guard = folder / "guarded.lor"

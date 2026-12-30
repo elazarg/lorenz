@@ -69,7 +69,7 @@ def replay(code, sources, params, ack, meter, seed=()):
     regions = [(4*i*meter.input_limit, xs) for i, xs in enumerate(sources)]
     assert all(len(xs) <= meter.input_limit for xs in sources)
     if seed:
-        regions.append((meter.scratch, seed))
+        regions.append((4 * meter.readers * meter.input_limit, seed))
     for address, xs in regions:
         raw = struct.pack(f"<{len(xs)}I", *xs)
         image = "".join(f"\\{x:02x}" for x in raw)

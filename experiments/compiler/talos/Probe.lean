@@ -42,9 +42,9 @@ private def put (words : Array UInt32) (base stop addr : Nat) (v : UInt32) : IO 
     throw <| IO.userError "write outside scratch prefix"
   return if i == words.size then words.push v else words.set! i v
 
--- Recover the live count from the guest's own publication arguments.
+-- The first pass either publishes its count or returns it to the wrapper.
 private def counter : Program → Option Nat
-  | .localGet i :: .call 0 :: _ => some i
+  | .localGet i :: .call 0 :: _ | [.localGet i] => some i
   | _ :: rest => counter rest
   | [] => none
 
@@ -70,15 +70,17 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (seed :
   unless base ≤ output && output ≤ stop && sources.all (·.length ≤ limit) do
     throw <| IO.userError "input too large"
   let slot ← if seed.isEmpty then pure none else do
-    let some i := counter f.body | throw <| IO.userError "missing publication count"
-    unless !chain && output + 4*seed.size ≤ stop do throw <| IO.userError "invalid scratch seed"
+    let some owner := m.funcs[chain.toNat]? | throw <| IO.userError "missing first pass"
+    let some i := counter owner.body | throw <| IO.userError "missing output count"
+    let regionEnd := if chain then output else stop
+    unless base + 4*seed.size ≤ regionEnd do throw <| IO.userError "invalid scratch seed"
     pure (some i)
   -- A short prefix may leave earlier words in the same reader region.
   -- A denied call receives its real lengths but can have no staged data.
   let xs := (sources.map List.toArray).toArray
   let mem := { s.mem with bytes := fun i =>
     let words := xs[i/4/limit]?.getD #[]
-    let word := if i ≥ output then seed[(i-output)/4]? else words[i/4%limit]?
+    let word := if i ≥ base then seed[(i-base)/4]? else words[i/4%limit]?
     ((word.getD 0) >>> (8 * (i%4)).toUInt32).toUInt8 }
   let host : HostEnv Log := { funcs := [publisher ack] }
   let start ← match initSingleModuleConfig m host 1 { s with mem } (args.reverse.map Value.i32) with
@@ -96,6 +98,7 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (seed :
   let mut pending : Option Nat := none
   let mut frames : List String := []
   let mut handoff := "-"
+  let mut retained := 0
   -- Independent safety stop. Include transitions for exiting control labels.
   for steps in [:310001] do
     match c.expr with
@@ -123,34 +126,40 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (seed :
         let .i32 a :: _ := t.locals.values | throw <| IO.userError "load without address"
         let address := a.toNat + off.toNat
         if pending.isSome then throw <| IO.userError "load before write-back"
-        if address ≥ output then
+        if address ≥ base && !frames.isEmpty then
+          unless address % 4 == 0 && address + 4 ≤ base + 4*retained do
+            throw <| IO.userError "consumer read outside retained prefix"
+        else if address ≥ base then
           let some i := slot | throw <| IO.userError "unexpected scratch load"
-          let (mark, count) ← bounds t.locals i scratch.size
+          let words := if chain then intermediate else scratch
+          let (mark, count) ← bounds t.locals i words.size
           let k := a.toNat / 4
-          unless off.toNat == output && a.toNat % 4 == 0 && mark ≤ k && k < count do
+          unless off.toNat == base && a.toNat % 4 == 0 && mark ≤ k && k < count do
             throw <| IO.userError "load outside pending interval"
           let .running after := next.expr | throw <| IO.userError "missing loaded word"
           let .i32 v :: _ := after.locals.values | throw <| IO.userError "empty load result"
-          unless scratch[k]? == some v do throw <| IO.userError "stale scratch word"
+          unless words[k]? == some v do throw <| IO.userError "stale scratch word"
           pending := some address
         reads := address :: reads
       | .instruction (.store32 off) =>
         let .i32 v :: .i32 a :: _ := t.locals.values | throw <| IO.userError "bad store"
         let address := a.toNat + off.toNat
         if chain && t.calls.isEmpty then throw <| IO.userError "wrapper store"
-        if chain && frames.isEmpty then
-          intermediate ← put intermediate base output address v
-        else
+        if frames.isEmpty then
           if let some i := slot then
-            let (mark, count) ← bounds t.locals i scratch.size
-            let k := (address - output) / 4
+            let high := if chain then intermediate.size else scratch.size
+            let (mark, count) ← bounds t.locals i high
+            let k := (address - base) / 4
             match pending with
             | some saved =>
               unless saved == address && mark ≤ k && k < count do
                 throw <| IO.userError "invalid write-back"
               pending := none
             | none =>
-              unless address == output + 4*count do throw <| IO.userError "invalid append"
+              unless address == base + 4*count do throw <| IO.userError "invalid append"
+        if chain && frames.isEmpty then
+          intermediate ← put intermediate base output address v
+        else
           scratch ← put scratch output stop address v
         writes := v.toNat :: address :: writes
       | .instruction _ => pure ()
@@ -163,9 +172,10 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (seed :
           -- Head is the top of the stack. Both returned words must survive
           -- the interpreter's own resumption of the wrapper.
           let [.i32 n, .i32 flag] := caller.locals.values | throw <| IO.userError "missing pair"
-          unless t.code.isEmpty && n.toNat ≤ intermediate.size do
+          unless t.code.isEmpty && pending.isNone && n.toNat ≤ intermediate.size do
             throw <| IO.userError "unexpected intermediate"
-          handoff := csv [flag.toNat, n.toNat]
+          retained := n.toNat
+          handoff := csv [flag.toNat, retained]
           exits := exits + 1  -- implicit end of producer
         else
           let .ret :: _ := t.code | throw <| IO.userError "expected consumer return"
@@ -189,8 +199,9 @@ private def measurePlugin (m : Wasm.Module) (readers limit output : Nat) (seed :
         | some (off, values) => toString off ++ "|" ++ csv (values.map UInt32.toNat)
       if pending.isSome then throw <| IO.userError "missing write-back"
       let final := c.store.wasm.mem
-      for i in [scratch.size:seed.size] do
-        unless final.read32 (output + 4*i).toUInt32 == seed[i]! do
+      let written := if chain then intermediate.size else scratch.size
+      for i in [written:seed.size] do
+        unless final.read32 (base + 4*i).toUInt32 == seed[i]! do
           throw <| IO.userError "changed scratch suffix"
       for (words,r) in sources.zipIdx do
         for (word,i) in words.zipIdx do
