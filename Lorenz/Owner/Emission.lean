@@ -49,11 +49,30 @@ instance (q : Emission) (xs : List Word) (v : Env) (μ : Rewrite) :
     Decidable (q.Agrees xs v μ) := by unfold Agrees; infer_instance
 
 def prepare (n : Quantity) (fs : List (String × Static.Kind)) (key : String)
-    (pos : Nat) (args : Args) (a : Symbol) (f : Stream.Func) : Option Emission := do
+    (pos : Nat) (args : Args) (a : Symbol) (f : Stream.Func)
+    (length : Quantity := .lit 0) : Option Emission := do
   if !a.original pos then none else
-    let m := Symbol.put (Symbol.names n fs a) s!"len({key})" (.lit 0)
+    let m := Symbol.put (Symbol.names n fs a) s!"len({key})" length
     let es ← Symbol.arguments m args
     return ⟨f,es,n.high⟩
+
+theorem prepare_ok {xs : List Word} {v : Env} {n : Quantity} (len : n.eval v = xs.length)
+    (μ : Rewrite) {fs : List (String × Static.Kind)} {key : String} {pos : Nat} {args : Args}
+    {a : Symbol} {f : Stream.Func} {length : Quantity} {q : Emission}
+    (ok : prepare n fs key pos args a f length = some q) :
+    Plan.read pos (a.eval xs v μ) = xs ∧
+      (args.run (Scalar.put (Plan.env fs (a.eval xs v μ)) s!"len({key})"
+        (BitVec.ofNat 32 (length.eval v)))).1 = q.words v ∧ f = q.func := by
+  unfold prepare at ok
+  split at ok
+  · contradiction
+  rename_i original
+  simp only [Bool.not_eq_true',Bool.not_eq_false] at original
+  simp only [Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+  obtain ⟨es,he,rfl⟩ := ok
+  have hw := Symbol.arguments_ok _ v _ he
+  rw [Symbol.values_put,Symbol.names_eval (μ := μ) len] at hw
+  exact ⟨Symbol.original_ok xs v μ pos a original,hw,rfl⟩
 
 end Emission
 end Lorenz.Owner

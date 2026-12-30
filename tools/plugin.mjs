@@ -528,15 +528,31 @@ function handlers(ports, table) {
 
 const guestFields = ['ops', 'frames', 'pages', 'bytes', 'locals', 'stack', 'control']
 
+function optionWord(options, flag) {
+  const at = options.indexOf(flag)
+  if (at !== options.lastIndexOf(flag)) throw Error('duplicate ' + flag)
+  return at < 0 ? undefined : parse(options[at + 1])
+}
+
+// An extension reads src. Its other input is just a length, preceded
+// by the source spare and followed by the destination spare on resume.
+function checkOwnerWords(quote, words) {
+  const limit = quote.ownerLimit, spare = quote.ownerMaxSpare
+  if (limit !== undefined && words[spare === undefined ? 3 : 4] > limit) {
+    throw Error('destination length exceeds the certified owner limit')
+  }
+  if (spare !== undefined && (words[3] > spare || (limit !== undefined && words[5] > spare))) {
+    throw Error('owner spare exceeds the certified resume limit')
+  }
+}
+
 // The checker emits only fixed keys and natural numbers. Fail closed if
 // an older checker is selected or JS cannot represent a bound exactly.
 function certify(binary, check, required) {
   // Interpret precisely the option strings passed to the checker.
   const options = Array.from(check.options, String)
   const words = requestedWords(options)
-  const at = options.indexOf('--resume')
-  if (at !== options.lastIndexOf('--resume')) throw Error('duplicate --resume')
-  const maxSpare = at < 0 ? undefined : parse(options[at + 1])
+  const maxSpare = optionWord(options, '--resume')
   const argv = ['certify', check.source, '-', '--lengths', required.join(','), '--quote-json', ...options]
   const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary, encoding: 'utf8' })
   if (result.error) throw result.error
@@ -569,11 +585,21 @@ function certify(binary, check, required) {
   if (quote.ownerMaxSpare !== maxSpare || (maxSpare !== undefined && !Object.hasOwn(quote, 'ownerABI'))) {
     throw Error('invalid owner resume certificate')
   }
-  if (Object.hasOwn(quote, 'ownerABI') &&
-      (quote.ports || quote.elementBytes === 1 || !['append-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) ||
-       !options.includes('--owner') || required.length !== 1 ||
-       !Number.isInteger(quote.wordCount) || quote.wordCount < (maxSpare === undefined ? 3 : 4))) {
-    throw Error('invalid owner certificate')
+  const extend = quote.ownerABI === 'extend-v1'
+  if (extend || quote.ownerLimit !== undefined) {
+    const limit = optionWord(options, '--upto')
+    if (!extend || limit === undefined || quote.ownerLimit !== limit || required[0] > limit) {
+      throw Error('invalid owner limit certificate')
+    }
+  }
+  if (Object.hasOwn(quote, 'ownerABI')) {
+    const minimum = maxSpare === undefined ? (extend ? 4 : 3) : (extend ? 6 : 4)
+    if (quote.ports || quote.elementBytes === 1 || !options.includes('--owner') || required.length !== 1 ||
+        !['append-v1', 'extend-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) ||
+        !Number.isInteger(quote.wordCount) || quote.wordCount < minimum) {
+      throw Error('invalid owner certificate')
+    }
+    if (words) checkOwnerWords(quote, words)
   }
   Object.freeze(quote.lengths)
   if (quote.ports) Object.freeze(quote.ports)
@@ -597,8 +623,8 @@ function prepare(bytes, check) {
 }
 
 function instantiate({ binary, required, quote }) {
-  // Append procedures only need the input length. Rewriting procedures
-  // need the initialized prefix on every admitted call.
+  // A unary append needs only the input length. Extensions read the
+  // source prefix and never receive the destination contents.
   const keepPrefix = quote && Object.hasOwn(quote, 'ownerABI') && quote.ownerABI === 'append-v1'
   const module = new WebAssembly.Module(binary)
   const imports = WebAssembly.Module.imports(module)
@@ -712,9 +738,7 @@ function instantiate({ binary, required, quote }) {
       if (quote?.words && !sameVector(words, quote.words)) {
         throw Error('word arguments differ from the certified request')
       }
-      if (quote?.ownerMaxSpare !== undefined && words[3] > quote.ownerMaxSpare) {
-        throw Error('owner spare exceeds the certified resume limit')
-      }
+      if (quote?.ownerABI) checkOwnerWords(quote, words)
       const callbacks = named ? handlers(services, publish) : [publish]
       const attempts = named ? [] : undefined
       const queries = lookup ? [] : undefined

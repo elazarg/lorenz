@@ -165,7 +165,7 @@ models, and [audits the axioms](tests/Audit.lean): only Lean's standard
 | You want to | Read |
 | --- | --- |
 | See every feature with commands to run | [Tour](docs/Tour.md) |
-| Process runtime input | [Plugins](docs/Plugins.md) and [owning procedures](docs/Owners.md) |
+| Process runtime input | [Plugins](docs/Plugins.md), [owning procedures](docs/Owners.md) and [two-array append](docs/OwnerAppend.md) |
 | Write a program | [Pools and procedures](docs/Pool.md), then the [library catalogue](lib/README.md) |
 | Understand the theory | [Model](docs/Model.md) |
 | Check the trust story | [Verification](docs/Verification.md) |

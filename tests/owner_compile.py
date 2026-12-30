@@ -229,7 +229,8 @@ def reject_unsupported(tmp):
     code = tmp / "limited.lorlib"
     for program, reason in (
         ("export y; proc y(array a) {} proc x(array a) {}", "unknown exported procedure"),
-        ("export x; proc x(array a, array b) {}", "one array followed by word arguments"),
+        ("export x; proc x(array a, array b) {}", "cannot lower"),
+        ("export x; proc x(array a, array b, array c) {}", "one or two arrays followed by word arguments"),
         ("export x; proc x(array a) returns (array a, array b) { array b; }", "array or (array | array)"),
         ("export x; proc x(array a, word n) {" +
          "reserve a n upto 1 { cancel a; } else {}\n"*9 + "}", "symbolic visits"),

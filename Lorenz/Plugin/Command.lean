@@ -501,7 +501,8 @@ private def quoteJson (e : Host) (client : Entry ⊕ Pipeline) (a : Build) (ns :
       let spare := match origin with
         | .fresh => ""
         | .resume n => ",\"ownerMaxSpare\":" ++ toString n
-      ",\"ownerABI\":\"" ++ kind.name ++ "\"" ++ spare
+      let limit := if kind == .extend then ",\"ownerLimit\":" ++ toString e.limit else ""
+      ",\"ownerABI\":\"" ++ kind.name ++ "\"" ++ limit ++ spare
   let memory := if a.packing == .bytes then ",\"elementBytes\":1" else ""
   let routes := if ports == {} then "" else
     ",\"ports\":[\"" ++ String.intercalate "\",\"" ports.names ++ "\"]"
@@ -527,6 +528,18 @@ private def targetEntry (ports : Ports) (lookup : Option Lookup.Spec) (client : 
   if json && e.usesWords && values.isNone then
     throw "--quote-json requires --words when an argument bounds scratch"
   let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths values
+  if let some (.extend,origin) := owner then
+    if let some ws := values then
+      let atLength := match origin with
+        | .fresh => 3
+        | .resume _ => 4
+      let some n := ws[atLength]? | throw "--words requires the destination length"
+      if n.toNat > e.limit then
+        throw s!"--words destination length {n.toNat} exceeds --upto limit {e.limit}"
+      if let .resume bound := origin then
+        let some spare := ws[5]? | throw "--words requires spare after the destination length"
+        if spare.toNat > bound then
+          throw s!"--words destination spare {spare.toNat} exceeds --resume limit {bound}"
   let resume ← match owner with
     | some (_, .resume bound) => do
       if let some ws := values then

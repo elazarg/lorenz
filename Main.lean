@@ -55,7 +55,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz compile FILE NEW.wasm [OPTIONS]     write a checked standalone WebAssembly module",
   "lorenz certify FILE MODULE.wasm [CAPS]     check bytes independently against the source",
   "For certify, use - in place of MODULE.wasm to read the bytes from standard input.",
-  "Use --owner PROC --upto MAX_INPUT to compile an exported procedure on a dense array.",
+  "Use --owner PROC --upto MAX_INPUT to compile a procedure on one or two dense arrays.",
   "Add --resume MAX_SPARE for an owner with spare capacity.",
   "For --resume, give --words CSV as fuel,space,depth,spare followed by procedure arguments.",
   "Use --packed to store byte inputs and checked byte outputs in a single-stage plugin.",

@@ -10,7 +10,7 @@ the delivered data and the complete gate receipt, including retries.
 namespace Lorenz.Owner
 open Scalar Static Store Loan.Measured
 
-private theorem fresh (keys : List String) (safe : keys.all safeName)
+theorem fresh (keys : List String) (safe : keys.all safeName)
     (xs args : List Scalar.Word) (fuel space depth : Scalar.Word)
     (arity : keys.length = args.length) :
     fetch (register keys xs fuel space depth args) = fun _ => 0 := by
@@ -35,7 +35,7 @@ private theorem fresh (keys : List String) (safe : keys.all safeName)
   rw [miss]
   rfl
 
-private theorem same_spare (o : Origin) {v w : Env}
+theorem same_spare (o : Origin) {v w : Env}
     (same : ∀ k, safeName k → v k = w k) : o.spare.eval v = o.spare.eval w := by
   cases o with
   | fresh => rfl
@@ -43,7 +43,7 @@ private theorem same_spare (o : Origin) {v w : Env}
     simp only [Origin.spare,Quantity.eval_cap,Quantity.eval_read,Expr.eval,Expr.run,
       same "$spare" (by decide)]
 
-private theorem initial_eq (xs : List Scalar.Word) {v w : Env}
+theorem initial_eq (xs : List Scalar.Word) {v w : Env}
     (same : ∀ k, safeName k → v k = w k) (μ : Rewrite)
     (keys : List String) (safe : keys.all safeName) (o : Origin) :
     (initial keys o).eval xs v μ = (initial keys o).eval xs w := by

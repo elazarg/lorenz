@@ -67,6 +67,7 @@ def main : IO Unit := do
   for file in ["embedded.py", "source.py", "contracts.py", "owners.py", "owner_compile.py", "owner_host.py",
       "owner_transform.py", "owner_transform_host.py", "owner_stream.py", "owner_stream_host.py",
       "owner_swap.py", "owner_swap_host.py", "owner_resume.py", "owner_resume_host.py",
+      "owner_extend.py", "owner_extend_host.py",
       "library.py", "insert.py", "stack.py",
       "extents.py", "drain.py", "duet.py", "named.py", "log.py", "pop.py", "graph.py",
       "profile.py", "quotas.py", "portable_outputs.py", "debits.py", "growth.py", "plugins.py",

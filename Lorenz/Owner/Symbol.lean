@@ -42,6 +42,8 @@ structure Rewrite where
   size : ∀ ws, (apply ws).length = ws.length
   /-- Words supplied to an allocating stream's prepaid write. -/
   read : Nat → Word := fun _ => 0
+  /-- An untouched prefix kept by the caller throughout a second owner's scan. -/
+  saved : Nat → Word := fun _ => 0
 
 def Rewrite.keep : Rewrite := { apply := id, size := fun _ => rfl }
 
@@ -51,12 +53,18 @@ def Rewrite.output (μ : Rewrite) (v : Env) : List Word :=
 @[simp] theorem Rewrite.output_length (μ : Rewrite) (v : Env) :
     (μ.output v).length = (v "$width").toNat := by simp [output]
 
+def Rewrite.prefix (μ : Rewrite) (n : Nat) : List Word := (List.range n).map μ.saved
+
+@[simp] theorem Rewrite.prefix_length (μ : Rewrite) (n : Nat) :
+    (μ.prefix n).length = n := by simp [Rewrite.prefix]
+
 inductive Symbol where
   | atom (x : Quantity)
   | words (runs : Runs)
   | changed (tail : List Word)
   | empty
   | emitted
+  | retained (length : Quantity) (extended : Bool)
   | pair (x y : Symbol)
   | inl (x : Symbol)
   | inr (x : Symbol)
@@ -70,6 +78,8 @@ def eval (xs : List Word) (v : Env) (a : Symbol) (μ : Rewrite := .keep) : Fact.
   | .changed tail => .words (μ.apply (xs ++ tail))
   | .empty => .words []
   | .emitted => .words (μ.output v)
+  | .retained len extra => .words (if extra then μ.prefix (len.eval v) ++ μ.output v
+      else μ.prefix (len.eval v))
   | .pair a b => .pair (eval xs v a μ) (eval xs v b μ)
   | .inl x => .inl (eval xs v x μ)
   | .inr x => .inr (eval xs v x μ)
@@ -79,6 +89,7 @@ def amount (n : Quantity) : Symbol → Quantity
   | .words rs => Runs.size n rs
   | .changed tail => n.add (.lit tail.length)
   | .emitted => .read (.var "$width")
+  | .retained len extra => if extra then len.add (.read (.var "$width")) else len
   | _ => .lit 0
 
 def first : Symbol → Symbol
@@ -94,6 +105,7 @@ variable {xs : List Word} {v : Env} {n : Quantity} {μ : Rewrite}
 theorem amount_eval (len : n.eval v = xs.length) (a : Symbol) :
     (a.amount n).eval v = (a.eval xs v μ).get [] := by
   cases a <;> simp [amount,eval,Fact.Tree.get,Runs.size_eval,len,μ.size,Expr.eval,Expr.run]
+  split <;> simp [Expr.eval,Expr.run]
 
 private theorem first_get (a : Symbol) :
     (a.first.eval xs v μ).get [] = (a.eval xs v μ).get [.fst] := by

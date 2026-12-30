@@ -29,8 +29,8 @@ function prefix(state) {
   return state.data.words
 }
 
-function reader(state, rewrite) {
-  if (!rewrite) return state.data // append-v1 only asks for length
+function reader(state, abi) {
+  if (abi === 'append-v1') return state.data // only asks for length
   if (!state.data.previous) return state.data.words
   // The transport gate checks length before it reads any elements.
   return new Proxy(state.data, {get(data, key) {
@@ -38,7 +38,7 @@ function reader(state, rewrite) {
   }})
 }
 
-function handle(data, offer = null) {
+function handle(data, capacity) {
   const owner = Object.freeze({
     get length() { return current(this).data.length },
     get capacity() { return current(this).capacity },
@@ -52,8 +52,7 @@ function handle(data, offer = null) {
     }
   })
   owners.set(owner, {
-    data, capacity: offer?.capacity ?? data.length,
-    fresh: offer === null, busy: false
+    data, capacity: capacity ?? data.length, fresh: capacity === undefined, busy: false
   })
   return owner
 }
@@ -99,21 +98,38 @@ export function composeUsage(previous, next) {
   })
 }
 
-// A rewrite-v2 return can retain the original input. These reports
-// contain just the eight metadata words and use tags 4 through 6.
+// Only append-v1 puts its metadata first. Extend also returns just the
+// suffix. A rewrite-v2 footer with tag 4 through 6 retains the input.
 function decode(packet, state, abi) {
-  const rewrite = abi !== 'append-v1'
-  const [code, capacity, s, sr, c, cr, f, fr] = rewrite ? packet.slice(-8) : packet
+  const header = abi === 'append-v1'
+  const suffix = header || abi === 'extend-v1'
+  const [code, capacity, s, sr, c, cr, f, fr] = header ? packet : packet.slice(-8)
   const retain = abi === 'rewrite-v2' && code >= 4
   const arm = retain ? code - 4 : code
-  const words = retain ? prefix(state) : Object.freeze(rewrite ? packet.slice(0, -8) : packet.slice(8))
-  const initialized = rewrite ? words.length : state.data.length + words.length
+  const words = retain ? prefix(state) : Object.freeze(header ? packet.slice(8) : packet.slice(0, -8))
+  const initialized = suffix ? state.data.length + words.length : words.length
   if (packet.length < 8 || arm > 2 || (retain && packet.length !== 8) || capacity < initialized) {
     throw Error('invalid owner report')
   }
   const usage = Object.freeze({steps: gate(s, sr), cells: gate(c, cr), frames: gate(f, fr)})
   const tag = ['array', 'left', 'right'][arm]
-  return Object.freeze({tag, capacity, usage, [rewrite ? 'data' : 'suffix']: words})
+  return Object.freeze({tag, capacity, usage, [suffix ? 'suffix' : 'data']: words})
+}
+
+// Capturing the handles once prevents changes to the caller's array
+// during the request from redirecting the move.
+function pair(input) {
+  if (!Array.isArray(input) || input.length !== 2) throw TypeError('expected [destination, source] owners')
+  const dst = Object.getOwnPropertyDescriptor(input, 0)?.value
+  const src = Object.getOwnPropertyDescriptor(input, 1)?.value
+  if (dst === src) throw Error('destination and source owners must be distinct')
+  return [dst, src]
+}
+
+function privateWords(dst, src, resumed) {
+  const spare = x => x.capacity - x.data.length
+  if (!src) return resumed ? [spare(dst)] : []
+  return resumed ? [spare(src), dst.data.length, spare(dst)] : [dst.data.length]
 }
 
 function replacementPath(path) {
@@ -124,8 +140,8 @@ function replacementPath(path) {
   return path
 }
 
-// Certify at a fixed length. Supplying resume, even zero, requires a
-// returned handle. Its actual spare is private and may vary between calls.
+// Certify at a fixed reader length. An extension takes [dst, src] and
+// reads only src. Supplying resume, even zero, requires returned handles.
 // The logical request is [fuel, space, depth, ...procedureWords]. Each run
 // takes a fresh outer grant {steps, cells, frames, calls}, defaulting to the quote.
 export function loadOwner(bytes, source, {name, upto, length, resume, replace = [], same = false}) {
@@ -144,28 +160,42 @@ export function loadOwner(bytes, source, {name, upto, length, resume, replace = 
   const {quote} = execute
   // loadCertified validates the ABI name when present.
   if (!Object.hasOwn(quote, 'ownerABI')) throw Error('expected a certified owner procedure')
-  const rewrite = quote.ownerABI !== 'append-v1'
+  const abi = quote.ownerABI
+  const resumed = resume !== undefined
   let active = false
   function run(input, request, outer = quote.source, publish = () => true) {
     if (active) throw Error('cannot reenter this plugin instance')
-    const state = current(input)
-    if (resume === undefined && !state.fresh) throw Error('compact the returned owner before staging it again')
-    if (resume !== undefined && state.fresh) throw Error('resume requires a returned owner')
-    active = state.busy = true
+    active = true
+    let states = []
     try {
+      const inputs = abi === 'extend-v1' ? pair(input) : [input]
+      states = inputs.map(current)
+      for (const state of states) {
+        if (!resumed && !state.fresh) throw Error('compact the returned owner before staging it again')
+        if (resumed && state.fresh) throw Error('resume requires a returned owner')
+        state.busy = true
+      }
+      const [dst, src] = states
       const args = [outer.steps, outer.cells, outer.frames, outer.calls, ...request]
-      if (resume !== undefined) args.splice(7, 0, state.capacity - state.data.length)
+      args.splice(7, 0, ...privateWords(dst, src, resumed))
       let offer = null
-      const receipt = execute(reader(state, rewrite), args, packet => {
-        offer = decode(packet, state, quote.ownerABI)
+      const receipt = execute(reader(src ?? dst, abi), args, packet => {
+        offer = decode(packet, dst, abi)
         return publish(offer)
       })
-      if (receipt.status !== 4) return Object.freeze({...receipt, offer, owner: null})
-      const owner = handle(rewrite ? chunk(offer.data) : chunk(offer.suffix, state.data), offer)
-      owners.delete(input)
-      return Object.freeze({...receipt, offer, owner, regrant: regrant(args, offer.usage)})
+      const result = {...receipt, offer, owner: null}
+      if (src) result.source = null
+      if (receipt.status === 4) {
+        const data = offer.suffix ? chunk(offer.suffix, dst.data) : chunk(offer.data)
+        result.owner = handle(data, offer.capacity)
+        if (src) result.source = handle(src.data, src.capacity)
+        result.regrant = regrant(args, offer.usage)
+        for (const owner of inputs) owners.delete(owner)
+      }
+      return Object.freeze(result)
     } finally {
-      active = state.busy = false
+      for (const state of states) state.busy = false
+      active = false
     }
   }
   return Object.freeze(Object.assign(run, {quote}))

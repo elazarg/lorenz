@@ -98,14 +98,14 @@ theorem Plan.paths_ok (p : Plan) (a : Symbol) (s : Space) {r : Leaf}
     rw [paths] at ok
     rw [ok] at eq
     exact eq.symm
-  | case29 spare rs s safe =>
+  | case29 spare _ _ safe | case41 spare _ _ safe =>
     simp only [paths,safe,ite_true,Paths.pick,Option.some.injEq] at ok
     subst r
     have read : BitVec.ofNat 32 (spare.eval v) = spare.emit.eval v := by
       rw [← Quantity.emit_ok safe v,BitVec.ofNat_toNat]
       rfl
     simp only [Plan.eval,Symbol.eval,Leaf.eval,read,Quantity.eval_read,Charges.eval_zero]
-  | case30 | case31 => simp [paths, *, Paths.pick] at ok
+  | case30 | case31 | case42 => simp [paths, *, Paths.pick] at ok
   | case32 f fs key args spare rs a s q h =>
     simp only [paths, h, Paths.pick] at ok
     split at ok
@@ -125,27 +125,30 @@ theorem Plan.paths_ok (p : Plan) (a : Symbol) (s : Space) {r : Leaf}
   | case34 | case35 =>
     cases ok
     simp [Symbol.eval,Plan.eval,Leaf.eval,Runs.size_eval,len,Store.release]
-  | case37 => simp [paths, *, Paths.pick] at ok
+  | case37 | case39 => simp [paths, *, Paths.pick] at ok
   | case38 f fs key pos args limit a s q h =>
     simp only [paths, h, Paths.pick] at ok
     split at ok
     · rename_i paid
       have proof := Paths.produce_ok paid a args.cost limit s
       rw [ok] at proof
-      unfold Emission.prepare at h
-      split at h
-      · contradiction
-      rename_i original
-      simp only [Bool.not_eq_true',Bool.not_eq_false] at original
-      simp only [Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at h
-      obtain ⟨es,he,rfl⟩ := h
-      have hw := Symbol.arguments_ok _ v _ he
-      rw [Symbol.values_put,Symbol.names_eval (μ := μ) len,Quantity.eval_lit] at hw
-      simp only [Symbol.eval,Plan.eval,List.length_nil,Quantity.eval_lit,
-        Symbol.original_ok xs v μ pos a original,hw]
+      obtain ⟨read,words,func⟩ := Emission.prepare_ok len μ h
+      rw [Quantity.eval_lit] at words
+      simp only [Symbol.eval,Plan.eval,List.length_nil,Quantity.eval_lit,read,words,func]
       exact proof.symm
     · contradiction
-  | case39 => simp only [paths, *, Paths.pick,reduceCtorEq] at ok
+  | case40 f fs key pos args limit spare d a s q h =>
+    simp only [paths, h, Paths.pick] at ok
+    split at ok
+    · rename_i paid
+      have proof := Paths.extend_ok paid d spare a args.cost limit s
+      rw [ok] at proof
+      obtain ⟨read,words,func⟩ := Emission.prepare_ok len μ h
+      simp only [Symbol.eval,Plan.eval,Bool.false_eq_true,ite_false,Rewrite.prefix_length,
+        read,words,func]
+      exact proof.symm
+    · contradiction
+  | case43 => simp only [paths, *, Paths.pick,reduceCtorEq] at ok
   | _ => cases ok; rfl
 
 end Lorenz.Owner

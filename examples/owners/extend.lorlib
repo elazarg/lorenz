@@ -1,0 +1,30 @@
+export filterAppend, cacheReadings;
+
+stream selectReadings(mut array dst, array readings, word threshold) steps infer {
+  for x in readings {
+    if x >= threshold { emit dst x; }
+  }
+}
+
+// A batch can add at most four readings. Keep both owners unchanged
+// when more qualify or there is too little room for the reservation.
+proc filterAppend(array dst, array src, word threshold)
+    returns ((array | array) dst, array src)
+    ensures src.contents == src.contents
+    ensures src.spare == src.spare
+    ensures dst.right.contents == dst.contents
+    ensures dst.right.spare == dst.spare {
+  call selectReadings(dst, src, threshold) upto 4 {
+    left dst array;
+  } else {
+    right dst array;
+  }
+}
+
+// A best-effort cache needs no success tag. The update is still atomic.
+proc cacheReadings(array dst, array src, word threshold)
+    returns (array dst, array src)
+    ensures src.contents == src.contents
+    ensures src.spare == src.spare {
+  call selectReadings(dst, src, threshold) upto 4 {} else {}
+}

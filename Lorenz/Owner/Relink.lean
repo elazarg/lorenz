@@ -38,12 +38,6 @@ def relink (s : Rebuilt files provider key) (name : String) (limit : Nat) (o : O
     throw s!"owner return format changed from {a.build.format.name} to {b.build.format.name}"
   throw s!"cannot preserve signature, budget or postconditions of owning procedure '{name}'"
 
-private theorem Artifact.shape {p : Procedure} (a : Artifact p limit o) :
-    a.entry.provider.readers.length = 1 ∧ a.entry.provider.params.length = 3 + (o.keys a.keys).length := by
-  unfold entry
-  cases a.code <;> refine ⟨rfl,?_⟩ <;>
-    simp only [Lowering.entry,Script.entry,Script.provider,transform,params,List.length_cons] <;> omega
-
 namespace Relink
 
 theorem admission {strict : Bool} (r : Relink s name limit o strict) (n : Nat) (budget : Budget) :
@@ -53,30 +47,30 @@ theorem admission {strict : Bool} (r : Relink s name limit o strict) (n : Nat) (
 theorem keys {strict : Bool} (r : Relink s name limit o strict) :
     r.after.build.keys = r.before.build.keys := by
   have args := (Procedure.replaces_sound r.contract).2.1
-  exact Option.some.inj (r.after.build.layoutOk.symm.trans
-    ((congrArg arguments args).trans r.before.build.layoutOk))
+  have h : r.after.build.format.arguments r.after.proc.params = some r.after.build.keys :=
+    r.after.build.layoutOk
+  rw [← r.format,args] at h
+  exact Option.some.inj (h.symm.trans r.before.build.layoutOk)
 
-theorem identical (r : Relink s name limit o true) (xs args : List Word)
-    (arity : r.before.build.keys.length = args.length)
-    (fuel space depth spare : Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :
-    r.before.build.entry.run [xs] (fuel::space::depth::o.words spare args) b calls host =
-      r.after.build.entry.run [xs] (fuel::space::depth::o.words spare args) b calls host := by
-  obtain ⟨one,count⟩ := r.before.build.shape
-  exact (r.same rfl).run _ _ _ _ _ one.symm (by simp only [count,o.arity spare arity,List.length_cons]; omega)
+theorem identical (r : Relink s name limit o true) (x : Invocation)
+    (arity : r.before.build.keys.length = x.args.length)
+    (b : Budget) (calls : Nat) (host : List Word → Bool) :
+    r.before.build.entry.run [x.input] (r.before.build.format.words o x) b calls host =
+      r.after.build.entry.run [x.input] (r.after.build.format.words o x) b calls host := by
+  rw [← r.format]
+  exact (r.same rfl).run _ _ _ _ _ r.before.build.shape.1.symm (r.before.build.count x arity)
 
-/-- The strict check covers the owner's exact usage, including
-denials, before any transport or publication quota is chosen. -/
-theorem request_eq (r : Relink s name limit o true) (xs args : List Word)
-    (arity : r.before.build.keys.length = args.length)
-    (fuel space depth spare : Word) (room : spare.toNat ≤ o.bound) (len : xs.length ≤ limit) (fits : xs.length < 2^32) :
-    r.before.build.request xs args arity fuel space depth spare =
-      r.after.build.request xs args ((congrArg List.length r.keys).trans arity) fuel space depth spare := by
-  obtain ⟨one,count⟩ := r.before.build.shape
-  have raw := (r.same rfl).offer [xs] (fuel::space::depth::o.words spare args) one.symm
-    (by change _ = r.before.build.entry.provider.params.length; simp only [count,o.arity spare arity,List.length_cons]; omega)
-  have left := r.before.build.offer xs args arity fuel space depth spare room len fits
-  have right := r.after.build.offer xs args ((congrArg List.length r.keys).trans arity)
-    fuel space depth spare room len fits
+/-- Strict comparison covers both returned owners and the exact usage,
+including denials before a publication quota is chosen. -/
+theorem request_eq (r : Relink s name limit o true) (x : Invocation)
+    (arity : r.before.build.keys.length = x.args.length) (valid : x.Valid limit o)
+    (len : x.input.length ≤ limit) :
+    r.before.build.request x arity =
+      r.after.build.request x ((congrArg List.length r.keys).trans arity) := by
+  have raw := (r.same rfl).offer [x.input] (r.before.build.format.words o x)
+    r.before.build.shape.1.symm (r.before.build.count x arity)
+  have left := r.before.build.offer x arity valid len
+  have right := r.after.build.offer x ((congrArg List.length r.keys).trans arity) valid len
   simp only [Plugin.Entry.service] at raw
   rw [raw,r.format,right] at left
   exact Option.map_injective (fun _ _ h => Option.some.inj h) left.symm

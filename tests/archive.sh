@@ -86,3 +86,11 @@ assert.equal(r.offer.tag, 'left')
 assert.deepEqual(r.owner.read(), [42, 0, 0, 7, 0, 1])
 assert.equal(r.spent, 1)
 JS
+
+run_bundled ./lorenz compile lib/append.lorlib join.wasm --owner appendAll --upto 4096 --pages 1
+run_bundled ./lorenz compile examples/owners/extend.lorlib filter.wasm \
+  --owner filterAppend --upto 4096 --pages 1 --resume 1
+run_bundled "$node" examples/owners/extend.mjs join.wasm filter.wasm > pair.txt
+grep -Fq '"cells":12,"status":4,"tag":"right","used":22,"credits":1' pair.txt
+grep -Fq '"cells":13,"status":1,"credits":0' pair.txt
+grep -Fq '"dst":[1,2,3,7,8,8],"src":[7,8],"remaining":[0,13,2]' pair.txt

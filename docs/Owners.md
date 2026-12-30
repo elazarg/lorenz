@@ -1,5 +1,8 @@
 # Compile an owning procedure
 
+To copy or filter a second owned array into an existing destination,
+see [Append one owned array to another](OwnerAppend.md).
+
 The [direct log](../examples/log/direct.lorlib) takes an array, a count
 and a sample. It tries to append that many copies of the sample. The
 [buffered provider](../examples/log/buffered.lorlib) keeps a temporary
@@ -410,8 +413,10 @@ in both cases.
 
 ## Compiler boundary
 
-`--owner` selects an exported procedure with one leading array, zero
-or more word parameters and one array or `(array | array)` result.
+`--owner` selects an exported procedure. The single-owner forms take
+one leading array, zero or more word parameters and one array or
+`(array | array)` result. The [two-owner form](OwnerAppend.md) adds a
+read-only source array after the destination and returns it unchanged.
 The [source witness](../Lorenz/Owner/Witness.lean) follows the actual
 typed operations, including supported nested procedure calls. The
 [generator](../Lorenz/Owner/Export.lean) first tries an append-only
@@ -459,4 +464,8 @@ python3 -B tests/owner_stream.py
 python3 -B tests/owner_stream_host.py
 python3 -B tests/owner_swap.py
 python3 -B tests/owner_swap_host.py
+python3 -B tests/owner_resume.py
+python3 -B tests/owner_resume_host.py
+python3 -B tests/owner_extend.py
+python3 -B tests/owner_extend_host.py
 ```

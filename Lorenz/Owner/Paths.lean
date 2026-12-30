@@ -103,6 +103,30 @@ def produce (q : Emission) (rest : Symbol) (argsCost limit : Nat) (s : Space) : 
       (.done (.inr old) (pass.seq decline).invoke))
     (.done (.inr old) pass.invoke)
 
+/-- The destination prefix stays with the caller. A resize needs space
+for the new allocation before refunding the old capacity. -/
+def extend (q : Emission) (d spare : Quantity) (rest : Symbol) (argsCost limit : Nat)
+    (s : Space) : Paths :=
+  let pass := (Charges.tick (.lit argsCost)).seq (.tick q.steps)
+  let decline := fun (charge : Charges) =>
+    let old := Symbol.pair (.pair (.atom spare) (.retained d false)) rest
+    Paths.done (.inr old) charge.invoke
+  let accept := fun (remaining : Quantity) (charge : Charges) =>
+    let buf := Symbol.pair (.atom remaining) (.retained d true)
+    let out := Symbol.pair (.atom Emission.value) (.pair buf rest)
+    Paths.done (.inl out) (pass.seq (charge.seq pass)).invoke
+  let cap := d.add spare
+  let size := d.add q.width
+  let c := size.max (cap.add cap)
+  let draw := (Quantity.lit 2).add q.width
+  choose q.width (.lit limit)
+    (choose q.width spare
+      (accept (spare.sub q.width) (.tick draw))
+      (choose (s.threshold c) s.grant
+        (accept (c.sub size) ⟨⟨draw.add d,.lit 0⟩,⟨c,cap⟩,.zero⟩)
+        (decline (pass.seq ⟨⟨draw.add d,q.width.add d⟩,.zero,.zero⟩))))
+    (decline pass)
+
 end Paths
 
 def scalar : Expr → Quantity
@@ -176,6 +200,14 @@ def Plan.paths (n : Quantity) : Plan → Symbol → Space → Paths
     match Emission.prepare n fs key pos args a f with
     | none => .unsupported
     | some q => .measure q (.produce q a args.cost limit s)
+  | .stream f fs key pos args limit, .pair (.pair (.atom spare) (.retained d false)) a, s =>
+    match Emission.prepare n fs key pos args a f d with
+    | none => .unsupported
+    | some q => .measure q (.extend q d spare a args.cost limit s)
+  | .snapshot, .pair (.atom spare) (.retained d false), _ =>
+    if spare.safe then
+      .done (.pair (.pair (.atom spare) (.retained d false)) (.atom (.read spare.emit))) .zero
+    else .unsupported
   | _, _, _ => .unsupported
 
 end Lorenz.Owner
