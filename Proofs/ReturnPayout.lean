@@ -39,6 +39,7 @@ theorem price (fast once : Bool) (n p : Nat) (args : List Word) :
   have middle : (FramedPayout.chain fast once).last.provider.widthAt [n,p] = n := by omega
   rw [shape]
   simp [Pipeline.quote,Pipeline.amounts,Pipeline.stages,cut,width,readers,middle,
+    Entry.transferSteps,(FramedPayout.chain fast once).direct.1,(FramedPayout.chain fast once).direct.2,
     Entry.handoffWidth,(FramedPayout.chain fast once).plain,
     (FramedPayout.chain fast once).terminal,uncapped,
     Pipeline.Scratch.single,Pipeline.Scratch.prepend,

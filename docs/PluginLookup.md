@@ -40,16 +40,16 @@ src=examples/plugins/allowance.lor
 wasm=$(mktemp -d)/allowance.wasm
 "$LORENZ" compile "$src" "$wasm" --pages 1 --lengths 6 --words 4400
 "$LORENZ" trace "$src" --wasm "$wasm" 501,2500,733,1200,501,700 \
-  2109 30 1 3 4400 --lookup 501=3500,733=1200
+  1101 30 1 3 4400 --lookup 501=3500,733=1200
 ```
 
 The guest asks for 501 and 733, then publishes `[501,3200,300,733,1200,0]`.
-This path uses 538 source steps, 18 cells and 1,197 guest instructions.
+This path uses 538 source steps, 18 cells and 1,209 guest instructions.
 Each lookup or publication spends one credit from the same `Calls` grant.
 
 | Change to the request | Result | Credits spent |
 | --- | --- | ---: |
-| Grant 2,108 steps | Budget denied, status 0 | 0 |
+| Grant 1,100 steps | Budget denied, status 0 | 0 |
 | Change the control to 4,401 | Invalid batch, status 1 | 0 |
 | Grant just two credits | Both queries succeed, no credit to publish, status 2 | 2 |
 | Leave 733 out of the table | Missing key, status 5 | 2 |
@@ -71,7 +71,7 @@ import {loadCertified} from './tools/plugin.mjs'
 
 const limits = new Map([[501,3500], [733,1200]])
 const run = loadCertified(readFileSync(process.argv[3]), process.argv[2],
-  [6], ['--words','4400','--pages','1','--request-ops','2222'])
+  [6], ['--words','4400','--pages','1','--request-ops','2234'])
 const {steps,cells,frames,calls} = run.quote.source
 const receipt = run([501,2500,733,1200,501,700], [steps,cells,frames,calls,4400], {
   limits: id => limits.get(id) ?? null,
@@ -103,9 +103,14 @@ filled prefix and can [publish to a backup](PluginDelivery.md).
 The deployment in this example fits one page for all 512 input words.
 It can spend up to 256 credits on lookups and one on publication.
 For six words the producer reserves 12 output words. At most four
-complete records fit, so the request quote is five credits and 2,222
-guest instructions. The source gate still reserves one shape check
-and four steps per declared record. It charges only executed work.
+complete records fit, so the request quote is five credits and 2,234
+guest instructions. The source gate adds one step for the shape check
+and four per possible record. Here that adds 17 steps, bringing the
+total to 1,101. Only executed work is charged.
+
+For a handoff of at most `w` words, the lookup reserves
+`1 + 4 × min(limit, floor(w / stride))` steps. A checked word argument
+can reduce `w`. Without that argument the quote covers all its values.
 
 The [compiled proof](../Proofs/Allowance.lean) and
 [policy theorem](../Proofs/AllowancePolicy.lean) cover all inputs and

@@ -11,6 +11,8 @@ scratch widths use that same limit, before the first input read.
 namespace Lorenz.Library.CountTopK
 open Plugin Scalar Lorenz.Stream
 
+private theorem direct : pipeline.first.transfer = none := by kernel_rfl
+
 def candidates (n : Nat) (p : Word) := min (min n 512) p.toNat
 
 def stepsFor (n : Nat) (p : Word) :=
@@ -30,7 +32,7 @@ theorem price (n : Nat) (p : Word) :
   have width : TopK.chain.first.provider.widthAt [n] = min n 512 := by omega
   rw [shape]
   simp [Pipeline.quote, Pipeline.amounts, Pipeline.stages, Pipeline.Scratch.two,
-    Entry.handoffWidth, provider, index, TopK.chain.terminal, cut, width, stepsFor, candidates]
+    Entry.transferSteps, direct, Entry.handoffWidth, provider, index, TopK.chain.terminal, cut, width, stepsFor, candidates]
   simp [candidates] at last
   constructor <;> omega
 
@@ -38,7 +40,7 @@ theorem length_price (n : Nat) : pipeline.quote [n] [] = TopK.chain.quote [n] :=
   obtain ⟨shape,provider,index,_⟩ := signature
   rw [shape]
   simp [Pipeline.quote,Pipeline.amounts,Pipeline.stages,Pipeline.Scratch.two,
-    Entry.handoffWidth,provider,index,Chain.quote,Chain.cut]
+    Entry.transferSteps,direct,Entry.handoffWidth,provider,index,Chain.quote,Chain.cut]
   omega
 
 private theorem flat : pipeline.caps = [] := by kernel_rfl

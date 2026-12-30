@@ -18,6 +18,8 @@ structure Chain where
   /-- This two-pass view prices the intermediate from reader lengths alone. -/
   plain : first.wordIndex = none
   terminal : last.wordIndex = none
+  /-- A chain models two ordinary passes with a direct handoff. -/
+  direct : first.transfer = none ∧ last.transfer = none
 
 namespace Chain
 

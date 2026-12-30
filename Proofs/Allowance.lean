@@ -34,32 +34,32 @@ theorem action (batch : List Word) (control : Word) (calls : Nat)
   have send (ys : List Word) :
       Lookup.send (.last last) [] [] ys = ((report ys).map Publication.offer).getD .invalid := by
     rw [Lookup.send,Pipeline.offer,report_offer last last_provider]
-  simp only [pipeline,Lookup.action,reads,params,Delivery.offer_entry,List.take_succ_cons,
-    List.take_zero,List.drop_succ_cons,List.drop_zero,group_offer first first_provider,model]
+  simp only [pipeline,Lookup.action,reads,params,List.take_succ_cons,
+    List.take_zero,List.drop_succ_cons,List.drop_zero,group_offer pricedFirst first_provider,model]
   cases group batch control with
   | none => rfl
   | some rows =>
     simp only [Lookup.after,send]
     cases (Lookup.fill spec lookup rows calls).result <;> rfl
 
-/-- The query reserve is a constant part of the step allowance.
+/-- Reserve one shape check and four steps per complete triple that
+fits the handoff, capped at the service limit of 256 records.
 The intermediate and final scratch reservations each cost two cells per
 input word, in addition to the original sample. -/
 abbrev Funded (n : Nat) (b : Budget) : Prop :=
-  n ≤ 512 ∧ n * (21*n + 48) + 1065 ≤ b.steps ∧ 5*n ≤ b.cells ∧ 1 ≤ b.frames
+  n ≤ 512 ∧ n * (21*n + 48) + 41 + 4 * min 256 (2*n / 3) ≤ b.steps ∧ 5*n ≤ b.cells ∧ 1 ≤ b.frames
 
 theorem price (n : Nat) (control : Word) :
-    pipeline.quote [n] [control] = ⟨n * (21*n + 48) + 1065, 5*n, 1⟩ := by
+    pipeline.quote [n] [control] = ⟨n * (21*n + 48) + 41 + 4 * min 256 (2*n / 3), 5*n, 1⟩ := by
   obtain ⟨_,_,reads,_,_,_,_,_,front,back⟩ := signature
   have p := (prices n).1
   have q := (prices (2*n)).2
   simp [Entry.quote] at p q
-  have width : first.provider.widthAt [n] = 2*n := by omega
-  have reserve : spec.reserve = 1025 := rfl
+  have width : pricedFirst.provider.widthAt [n] = 2*n := by omega
+  have transfer (k : Nat) : pricedFirst.transferSteps k = 1 + 4 * min 256 (k / 3) := rfl
   rw [pipeline]
-  simp only [Pipeline.quote,Pipeline.amounts,Pipeline.stages,reads,Delivery.handoff_entry,
-    Delivery.costAt_entry,Pipeline.Scratch.two]
-  simp [Entry.handoffWidth,front,back,width,reserve]
+  simp only [Pipeline.quote,Pipeline.amounts,Pipeline.stages,reads,transfer,Pipeline.Scratch.two]
+  simp [Entry.handoffWidth,front,back,width]
   have collapse : n * (max 18 (21*n + 13) + 9) = n * (21*n + 22) := by
     by_cases z : n = 0
     · simp [z]
@@ -90,12 +90,12 @@ theorem usage (batch : List Word) (control : Word) (b : Budget) (calls : Nat)
     (lookup : Lookup.Host) (host : Delivery.Host) :
     let n := batch.length
     let u := Lookup.usage spec {} pipeline [batch] [control] b calls lookup host
-    u.Fits b ∧ u.steps.peak ≤ n * (21*n + 48) + 1065 ∧ u.cells.peak ≤ 5*n ∧
-      u.frames.peak ≤ 1 ∧ u.remaining b = ⟨b.steps - u.steps.peak,b.cells,b.frames⟩ := by
+    u.Fits b ∧ u.steps.peak ≤ n * (21*n + 48) + 41 + 4 * min 256 (2*n / 3) ∧
+      u.cells.peak ≤ 5*n ∧ u.frames.peak ≤ 1 ∧
+      u.remaining b = ⟨b.steps - u.steps.peak,b.cells,b.frames⟩ := by
   have h := Lookup.usage_bounded spec {} (.more first (.last last)) [batch] [control]
     b calls lookup host
-  have same : Delivery.raisePipeline (spec.reserve + ({} : Ports).reserve)
-      (.more first (.last last)) = pipeline := rfl
+  have same : Lookup.price spec {} (.more first (.last last)) = pipeline := by kernel_rfl
   simp only [same,sizes,List.map_cons,List.map_nil,price] at h
   exact ⟨h.2,h.1.1.1,h.1.2.1.1,h.1.2.2.1,
     (Lookup.usage_balance spec {} pipeline [batch] [control] b calls lookup host).2⟩
@@ -161,15 +161,15 @@ theorem offered (out : List Word) :
   constructor
   · rintro ⟨paid,e,t,rows,filled,eq,grouped,done,credit,sent⟩
     obtain ⟨rfl,rfl⟩ := Pipeline.more.inj eq
-    simp only [reads,params,Delivery.offer_entry,List.take_succ_cons,List.take_zero,
-      group_offer first front] at grouped
+    simp only [reads,params,List.take_succ_cons,List.take_zero,
+      group_offer pricedFirst front] at grouped
     simp only [reads,params,List.drop_succ_cons,List.drop_zero,Pipeline.offer,
       report_offer last back] at sent
     exact ⟨paid,rows,filled,grouped,done,credit,sent⟩
   · rintro ⟨paid,rows,filled,grouped,done,credit,sent⟩
     refine ⟨paid,_,_,rows,filled,rfl,?_,done,credit,?_⟩
-    · simp only [reads,params,Delivery.offer_entry,List.take_succ_cons,List.take_zero,
-        group_offer first front,grouped]
+    · simp only [reads,params,List.take_succ_cons,List.take_zero,
+        group_offer pricedFirst front,grouped]
     · simp only [reads,params,List.drop_succ_cons,List.drop_zero,Pipeline.offer,
         report_offer last back,sent]
 

@@ -66,7 +66,7 @@ def amounts : Pipeline → List Nat → List Word → Nat × Scratch
     let width := e.handoffWidth left args
     let rest := t.amounts (width :: ns.drop e.provider.readers.length)
       (args.drop e.provider.params.length)
-    (e.provider.costAt left + rest.1, .prepend width rest.2)
+    (e.provider.costAt left + rest.1 + e.transferSteps width, .prepend width rest.2)
 
 def quote (c : Pipeline) (ns : List Nat) (args : List Word) : Budget :=
   let a := c.amounts ns args

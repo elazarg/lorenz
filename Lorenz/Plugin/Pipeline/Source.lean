@@ -95,7 +95,8 @@ can lower the next stage's reservation, so compare only external capacities. -/
 private def fits : Pipeline → Pipeline → Bool
   | .last e, .last f => e.wordIndex == f.wordIndex && streamFits e.provider f.provider
   | .more e a, .more f b =>
-    e.wordIndex == f.wordIndex && (streamFits e.provider f.provider && fits a b)
+    e.wordIndex == f.wordIndex && (e.transfer == f.transfer &&
+      (streamFits e.provider f.provider && fits a b))
   | _, _ => false
 
 def covers (a b : Pipeline) : Bool :=
@@ -127,6 +128,7 @@ private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
     | last => contradiction
     | more f b =>
       obtain ⟨index,h⟩ := Bool.and_eq_true_iff.mp h
+      obtain ⟨cost,h⟩ := Bool.and_eq_true_iff.mp h
       obtain ⟨head,tail⟩ := Bool.and_eq_true_iff.mp h
       have sig := (streamFits_sound head).1
       have cut : e.provider.readers.length = f.provider.readers.length := congrArg Signature.readers sig
@@ -141,7 +143,8 @@ private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
       have rest := le (e.handoffWidth (ns.take n) args :: ns.drop n) restArgs
       have mono := b.amounts_mono (ns.drop n) restArgs width
       simp only [amounts,cut,words]
-      exact ⟨Nat.add_le_add time (Nat.le_trans rest.1 mono.1),
+      exact ⟨Nat.add_le_add (Nat.add_le_add time (Nat.le_trans rest.1 mono.1))
+          (Entry.transferSteps_le (eq_of_beq cost) width),
         Scratch.prepend_mono width (rest.2.trans mono.2)⟩
 
 theorem quote_le {a b : Pipeline} (h : a.covers b = true) (ns : List Nat) (args : List Scalar.Word) :

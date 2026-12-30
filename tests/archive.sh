@@ -46,9 +46,9 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {loadCertified} from './tools/plugin.mjs'
 const run = loadCertified(readFileSync('allowance.wasm'), 'examples/plugins/allowance.lor',
-  [6], ['--words','4400','--pages','1','--request-ops','2222'])
+  [6], ['--words','4400','--pages','1','--request-ops','2234'])
 const {steps,cells,frames,calls} = run.quote.source
-assert.equal(calls, 5)
+assert.deepEqual([steps,cells,frames,calls], [1101,30,1,5])
 const snapshot = new Map([[501,3500],[733,1200]])
 const r = run([501,2500,733,1200,501,700], [steps,cells,frames,3,4400], {
   limits: key => snapshot.get(key) ?? null,

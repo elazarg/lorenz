@@ -12,7 +12,7 @@ variable (c : Chain) (rs : Stream.Readers) (args : List Word) (b : Budget) (call
 theorem quote_two (ns : List Nat) (args : List Word) :
     (more c.first (.last c.last)).quote ns args = c.quote ns := by
   simp [quote,amounts,stages,Scratch.two,Entry.handoffWidth,c.plain,c.terminal,
-    Chain.quote,Chain.cut,Nat.add_assoc]
+    Entry.transferSteps,c.direct.1,Chain.quote,Chain.cut,Nat.add_assoc]
   omega
 
 theorem admitted_two (ns : List Nat) (args : List Word) (b : Budget) :

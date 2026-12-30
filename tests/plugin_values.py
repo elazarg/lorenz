@@ -17,7 +17,7 @@ SINKS = ["publish"]
 
 
 def price(n, sinks=SINKS):
-    return [n * (21*n + 48) + 1065 + 2*(len(sinks)-1), 5*n, 1]
+    return [n * (21*n + 48) + 41 + 4*min(256, 2*n//3) + 2*(len(sinks)-1), 5*n, 1]
 
 
 def oracle(batch, table, args, sinks, declines):
@@ -91,13 +91,13 @@ def samples(tmp):
             invoke("certify", APP, binary, "--lengths", n, "--request-ops", limit)
             invoke("certify", APP, binary, "--lengths", n, "--request-ops", limit-1, reject=True)
         if not baseline:
-            expect("ops=8983944 bytes=857", built)
-            expect("guest_ops<=2222", invoke("target", APP, "--lengths", 6, "--request-ops", 2222))
-            expect("2222", invoke("target", APP, "--lengths", 6, "--request-ops", 2221, reject=True))
+            expect("ops=8983956 bytes=881", built)
+            expect("guest_ops<=2234", invoke("target", APP, "--lengths", 6, "--request-ops", 2234))
+            expect("2234", invoke("target", APP, "--lengths", 6, "--request-ops", 2233, reject=True))
         for grant, declines in product(range(5), [(), SINKS]):
             measured = compare(APP, binary, meter, SAMPLE, LIMITS, [*price(6), grant, 4400], SINKS, declines)
             if not baseline and grant >= 3:
-                assert measured == (538, 1197)
+                assert measured == (538, 1209)
         for table in ({}, {501: 3500}, {733: "abort", 501: 1}, {501: 0, 733: MASK},
                       {501: 1, 733: 0}, {501: MASK, 733: MASK}):
             compare(APP, binary, meter, SAMPLE, table, [*price(6), 3, 4400])

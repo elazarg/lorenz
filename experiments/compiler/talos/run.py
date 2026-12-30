@@ -1977,12 +1977,15 @@ PRICES = dict(name="prices", stride=2, key=1, slot=0, limit=2)
 
 
 def lookup_price(source, n, words):
-    # Reserve work for the declared number of rows. The quote for
-    # calls counts only whole records that fit the producer's width.
+    # Credits and source steps both follow the number of complete
+    # records in the handoff. The window has a second delivery port.
     if source == ALLOWANCE:
-        return dict(steps=21*n*n + 48*n + 1065, cells=5*n, frames=1, calls=min(256, 2*n//3) + 1)
-    steps, cells, m = handoff_price(WINDOW, n, words[1])
-    return dict(steps=steps + 11, cells=cells, frames=1, calls=min(2, m//2) + 2)
+        steps, cells, rows, ports = 21*n*n + 48*n + 40, 5*n, min(256, 2*n//3), 1
+    else:
+        steps, cells, m = handoff_price(WINDOW, n, words[1])
+        rows, ports = min(2, m//2), 2
+    return dict(steps=steps + 1 + 4*rows + 2*(ports-1), cells=cells,
+                frames=1, calls=rows + ports)
 
 
 def lookup_case(source, xs, words, table, credits, route):

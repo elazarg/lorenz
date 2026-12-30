@@ -280,7 +280,11 @@ def _price(gate, start, stop, slots):
                 raise ValueError("admission price exceeds expression limits")
             if op == "i32.const" or (op == "local.get" and arg < slots):
                 stack.append(1)
-            elif op in ("i32.add", "i32.mul", "i32.lt_u") and len(stack) >= 2:
+            elif op in ("i32.add", "i32.mul", "i32.lt_u", "i32.div_u") and len(stack) >= 2:
+                if op == "i32.div_u":
+                    prev, divisor = gate.code[pc-1]
+                    if prev != "i32.const" or not 0 < divisor <= 2**30:
+                        raise ValueError("invalid admission price divisor")
                 stack.append(1 + max(stack.pop(), stack.pop()))
             elif op == "if" and arg and stack and pc in gate.alts and gate.ends[pc] < end:
                 yes = depth(pc+1, gate.alts[pc], nesting+1)

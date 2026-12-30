@@ -57,7 +57,8 @@ theorem amounts_mono (c : Pipeline) (ns : List Nat) (args : List Word) {m n : Na
     simp only [amounts,eq,List.take_succ_cons,List.drop_succ_cons]
     have width := e.handoffWidth_mono args (e.provider.widthAt_cons_mono (ns.take k) h)
     have rest := ih (ns.drop k) (args.drop e.provider.params.length) width
-    exact ⟨Nat.add_le_add (e.provider.costAt_cons_mono _ h) rest.1,
+    exact ⟨Nat.add_le_add (Nat.add_le_add (e.provider.costAt_cons_mono _ h) rest.1)
+        (e.transferSteps_mono width),
       Scratch.prepend_mono width rest.2⟩
 
 /-- Supplying the request words can refine the width or leave it
@@ -76,7 +77,8 @@ theorem amounts_universal (c : Pipeline) (ns : List Nat) (args : List Word) :
     have tail := ih (e.handoffWidth left args :: right) (args.drop e.provider.params.length)
     have mono := t.amounts_mono right [] width
     simp only [amounts, List.drop_nil, e.handoffWidth_empty]
-    exact ⟨Nat.add_le_add_left (Nat.le_trans tail.1 mono.1) _,
+    exact ⟨Nat.add_le_add (Nat.add_le_add_left (Nat.le_trans tail.1 mono.1) _)
+        (e.transferSteps_mono width),
       Scratch.prepend_mono width (tail.2.trans mono.2)⟩
 
 theorem admitted_universal (c : Pipeline) (ns : List Nat) (b : Budget)

@@ -1,5 +1,5 @@
 import Lorenz.Plugin.Delivery.Source
-import Lorenz.Plugin.Lookup.Entry
+import Lorenz.Plugin.Lookup.Price
 
 /-! A query can only be inserted at a private handoff. The consumer
 takes the filled array as its first reader. -/
@@ -11,7 +11,7 @@ structure Client extends Delivery.Client where
 
 def Client.priced (c : Client) : Entry ⊕ Pipeline :=
   match c.lookup,c.source with
-  | some s,.inr t => .inr (Delivery.raisePipeline (s.reserve + c.ports.reserve) t)
+  | some s,.inr t => .inr (price s c.ports t)
   | _,_ => c.toClient.priced
 
 private def edge : Parser (Option Spec) := do

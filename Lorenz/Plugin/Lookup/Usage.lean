@@ -1,5 +1,3 @@
-import Lorenz.Plugin.Lookup.Entry
-import Lorenz.Plugin.Lookup.Laws
 import Lorenz.Plugin.Lookup.Meter
 
 /-!
@@ -87,10 +85,11 @@ private theorem finishing_le (ports : Ports) (t : Pipeline) (rs : Stream.Readers
   · decide
 
 private theorem actual_le (s : Spec) (ports : Ports) (e : Entry) (t : Pipeline)
-    (rs : Stream.Readers) (args : List Word) (calls : Nat) (lookup : Host) (host : Delivery.Host) :
+    (rs : Stream.Readers) (args : List Word) (calls : Nat) (lookup : Host) (host : Delivery.Host)
+    (priced : e.transfer = some s.cost) :
     let q := (Pipeline.more e t).quote (sizes rs) args
     let a := actual s ports e t rs args calls lookup host
-    a.1 ≤ q.steps + (s.reserve + ports.reserve) ∧ (sizes rs).sum + a.2 ≤ q.cells := by
+    a.1 ≤ q.steps + ports.reserve ∧ (sizes rs).sum + a.2 ≤ q.cells := by
   let k := e.provider.readers.length
   let words := args.drop e.provider.params.length
   let r := e.provider.pass (rs.take k) (args.take e.provider.params.length)
@@ -102,8 +101,13 @@ private theorem actual_le (s : Spec) (ports : Ports) (e : Entry) (t : Pipeline)
   have first : r.2.steps.peak ≤ e.provider.costAt ((sizes rs).take k) := work.1.1
   have high : r.1.sink.high ≤ width := room
   have covered := Nat.le_trans high (Pipeline.Scratch.prepend width tail.2).fit
-  have query : scan.steps ≤ s.reserve := steps_le s lookup r.1.output.reverse calls
-  dsimp only [scan,r,k] at first query
+  have bounded : r.1.output.reverse.length ≤ width := by
+    rw [List.length_reverse,Stream.Frame.output,Stream.Sink.length_eq]
+    exact Nat.le_trans r.1.sink.bounded high
+  have query : scan.steps ≤ e.transferSteps width := by
+    rw [Entry.transferSteps,priced]
+    exact steps_at s lookup calls bounded
+  dsimp only [scan,r,k,width] at first query
   simp only [actual,Pipeline.quote,Pipeline.stages,Pipeline.amounts]
   split
   · exact ⟨by omega,Nat.add_le_add_left covered _⟩
@@ -111,9 +115,7 @@ private theorem actual_le (s : Spec) (ports : Ports) (e : Entry) (t : Pipeline)
     · exact ⟨by omega,Nat.add_le_add_left covered _⟩
     · rename_i ys ok
       let rest := ys :: rs.drop k
-      have length : ys.length ≤ width := by
-        rw [fill_length ok,List.length_reverse,Stream.Frame.output,Stream.Sink.length_eq]
-        exact Nat.le_trans r.1.sink.bounded high
+      have length : ys.length ≤ width := by rw [fill_length ok]; exact bounded
       obtain ⟨steps,scratch⟩ := t.passes_priced rest words
       have mono := t.amounts_mono ((sizes rs).drop k) words length
       simp only [rest,sizes,List.map_cons,List.map_drop] at steps scratch
@@ -135,7 +137,7 @@ variable (s : Spec) (ports : Ports) (source : Pipeline) (rs : Stream.Readers)
 /-- Reserve both the shape-dependent lookup work and the possible fallback
 deliveries before admission. Every reply sequence fits the raised quote. -/
 theorem usage_bounded :
-    let c := Delivery.raisePipeline (s.reserve + ports.reserve) source
+    let c := price s ports source
     let q := c.quote (sizes rs) args
     let u := usage s ports c rs args b calls lookup host
     u.Le ⟨.ofGate q.steps 0,.ofGate q.cells q.cells,.ofGate q.frames q.frames⟩ ∧ u.Fits b := by
@@ -143,7 +145,7 @@ theorem usage_bounded :
   by_cases gate : c.admitted (sizes rs) args b = true
   · have le : u.Le (charged q.steps q.cells) := by
       simp only [u,usage,gate,ite_true]
-      dsimp only [q,c]
+      dsimp only [q,c,price]
       rw [Delivery.quote_pipeline]
       cases source with
       | last =>
@@ -151,7 +153,8 @@ theorem usage_bounded :
           Demand.zero,Demand.ofGate]
         omega
       | more e t =>
-        obtain ⟨work,space⟩ := actual_le s ports e t rs args calls lookup host
+        obtain ⟨work,space⟩ := actual_le s ports {e with transfer := some s.cost} t
+          rs args calls lookup host rfl
         exact charged_le work space
     refine ⟨le,Usage.Fits.mono ?_ le⟩
     exact ((c.admitted_iff _ _ _).mp gate).2

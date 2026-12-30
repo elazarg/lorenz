@@ -23,7 +23,7 @@ instance (c : Pipeline) : Decidable c.Sized := checkSize c
 helper's own local input limit. -/
 def work : Pipeline → Nat
   | .last e => e.maxCost + 4
-  | .more e t => e.maxCost + 2 + t.work
+  | .more e t => e.maxCost + 2 + t.work + e.transferSteps e.maxWidth
 
 def lanes : Pipeline → Nat × Nat
   | .last e => (e.maxWidth,0)
@@ -115,6 +115,7 @@ theorem amounts_le (args : List Scalar.Word) {ns : List Nat} (sized : c.Sized) (
       Nat.le_trans (e.handoffWidth_le _ args) (Caps.width_le _ head)
     have time : e.provider.costAt (ns.take e.provider.readers.length) ≤ e.maxCost :=
       Caps.cost_le e.provider head
+    have transfer := e.transferSteps_mono width
     obtain ⟨rest,front,space⟩ := ih (args.drop e.provider.params.length) sized.2 (next_le sized valid width)
     simp only [amounts,stages,work,lanes,Scratch.prepend]
     exact ⟨by omega,by omega,by omega⟩

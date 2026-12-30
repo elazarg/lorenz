@@ -39,18 +39,20 @@ For the batch `[501,2500,733,1200,501,700]` and total 4,400, the first
 helper combines the two payments to 501. The wrapper queries 501 then 733
 and fills the third word of each retained row in place. With limits
 3,500 and 1,200 the consumer publishes `[501,3200,300,733,1200,0]`.
-The six-word quote allows five calls. This batch spends three credits.
+The six-word quote allows five calls and 1,101 source steps. Its twelve
+intermediate words can hold at most four complete records. This batch
+spends three credits.
 
 | Selected guest on that batch | Credits spent | Status | Operations |
 | --- | ---: | ---: | ---: |
-| No credit | 0 | 2 | 909 |
-| Out of credit after the first query | 1 | 2 | 940 |
-| Missing second key | 2 | 5 | 958 |
-| Both replies received, no credit for publication | 2 | 2 | 1,193 |
-| First limit zero, second present | 2 | 1 | 1,181 |
-| Both limits sufficient, offer accepted | 3 | 4 | 1,197 |
+| No credit | 0 | 2 | 921 |
+| Out of credit after the first query | 1 | 2 | 952 |
+| Missing second key | 2 | 5 | 970 |
+| Both replies received, no credit for publication | 2 | 2 | 1,205 |
+| First limit zero, second present | 2 | 1 | 1,193 |
+| Both limits sufficient, offer accepted | 3 | 4 | 1,209 |
 
-The accepted call takes 1,217 operations on the reference build. Both
+The accepted call takes 1,233 operations on the reference build. Both
 builds make 32 loads and 14 stores. Tests include zero, `2^31` and
 `2^32-1`, invalid totals, an overflowing sum and each short grant.
 At the 512-word input limit the replay checks denial one step short.
@@ -59,15 +61,15 @@ A full successful batch exceeds the Talos step cap.
 A temporary [window](../../../examples/plugins/window.lor) variant runs
 23 calls per build. It reads the second word of a pair and replaces the
 first, then removes duplicates and tries `primary` before `backup`.
-At six input words, requesting two words allows three calls and 561
-selected guest operations. Requesting four allows four calls and 938
+At six input words, requesting two words allows three calls and 573
+selected guest operations. Requesting four allows four calls and 950
 operations. The wrapper rejects an odd word count or a third pair
 before querying the host.
 
 A third fixture has four cases per build. It repeats a key and stores
 each reply over the key itself. On success a third helper reads a second
 input and reuses the first buffer. The full path reaches its certified
-ceiling of 501 operations.
+ceiling of 511 operations.
 
 Talos and WABT use the actual unsigned key to read a fixed snapshot.
 The import returns two i32 values, the value and a presence bit.

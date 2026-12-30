@@ -87,8 +87,8 @@ private theorem charged_le {m n x y : Nat} (work : m ≤ n) (room : x ≤ y) :
   simp only [charged,Usage.Le,Demand.Le,Demand.ofGate]
   omega
 
-private theorem append_steps {x y m n d : Nat} (first : x ≤ m) (next : y ≤ n + 2*d) :
-    x + 2 + y ≤ m + n + 2 * (d+1) := by omega
+private theorem append_steps {x y m n d fee : Nat} (first : x ≤ m) (next : y ≤ n + 2*d) :
+    x + 2 + y ≤ m + n + fee + 2 * (d+1) := by omega
 
 private theorem priced :
     let p := c.passes rs args
@@ -118,7 +118,8 @@ private theorem priced :
     have first : r.2.steps.peak ≤ e.provider.costAt ((sizes rs).take k) := work.1.1
     simp only [passes,charge_pass,stages,amounts]
     split
-    · exact ⟨rfl,Nat.add_le_add (Nat.le_trans first (Nat.le_add_right ..))
+    · exact ⟨rfl,Nat.add_le_add (Nat.le_trans first
+          (Nat.le_trans (Nat.le_add_right ..) (Nat.le_add_right ..)))
           (show 2 ≤ 2 * (t.stages+1) by omega),⟨room,Nat.le_trans room (Nat.le_trans
             (Nat.le_add_right ..) (Nat.le_max_left ..))⟩⟩
     · rw [shape,charge_seq]

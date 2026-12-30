@@ -129,9 +129,9 @@ for the entry and a helper. Projection needs one.
 | Payees | Method | Steps | Cells | Wasm instructions | Snapshot reads | Guest calls spent |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | One | Host projection | 5,534,239 | 1,026 | 8,971,353 | 1 | 1 |
-| One | Guest lookup | 5,530,665 | 2,560 | 8,983,944 | 1 | 2 |
+| One | Guest lookup | 5,530,665 | 2,560 | 8,983,956 | 1 | 2 |
 | 256 | Host projection | 8,145,439 | 1,536 | 14,715,993 | 256 | 1 |
-| 256 | Guest lookup | 5,530,665 | 2,560 | 8,983,944 | 256 | 257 |
+| 256 | Guest lookup | 5,530,665 | 2,560 | 8,983,956 | 256 | 257 |
 
 Projection uses fewer guest cells in both cases. With one payee it also
 has a slightly lower instruction ceiling. With 256 payees the cost of

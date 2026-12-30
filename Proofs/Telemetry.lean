@@ -142,7 +142,8 @@ theorem price (t l h : Nat) :
       ⟨10*t + min l h*(8*Loan.bits t + 45) + 21, t+l+h+3*min l h, 1⟩ := by
   rw [signature.shape]
   simp [Pipeline.quote,Pipeline.amounts,Pipeline.stages,Pipeline.Scratch.two,
-    signature.names,Entry.handoffWidth_empty,Func.costAt,Func.widthAt,
+    signature.names,Entry.handoffWidth_empty,Entry.transferSteps,
+    show counter.transfer = none by kernel_rfl,Func.costAt,Func.widthAt,
     signature.steps,signature.width,signature.work,signature.room,
     signature.cost,signature.space,amount,Loan.Bound.eval,Rates.atLengths,Ranges.stepRates,
     Rates.eval_plus,Rates.eval_times,Rates.eval_lit,Rates.eval_reader,Rates.eval_pair,

@@ -70,7 +70,7 @@ theorem agree_iff :
   cases e.admitted (sizes rs) b <;> cases f.admitted (sizes rs) b <;>
     cases e.offer rs args <;> cases f.offer rs args <;> simp
 
-private theorem transfer (same :
+private theorem transfer_quote (same :
     e.run rs args (e.quote (sizes rs)) 1 (fun _ => true) =
     f.run rs args (e.quote (sizes rs)) 1 (fun _ => true))
     (gate : e.admitted (sizes rs) b = true) :
@@ -94,8 +94,8 @@ theorem quotes_iff :
         f.run rs args (f.quote (sizes rs)) 1 (fun _ => true)) := by
   refine ⟨fun h => ⟨h _ _ _,h _ _ _⟩,fun ⟨he,hf⟩ b => ?_⟩
   rw [agree_iff]
-  have ef := e.transfer f rs args b he
-  have fe := f.transfer e rs args b hf.symm
+  have ef := e.transfer_quote f rs args b he
+  have fe := f.transfer_quote e rs args b hf.symm
   exact ⟨Bool.eq_iff_iff.mpr ⟨fun ok => (ef ok).1,fun ok => (fe ok).1⟩,fun ok => (ef ok).2⟩
 
 end Entry

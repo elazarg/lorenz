@@ -20,7 +20,7 @@ private def check (ok : Bool) (msg : String) : IO Unit := do
 
 private def casesFor (provider : Stream.Func) (rate ops depth : Nat) : IO Unit := do
   if h : provider.readers.length = 1 ∧ provider.returnsWord = true then
-    let e : Entry := ⟨provider,4096,by omega,h.2,none,[]⟩
+    let e : Entry := { provider, limit := 4096, positive := by omega, returns := h.2 }
     let c ← IO.ofExcept (prepare e)
     let p := c.plan
     let bytes := Emit.module p

@@ -197,7 +197,7 @@ def stage (f : Stream.Func) (readers : List String) (limit : Nat) (caps : List N
   let provider ← predicate (← contract f readers)
   if positive : 0 < provider.readers.length then
     if flag : provider.returnsWord = true then
-      return ⟨⟨provider,limit,positive,flag,← narrow provider,caps⟩,rfl⟩
+      return ⟨{provider,limit,positive,returns := flag,handoff := ← narrow provider,caps},rfl⟩
     else throw s!"'{f.name}' must return a validity word or use 'accept 1'"
   else throw s!"'{f.name}' must have at least one input array"
 

@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Lookup.Entry
+import Lorenz.Plugin.Lookup.Price
 import Lorenz.Plugin.Lookup.Laws
 import Lorenz.Plugin.Delivery.Meter
 
@@ -55,15 +55,6 @@ theorem charge_le : (fill s host xs calls).charge.Le s.ceiling := by
   simp only [Scan.charge,Spec.ceiling]
   split <;> simp [Cost.Le] <;> first | omega | (split <;> omega) | (have := e (by assumption); omega)
 
-/-- A smaller request can contain fewer complete records than the
-deployed guest accepts. Specialize the ceiling without changing its code. -/
-def Spec.atWidth (spec : Spec) (width : Nat) : Spec :=
-  { spec with limit := min spec.limit (width / spec.stride)
-              bounded := Nat.le_trans (Nat.min_le_left ..) spec.bounded }
-
-def Spec.forRequest (spec : Spec) (c : Pipeline) (ns : List Nat) (priced : List Word) :=
-  spec.atWidth (c.first.handoffWidth (ns.take c.cut) priced)
-
 private theorem rows_at (width n : Nat) :
     rows (s.atWidth width) host n xs calls = rows s host n xs calls := by
   induction n generalizing xs calls with
@@ -81,6 +72,13 @@ theorem fill_at {ys : List Word} {width : Nat} (h : ys.length ≤ width) :
     simp only [Spec.valid,Spec.atWidth,Nat.le_min, Nat.div_le_div_right h, and_true]
   simp only [fill,valid,rows_at]
   rfl
+
+/-- The same count of complete records bounds source work and guest visits.
+An exhausted split is covered by the first unqueried record. -/
+theorem steps_at {xs : List Word} {width : Nat} (s : Spec) (host : Host) (calls : Nat)
+    (bounded : xs.length ≤ width) : (fill s host xs calls).steps ≤ s.cost.eval width := by
+  rw [← fill_at s host calls bounded]
+  exact steps_le ..
 
 theorem charge_at {xs : List Word} {width : Nat} (s : Spec) (host : Host) (calls : Nat)
     (bounded : xs.length ≤ width) :

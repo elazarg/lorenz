@@ -92,10 +92,12 @@ function preflight(bytes, readers, arity, output, elementBytes, names) {
   // if. For the latter, the first operand must still be the grant itself.
   function assignment(slots, grant) {
     const depths = []
-    let nodes = 0, branches = 0, firstGet
+    let nodes = 0, branches = 0, firstGet, literal
     while (pos < end) {
       const op = bytes[pos]
       if (op === 0x21 || (op === 0x49 && bytes[pos + 1] === 0x04 && bytes[pos + 2] === 0x40)) break
+      const divisor = literal
+      literal = undefined
       pos++
       if (op === 0x05) {
         require(branches > 0)
@@ -117,10 +119,13 @@ function preflight(bytes, readers, arity, output, elementBytes, names) {
             const slot = leb()
             require(slot < slots)
             if (nodes === 1) firstGet = slot
-          } else leb(true)
+          } else literal = leb(true)
           depths.push(1)
         } else {
-          require((op === 0x49 || op === 0x6a || op === 0x6c) && depths.length >= 2)
+          // A row price divides by its literal stride. Never copy a
+          // potentially trapping division into the admission function.
+          const divide = op === 0x6e && divisor > 0 && divisor <= 2 ** 30
+          require((op === 0x49 || op === 0x6a || op === 0x6c || divide) && depths.length >= 2)
           depths.push(1 + Math.max(depths.pop(), depths.pop()))
         }
       }

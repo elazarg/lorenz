@@ -10,7 +10,9 @@ def parse (root : Modules.Project) : Except String Chain :=
   | .error why => .error why
   | .ok (.more a (.last b)) =>
     if plain : a.wordIndex = none ∧ b.wordIndex = none then
-      .ok ⟨a,b,Pipeline.parse_sized h,plain.1,plain.2⟩
+      if direct : a.transfer = none ∧ b.transfer = none then
+        .ok ⟨a,b,Pipeline.parse_sized h,plain.1,plain.2,direct⟩
+      else .error (root.site.report root.tail "use Pipeline for a metered handoff")
     else .error (root.site.report root.tail "use Pipeline for an argument-dependent width")
   | .ok _ => .error (root.site.report root.tail "expected a two-stage plugin")
 

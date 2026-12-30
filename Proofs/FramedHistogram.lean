@@ -26,7 +26,8 @@ theorem price (n : Nat) (args : List Word) : pipeline.quote [n] args = ⟨31*n +
   simp [Entry.quote] at p
   rw [shape]
   simp [Pipeline.quote, Pipeline.amounts, Pipeline.stages, first, second,
-    Entry.handoffWidth, uncapped.1, uncapped.2.1, uncapped.2.2,
+    Entry.transferSteps, show decoder.transfer = none by kernel_rfl,
+    show counter.transfer = none by kernel_rfl, Entry.handoffWidth, uncapped.1, uncapped.2.1, uncapped.2.2,
     Pipeline.Scratch.single, Pipeline.Scratch.prepend,
     (widths n).1, (widths n).2]
   constructor <;> omega

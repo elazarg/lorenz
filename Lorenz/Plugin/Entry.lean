@@ -14,6 +14,25 @@ A call spends one external `Calls` unit even when the host refuses it.
 namespace Lorenz.Plugin
 open Scalar
 
+/-- Work on a private handoff is bounded by the number of whole records
+that fit its width and by the service's own limit. -/
+structure HandoffCost where
+  fixed : Nat
+  rate : Nat
+  limit : Nat
+  stride : Nat
+  positive : 0 < stride
+  fits : stride ≤ 2^30
+  deriving DecidableEq, Repr
+
+def HandoffCost.eval (c : HandoffCost) (width : Nat) :=
+  c.fixed + c.rate * min c.limit (width / c.stride)
+
+theorem HandoffCost.mono (c : HandoffCost) {m n : Nat} (h : m ≤ n) :
+    c.eval m ≤ c.eval n :=
+  Nat.add_le_add_left (Nat.mul_le_mul_left _
+    (by have : m / c.stride ≤ n / c.stride := Nat.div_le_div_right h; omega)) _
+
 structure Entry where
   provider : Stream.Func
   limit : Nat
@@ -26,6 +45,23 @@ structure Entry where
   /-- A scalar limit reserves equal regions. A tuple sets the capacity
   of each reader in signature order. -/
   caps : List Nat := []
+  /-- A private transfer is charged only when another pass follows. -/
+  transfer : Option HandoffCost := none
+
+def Entry.transferSteps (e : Entry) (width : Nat) : Nat :=
+  (e.transfer.map (·.eval width)).getD 0
+
+theorem Entry.transferSteps_le {e f : Entry} {m n : Nat}
+    (same : e.transfer = f.transfer) (width : m ≤ n) :
+    e.transferSteps m ≤ f.transferSteps n := by
+  simp only [transferSteps,same]
+  cases f.transfer with
+  | none => exact Nat.le_refl _
+  | some c => exact c.mono width
+
+theorem Entry.transferSteps_mono (e : Entry) {m n : Nat} (width : m ≤ n) :
+    e.transferSteps m ≤ e.transferSteps n :=
+  transferSteps_le rfl width
 
 /-- The local reservation includes any private input handed to this pass. -/
 abbrev Entry.maxWidth (e : Entry) := Caps.maxWidth e.provider e.caps e.limit

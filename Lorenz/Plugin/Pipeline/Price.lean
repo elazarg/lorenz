@@ -85,6 +85,58 @@ private theorem plug_ok {w env : Env} {arg : Nat → Expr} {e : Expr} {n : Nat}
     induction a <;> simp_all [plug,Expr.eval]
   simpa only [Price.Computes,eq] using h
 
+private def records (stride : Nat) : Expr :=
+  if stride = 1 then .get 0
+  else .bin .div (.get 0) (.const (BitVec.ofNat 32 stride))
+
+/-- Count complete records at the actual handoff width. Keep the cutoff
+in natural numbers so a cutoff beyond the word range needs no test. -/
+private def transferPrice (c : HandoffCost) : Expr :=
+  let rows := Price.threshold (c.limit * c.stride)
+    (records c.stride)
+    (.const (BitVec.ofNat 32 c.limit))
+  .bin .add (.bin .mul rows (.const (BitVec.ofNat 32 c.rate))) (.const (BitVec.ofNat 32 c.fixed))
+
+private theorem transferPrice_ok (c : HandoffCost) (w : Env) :
+    Price.Computes w (transferPrice c) (c.eval (w 0).toNat) := by
+  have repr : (BitVec.ofNat 32 c.stride).toNat = c.stride := by
+    rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt c.fits (by decide))]
+  have nz : BitVec.ofNat 32 c.stride ≠ 0#32 := by
+    intro zero
+    exact Nat.ne_of_gt c.positive (by rw [← repr,zero]; rfl)
+  have div : Price.Computes w (records c.stride) ((w 0).toNat / c.stride) := by
+    unfold records
+    split
+    · rename_i one
+      exact ⟨w 0, rfl, fun _ => by rw [one,Nat.div_one]⟩
+    · exact ⟨w 0 / BitVec.ofNat 32 c.stride, by simp [Expr.eval,Bin.apply,nz],
+        fun _ => by rw [BitVec.toNat_udiv,repr]⟩
+  have rows := Price.threshold_ok (c.limit * c.stride) div (Price.literal c.limit)
+  have cap : (if (w 0).toNat < c.limit * c.stride then (w 0).toNat / c.stride else c.limit) =
+      min c.limit ((w 0).toNat / c.stride) := by
+    simp only [← Nat.div_lt_iff_lt_mul c.positive]
+    split <;> omega
+  rw [cap] at rows
+  rw [HandoffCost.eval,Nat.add_comm,Nat.mul_comm c.rate]
+  exact Price.add (Price.mul rows (Price.literal c.rate)) (Price.literal c.fixed)
+
+/-- A plain boundary emits exactly the original sum of stage prices. -/
+private def withTransfer (e : Entry) (work width : Expr) : Expr :=
+  match e.transfer with
+  | none => work
+  | some c => .bin .add work (plug (fun _ => width) (transferPrice c))
+
+private theorem withTransfer_ok (e : Entry) {w work width n k}
+    (time : Price.Computes w work n) (space : Price.Computes w width k) (fits : k < 2^32) :
+    Price.Computes w (withTransfer e work width) (n + e.transferSteps k) := by
+  unfold withTransfer Entry.transferSteps
+  cases e.transfer with
+  | none => exact time
+  | some c =>
+    obtain ⟨v,ev,value⟩ := space
+    rw [← value fits]
+    exact Price.add time (plug_ok (fun _ => ev) (transferPrice_ok c (fun _ => v)))
+
 private theorem uniform_ok {w xs vs b e} (h : Inputs w xs vs) (ok : price b = some e) :
     Price.Computes w (plug (fun _ => longest xs) e) (b.eval (span (vs.map BitVec.toNat))) := by
   have fits : span (vs.map BitVec.toNat) < 2^32 := by
@@ -419,7 +471,7 @@ private def accumulate (share : Bool) : Pipeline → Nat → List Expr → Nat �
     let next := slots + key.1.length
     let rest ← accumulate share t next (key.2 :: xs.drop cut) (base + e.provider.params.length)
     let total := next + rest.saves.length
-    let work ← checked total (.bin .add a.1 rest.work)
+    let work ← checked total (withTransfer e (.bin .add a.1 rest.work) key.2)
     let terms ← pairs total key.2 rest.first rest.terms t
     let peak ← compact share total terms
     return ⟨key.1 ++ (rest.saves ++ peak.1),work,key.2,peak.2⟩
@@ -497,7 +549,8 @@ private theorem accumulate_ok (p : Plan) {w slots share} (c : Pipeline) {xs vs b
     have current := hu.later ran
     have work := (head.later saved).later ran
     have live := (current.and hv).map fun _ h => pairs_ok t h.1 h.2.2.1 h.2.2.2 room hp
-    have total := (work.and hv).map fun _ h => Price.add h.1.1 h.2.1
+    have stages := (work.and hv).map fun _ h => Price.add h.1.1 h.2.1
+    have total := (stages.and current).map fun _ h => withTransfer_ok e h.1 h.2 fits
     exact ((compact_ok live room peak).extend current).extend total
 
 /-- Keep the original left-associated sum when a single pair suffices. -/
