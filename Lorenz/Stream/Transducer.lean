@@ -1,4 +1,4 @@
-import Lorenz.Loan.Pass
+import Lorenz.Stream.Event
 
 /-!
 # Recognize a register computation under an admission gate
@@ -26,43 +26,44 @@ private def edit? : (b : Block) → Option {e : Edit // e.stream = b}
 
 private def lengthKey (r : String) := "len(" ++ r ++ ")"
 
-structure Visit where
+structure Loop where
+  init : Edit
   key : String
-  edit : Edit
-  result : Expr
+  body : Block
+  visit : Event.Visit body
 
-def Visit.body (v : Visit) := Block.scan (.each 0 v.key) (v.edit.send v.result)
+def Loop.code (p : Loop) := Block.seq p.init.stream (.scan (.each 0 p.key) p.body)
 
-/-- Parsed streams start their command list with `skip`. Adapted loans
-enter the scan directly. Both must finish by assigning a literal flag. -/
-structure Scan (f : Func) extends Visit where
+structure Scan (f : Func) extends Loop where
   reader : String
-  flag : Word
+  result : Expr
   one : f.readers = [reader]
   unique : (f.params ++ [lengthKey reader]).Nodup
-  shape : f.body = .seq toVisit.body (.step (.assign "$result" (.lit flag))) ∨
-    f.body = .seq (.seq .skip toVisit.body) (.step (.assign "$result" (.lit flag)))
+  shape : ∀ rs s, Fold.exec rs f.body s =
+    Fold.exec rs (.seq toLoop.code (.step (.assign "$result" result))) s
 
-private def visit? : (b : Block) → Option {v : Visit // b = v.body}
-  | .scan (.each 0 key) (.seq b (.step (.emit item))) => do
-    let ⟨e,h⟩ ← edit? b
-    return ⟨⟨key,e,item⟩,by rw [← h]; rfl⟩
+private def loop? : (b : Block) → Option {p : Loop //
+    ∀ rs s, Fold.exec rs b s = Fold.exec rs p.code s}
+  | .seq init (.scan (.each 0 key) body) => do
+    let ⟨e,h⟩ ← edit? init
+    let v ← Event.read? body
+    return ⟨⟨e,key,body,v⟩,by rw [← h]; intros; rfl⟩
+  | .scan (.each 0 key) body => do
+    let v ← Event.read? body
+    return ⟨⟨.skip,key,body,v⟩,by
+      intro rs s
+      simp [Loop.code,Edit.stream,Fold.exec_seq,Fold.exec_skip,Block.exits]⟩
   | _ => none
-
-private def loop? : (b : Block) → Option {v : Visit // b = v.body ∨ b = .seq .skip v.body}
-  | .seq .skip b => do
-    let ⟨v,h⟩ ← visit? b
-    return ⟨v, Or.inr (by rw [h])⟩
-  | b => do
-    let ⟨v,h⟩ ← visit? b
-    return ⟨v, Or.inl h⟩
 
 def read? (f : Func) : Option (Scan f) := do
   match h : f.readers, b : f.body with
-  | [r], .seq body (.step (.assign result (.lit flag))) =>
-    if ok : result = "$result" ∧ (f.params ++ [lengthKey r]).Nodup then
+  | [r], .seq body (.step (.assign name result)) =>
+    if ok : name = "$result" ∧ (f.params ++ [lengthKey r]).Nodup ∧ body.exits = false then
       let ⟨v,shape⟩ ← loop? body
-      return ⟨v,r,flag,h,ok.2,by rw [b,ok.1]; rcases shape with a|a <;> simp [a]⟩
+      return ⟨v,r,result,h,ok.2.1,by
+        intro rs s
+        simp only [b,ok.1,Fold.exec_seq,ok.2.2,shape,Loop.code,Block.exits,Edit.noBreak,
+          Bool.false_or,Bool.false_and,Bool.false_eq_true,ite_false]⟩
     else none
   | _, _ => none
 
@@ -96,17 +97,34 @@ theorem Scan.start (xs args : List Word) (arity : args.length = f.params.length)
   rw [Func.start,q.one]
   exact h
 
+private def assigned : Edit → List String → List String
+  | .skip, ks => ks
+  | .assign x _, ks => x :: ks
+  | .seq a b, ks | .branch _ a b, ks => assigned a (assigned b ks)
+
+/-- Compare all pre-loop registers. Locals introduced inside a visit
+must be bound before use and need no correspondence on the next item. -/
+def Scan.carried := (q.keys ++ assigned q.init []).eraseDups
+
+def Scan.eval (xs : List Word) (e : Env) :=
+  let z := xs.foldl (q.visit.step q.key) (q.init.apply e,[])
+  (z.2.reverse,q.result.eval z.1)
+
 theorem Scan.run (xs args : List Word) :
-    f.run [xs] args =
-      (Loan.Each.scan (q.edit.stepBy q.key q.result) (f.start [xs] args).env xs, q.flag) := by
-  have h := q.edit.runBy q.key q.result xs (f.start [xs] args) 0
-  rw [show (f.start [xs] args).output = [] from rfl,List.reverse_nil,List.nil_append] at h
-  change (((q.toVisit.body.code [xs]).run sem (f.start [xs] args) 0).1.output.reverse) = _ at h
-  rcases q.shape with plain|plain <;>
-    simp only [Func.run,Func.pass,plain,Block.code,Block.exits,
-      show q.toVisit.body.exits = false from rfl, Bool.false_or, Bool.false_eq_true,
-      guardRunning,ite_false,Prog.run,Prog.thenRun,sem,Act.apply,Fold.output_write,
-      Frame.env_write,ite_true] <;>
-    exact congrArg (fun ws => (ws,q.flag)) h
+    f.run [xs] args = q.eval xs (f.start [xs] args).env := by
+  let s := f.start [xs] args
+  let first := Fold.exec [xs] q.init.stream s
+  let scan := Block.scan (.each 0 q.key) q.body
+  have ⟨env,out,_⟩ := q.init.stream_apply [xs] s 0
+  have traced := q.visit.scan xs q.key first
+  change first.env = _ at env
+  change first.output = [] at out
+  rw [env,out] at traced
+  let z := Fold.exec [xs] f.body s
+  change (z.output.reverse,z.env "$result") = _
+  simp only [z,q.shape,Loop.code,Fold.exec_seq,Fold.exec_step,Block.exits,Edit.noBreak,
+    Bool.false_or,Bool.false_and,Bool.false_eq_true,ite_false,Act.apply,Fold.output_write,
+    Frame.env_write,ite_true]
+  exact congrArg (fun p : Event.State => (p.2.reverse,q.result.eval p.1)) traced
 
 end Lorenz.Stream.Transducer

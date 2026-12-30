@@ -821,18 +821,18 @@ node tools/plugin.mjs "$dir/fast-int.wasm" 624485 77 6 1 1
 old=examples/plugins/decode-frame.lorlib
 new=examples/plugins/decode-frame-fast.lorlib
 "$l" check "$new" --against "$old"
-"$l" relink "$src" "$old" "$new"
-"$l" compile "$src" "$dir/other.wasm" --replace "$old" "$new"
-"$l" certify "$src" "$dir/other.wasm" --replace "$old" "$new"
+"$l" relink "$src" "$old" "$new" --same
+"$l" compile "$src" "$dir/other.wasm" --replace "$old" "$new" --same
+"$l" certify "$src" "$dir/other.wasm" --replace "$old" "$new" --same
 node tools/plugin.mjs "$dir/other.wasm" 42,0,0,7,0,1 59 12 1 1
 ```
 
 Both binaries deny at 58 steps and accept at 59. Without the client's
 fixed budget, the replacement's `7*n+7` pass would already allow
 a call at 53 steps. Resource compatibility preserves admission.
-It need not preserve denial, validation or the payload. The
-[framing proof](../Proofs/Frames.lean) separately establishes equal
-results for these two bodies, including invalid inputs.
+It need not preserve denial, validation or the payload. Here `--same`
+proves matching gates and offers. The [framing proof](../Proofs/Frames.lean)
+also establishes what both decoders compute, including on invalid inputs.
 
 For a given input and arguments there is an exact test at the source
 level. Run both providers with one credit and an accepting host at the
@@ -897,16 +897,33 @@ distinct. [Separate compilation](../Lorenz/Plugin/Substitution.lean)
 preserves status and attempted payload. Each build has its own guest
 costs, scratch contents and target limits.
 
-The [visit checker](../Lorenz/Loan/Transition.lean) handles one forward
-scan per stage with register assignments, word tests and one final
-emission per visit. The stage must finish with a literal validity word,
-as a loan does with `accept 1`. Corresponding word arguments and reader
-lengths start equal. The checked word solver proves equality of the
-emission and of every carried register after one visit. Induction
-extends the proof to the entire input. Temporaries must be assigned
-before use on all paths. Unsupported shapes, exhausted analysis limits
-and unproved equalities all stop `--same`. Failure alone does not show
-that the providers disagree.
+The [comparison](../Lorenz/Stream/Correspondence.lean) handles a
+single forward scan over one reader, with register initialization,
+assignments, word tests, and **zero or one** emission per visit.
+A visit can change state after emitting. The [visit proof](../Lorenz/Stream/Event.lean)
+distinguishes an absent output from an emitted zero. The word solver
+checks initial register values, then compares the optional output and
+next state on a shared input. Induction extends the result to the
+whole array. The final validity tests must agree in related states.
+
+Corresponding registers follow the parameter and initialization order.
+Temporaries must be assigned before use on all paths. The initial
+comparison allows 32,768 block and expression nodes per side. The
+symbolic check tracks up to 64 carried words including the reader length.
+An unchanged stage with nested loops, indexed reads or several readers
+can also pass by [direct comparison](../Lorenz/Stream/Identity.lean)
+of the resolved code. This shortcut requires primitive expressions.
+Two calls to a private helper with the same name can compute different
+results. Unsupported shapes, exhausted analysis limits and unproved
+equalities all stop `--same`. Failure alone does not show that the
+providers disagree.
+
+For example, swap just the decoder in the [framed payout](#pass-a-decoded-batch-directly-to-a-validator).
+The payout stage still reads the same independently supplied policy.
+
+```sh
+"$l" relink examples/plugins/framed-payout.lor "$old" "$new" --same
+```
 
 For a concrete failure, replace `set previous = delta;` in the decoder
 with `set previous = previous;`. Every empty and one-word test still

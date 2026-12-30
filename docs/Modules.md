@@ -353,7 +353,7 @@ can require exact consumption or an inclusive range, even with no array drops.
 Without a header,
 relinking checks elaboration and reports the new inferred budget.
 
-For a plugin with one forward scan per stage, [`--same`](Plugins.md#require-identical-behavior-on-every-input)
+For a plugin that changes a single forward scan, [`--same`](Plugins.md#require-identical-behavior-on-every-input)
 can also require a proof of unchanged denial and publication for
 all input words. Ordinary replacement permits a change in payload.
 

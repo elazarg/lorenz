@@ -1,4 +1,5 @@
 import Proofs.ReceiveBytes
+import Lorenz.Plugin.Compare
 
 /-!
 # Which messages reach the host?
@@ -90,6 +91,12 @@ theorem receive (wire : List Word) (steps cells frames calls : Word)
   simpa only [sizes,List.map_cons,List.map_nil,d.outcome,d.peak_eq] using proof
 
 end Decoder
+
+/-- Replay the optional relinking check in the kernel. This comparison
+uses the two linked bodies directly and needs no framing specification. -/
+theorem agreement : original.entry.Agrees replacement.entry :=
+  ((Entry.compareGates (a := original.entry) (b := replacement.entry)
+    (by decide +kernel)).toOption.get (by decide +kernel)).down
 
 /-- The two deployments can even start with different stale scratch. -/
 theorem swap (wire : List Word) (steps cells frames calls : Word)

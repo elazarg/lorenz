@@ -4,10 +4,10 @@ import Lorenz.ScalarExact
 /-!
 # Comparing stateful array visits
 
-Read the emitted expression and each carried register through the edit. Both
-visits use the same input slots for the current word and corresponding
-registers. Equality of all these results gives an invariant for any suffix
-of the array, including when a register is read only by the next visit.
+Pull a list of observations back through each edit and compare them
+using corresponding input slots. For a stateful scan the observations
+are the emitted word and all carried registers. Their equality gives an
+invariant for every suffix of the array.
 -/
 namespace Lorenz.Loan.Edit
 open Scalar
@@ -53,8 +53,9 @@ private def bindings (keys : List String) (e : Edit) : Check (List String) := do
     let fresh := yes.take (yes.length - keys.length)
     return fresh.filter no.contains ++ keys
 
-private def checkReads (e : Edit) (keys : List String) (out : Expr) : Check Unit := do
-  reads (← bindings keys e) out
+private def checkReads (e : Edit) (keys : List String) (outs : List Expr) : Check Unit := do
+  let bound ← bindings keys e
+  outs.forM (reads bound)
 
 private def mode : Extraction := ⟨.linked, none⟩
 
@@ -82,84 +83,112 @@ private def before (e : Edit) (tail : Formula) :
       rw [ht, hp, hq, apply]
       split <;> rfl⟩
 
-/-- Slot zero is the incoming item. Missing registers cannot be
-interpreted as zero since each initial environment is arbitrary. -/
-private def project (key : String) (params : List String) (t : Term String) :
-    Check {u : Term Nat // ∀ env x,
-      t.eval (put env key x) = u.eval (values (x :: params.map env))} :=
+/-- Project only known input names. A missing register cannot be treated
+as zero since the initial environments are arbitrary. -/
+private def project (params : List String) (t : Term String) :
+    Check {u : Term Nat // ∀ env, t.eval env = u.eval (values (params.map env))} :=
   match t with
-  | .lit v => pure ⟨.lit v, fun _ _ => rfl⟩
+  | .lit v => pure ⟨.lit v, fun _ => rfl⟩
   | .var name =>
-    if hit : name = key then
-      pure ⟨.var 0, by intro env x; simp [Term.eval, put, hit, values]⟩
-    else match slot : params.idxOf? name with
-      | none => failure
-      | some i => pure ⟨.var (i+1), by
-        intro env x
-        obtain ⟨lt,eq,_⟩ := List.idxOf?_eq_some_iff.mp slot
-        simp [Term.eval, put, hit, values, List.getElem?_eq_getElem lt, eq]⟩
+    match slot : params.idxOf? name with
+    | none => failure
+    | some i => pure ⟨.var i, by
+      intro env
+      obtain ⟨lt,eq,_⟩ := List.idxOf?_eq_some_iff.mp slot
+      simp [Term.eval, values, List.getElem?_eq_getElem lt, eq]⟩
   | .unary op a => do
-    let ⟨u,hu⟩ ← project key params a
-    return ⟨.unary op u, fun env x => congrArg op.eval (hu env x)⟩
+    let ⟨u,hu⟩ ← project params a
+    return ⟨.unary op u, fun env => congrArg op.eval (hu env)⟩
   | .bin op a b => do
-    let ⟨u,hu⟩ ← project key params a
-    let ⟨v,hv⟩ ← project key params b
-    return ⟨.bin op u v, fun env x => congr (congrArg op.eval (hu env x)) (hv env x)⟩
+    let ⟨u,hu⟩ ← project params a
+    let ⟨v,hv⟩ ← project params b
+    return ⟨.bin op u v, fun env => congr (congrArg op.eval (hu env)) (hv env)⟩
   | .select c a b => do
-    let ⟨w,hw⟩ ← project key params c
-    let ⟨u,hu⟩ ← project key params a
-    let ⟨v,hv⟩ ← project key params b
-    return ⟨.select w u v, by intro env x; simp only [Term.eval, hw, hu, hv]⟩
+    let ⟨w,hw⟩ ← project params c
+    let ⟨u,hu⟩ ← project params a
+    let ⟨v,hv⟩ ← project params b
+    return ⟨.select w u v, by intro env; simp only [Term.eval, hw, hu, hv]⟩
 
-private def observe (e : Edit) (key : String) (params : List String) (out : Expr) :
-    Check {u : Term Nat // ∀ env x,
-      out.eval (e.apply (put env key x)) = u.eval (values (x :: params.map env))} := do
+private def observe (e : Edit) (params : List String) (out : Expr) :
+    Check {u : Term Nat // ∀ env,
+      out.eval (e.apply env) = u.eval (values (params.map env))} := do
   let ⟨source,eq⟩ ← out.symbol .linked
   source.check .linked
   let ⟨.value t,h⟩ ← before e (.value source) | failure
   t.check
-  let ⟨u,hu⟩ ← project key params t
-  return ⟨u, fun env x => (eq _).trans ((h (put env key x)).symm.trans (hu env x))⟩
+  let ⟨u,hu⟩ ← project params t
+  return ⟨u, fun env => (eq _).trans ((h env).symm.trans (hu env))⟩
 
-private def compare (a b : Edit) (ka kb : String) (pa pb : List String) :
-    (ra rb : List Expr) → Check (PLift (∀ (ea eb : Env) (x : Word),
+private def compare (a b : Edit) (pa pb : List String) :
+    (ra rb : List Expr) → Check (PLift (∀ (ea eb : Env),
       pa.map ea = pb.map eb →
-      ra.map (·.eval (a.apply (put ea ka x))) = rb.map (·.eval (b.apply (put eb kb x)))))
-  | [], [] => pure ⟨fun _ _ _ _ => rfl⟩
+      ra.map (·.eval (a.apply ea)) = rb.map (·.eval (b.apply eb))))
+  | [], [] => pure ⟨fun _ _ _ => rfl⟩
   | i :: is, j :: js => do
-    let ⟨u,hu⟩ ← observe a ka pa i
-    let ⟨v,hv⟩ ← observe b kb pb j
+    let ⟨u,hu⟩ ← observe a pa i
+    let ⟨v,hv⟩ ← observe b pb j
     if ok : u.equivalent v then
-      let ⟨ih⟩ ← compare a b ka kb pa pb is js
+      let ⟨ih⟩ ← compare a b pa pb is js
       return ⟨by
-        intro ea eb x agree
+        intro ea eb agree
         rw [List.map_cons, List.map_cons, hu, hv, agree, Term.equivalent_sound ok,
-          ih ea eb x agree]⟩
+          ih ea eb agree]⟩
     else failure
   | _, _ => failure
 
-/-- Compare one visit under corresponding register names and lift the
-proof to every input length. Check at most 64 register pairs, with 2048
-credits per side for syntax and helper terms. A single symbolic
-budget covers both visits and every result, with the scalar contract
-size limit on each term entering the solver. Failure is inconclusive. -/
+-- Check equal arity and the limit before mapping either list.
+private def paired : Nat → List α → List α → Bool
+  | _, [], [] => true
+  | n+1, _ :: xs, _ :: ys => paired n xs ys
+  | _, _, _ => false
+
+/-- Compare observations of two edits under corresponding register names.
+Inputs can include the current word alongside 64 registers. Outputs
+can include an optional word (presence and value) alongside those
+registers. Each side gets 2048 credits for syntax and helper terms. One symbolic budget covers
+all outputs, with the scalar contract size limit on each term entering
+the solver. Failure is inconclusive. -/
+def sameOutputs? (a b : Edit) (pa pb : List String) (oa ob : List Expr) :
+    Option (PLift (∀ (ea eb : Env), pa.map ea = pb.map eb →
+      oa.map (·.eval (a.apply ea)) = ob.map (·.eval (b.apply eb)))) := do
+  guard (paired 65 pa pb && paired 66 oa ob)
+  let _ ← (checkReads a pa oa).run 2048
+  let _ ← (checkReads b pb ob).run 2048
+  let (law,_) ← (compare a b pa pb oa ob).run 16384
+  return law
+
+private theorem put_map (env : Env) (key : String) (x : Word) (ps : List String) :
+    ps.map (put env key x) = List.zipWith (fun (hit : Bool) v => if hit then x else v)
+      (ps.map (· == key)) (ps.map env) := by
+  induction ps with
+  | nil => rfl
+  | cons p ps ih =>
+    simp only [List.map_cons, List.zipWith, ih]
+    simp [put]
+
+/-- Compare a single visit and lift the result to every input length.
+The current item occupies the first slot. If the binder also occurs in
+the carried registers, both visits must overwrite corresponding slots. -/
 def sameBy? (a b : Edit) (ka kb : String) (resultA resultB : Expr) (pa pb : List String) :
     Option (PLift (∀ (ea eb : Env) (xs : List Word), pa.map ea = pb.map eb →
       Each.scan (a.stepBy ka resultA) ea xs = Each.scan (b.stepBy kb resultB) eb xs)) := do
-  guard (pa.length ≤ 64 ∧ pa.length = pb.length)
-  let _ ← (checkReads a (ka :: pa) resultA).run 2048
-  let _ ← (checkReads b (kb :: pb) resultB).run 2048
-  let (law,_) ← (compare a b ka kb pa pb
-    (resultA :: pa.map Expr.var) (resultB :: pb.map Expr.var)).run 16384
-  return ⟨by
-    intro ea eb xs
-    induction xs generalizing ea eb with
-    | nil => intros; rfl
-    | cons x xs ih =>
-      intro agree
-      have one := law.down ea eb x agree
-      simp only [List.map_cons, List.cons.injEq, List.map_map] at one
-      simp only [Each.scan, stepBy, one.1]
-      exact congrArg (List.cons _) (ih _ _ one.2)⟩
+  guard (paired 64 pa pb)
+  if aligned : pa.map (· == ka) = pb.map (· == kb) then
+    let law ← sameOutputs? a b (ka :: pa) (kb :: pb)
+      (resultA :: pa.map Expr.var) (resultB :: pb.map Expr.var)
+    return ⟨by
+      intro ea eb xs
+      induction xs generalizing ea eb with
+      | nil => intros; rfl
+      | cons x xs ih =>
+        intro agree
+        have input : (ka :: pa).map (put ea ka x) = (kb :: pb).map (put eb kb x) := by
+          rw [put_map, put_map]
+          simp [aligned, agree]
+        have one := law.down _ _ input
+        simp only [List.map_cons, List.cons.injEq, List.map_map] at one
+        simp only [Each.scan, stepBy, one.1]
+        exact congrArg (List.cons _) (ih _ _ one.2)⟩
+  else none
 
 end Lorenz.Loan.Edit

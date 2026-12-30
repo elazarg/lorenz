@@ -268,6 +268,7 @@ private theorem binary_ok (h : Holds env p) (op : Scalar.Bin) (a b : Term) :
 private def choose (p : Fact) (c x y : Term) : Term :=
   if 0 < (span p c).lo then x
   else if (span p c).hi = 0 then y
+  else if x = y then x
   else if c = .bin .lt x y then basic p .min x y
   else .select c x y
 
@@ -280,6 +281,9 @@ private theorem choose_ok (h : Holds env p) (c x y : Term) :
   split
   · rename_i zero
     simp [Range.of_zero (span_ok h _) zero]
+  split
+  · rename_i same
+    simp [same]
   split
   · subst c
     rw [basic_ok h]

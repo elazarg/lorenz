@@ -1,4 +1,4 @@
-import Lorenz.Loan.Transition
+import Lorenz.Plugin.Compare
 
 /-! Compare the word sent now and the registers used on later visits. -/
 namespace TransitionTests
@@ -63,6 +63,10 @@ def limits : IO Unit := do
   if fits (linked 96) then throw (IO.userError "unbounded helper substitution")
   let shared := (List.range 96).foldl (fun e _ => Edit.seq e e) Edit.skip
   if fits shared then throw (IO.userError "unbounded traversal of a shared edit")
+  let block := (List.range 96).foldl (fun b _ => Lorenz.Stream.Block.seq b b) .skip
+  let word := (List.range 96).foldl (fun e _ => Expr.bin .add e e) (.lit 0)
+  if Lorenz.Plugin.Compare.fits block || Lorenz.Plugin.Compare.fits (.step (.emit word)) then
+    throw (IO.userError "unbounded comparison of a shared stream")
 
 end TransitionTests
 

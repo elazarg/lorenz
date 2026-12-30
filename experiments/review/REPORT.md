@@ -204,6 +204,24 @@ well as the emitted word. Clients can still buy a cheaper gate or
 deliberately change a policy with ordinary replacement. Each accepted
 build needs its own target certificate.
 
+The [same comparison](../../Lorenz/Stream/Correspondence.lean)
+also proves the two frame decoders agree for every input. Each
+visit changes the phase and either emits a word or stays silent.
+A saved zero and an absent word need different representations.
+Changing each of the initial phase, presence, value, next phase
+and final acceptance in isolation defeated the proof. It still
+succeeds inside [framed payout](../../examples/plugins/framed-payout.lor),
+where the second stage is unchanged.
+
+One failed comparison exposed an interaction between optimization
+and proof search. Initially the decoder's emitted value was provably
+equal *before* simplification. After case analysis on the simplified
+form, a conditional with two zero arms remained. Dropping equal arms
+after each split restored the proof. It also made the old depth test
+vacuous. The [new test](../../tests/Algebra.lean) needs the fact
+`x < k` to prove `x % k = x` on each arm. The 15-split control passes
+and 16 splits exhaust the configured depth.
+
 ## Does bulk append need a new growth contract?
 
 A copy stream already publishes `width len(src)`. When the caller

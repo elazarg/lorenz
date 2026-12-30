@@ -7,6 +7,13 @@ open Lorenz.Wasm.Kernel
 private def x : Term := .var 0
 private def y : Term := .var 1
 
+-- The escape decoder can test phase one before phase zero. After
+-- splitting on zero, the extra test may have two identical outcomes.
+private def value : Term := .select (.bin .eq x (.lit 0)) (.lit 0) x
+private def decoded : Term := .select (.bin .eq y (.lit 0)) value (.lit 0)
+example : same decoded (.select (.bin .eq y (.lit 1)) (.lit 0) decoded) := by decide
+example : same decoded (.select (.bin .eq y (.lit 1)) (.lit 1) decoded) = false := by decide
+
 -- A chain of integer divisions uses the full product of the constants.
 -- A wrapping product of 65537 and 65539 would give a nonzero answer.
 example : same (.bin .div (.bin .div x (.lit 10)) (.lit 10)) (.bin .div x (.lit 100)) :=
@@ -64,14 +71,16 @@ private def double : Nat → Term
     let a := double n
     .bin .add a a
 
--- All leaves denote x. The long chain still exceeds the case depth.
+-- Only the guard proves that each remainder equals x. Identical
+-- leaves would collapse without exercising the case-depth limit.
 private def chain (n : Nat) : Term :=
   (List.range n).foldr (fun i rest =>
-    .select (.bin .lt x (.lit (BitVec.ofNat 32 (i+2)))) x rest) x
+    let k : Term := .lit (BitVec.ofNat 32 (i+2))
+    .select (.bin .lt x k) (.bin .mod x k) rest) x
 
 def limits : IO Unit := do
-  unless Algebra.same (chain 12) x do throw (IO.userError "lost a shallow case split")
-  if Algebra.same (chain 24) x then throw (IO.userError "unbounded case splitting")
+  unless Algebra.same (chain 15) x do throw (IO.userError "lost a shallow case split")
+  if Algebra.same (chain 16) x then throw (IO.userError "unbounded case splitting")
   if Algebra.same (double 96) (.lit 0) then throw (IO.userError "unbounded algebra check")
 
 end AlgebraTests
