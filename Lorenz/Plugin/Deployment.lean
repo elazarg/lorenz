@@ -45,7 +45,7 @@ def invoke (p : Plan) (bytes : ByteArray) (mem : Words) (lens : List Word)
 
 theorem default_covers (p : Plan) (ns : List Nat) (used : Nat) :
     Access.Covers {} p ns used :=
-  ⟨fun _ _ _ _ => rfl, fun _ _ => rfl⟩
+  ⟨fun _ _ _ _ => rfl, fun _ _ => rfl, fun _ _ _ _ _ _ => rfl⟩
 
 /-- One pass supplies both the terminal decision and the instruction count.
 This holds for any access mask that covers the initialized prefixes and

@@ -109,7 +109,7 @@ def grants(steps, cells, full):
 
 
 def compare(source, wasm, extra, meter, bill, rows, replies, readers, params,
-            price, payload, *, full=True, trace=True):
+            price, payload, *, full=True, trace=True, pending=False):
     steps, cells, middle = price
     lengths = list(map(len, readers))
     data = readers[0] if len(readers) == 1 else readers
@@ -135,7 +135,7 @@ def compare(source, wasm, extra, meter, bill, rows, replies, readers, params,
         if meter:
             raw = [lengths[0], *args[:4], *lengths[1:], *params]
             loads = []
-            r = meter.run(data, raw, ack, limit=cap, reads=loads)
+            r = meter.run(data, raw, ack, limit=cap, reads=loads, pending=pending)
             assert (r.status, r.sent) == (status, sent)
             assert r.stack <= bill["stack"] and r.control <= bill["control"]
             if trace:

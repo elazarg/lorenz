@@ -76,5 +76,56 @@ theorem finish_prefix (s : Sink) (keep : Word) :
   · exact List.take_prefix ..
   · exact List.prefix_rfl
 
+/-- Absolute output index in delivery order, restricted to the current segment. -/
+def pending? (s : Sink) (i : Nat) : Option Word :=
+  if s.mark ≤ i ∧ i < s.size then s.data[s.size - 1 - i]? else none
+
+theorem pending?_eq_some_iff (s : Sink) (i : Nat) (x : Word) :
+    s.pending? i = some x ↔ s.mark ≤ i ∧ i < s.size ∧ s.data.reverse[i]? = some x := by
+  unfold pending?
+  split
+  · next h =>
+    rw [List.getElem?_reverse (show i < s.data.length by rw [s.length_eq]; exact h.2), s.length_eq]
+    simp [h.1, h.2]
+  · next h => simp [← and_assoc, h]
+
+theorem pending?_eq_none_iff (s : Sink) (i : Nat) :
+    s.pending? i = none ↔ ¬ (s.mark ≤ i ∧ i < s.size) := by
+  unfold pending?
+  split
+  · next h => simp [h, List.getElem?_eq_getElem (show s.size - 1 - i < s.data.length by
+      rw [s.length_eq]; omega)]
+  · simp_all
+
+/-- Replace a pending word at its delivery index. Misses leave the sink intact. -/
+def put (s : Sink) (i : Nat) (v : Word) : Sink :=
+  { s with
+    data := if s.mark ≤ i ∧ i < s.size then s.data.set (s.size - 1 - i) v else s.data
+    length_eq := by split <;> simp [s.length_eq] }
+
+theorem put_data (s : Sink) (i : Nat) (v : Word) (lo : s.mark ≤ i) (hi : i < s.size) :
+    (s.put i v).data.reverse = s.data.reverse.set i v := by
+  simp only [put, lo, hi, and_self, ↓reduceIte]
+  apply List.ext_getElem
+  · simp
+  · intro j hj _
+    simp only [List.length_reverse, List.length_set, s.length_eq] at hj
+    simp only [List.getElem_reverse, List.getElem_set, List.length_set, s.length_eq]
+    split <;> split <;> first | rfl | omega
+
+@[simp] theorem put_size (s : Sink) (i : Nat) (v : Word) : (s.put i v).size = s.size := rfl
+@[simp] theorem put_mark (s : Sink) (i : Nat) (v : Word) : (s.put i v).mark = s.mark := rfl
+@[simp] theorem put_high (s : Sink) (i : Nat) (v : Word) : (s.put i v).high = s.high := rfl
+
+theorem put_miss (s : Sink) (i : Nat) (v : Word) (h : ¬ (s.mark ≤ i ∧ i < s.size)) :
+    s.put i v = s := by simp [put, h]
+
+@[simp] theorem put_committed (s : Sink) (i : Nat) (v : Word) :
+    (s.put i v).committed = s.committed := by
+  by_cases h : s.mark ≤ i ∧ i < s.size
+  · rw [committed, put_mark, put_data s i v h.1 h.2, List.take_set_of_le h.1]
+    rfl
+  · rw [put_miss s i v h]
+
 end Sink
 end Lorenz.Stream

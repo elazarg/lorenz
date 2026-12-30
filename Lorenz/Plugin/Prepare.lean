@@ -15,6 +15,9 @@ def Code.scoped (readers slots : Nat) : Code → Bool
   | .skip | .stop => true
   | .set i e => decide (4 + readers ≤ i ∧ i < slots) && readsBelow slots e
   | .emit e | .finish e => readsBelow slots e
+  | .update index old value hit =>
+    decide (4 + readers ≤ old ∧ old < slots) && decide (4 + readers ≤ hit ∧ hit < slots) &&
+      readsBelow slots index && readsBelow slots value
   | .seq a b => a.scoped readers slots && b.scoped readers slots
   | .branch t a b => readsBelow slots t && a.scoped readers slots && b.scoped readers slots
   | .probe r i e a b =>

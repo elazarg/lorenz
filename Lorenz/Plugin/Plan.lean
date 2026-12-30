@@ -16,6 +16,7 @@ its temporary before entering either arm, so both arms can reuse it. -/
 def Code.temps : Code → Nat
   | .skip | .stop | .set .. | .emit .. | .finish .. => 0
   | .seq a b | .branch _ a b => max a.temps b.temps
+  | .update .. => 1
   | .probe _ _ _ y n => max 1 (max y.temps n.temps)
   | .loop t b => t.temps + b.temps
 

@@ -9,6 +9,7 @@ Only the consumer can publish.
 """
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 import operator
 import re
 import struct
@@ -135,6 +136,15 @@ class _Memory:
             reads.append((reader, address + disp))
         return struct.unpack_from("<I", data, address + disp)[0]
 
+    def load_pending(self, address, mark, index, count, reads):
+        # Rollback can leave stale bytes after count. Require the entire
+        # claimed prefix to have been written during this pass.
+        if address != 4*index or not mark <= index < count or 4*count > len(self.output):
+            raise ValueError("load outside pending scratch prefix")
+        if reads is not None:
+            reads.append((-1, self.base + address))
+        return struct.unpack_from("<I", self.output, address)[0]
+
     def store(self, address, value):
         self.stage()
         pos = address - self.base
@@ -166,6 +176,31 @@ class _Function:
             self.alts[self.labels[-1]] = pc
         elif op == "end":
             self.ends[self.labels.pop()] = pc
+
+    @cached_property
+    def count(self):
+        # The producer returns its count last. Other passes supply it as
+        # the second argument to publish. The mark is the following local.
+        pc = len(self.code) if self.results == 2 else self.code.index(("call", 0))
+        op, slot = self.code[pc-1]
+        if op != "local.get" or slot < self.arity:
+            raise ValueError("missing scratch counter")
+        return slot
+
+    def update_site(self, pc):
+        """Identify the guarded cursor and corresponding write-back site."""
+        if pc < 11 or pc-4 not in self.alts:
+            raise ValueError("unguarded scratch load")
+        cur = self.code[pc-3][1]
+        guard = [("local.tee", cur), ("local.get", self.count+1), ("i32.ge_u", 0),
+                 ("local.get", cur), ("local.get", self.count), ("i32.lt_u", 0),
+                 ("i32.and", 0), ("if", 0), ("local.get", cur),
+                 ("i32.const", 2), ("i32.shl", 0)]
+        store = self.alts[pc-4] - 3  # store, const 1, set hit, else
+        if (cur <= self.count+1 or self.code[pc-11:pc] != guard or
+                store <= pc or self.code[store] != ("i32.store", self.code[pc][1])):
+            raise ValueError("malformed pending update")
+        return cur, store
 
 
 def _chain_cut(gate, first, last, readers):
@@ -265,11 +300,14 @@ class Module:
         if self.scratch > min(MASK, 65536 * self.pages):
             raise ValueError("input regions exceed memory")
 
-    def run(self, words, args, accept=True, *, limit=None, reads=None):
+    def run(self, words, args, accept=True, *, limit=None, reads=None, writes=None, pending=False):
         """Use one flat vector or N vectors. Supply the raw guest arguments
         [length0, steps, cells, frames, calls, *other_lengths, *parameters].
         Pass a list as reads to record each (reader, byte offset within reader).
         For a chain reader number self.readers denotes the intermediate.
+        Set pending=True for emitted updates. A guarded scratch read records
+        (-1, absolute byte address). Pass a list as writes for the absolute
+        byte address of every store, including appends and replacements.
         """
         if len(args) != self.arity or any(not isinstance(n, int) or not 0 <= n <= MASK for n in args):
             raise ValueError("expected unsigned plugin arguments")
@@ -281,6 +319,7 @@ class Module:
             nonlocal sent, ops, peak, control, loads, stores
             slots = list(params) + [0] * (fn.locals - fn.arity)
             stack, labels = [], []
+            writeback = None
             pc = 0
             while pc < len(fn.code):
                 op, arg = fn.code[pc]
@@ -327,11 +366,27 @@ class Module:
                     stack.append(yes if cond else no)
                 elif op == "i32.load":
                     loads += 1
-                    stack[-1] = memory.load(stack[-1], arg, reads)
+                    if writeback is not None:
+                        raise ValueError("nested load during pending update")
+                    if pending and arg == memory.base:
+                        cur, store = fn.update_site(pc)
+                        count, mark = slots[fn.count], slots[fn.count+1]
+                        writeback = store, stack[-1], count, mark
+                        stack[-1] = memory.load_pending(stack[-1], mark, slots[cur], count, reads)
+                    else:
+                        stack[-1] = memory.load(stack[-1], arg, reads)
                 elif op == "i32.store":
                     stores += 1
-                    value = stack.pop()
-                    memory.store(stack.pop() + arg, value)
+                    value, address = stack.pop(), stack.pop()
+                    if writeback is not None:
+                        if (pc, address, slots[fn.count], slots[fn.count+1]) != writeback:
+                            raise ValueError("pending update changed address or bounds")
+                        writeback = None
+                    elif pending and (arg != memory.base or address != 4*slots[fn.count]):
+                        raise ValueError("expected append at scratch counter")
+                    memory.store(address + arg, value)
+                    if writes is not None:
+                        writes.append(address + arg)
                 elif op == "call" and arg:
                     helper = self.functions[arg-1]
                     if labels or len(stack) != helper.arity:
@@ -350,6 +405,8 @@ class Module:
                     stack.append(BINARY[op](a, b) & MASK)
                 peak = max(peak, len(stack))
                 pc += 1
+            if writeback is not None:
+                raise ValueError("missing pending update store")
             return stack[-fn.results:]
 
         status, = execute(self.functions[0], args)

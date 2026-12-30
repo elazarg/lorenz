@@ -31,6 +31,28 @@ private def Scope.reader (s : Scope) : Parser Nat := do
 
 private def Scope.expr (s : Scope) := expression s.helpers s.names
 
+private def Scope.writable (s : Scope) : Parser String := do
+  let key ← path (← name)
+  unless s.mutableWords.contains key do throw s!"'{key}' is not writable stream state"
+  return key
+
+/-- The old word is visible only in the replacement expression. The
+index and the hit destination use the surrounding scope. -/
+private def Scope.update (s : Scope) : Parser Act := do
+  let target ← name
+  unless target == s.target do throw s!"update requires the stream destination '{s.target}'"
+  expect "["
+  let index ← s.expr
+  expect "]"
+  expect "as"
+  let (old,inner) ← s.binder
+  expect "="
+  let value ← inner.expr
+  expect "into"
+  let hit ← s.writable
+  expect ";"
+  return .update index old value hit
+
 private def Scope.declare (s : Scope) (key : String) : Parser (Block × Scope) := do
   s.fresh key
   expect "="
@@ -102,12 +124,13 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
         scope := inner
         body := .seq body fields
       | "set" =>
-        let key ← path (← name)
-        unless scope.mutableWords.contains key do throw s!"'{key}' is not writable stream state"
+        let key ← scope.writable
         expect "="
         let e ← scope.expr
         expect ";"
         body := .seq body (.step (.assign key e))
+      | "update" =>
+        body := .seq body (.step (← scope.update))
       | "emit" | "finish" =>
         expect scope.target
         let e ← scope.expr

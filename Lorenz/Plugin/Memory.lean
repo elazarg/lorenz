@@ -5,8 +5,9 @@ import Lorenz.Plugin.Prepare
 # One simulation for results, access masks and the instruction meter
 
 Given a successful logical pass, the physical machine follows the same
-path for every access mask that admits the initialized reader and scratch prefixes.
-The induction maintains the word values and the price of the path together.
+path for every mask covering the initialized readers, scratch stores and
+updates between the current checkpoint and count. The induction maintains
+the word values and the price of the path together.
 -/
 namespace Lorenz.Plugin.Memory
 open Wasm (Word Env Cost)
@@ -81,6 +82,42 @@ private theorem extend {mem : Words} {xs : List Word} {base : Nat}
     rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,List.getElem?_cons_zero] at hit
     cases hit
     simp [Wasm.store]
+
+/-- Overwriting a represented word preserves the entire prefix, with
+the replacement visible at its delivery index. -/
+theorem Contains.set {mem : Words} {xs : List Word} {base i : Nat}
+    (ok : Contains mem base xs) (live : i < xs.length) (x : Word) :
+    Contains (Wasm.store mem (base+i) x) base (xs.set i x) := by
+  intro j v hit
+  by_cases eq : i = j
+  · subst j
+    rw [List.getElem?_set_self live] at hit
+    cases hit
+    simp [Wasm.store]
+  · rw [List.getElem?_set_ne eq] at hit
+    rw [Wasm.store,ite_eq_right (by omega)]
+    exact ok _ _ hit
+
+private def overwrite (m : Machine) (p : Plan) (i : Nat) (v : Word) : Machine :=
+  {m with mem := Wasm.store m.mem (p.scratch+i) v}
+
+private theorem Agrees.put (ok : Agrees p before s m) {i : Nat}
+    (lo : s.sink.mark ≤ i) (hi : i < s.sink.size) (v : Word) :
+    Agrees p before {s with sink := s.sink.put i v} (overwrite m p i v) where
+  locals := ok.locals
+  header := ok.header
+  count := ok.count
+  mark := ok.mark
+  scratch := by
+    have live : i < s.output.reverse.length := by
+      rwa [List.length_reverse,State.output,s.sink.length_eq]
+    simpa only [overwrite,State.output,s.sink.put_data i v lo hi] using ok.scratch.set live v
+  stop := ok.stop
+  untouched j hj := by
+    have := Nat.lt_of_lt_of_le hi s.sink.bounded
+    change j < p.scratch ∨ p.scratch + s.sink.high ≤ j at hj
+    change Wasm.store m.mem (p.scratch+i) v j = _
+    rw [Wasm.store,ite_eq_right (by omega),ok.untouched _ hj]
 
 private theorem Agrees.set (ok : Agrees p before s m) {i : Nat}
     (valid : 4 + p.readers ≤ i ∧ i < p.slots) (v : Word) :
@@ -244,7 +281,18 @@ private theorem emit_eq (ok : Agrees d.p d.before s m) {a : Access} (watch : All
     exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left fits _) d.room
   have loc := (address_exact d.pages bound).word
   rw [ok.count] at loc
-  simp [Machine.emit,loc,watch.2 _ fits,push]
+  simp [Machine.emit,loc,watch.2.1 _ fits,push]
+
+private theorem pendingAt_eq (ok : Agrees d.p d.before s m)
+    (enabled : d.p.body.needsMark = true) {a : Access} (watch : Allowed d a)
+    {k : Word} (saved : m.env cur = k) (lo : s.sink.mark ≤ k.toNat)
+    (hi : k.toNat < s.sink.size) (fits : s.sink.high ≤ d.width) :
+    m.pendingAt d.p a cur = some (d.p.scratch+k.toNat) := by
+  have bound := Nat.le_trans s.sink.bounded fits
+  have room := Nat.lt_of_lt_of_le
+    (Nat.add_lt_add_left (Nat.lt_of_lt_of_le hi bound) d.p.scratch) d.room
+  have loc := (address_exact d.pages room).word
+  simp [Machine.pendingAt,saved,loc,ok.mark enabled,ok.count,watch.2.2 _ _ _ lo hi bound]
 
 private theorem spent_eq {slots : Nat} {e : Wasm.Expr} (safe : readsBelow slots e = true)
     {w w' : Env} (same : ∀ i, i < slots → w i = w' i) : e.spent w = e.spent w' := by
@@ -261,7 +309,19 @@ private theorem spent_eq {slots : Nat} {e : Wasm.Expr} (safe : readsBelow slots 
 
 private theorem store_cost (c : Cost) :
     storeCost c = ⟨c.ops + 8,max 2 (1+c.stack),c.control⟩ := by
-  simp only [storeCost,appendCost]
+  simp only [storeCost,addressedCost,appendCost]
+  congr 1 <;> omega
+
+private theorem pending_guard_cost (c : Cost) : pendingGuardCost c = updateTest c := by
+  simp only [pendingGuardCost,Cost.unary,Cost.binary,updateTest]
+  congr 1 <;> omega
+
+/-- The load and local.set precede the second address. The final
+store consumes the address and value before the success flag is set. -/
+private theorem pending_hit_cost (c : Cost) :
+    appendCost (appendCost (appendCost ⟨5,2,0⟩ (addressedCost c)) ⟨1,2,0⟩) ⟨2,1,0⟩ =
+      updateHit c := by
+  simp only [addressedCost,appendCost,updateHit]
   congr 1 <;> omega
 
 /-- One witness covers the words, branch outcome, price and safety of
@@ -731,6 +791,65 @@ private theorem visits_sound {b : Code}
       intro a watch
       simpa only [visitBody a watch,halted,Bool.false_eq_true,ite_false] using finish a watch
 
+/-- A miss changes only the saved index and the hit flag. On a hit
+the old-word binding cannot change the saved index. Both memory
+instructions therefore reach the same live word, even when the source
+expression mentions a local overwritten by this update. -/
+private theorem update_sound {old hit : Nat} {e value : Wasm.Expr}
+    (high : d.p.first ≤ cur) (inside : cur < d.p.locals) (enabled : d.p.body.needsMark = true)
+    (binding : 4 + d.p.readers ≤ old ∧ old < d.p.slots)
+    (flag : 4 + d.p.readers ≤ hit ∧ hit < d.p.slots)
+    (read : readsBelow d.p.slots e = true) (write : readsBelow d.p.slots value = true) :
+    Sim d cur ((Code.update e old value hit).meter d.rs)
+      (fun a => executeMeter d.p a (.update e old value hit) cur) := by
+  intro s r fee run
+  rw [Code.meter,Code.meterWith] at run
+  cases key : e.eval s.env with
+  | none => simp [key] at run
+  | some k =>
+    have saved (m : Machine) : Keeps d.p cur m (m.set cur k) :=
+      Keeps.set _ _ _ (.inr ⟨Nat.le_refl _,inside⟩)
+    have index (m : Machine) : (m.set cur k).env cur = k := by simp [Machine.set,Wasm.store]
+    cases lookup : s.sink.pending? k.toNat with
+    | none =>
+      have miss := (s.sink.pending?_eq_none_iff _).mp lookup
+      simp only [key,lookup,Prod.mk.injEq,Option.some.injEq] at run
+      obtain ⟨rfl,rfl⟩ := run
+      refine ⟨Nat.le_refl _,?_⟩
+      intro m known _ _
+      have tee := known.cursor d.reserved high k
+      refine ⟨_,tee.set flag 0,(saved m).trans (Keeps.set _ _ _ (.inl (Nat.le_of_lt flag.2))),?_⟩
+      intro a _
+      simp only [executeMeter,Machine.update,eval_eq read known.locals,key,spent_eq read known.locals,
+        tee.mark enabled,index,tee.count,ite_eq_right miss,pending_guard_cost,updateMiss]
+    | some w =>
+      obtain ⟨lo,hi,found⟩ := (s.sink.pending?_eq_some_iff _ _).mp lookup
+      cases result : value.eval (s.write old w).env with
+      | none => simp only [key,lookup,result,Prod.mk.injEq,reduceCtorEq,false_and] at run
+      | some x =>
+        simp only [key,lookup,result,Prod.mk.injEq,Option.some.injEq] at run
+        obtain ⟨rfl,rfl⟩ := run
+        refine ⟨Nat.le_refl _,?_⟩
+        intro m known _ fits
+        have tee := known.cursor d.reserved high k
+        have bound := (tee.bound cur).bind high binding w
+        have done := bound.ok.put lo hi x
+        have kept : Keeps d.p cur m (overwrite ((m.set cur k).set old w) d.p k.toNat x) :=
+          (saved m).trans bound.keep
+        refine ⟨_,done.set flag 1,kept.trans (Keeps.set _ _ _ (.inl (Nat.le_of_lt flag.2))),?_⟩
+        intro a watch
+        have load := pendingAt_eq tee enabled watch (index m) lo hi fits
+        have word := tee.scratch _ _ found
+        have dest := pendingAt_eq bound.ok enabled watch (bound.one.trans (index m)) lo hi fits
+        have store : ((m.set cur k).set old w).put d.p a cur x =
+            some (overwrite ((m.set cur k).set old w) d.p k.toNat x) := by
+          have room := Nat.lt_of_lt_of_le hi (Nat.le_trans s.sink.bounded fits)
+          simp [Machine.put,dest,watch.2.1 _ room,overwrite]
+        simp only [executeMeter,Machine.update,eval_eq read known.locals,key,spent_eq read known.locals,
+          tee.mark enabled,index,tee.count,ite_eq_left (And.intro lo hi),load,word,
+          eval_eq write bound.ok.locals,result,spent_eq write bound.ok.locals,store,
+          pending_guard_cost,pending_hit_cost]
+
 /-- The tee writes the temporary on both paths. A miss does no load, even
 for an index whose byte shift would wrap. Both arms can reuse the temporary. -/
 private theorem probe_sound {reader i : Nat} {e : Wasm.Expr} {y n : Code}
@@ -842,6 +961,11 @@ private theorem simulate (d : Setup) (b : Code) (cur : Nat) (safe : b.scoped d.p
     · intro a _
       have read : readsBelow d.p.slots e = true := safe
       simp [executeMeter,execute,eval_eq read known.locals,spent_eq read known.locals,value]
+  | update e old value hit =>
+    rw [Code.temps] at space
+    simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
+    obtain ⟨⟨⟨binding,flag⟩,read⟩,write⟩ := safe
+    exact update_sound high space (marks rfl) binding flag read write
   | seq x y hx hy =>
     rw [Code.temps] at space
     rw [Code.needsMark,Bool.or_eq_true] at marks
@@ -954,7 +1078,7 @@ structure Result (p : Plan) (before : Machine) (ns : List Nat) (r : State) (out 
 
 theorem Result.measured {ns : List Nat} {r : State} {out : Machine} {fee : Cost}
     (h : Result p before ns r out fee) : meter p before = (some out,fee) :=
-  h.charged {} ⟨fun _ _ _ _ => rfl,fun _ _ => rfl⟩
+  h.charged {} ⟨fun _ _ _ _ => rfl,fun _ _ => rfl,fun _ _ _ _ _ _ => rfl⟩
 
 theorem Result.watched {ns : List Nat} {r : State} {out : Machine} {fee : Cost}
     (h : Result p before ns r out fee) :
@@ -991,7 +1115,7 @@ theorem run_sound (p : Plan) (rs : Stream.Readers) (args : List Word)
   have init := initial_agrees p rs args steps cells frames calls mem positive count arity
   obtain ⟨ready,pre⟩ := init.afterGates (by omega)
   obtain ⟨out,done,kept,pass⟩ := exec ready trivial (Nat.le_refl _)
-  have plain := pass {} ⟨fun _ _ _ _ => rfl,fun _ _ => rfl⟩
+  have plain := pass {} ⟨fun _ _ _ _ => rfl,fun _ _ => rfl,fun _ _ _ _ _ _ => rfl⟩
   refine ⟨out,(meter_run ..).symm.trans (congrArg Prod.fst plain),done,pass,?_⟩
   intro i hi
   have lower : p.first ≤ i := by unfold Plan.locals at hi; omega

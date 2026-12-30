@@ -79,6 +79,16 @@ theorem Code.eval_scoped {readers slots : Nat} {rs : Stream.Readers} {s t : Stat
   | emit e | finish e =>
     obtain ⟨v,_,rfl⟩ := Option.map_eq_some_iff.mp run
     exact before
+  | update index old value hit =>
+    simp only [Code.scoped,Bool.and_eq_true,decide_eq_true_eq] at safe
+    simp only [Code.eval,Option.bind_eq_bind,Option.bind_eq_some_iff] at run
+    obtain ⟨k,_,arm⟩ := run
+    split at arm
+    · cases arm
+      exact before.write safe.1.1.2 _
+    · obtain ⟨v,_,done⟩ := Option.bind_eq_some_iff.mp arm
+      cases done
+      exact (before.write safe.1.1.1 _).write safe.1.1.2 _
   | seq a b ha hb =>
     simp only [Code.scoped,Bool.and_eq_true] at safe
     obtain ⟨u,left,right⟩ := Option.bind_eq_some_iff.mp run

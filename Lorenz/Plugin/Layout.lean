@@ -20,6 +20,7 @@ private def scanNames : Stream.Scan → List String → List String
 -- Accumulate in source order without copying the prefix at each sequence.
 private def bindings : Stream.Block → List String → List String
   | .step (.assign x _), rest | .step (.countDown x), rest => x :: rest
+  | .step (.update _ old _ hit), rest => old :: hit :: rest
   | .step (.advance scan), rest => scanNames scan rest
   | .skip, rest | .step _, rest => rest
   | .seq a b, rest => bindings a (bindings b rest)

@@ -107,7 +107,7 @@ end State
 /-- This analysis handles a single flat scan. Transfers never have to
 account for a skipped continuation or a nested cursor. -/
 private def plain : Block → Bool
-  | .skip | .step (.assign ..) | .step (.emit _) | .step (.finish _) => true
+  | .skip | .step (.assign ..) | .step (.emit _) | .step (.finish _) | .step (.update ..) => true
   | .seq a b | .branch (.cond _) a b => plain a && plain b
   | _ => false
 
@@ -129,6 +129,9 @@ private theorem plain_ok {b : Block} (h : plain b = true) (n : Nat) :
 
 private def simulate : Block → State → State
   | .step (.assign k e), s => s.write k (s.value e)
+  -- On a hit the old word can be arbitrary. Both paths set the hit flag.
+  | .step (.update _ old _ hit), s =>
+    (s.write old .unknown).write hit (.atom (.lit 0) [.lit 1])
   | .step (.emit _), s => {s with peak := s.peak + 1}
   | .seq a b, s => simulate b (simulate a s)
   | .branch (.cond e) a b, s =>
@@ -146,6 +149,19 @@ private theorem simulate_ok {b : Block} (flat : plain b = true) (rs : Readers)
   | step a =>
     cases a with
     | assign key e => exact State.write_ok h key (State.value_ok h e)
+    | update index old value hit =>
+      simp only [simulate, Block.code, Prog.run, sem, Act.apply]
+      split
+      · apply State.write_ok _ hit (by simp [Includes, Holds, Fact.Term.eval])
+        refine ⟨h.1,fun name => ?_⟩
+        simp only [State.read, State.write, Std.TreeMap.getElem?_insert]
+        by_cases eq : old = name
+        · subst old
+          simp [Includes, Holds]
+        · simpa [eq, State.read] using h.2 name
+      · rename_i w _
+        apply State.write_ok _ hit (by simp [Includes, Holds, Fact.Term.eval])
+        exact State.write_ok h old (m := .unknown) (w := w) trivial
     | emit e =>
       exact ⟨Nat.max_le.mpr ⟨Nat.le.step h.1,
         Nat.succ_le_succ (Nat.le_trans f.sink.bounded h.1)⟩, h.2⟩

@@ -34,6 +34,9 @@ def lower (slot : String → Option Nat) : Stream.Block → Except String Code
   | .step (.assign key e) => do return .set (← localSlot slot key) (← lowerExpr slot e)
   | .step (.emit e) => do return .emit (← lowerExpr slot e)
   | .step (.finish e) => do return .finish (← lowerExpr slot e)
+  | .step (.update index old value hit) => do
+    return .update (← lowerExpr slot index) (← localSlot slot old)
+      (← lowerExpr slot value) (← localSlot slot hit)
   | .step _ => .error "stream plugin does not support explicit cursor operations"
   | .seq a b => do return .seq (← lower slot a) (← lower slot b)
   | .branch (.cond e) y n => do
@@ -249,6 +252,27 @@ private theorem simulates {b : Stream.Block} {code : Code} (ok : lower slot b = 
       rw [Code.eval,lowerExpr_sound he _ _ known.2.1,Option.map_some]
       refine ⟨_,rfl,⟨?_,known.2⟩,rfl,by simp [active]⟩
       simp only [Stream.Block.code,Prog.run,Stream.sem,Stream.Act.apply,known.1]
+    case update index old value hit =>
+      obtain ⟨i,hi,tail⟩ := passed ok
+      obtain ⟨x,hx,tail⟩ := passed tail
+      obtain ⟨e,he,tail⟩ := passed tail
+      obtain ⟨y,hy,done⟩ := passed tail
+      cases done
+      intro s f known k active
+      simp only [Stream.Block.code,Prog.run,Stream.sem,Stream.Act.apply,Code.eval,
+        lowerExpr_sound hi f.env s.env known.2.1,bind,Option.bind_some,known.1]
+      cases f.sink.pending? (index.eval f.env).toNat with
+      | none =>
+        exact ⟨_,rfl,known.write inj (localSlot_ok hy) 0,rfl,by simp [State.write,active]⟩
+      | some w =>
+        -- The replacement sees the saved word. Set the flag only afterwards,
+        -- even when its name is also used in the replacement expression.
+        have saved := known.write inj (localSlot_ok hx) w
+        simp only [lowerExpr_sound he _ _ saved.2.1,Option.bind_some]
+        let sink := f.sink.put (index.eval f.env).toNat (value.eval (f.write old w).env)
+        have changed : Models slot {s.write x w with sink} {f.write old w with sink} :=
+          ⟨rfl,saved.2⟩
+        exact ⟨_,rfl,changed.write inj (localSlot_ok hy) 1,rfl,by simp [State.write,active]⟩
     all_goals contradiction
   | seq a b ha hb =>
     rw [lower] at ok

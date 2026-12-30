@@ -73,6 +73,8 @@ private def testPrice (b : Loan.Bound) (inputs : List Nat) : IO Unit := do
 private def prices : IO Unit := do
   let edges := (List.range 32).flatMap fun i => [2^i-1, 2^i, 2^i+1]
   testPrice .depth (edges ++ [2^32-1])
+  for k in [0,1,17,2^32-1,2^32,2^40] do
+    testPrice (.capped k) (edges ++ [2^32-1])
   let line : Loan.Bound := .mul (.lit 6) .size
   let curve : Loan.Bound := .add (.mul .size .size) (.lit 6)
   check (line.crossing curve == none && curve.crossing line == none) "two switches needed"
@@ -163,7 +165,7 @@ private def lookup : IO Unit := do
   -- index must never touch the table, even if shifting it would wrap.
   let attempt := fun k load store =>
     let mem : Memory.Words := fun i => if i = p.limit then k else 53
-    let allowed : Memory.Access := ⟨fun i => i == p.limit || load i, store⟩
+    let allowed : Memory.Access := {load := fun i => i == p.limit || load i, store}
     Memory.invokeMeter p bytes mem [3,1] 17 5 1 1 [] (fun _ => true) allowed
   let yes := attempt 2 (· == 2) (· == p.scratch)
   check (decide (yes.1 = some ⟨4,some [53]⟩)) "indexed load used an unexpected address"
@@ -204,7 +206,7 @@ private def payout : IO Unit := do
       if i < 512 then batch[i]?.getD 0 else policy[i-512]?.getD 0
     let invoke := fun steps access => r.invoke mem [2,4] steps 8 1 1 [1] (fun _ => true) access
     check (decide (invoke 269 {} = some ⟨1,none⟩)) "payout used a later cap"
-    check (decide (invoke 268 ⟨fun _ => false,fun _ => false⟩ = some ⟨0,none⟩))
+    check (decide (invoke 268 {load := fun _ => false, store := fun _ => false, pending := fun _ _ _ => false} = some ⟨0,none⟩))
       "payout denial accessed memory"
     let noStores := invoke 269 (Memory.regions r.plan [2,4] 0)
     check (noStores.isSome == fast) "payout scratch on invalid data"
@@ -222,7 +224,7 @@ private def framed : IO Unit := do
   let policy : List Scalar.Word := [7,20,8,5]
   let mem : Memory.Words := fun i =>
     if i < 512 then wire[i]?.getD 99 else policy[i-512]?.getD 99
-  let blocked : Memory.Access := ⟨fun _ => false,fun _ => false⟩
+  let blocked : Memory.Access := {load := fun _ => false, store := fun _ => false, pending := fun _ _ _ => false}
   let payload : List Scalar.Word := [7,13,8,5]
   for fast in [false,true] do
     for once in [false,true] do

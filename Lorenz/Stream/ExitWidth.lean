@@ -1,12 +1,12 @@
 import Lorenz.Stream.Sound
 
 /-!
-# Scratch for scans that write only on exit
+# Scratch for scans that emit only on exit
 
-If every visit which reaches the back edge is silent, at most one visit
-can increase the peak. This remains true for an empty input, a failed
-validation or a later rewind. A missing continuation also lets counted
-repetition reserve at most one attempt.
+If every visit reaching the back edge emits nothing, at most one visit
+can increase the peak. Updating an existing word needs no new slot.
+This also covers an empty input, failed validation or later rewind.
+A missing continuation lets counted repetition reserve at most one attempt.
 -/
 namespace Lorenz.Stream
 
@@ -114,7 +114,7 @@ private theorem Valid.once {p : Code} {u c : Nat} {exits : Bool} (body : Valid p
       | false => exact Nat.le_trans (ih _ _) (Nat.add_le_add_right (quiet f k stop) _)
 
 /-- A template for pricing scratch only. Drop a scan multiplier when
-every write in its body requires an exit from this particular scan. -/
+every emission in its body requires an exit from this particular scan. -/
 def Block.widthShape : Block → Block
   | .seq a b => .seq a.widthShape b.widthShape
   | .branch g a b => .branch g a.widthShape b.widthShape

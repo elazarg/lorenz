@@ -237,13 +237,15 @@ open Optimize
 
 /-- Fold scalar constants and identities, then simplify the enclosing
 conditionals. Scans and probes retain their local writes, even when
-their bodies or arms simplify to skips. -/
+their bodies or arms simplify to skips. The update expression stays
+inside the successful lookup, in the environment with the old word. -/
 def Code.optimize : Code → Code
   | .skip => .skip
   | .stop => .stop
   | .set i x => .set i (scalar x)
   | .emit x => .emit (scalar x)
   | .finish x => .finish (scalar x)
+  | .update index old value hit => .update (scalar index) old (scalar value) hit
   | .seq a b => Optimize.seq a.optimize b.optimize
   | .branch t y n => choose Optimize.branch (scalar t) y.optimize n.optimize
   | .probe r i x y n => .probe r i (scalar x) y.optimize n.optimize

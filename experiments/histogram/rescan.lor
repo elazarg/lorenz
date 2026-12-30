@@ -1,0 +1,14 @@
+// Match histogram.lor. One output bin per input word, ignoring keys outside 0..n-1.
+stream histogram(mut array bins, array keys) steps infer {
+  let bin = 0;
+  for unused in keys {
+    let count = 0;
+    for key in keys {
+      set count = count + (key == bin);
+    }
+    emit bins count;
+    set bin = bin + 1;
+  }
+}
+
+plugin histogram upto 8192 accept 1 publish with quota(Calls);

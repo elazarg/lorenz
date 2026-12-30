@@ -1,0 +1,12 @@
+// Count byte frequencies in 256 fixed bins. Reject the entire batch on a non-byte.
+stream byteHistogram(mut array bins, array keys) returns word steps infer {
+  repeat 256 { emit bins 0; }
+  let hit = 1;
+  for key in keys {
+    update bins[key] as count = count + 1 into hit;
+    if hit == 0 { break; }
+  }
+  return hit;
+}
+
+plugin byteHistogram upto 8192 publish with quota(Calls);

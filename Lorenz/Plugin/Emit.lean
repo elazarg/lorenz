@@ -19,9 +19,16 @@ private def inc (out : ByteArray) (i : Nat) :=
   localSet ((lit (getLocal out i) 1).push 0x6a) i
 private def address (out : ByteArray) (i : Nat) := (lit (getLocal out i) 2).push 0x74
 
-private def loadWord (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
-  let read := putNat (address out cur ++ ByteArray.mk #[0x28,2]) (4 * p.base reader)
+private def loadAt (out : ByteArray) (cur base i : Nat) :=
+  let read := putNat (address out cur ++ ByteArray.mk #[0x28,2]) (4 * base)
   localSet read i
+
+private def loadWord (p : Plan) (out : ByteArray) (cur reader i : Nat) :=
+  loadAt out cur (p.base reader) i
+
+private def storeScratch (p : Plan) (out : ByteArray) (cur : Nat) (value : Expr) :=
+  let push := value.encode (address out cur)
+  putNat ((push.push 0x36).push 2) (4 * p.scratch)
 
 private def setMin (out : ByteArray) (i : Nat) (a b : Expr) :=
   localSet ((Expr.select a b (.bin .lt a b)).encode out) i
@@ -79,10 +86,16 @@ private def body (p : Plan) (exit : Nat) : Code → Nat → ByteArray → ByteAr
   | .skip, _, out => out
   | .stop, _, out => putNat (out.push 0x0c) exit
   | .set i e, _, out => localSet (e.encode out) i
-  | .emit e, _, out =>
-    let push := e.encode (address out p.slots)
-    let store := putNat ((push.push 0x36).push 2) (4 * p.scratch)
-    inc store p.slots
+  | .emit e, _, out => inc (storeScratch p out p.slots e) p.slots
+  | .update index old value hit, cur, out =>
+    -- Check mark ≤ index < count before either memory access or the replacement expression.
+    let saved := localTee (index.encode out) cur
+    let lower := (getLocal saved (p.slots+1)).push 0x4f
+    let inside := getLocal (getLocal lower cur) p.slots ++ ByteArray.mk #[0x49,0x71,0x04,0x40]
+    let loaded := loadAt inside cur p.scratch old
+    let stored := storeScratch p loaded cur value
+    let yes := localSet (lit stored 1) hit
+    (localSet (lit (yes.push 0x05) 0) hit).push 0x0b
   | .finish e, _, out =>
     let start := ((e.encode out).push 0x04).push 0x40
     let saved := localSet (getLocal start p.slots) (p.slots+1)

@@ -379,6 +379,29 @@ request list is valid and can publish `[]`.
 [Measurements](../experiments/review/lookup/README.md) compare this
 with a scan that breaks at the requested position.
 
+## Update pending output
+
+The [histogram](../examples/plugins/histogram.lor) emits one zero
+per key, then increments the bin at each in-range key with
+`update bins[x] as count = count + 1 into hit;`. This client ignores
+misses. The [byte histogram](../experiments/histogram/bytes.lor)
+starts with 256 bins and rejects a miss. Both use the same
+[update rule](Stream.md#pending-output).
+
+```sh
+hist=examples/plugins/histogram.lor
+"$l" compile "$hist" "$dir/hist.wasm" --pages 1 --ops 500000
+"$l" certify "$hist" "$dir/hist.wasm" --lengths 4096 --request-ops 250000
+node tools/plugin.mjs "$dir/hist.wasm" 2,0,2,9 62 8 1 1
+node tools/plugin.mjs "$dir/hist.wasm" 2,0,2,9 62 7 1 1
+```
+
+The first request sends `[1,0,2,0]`. The second falls one cell short
+and is denied before any access. At 4,096 keys the
+[comparison](../experiments/histogram/README.md) gives the scan per bin
+a ceiling of 335,695,921 instructions. Indexed updates need 245,813,
+using the same 8,192 cells. The deployed limit is 8,192 keys.
+
 ## Zip or merge two inputs
 
 The [interleaver](../examples/plugins/interleave.lor) reads a pair of
@@ -765,9 +788,9 @@ A host that needs a deadline must enforce its own.
 
 This target supports single-reader scans, zip and merge in any nesting
 order, along with word parameters, linked scalar helpers, local
-assignments, conditionals, checked indexed reads and emissions.
-A `finish` uses one additional local per function
-for the output checkpoint. Both gates accept sums, products and `bits(n)`. The
+assignments, conditionals, checked indexed reads, emissions and pending
+updates. A function with `finish` or `update` uses one extra local for
+the output checkpoint. Both gates accept sums, products and `bits(n)`. The
 compiler also handles maxima inferred from branches. For example, a
 stream that copies the input or emits two words needs `n + max(n, 2)`
 cells. A [checked crossing](../Lorenz/Loan/Crossing.lean) lets the guest
@@ -791,8 +814,10 @@ uses the semantics of those instruction sequences and the existing
 scalar machine. [The memory proof](../Lorenz/Plugin/Memory.lean) relates the result,
 access restrictions and bill in one simulation. [Deployment](../Lorenz/Plugin/Deployment.lean)
 starts with the lengths and a flat memory. On admission only each
-input prefix must be initialized. Every load stays within its reader and
-every store stays within the largest scratch prefix the source pass
+input prefix must be initialized. A reader load stays within its
+initialized prefix. An update can load a scratch word only between the
+current checkpoint and output length. It writes to that same position.
+Every store stays within the largest scratch prefix the source pass
 writes, including discarded segments. Without `finish` the prefix is
 exactly the output, even for a rejected frame. Denial needs no initialized words. Old
 scratch data cannot influence the result. The [path cost proof](../Lorenz/Plugin/MemoryMeter.lean)
@@ -801,11 +826,12 @@ each back edge and exit test actually reached and proves agreement with `trace`.
 
 The correspondence between that model and a real
 Wasm implementation is tested separately. Run
-`python3 -B tests/plugins.py` and `python3 -B tests/plugin_readers.py`
+`python3 -B tests/plugins.py`, `python3 -B tests/plugin_readers.py`
+and `python3 -B tests/plugin_update.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
-checks 279 requests in each of two build modes, including both decoders,
-all four framed payout combinations and nested indexed reads.
+checks both decoders, all four framed payout combinations, nested
+indexed reads and counted loops.
 The external interpreters agree on final locals, ordered memory accesses
 and path costs. They share WABT's disassembly step. Node runs the original
 binaries and also checks the entire memory page after each framed payout.

@@ -227,8 +227,10 @@ private def reserve (t : Table) (n : Nat) : Table :=
 
 /-- Backward computation of capacity required to reach postcondition `t`.
 An emit needs one slot. A checkpoint keeps the same requirement, taking no
-credit for a possible rollback. If a block can break, its continuation may
-be skipped and the current state must also meet the postcondition directly.
+credit for a possible rollback. An update needs no new slot but invalidates
+a table tracking either word it can bind. If a block can break, its
+continuation may be skipped, so the current state must also meet the
+postcondition directly.
 
 At a scan, each saved potential plus the rate must fund one visit ending
 with the invariant restored. The invariant must also cover the tail after
@@ -244,6 +246,7 @@ def pre : Block → Table → Table
     if k = c.key then buildTable c.phi.length fun u => (known c.key u e).bind (get t)
     else t
   | .step (.countDown k), t => if k = c.key then [] else t
+  | .step (.update _ old _ hit), t => if c.key = old ∨ c.key = hit then [] else t
   | .step (.emit _), t => c.reserve t 1
   | .step (.finish _), t | .step .stop, t => t
   | .seq a b, t =>
@@ -294,6 +297,23 @@ private theorem step_sound (rs : Readers) (a : Act) (t : Table) :
         split
         · exact h
         · simpa only [keyAt, atKey, Frame.env_write, ite_eq_right (Ne.symm ne)] using h
+      · simp only [Block.code, Prog.run, sem, Act.apply]
+        split <;> simp [Frame.write, pay, Demand.ofGate, Nat.le_max_left]
+  | update index old value hit =>
+    simp only [pre]
+    split
+    · exact c.unavailable _ _ _
+    · rename_i ne
+      have ⟨before,flag⟩ := not_or.mp ne
+      intro f k i h
+      refine ⟨i, ?_, ?_⟩
+      · simp only [Block.code, Prog.run, sem, Act.apply, keyAt, atKey]
+        split <;> rw [Frame.env_write, ite_eq_right flag]
+        · exact h
+        · rename_i w _
+          change get t ((f.write old w).env c.key) = some i
+          rw [Frame.env_write, ite_eq_right before]
+          exact h
       · simp only [Block.code, Prog.run, sem, Act.apply]
         split <;> simp [Frame.write, pay, Demand.ofGate, Nat.le_max_left]
   | emit e =>

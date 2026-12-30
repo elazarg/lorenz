@@ -133,6 +133,8 @@ inductive Code where
   | set (i : Nat) (e : Wasm.Expr)
   | emit (e : Wasm.Expr)
   | finish (e : Wasm.Expr)
+  /-- Replace one pending word. Only a hit binds the old value. -/
+  | update (index : Wasm.Expr) (old : Nat) (value : Wasm.Expr) (hit : Nat)
   | seq (first second : Code)
   | branch (test : Wasm.Expr) (yes no : Code)
   | probe (reader i : Nat) (index : Wasm.Expr) (yes no : Code)
@@ -141,10 +143,10 @@ inductive Code where
 
 abbrev Code.scan (reader i : Nat) (body : Code) := Code.loop (.each reader i) body
 
-/-- Reserve a checkpoint local only for a pass that can finish a segment. -/
+/-- A checkpoint local guards pending writes and records segment boundaries. -/
 def Code.needsMark : Code → Bool
   | .skip | .stop | .set .. | .emit .. => false
-  | .finish .. => true
+  | .finish .. | .update .. => true
   | .seq a b | .branch _ a b | .probe _ _ _ a b => a.needsMark || b.needsMark
   | .loop _ b => b.needsMark
 
@@ -152,7 +154,7 @@ def Code.needsMark : Code → Bool
 def Code.exits : Code → Bool
   | .stop => true
   | .seq a b | .branch _ a b | .probe _ _ _ a b => a.exits || b.exits
-  | .skip | .set .. | .emit .. | .finish .. | .loop .. => false
+  | .skip | .set .. | .emit .. | .finish .. | .update .. | .loop .. => false
 
 /-- Fuel measures the number of visits, independently of the changing
 position of either head. A stop exits this loop alone. -/
@@ -171,6 +173,14 @@ def Code.eval (rs : Stream.Readers) : Code → State → Option State
   | .set i e, s => (e.eval s.env).map (s.write i)
   | .emit e, s => (e.eval s.env).map fun v => {s with sink := s.sink.push v}
   | .finish e, s => (e.eval s.env).map fun v => {s with sink := s.sink.finish v}
+  | .update index old value hit, s => do
+    let k ← index.eval s.env
+    match s.sink.pending? k.toNat with
+    | none => return s.write hit 0
+    | some w =>
+      let t := s.write old w
+      let v ← value.eval t.env
+      return ({t with sink := s.sink.put k.toNat v} : State).write hit 1
   | .seq a b, s => (a.eval rs s).bind fun t =>
     if t.stopped then some t else b.eval rs t
   | .branch t y n, s => do

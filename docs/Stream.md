@@ -45,6 +45,9 @@ The caller's `upto` still limits the requested output allocation.
   zero. The stream keeps an unfinished final segment. The checkpoint
   belongs to the destination for the whole pass, including nested scans.
   It cannot change words in the caller's original array.
+- `update dst[i] as old = old + 1 into hit;` changes a single word
+  of the unfinished segment. The unsigned index counts from the start
+  of **this pass**, even after a `finish`. See [pending output](#pending-output).
 - Expressions use the shared unsigned 32-bit scalar language, including
   previously defined word helpers and `len(reader)`.
 - `if condition { ... } else { ... }` takes the first branch on a nonzero
@@ -77,6 +80,35 @@ New bindings last until the end of their block. Active bindings cannot be
 shadowed. The parser allows 64 parameters after the destination, 16 block
 levels including the stream body, 256 statements per block and 64 fields per
 record.
+
+## Pending output
+
+A histogram can reserve its bins by emitting zeros. An update can then
+change one bin for each key without rescanning the input.
+
+```lorenz
+stream histogram(mut array bins, array keys) steps infer {
+  for x in keys { emit bins 0; }
+  let hit = 0;
+  for x in keys {
+    update bins[x] as count = count + 1 into hit;
+  }
+}
+```
+
+The index expression runs once. A hit requires `mark ≤ index < size`,
+where `mark` counts the words committed by `finish` and `size` is the
+current number of words. A hit binds the old word for the replacement
+expression only, writes the result back at the same index and sets
+`hit` to one. A miss sets `hit` to zero without reading or writing
+scratch or evaluating the replacement. The flag must be writable
+state. The replacement can use its previous value. Each update costs
+both expression prices plus five steps, including on a miss.
+
+After emitting 7, committing it and emitting 11, only index 1 is
+writable. Discarding that second segment leaves no writable word.
+The next emission reuses index 1. The caller's existing destination
+and the input readers remain inaccessible to updates.
 
 ## Reading prices
 

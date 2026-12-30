@@ -142,6 +142,8 @@ inductive Act where
   | countDown (key : String)
   | emit (e : Expr)
   | finish (e : Expr)
+  /-- The index is in delivery order. Only the current segment is writable. -/
+  | update (index : Expr) (old : String) (value : Expr) (hit : String)
   | enter (inputs : List Word × List Word)
   | advance (scan : Scan)
   | leave
@@ -153,6 +155,13 @@ def Act.apply (f : Frame) : Act → Frame
     else f.write key (f.env key - 1)
   | .emit e => { f with sink := f.sink.push (e.eval f.env) }
   | .finish e => { f with sink := f.sink.finish (e.eval f.env) }
+  | .update index old value hit =>
+    let i := (index.eval f.env).toNat
+    match f.sink.pending? i with
+    | none => f.write hit 0
+    | some w =>
+      let t := f.write old w
+      { t with sink := f.sink.put i (value.eval t.env) }.write hit 1
   | .enter inputs => { f with cursors := inputs :: f.cursors }
   | .advance scan => scan.advance f
   | .leave => { f with cursors := f.cursors.tail, stopped := false }
@@ -160,6 +169,7 @@ def Act.apply (f : Frame) : Act → Frame
 
 def Act.cost : Act → Nat
   | .assign _ e | .emit e | .finish e => e.cost + 1
+  | .update index _ value _ => index.cost + value.cost + 5
   | .enter .. | .stop | .countDown _ => 1
   | .advance scan => scan.stepCost
   | .leave => 0

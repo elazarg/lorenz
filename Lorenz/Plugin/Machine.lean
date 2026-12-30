@@ -7,13 +7,14 @@ import Lorenz.Plugin.Meter
 Run the emitted statement macros against a flat array of aligned words.
 Loads use each selected reader's base and cursor local. A probe saves
 its index in the next available cursor and checks the unsigned bound
-before computing an address. Stores use the scratch base and emission
-count. Scalar operations use the WebAssembly expression semantics.
+before computing an address. Emissions append at the scratch count.
+An update borrows one word in the currently pending segment.
 
 The same execution succeeds with a watch on every load and store. The
-watch permits reads from initialized input and stores up to the largest
-scratch prefix reached. Rolling back a segment reduces the visible
-length. Its earlier stores still count toward the required space.
+reader mask permits reads from initialized input. The store mask covers
+the largest scratch prefix reached, including discarded segments. A
+separate watch on updates checks both the load and the store against
+the current checkpoint and length.
 -/
 namespace Lorenz.Plugin.Memory
 open Wasm (Word Env Cost)
@@ -67,11 +68,14 @@ theorem Contains.prefix {mem : Words} {base : Nat} {xs ys : List Word}
 structure Access where
   load : Nat → Bool := fun _ => true
   store : Nat → Bool := fun _ => true
+  /-- Relative checkpoint and length, then the absolute address in words. -/
+  pending : Nat → Nat → Nat → Bool := fun _ _ _ => true
 
 def regions (p : Plan) (ns : List Nat) (high : Nat) : Access :=
   ⟨fun i => (List.range p.readers).any fun r =>
       decide (p.base r ≤ i ∧ i < p.base r + ns[r]?.getD 0),
-   fun i => decide (p.scratch ≤ i ∧ i < p.scratch + high)⟩
+   fun i => decide (p.scratch ≤ i ∧ i < p.scratch + high),
+   fun mark count i => decide (p.scratch + mark ≤ i ∧ i < p.scratch + count ∧ count ≤ high)⟩
 
 /-- Padding between initialized reader prefixes is outside the load mask. -/
 theorem regions_load_iff (p : Plan) (ns : List Nat) (high i : Nat) :
@@ -79,19 +83,30 @@ theorem regions_load_iff (p : Plan) (ns : List Nat) (high i : Nat) :
       ∃ r, r < p.readers ∧ p.base r ≤ i ∧ i < p.base r + ns[r]?.getD 0 := by
   simp [regions, List.any_eq_true]
 
-/-- Access masks may impose arbitrary additional restrictions outside
-the initialized inputs and the used scratch prefix. -/
+/-- An update may neither reach back into committed output nor use
+discarded words, even when those words lie below the high-water mark. -/
+theorem regions_pending_iff (p : Plan) (ns : List Nat) (high mark count i : Nat) :
+    (regions p ns high).pending mark count i = true ↔
+      p.scratch + mark ≤ i ∧ i < p.scratch + count ∧ count ≤ high :=
+  decide_eq_true_iff
+
+/-- Every initialized reader load, scratch store and pending access
+needed by the execution must be allowed. -/
 def Access.Covers (a : Access) (p : Plan) (ns : List Nat) (high : Nat) : Prop :=
   (∀ r, r < p.readers → ∀ i, i < ns[r]?.getD 0 → a.load (p.base r + i) = true) ∧
-  (∀ j, j < high → a.store (p.scratch + j) = true)
+  (∀ j, j < high → a.store (p.scratch + j) = true) ∧
+  (∀ mark count i, mark ≤ i → i < count → count ≤ high →
+    a.pending mark count (p.scratch + i) = true)
 
 theorem regions_cover (p : Plan) (ns : List Nat) (high : Nat) :
     (regions p ns high).Covers p ns high := by
-  constructor
+  refine ⟨?_,?_,?_⟩
   · intro r hr i hi
     exact (regions_load_iff ..).mpr ⟨r,hr,Nat.le_add_right ..,Nat.add_lt_add_left hi _⟩
   · intro j hj
     exact decide_eq_true ⟨Nat.le_add_right ..,Nat.add_lt_add_left hj _⟩
+  · intro mark count i lo hi bound
+    exact (regions_pending_iff ..).mpr ⟨Nat.add_le_add_left lo _,Nat.add_lt_add_left hi _,bound⟩
 
 /-- The shift is an i32 instruction. The memory instruction adds its
 static offset to the unsigned address without modular reduction. -/
@@ -142,6 +157,53 @@ def Machine.load (m : Machine) (p : Plan) (a : Access) (r cur : Nat) : Option Wo
 def Machine.emit (m : Machine) (p : Plan) (a : Access) (v : Word) : Option Machine := do
   let i ← index p.pages p.scratch (m.env p.slots)
   if a.store i then some ({ m with mem := Wasm.store m.mem i v }.inc p.slots) else none
+
+/-- Form the actual aligned address and give the pending watch both
+live bounds. Each update does this once for its load and again for its
+store, after binding the old word. -/
+def Machine.pendingAt (m : Machine) (p : Plan) (a : Access) (cur : Nat) : Option Nat := do
+  let i ← index p.pages p.scratch (m.env cur)
+  if a.pending (m.env (p.slots+1)).toNat (m.env p.slots).toNat i then some i else none
+
+/-- Overwriting a pending word leaves the emission and checkpoint
+locals alone. The ordinary store mask applies to this write too. -/
+def Machine.put (m : Machine) (p : Plan) (a : Access) (cur : Nat) (v : Word) : Option Machine := do
+  let i ← m.pendingAt p a cur
+  if a.store i then some {m with mem := Wasm.store m.mem i v} else none
+
+/-- local.tee, the comparison with the mark, then the second
+comparison above the first result and the final i32.and. -/
+def pendingGuardCost (e : Cost) : Cost :=
+  (e.unary.binary ⟨1,1,0⟩).binary ⟨3,2,0⟩
+
+/-- Compute the byte address and keep it below the scalar expression. -/
+def addressedCost (e : Cost) : Cost :=
+  appendCost ⟨3,2,0⟩ {e with stack := 1 + e.stack}
+
+/-- The tee saves the index once. Both unsigned bounds are tested
+before either shift, so even a wrapping miss cannot reach memory. -/
+def Machine.update (m : Machine) (p : Plan) (a : Access) (cur : Nat)
+    (e : Wasm.Expr) (old : Nat) (value : Wasm.Expr) (hit : Nat) : Option Machine × Cost :=
+  let cost := e.spent m.env
+  match e.eval m.env with
+  | none => (none,cost)
+  | some k =>
+    let t := m.set cur k
+    let test := pendingGuardCost cost
+    if (t.env (p.slots+1)).toNat ≤ k.toNat ∧ (t.env cur).toNat < (t.env p.slots).toNat then
+      match t.pendingAt p a cur with
+      | none => (none,test.enter ⟨4,2,0⟩)
+      | some i =>
+        let u := t.set old (t.mem i)
+        let ready := appendCost ⟨5,2,0⟩ (addressedCost (value.spent u.env))
+        match value.eval u.env with
+        | none => (none,test.enter ready)
+        | some v =>
+          let stored := appendCost ready ⟨1,2,0⟩
+          match u.put p a cur v with
+          | none => (none,test.enter stored)
+          | some done => (some (done.set hit 1),test.enter (appendCost stored ⟨2,1,0⟩))
+    else (some (t.set hit 0),test.enter ⟨2,1,0⟩)
 
 theorem count_lt_first (p : Plan) : p.slots < p.first := by unfold Plan.first; omega
 
@@ -246,6 +308,7 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
   | .set i e, _, m => (e.eval m.env).map (m.set i)
   | .emit e, _, m => (e.eval m.env).bind (m.emit p a)
   | .finish e, _, m => (e.eval m.env).map (m.settle p)
+  | .update e old value hit, cur, m => (m.update p a cur e old value hit).1
   | .seq x y, cur, m => (execute p a x cur m).bind fun t =>
     if t.stopped then some t else execute p a y cur t
   | .branch e x y, cur, m => do
@@ -310,7 +373,7 @@ def chain (a : Option Machine × Cost) (k : Machine → Option Machine × Cost) 
 /-- Compute the byte address, leave it below the scalar expression,
 then store the result and increment the count. -/
 def storeCost (e : Cost) :=
-  appendCost (appendCost ⟨3,2,0⟩ {e with stack := 1 + e.stack}) ⟨5,2,0⟩
+  appendCost (addressedCost e) ⟨5,2,0⟩
 
 /-- The current test is already included in the accumulator. The back
 edge reserves the next test only when the body has not branched out.
@@ -339,6 +402,7 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
   | .emit e, cur, m => (execute p a (.emit e) cur m,storeCost (e.spent m.env))
   | .finish e, cur, m =>
     (execute p a (.finish e) cur m,(e.spent m.env).enter ⟨2,1,0⟩)
+  | .update e old value hit, cur, m => m.update p a cur e old value hit
   | .seq x y, cur, m => chain (executeMeter p a x cur m) (executeMeter p a y cur)
   | .branch e x y, cur, m =>
     let testCost := e.spent m.env
@@ -391,7 +455,7 @@ private theorem loopMeter_loop (p : Plan) (a : Access) (t : Traversal) (cur : Na
 theorem executeMeter_execute (p : Plan) (a : Access) (b : Code) (cur : Nat) (m : Machine) :
     (executeMeter p a b cur m).1 = execute p a b cur m := by
   induction b generalizing cur m with
-  | skip | stop | set | emit | finish => rfl
+  | skip | stop | set | emit | finish | update => rfl
   | seq x y hx hy =>
     simp only [executeMeter,chain,hx,hy,execute]
     cases h : execute p a x cur m <;> simp [h,hx]

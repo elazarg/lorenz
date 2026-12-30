@@ -75,12 +75,22 @@ private def address (i : Nat) : Parser Unit := do
   constant 2
   tag 0x74
 
-private def loadWord (p : Plan) (cursor reader i : Nat) : Parser Unit := do
+private def loadAt (cursor base i : Nat) : Parser Unit := do
   address cursor
   tag 0x28
   count 2
-  count (4 * p.base reader)
+  count (4 * base)
   localSet i
+
+private def loadWord (p : Plan) (cursor reader i : Nat) : Parser Unit :=
+  loadAt cursor (p.base reader) i
+
+private def storeScratch (p : Plan) (cursor : Nat) (value : Wasm.Expr) : Parser Unit := do
+  address cursor
+  expression value
+  tag 0x36
+  count 2
+  count (4 * p.scratch)
 
 private def increment (i : Nat) : Parser Unit := do
   localGet i
@@ -186,12 +196,24 @@ private def commands (p : Plan) (cursor exit : Nat) : Code → Parser Unit
     count exit
   | .set i e => do expression e; localSet i
   | .emit e => do
-    address p.slots
-    expression e
-    tag 0x36
-    count 2
-    count (4 * p.scratch)
+    storeScratch p p.slots e
     increment p.slots
+  | .update index old value hit => do
+    expression index
+    localTee cursor
+    localGet (p.slots+1)
+    tag 0x4f
+    localGet cursor
+    localGet p.slots
+    literal [0x49,0x71,0x04,0x40]
+    loadAt cursor p.scratch old
+    storeScratch p cursor value
+    constant 1
+    localSet hit
+    tag 0x05
+    constant 0
+    localSet hit
+    tag 0x0b
   | .finish e => do
     expression e
     literal [0x04,0x40]

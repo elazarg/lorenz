@@ -12,6 +12,7 @@ loads both heads. Merging charges the comparison only while both readers
 have words remaining. Delimiters are free.
 Both arms of a checkpoint use one local.get and one local.set.
 A probe checks its index once. Only a hit loads and binds a word.
+Updates also check the lower boundary of the pending segment.
 -/
 namespace Lorenz.Plugin
 
@@ -27,6 +28,18 @@ def probeTest (c : Cost) : Cost := ⟨c.ops + 3, max 2 c.stack, c.control⟩
 
 /-- Reload and shift the saved index, load the word and bind it. -/
 def probeHit (c : Cost) : Cost := appendCost ⟨5,2,0⟩ c
+
+/-- Save the index, compare it to the mark and length, and combine the
+two flags. The first flag stays on the stack during the second comparison. -/
+def updateTest (c : Cost) : Cost := ⟨c.ops + 7, max 3 c.stack, c.control⟩
+
+/-- Load and bind the old word, then leave the store address below the
+replacement expression. A trap skips the store and success flag. -/
+def updateTrap (c : Cost) : Cost := ⟨c.ops + 8, max 2 (1 + c.stack), c.control⟩
+
+def updateHit (c : Cost) : Cost := ⟨c.ops + 11, max 2 (1 + c.stack), c.control⟩
+
+def updateMiss : Cost := ⟨2,1,0⟩
 
 /-- Keep the address on the stack while evaluating the stored value.
 Address arithmetic costs three instructions, the store and increment five. -/
@@ -108,6 +121,7 @@ def Code.cost (n : Nat) : Code → Cost
   | .set _ e => e.cost.unary
   | .emit e => emitCost e.cost
   | .finish e => e.cost.enter ⟨2,1,0⟩
+  | .update index _ value _ => (updateTest index.cost).branch (updateHit value.cost) updateMiss
   | .seq a b => appendCost (a.cost n) (b.cost n)
   | .branch t y z => t.cost.branch (y.cost n) (z.cost n)
   | .probe _ _ e y z => (probeTest e.cost).branch (probeHit (y.cost n)) (z.cost n)
@@ -139,6 +153,21 @@ def Code.meterWith (rs : Stream.Readers) (load : Nat → Nat → Option Word) : 
   | .set i e, s => ((Code.set i e).eval rs s, (e.spent s.env).unary)
   | .emit e, s => ((Code.emit e).eval rs s, emitCost (e.spent s.env))
   | .finish e, s => ((Code.finish e).eval rs s, (e.spent s.env).enter ⟨2,1,0⟩)
+  | .update index old value hit, s =>
+    let c := index.spent s.env
+    match index.eval s.env with
+    | none => (none, c)
+    | some k =>
+      match s.sink.pending? k.toNat with
+      | none => (some (s.write hit 0), (updateTest c).enter updateMiss)
+      | some w =>
+        let t := s.write old w
+        let v := value.spent t.env
+        match value.eval t.env with
+        | none => (none, (updateTest c).enter (updateTrap v))
+        | some x =>
+          (some (({t with sink := s.sink.put k.toNat x} : State).write hit 1),
+            (updateTest c).enter (updateHit v))
   | .seq a b, s =>
     let r := meterWith rs load a s
     match r.1 with
@@ -210,6 +239,15 @@ theorem Code.meter_eval (rs : Stream.Readers) (p : Code) (s : State) :
   unfold meter
   induction p generalizing s with
   | skip | stop | set | emit | finish => rfl
+  | update index old value hit =>
+    cases h : index.eval s.env with
+    | none => simp [meterWith, Code.eval, h]
+    | some k =>
+      cases pos : s.sink.pending? k.toNat with
+      | none => simp [meterWith, Code.eval, h, pos]
+      | some w =>
+        cases v : value.eval (s.write old w).env <;>
+          simp only [meterWith, Code.eval, h, pos, bind, Option.bind, v] <;> rfl
   | seq a b ha hb =>
     cases h : a.eval rs s with
     | none => simp [meterWith, Code.eval, ha, h]
@@ -278,6 +316,21 @@ theorem Code.spent_le (rs : Stream.Readers) (p : Code) (s : State) {n : Nat} (le
     simp only [meterWith, cost, emitCost, Cost.Le] at h ⊢
     omega
   | finish e => exact (e.spent_le s.env).enter (Cost.Le.refl _)
+  | update index old value hit =>
+    have h := index.spent_le s.env
+    have test : (updateTest (index.spent s.env)).Le (updateTest index.cost) := by
+      simp only [Cost.Le, updateTest] at h ⊢
+      omega
+    simp only [meterWith, cost]
+    split
+    · simp only [Cost.Le, Cost.branch, updateTest] at h ⊢
+      omega
+    · split
+      · exact test.enter ((Cost.Le.refl updateMiss).right _)
+      · rename_i w _
+        have v := value.spent_le (s.write old w).env
+        split <;> simp only [Cost.Le, Cost.enter, Cost.branch, updateTrap, updateHit] at v test ⊢ <;>
+          omega
   | seq a b ha hb =>
     have h := ha s
     have done : (a.meter rs s).2.Le (appendCost (a.cost n) (b.cost n)) := by

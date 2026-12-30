@@ -3,8 +3,9 @@ import Lorenz.Stream.Model
 /-!
 # Exact peak for streams without rollback
 
-An append-only block finishes with the larger of the incoming peak
-and the final output size. A complete pass starts with an empty sink.
+Without a rollback the peak is the larger of the incoming peak and the
+final output size. In-place updates preserve both. A complete pass starts
+with an empty sink.
 -/
 namespace Lorenz.Stream
 
@@ -66,6 +67,11 @@ private theorem keeps {b : Block} (ok : b.appends = true) (rs : Readers) :
       change AtPeak prior ((Act.countDown key).apply f)
       simp only [Act.apply]
       split <;> exact h
+    | update index old value hit =>
+      intro prior f k h
+      change AtPeak prior ((Act.update index old value hit).apply f)
+      simp only [Act.apply]
+      split <;> exact h
     | emit e =>
       intro prior f k h
       change max f.sink.high (f.sink.size + 1) = max prior (f.sink.size + 1)
@@ -93,7 +99,7 @@ private theorem keeps {b : Block} (ok : b.appends = true) (rs : Readers) :
     have visit := ((advance s).seq (body ok)).guarded b.exits
     exact entry.seq ((visit.loop (s.visits rs)).seq leave)
 
-/-- An append-only block may follow a rollback. The earlier peak remains
+/-- A block without checkpoints may follow a rollback. The earlier peak remains
 visible until the new output grows past it. -/
 theorem Block.peak_eq (b : Block) (rs : Readers) (f : Frame) (k : Nat)
     (appends : b.appends = true) :

@@ -190,7 +190,7 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (len : Nat
     (le : ∀ i, (Stream.readAt rs i).length ≤ len i) :
     (p.meter rs s).2.ops + suffix (p.meter rs s).1 k ≤ (price len p).bill k := by
   induction p generalizing s k with
-  | skip | set | emit | finish =>
+  | skip | set | emit | finish | update =>
     simp [price, plain_bill]
     exact Nat.add_le_add (Code.spent_le rs _ s (Nat.le_refl _)).1 (suffix_le _ _)
   | stop => simp [Code.meter, Code.meterWith, suffix, price, bill]

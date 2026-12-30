@@ -88,6 +88,7 @@ private theorem unbound_ok {t : Traversal} {i n : Nat} {s u : State} {rest next 
 private def keeps (i : Nat) : Code → Bool
   | .skip | .stop | .emit _ | .finish _ => true
   | .set j _ => i != j
+  | .update _ old _ hit => i != old && i != hit
   | .seq a b | .branch _ a b => keeps i a && keeps i b
   | .probe _ j _ a b => i != j && keeps i a && keeps i b
   | .loop t b => unbound i t && keeps i b
@@ -102,6 +103,15 @@ private theorem keeps_ok {i : Nat} {b : Code} {rs : Stream.Readers} {s t : State
   | emit _ | finish _ =>
     obtain ⟨_,_,rfl⟩ := Option.map_eq_some_iff.mp run
     rfl
+  | update index old value hit =>
+    simp only [keeps, Bool.and_eq_true, bne_iff_ne] at ok
+    obtain ⟨_,_,result⟩ := Option.bind_eq_some_iff.mp run
+    split at result
+    · cases result
+      simp [Wasm.store, ok.2]
+    · obtain ⟨_,_,finish⟩ := Option.bind_eq_some_iff.mp result
+      cases finish
+      simp [Wasm.store, ok.1, ok.2]
   | seq a b ha hb =>
     obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp ok
     obtain ⟨u,h,tail⟩ := Option.bind_eq_some_iff.mp run
