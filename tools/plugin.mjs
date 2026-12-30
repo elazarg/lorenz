@@ -394,6 +394,11 @@ function certify(binary, check, required) {
       quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
+  if (Object.hasOwn(quote, 'ownerABI') &&
+      (quote.ownerABI !== 'append-v1' || !options.includes('--owner') ||
+       required.length !== 1 || quote.wordCount < 3)) {
+    throw Error('invalid owner certificate')
+  }
   Object.freeze(quote.lengths)
   if (words !== null) Object.freeze(quote.words)
   Object.freeze(quote.source)
@@ -414,6 +419,9 @@ function prepare(bytes, check) {
 }
 
 function instantiate({ binary, required, quote }) {
+  // Only an owner certificate permits retaining the entire prefix in
+  // host memory. Ordinary plugins and unchecked bytes still get a copy.
+  const keepPrefix = quote && Object.hasOwn(quote, 'ownerABI') && quote.ownerABI === 'append-v1'
   const module = new WebAssembly.Module(binary)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
   const match = names.length === 1 && /^run([1-9][0-9]*)?$/.exec(names[0].name)
@@ -479,13 +487,15 @@ function instantiate({ binary, required, quote }) {
         if (run(...params) !== 0) throw Error('inconsistent plugin admission')
         return { status: 0, sent: null, spent: 0, remaining: calls }
       }
-      const view = new DataView(memory.buffer)
-      for (let i = 0; i < readers; i++) {
-        const offset = 4 * offsets[i]
-        if (files) stageFile(view, offset, sources[i], lengths[i])
-        else {
-          const xs = sources[i]
-          for (let j = 0; j < lengths[i]; j++) view.setUint32(offset + 4 * j, word(xs[j]), true)
+      if (!keepPrefix) {
+        const view = new DataView(memory.buffer)
+        for (let i = 0; i < readers; i++) {
+          const offset = 4 * offsets[i]
+          if (files) stageFile(view, offset, sources[i], lengths[i])
+          else {
+            const xs = sources[i]
+            for (let j = 0; j < lengths[i]; j++) view.setUint32(offset + 4 * j, word(xs[j]), true)
+          }
         }
       }
       active = { input: lengths.reduce((a, b) => a + b, 0), cells, calls, publish, spent: 0, sent: null }

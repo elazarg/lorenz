@@ -2,6 +2,7 @@ import Lorenz
 import Lorenz.Demo
 import Lorenz.Growth
 import Lorenz.Plugin.Command
+import Lorenz.Owner.Export
 import Lorenz.Plugin.Pipeline.Compare
 import Lorenz.Wasm.Command
 import Lorenz.Wasm.Source
@@ -52,6 +53,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz compile FILE NEW.wasm [OPTIONS]     write a checked standalone WebAssembly module",
   "lorenz certify FILE MODULE.wasm [CAPS]     check bytes independently against the source",
   "For certify, use - in place of MODULE.wasm to read the bytes from standard input.",
+  "Use --owner PROC --upto MAX_INPUT to compile an exported procedure on a dense array.",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
   "Use --from-header to deny storage below a named pool's cell minimum and keep all other decisions.",
   "Add --candidate FILE.wasm up to eight times to submit extra implementations.",
@@ -753,14 +755,19 @@ private def target (op path : String) (args : List String) (limits : Limits) :
   let extra := submitted.reverse
   let compile := fun (block : Named.Program) =>
     Wasm.Command.pool block.code req (op == "target") bytes extra
-  let result ← match req.word with
-  | none => withProvider path swap compile fun root =>
+  let result ← match req.owner,req.word with
+  | some (key,limit), _ =>
+    if !swap.changes.isEmpty then return .error "--replace requires a plugin target"
+    withSource path (fun _ => .error "--owner requires a procedure library") fun root => do
+      let entry ← Owner.target root key limit
+      Plugin.Command.targetEntry (.inl entry) req limits bytes extra
+  | none,none => withProvider path swap compile fun root =>
     if root.tail.head? == some "plugin" then Plugin.Command.target root req limits bytes extra else
     match Named.parsePool root with
     | .error e => .error e
     | .ok p => Wasm.Command.namedPool p req limits (fun _ => checkPool p [])
         (op == "target") bytes extra
-  | some fn => withSource path (fun _ => .error "--word requires a named word function") fun root => do
+  | none,some fn => withSource path (fun _ => .error "--word requires a named word function") fun root => do
       let some h := root.lib.words.find? (·.name == fn) | throw s!"unknown word helper '{fn}'"
       Wasm.Command.word h req (op == "target") bytes extra
   match result with

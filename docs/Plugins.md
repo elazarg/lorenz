@@ -8,6 +8,10 @@ default a nonzero return word means acceptance. The [client can set
 its own test](#choose-what-a-return-word-means). All gates, scans, loads,
 stores and the call run in WebAssembly.
 
+To compile a procedure that owns and grows its array, see
+[Compile an owning procedure](Owners.md). That interface retains the
+original prefix at the host and publishes the suffix with a receipt.
+
 ## Try a framed message
 
 Build once. The [client](../examples/plugins/receive.lor) contains

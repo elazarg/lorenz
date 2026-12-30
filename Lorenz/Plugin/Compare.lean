@@ -1,3 +1,4 @@
+import Lorenz.ScalarSize
 import Lorenz.Plugin.Agreement
 import Lorenz.Plugin.Relink
 import Lorenz.Stream.Correspondence
@@ -15,40 +16,25 @@ namespace Compare
 
 open Scalar
 
-mutual
-private def expression (e : Expr) : Check Unit := do
-  visit
-  match e with
-  | .lit _ | .var _ => pure ()
-  | .unary _ x => expression x
-  | .bin _ x y => expression x; expression y
-  | .select c x y => expression c; expression x; expression y
-  | .call _ args => arguments args
-
-private def arguments : Args → Check Unit
-  | .nil => pure ()
-  | .cons x xs => do expression x; arguments xs
-end
-
 private def scan : Stream.Scan → Check Unit
-  | .merge _ _ _ _ p _ => expression p
+  | .merge _ _ _ _ p _ => Expr.visitTree p
   | _ => pure ()
 
 private def size (b : Stream.Block) : Check Unit := do
   visit
   match b with
   | .skip => pure ()
-  | .call c => arguments c.args
+  | .call c => Args.visitTrees c.args
   | .step a =>
     match a with
-    | .emit e | .finish e | .assign _ e => expression e
-    | .update i _ e _ => expression i; expression e
+    | .emit e | .finish e | .assign _ e => Expr.visitTree e
+    | .update i _ e _ => Expr.visitTree i; Expr.visitTree e
     | .advance s => scan s
     | _ => pure ()
   | .seq x y => size x; size y
   | .branch c x y =>
     match c with
-    | .cond e | .probe _ e _ => expression e
+    | .cond e | .probe _ e _ => Expr.visitTree e
     | .running => pure ()
     size x
     size y

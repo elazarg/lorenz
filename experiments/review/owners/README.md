@@ -1,5 +1,10 @@
 # Return a live owner on fresh input
 
+[Automatic compilation](../../../docs/Owners.md) now handles `preallocate`,
+`appendPair` and both log providers. Use this evaluator as an independent
+source reference. The frame experiment below also covers a stream
+transformation and a retry.
+
 The [driver](Run.lean) stages a dense array, calls an exported procedure
 and returns the resulting owner. From the repository root, run
 

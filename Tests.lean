@@ -50,12 +50,12 @@ def main : IO Unit := do
     let report ← IO.Process.output {cmd := "lean", args := #[s!"examples/{file}.lean"]}
     unless report.exitCode == 0 do
       throw (IO.userError s!"{file} example failed\n{report.stdout}{report.stderr}")
-  for file in ["Gates", "Cut", "Timing", "Plugin", "Wasm", "Affine", "Algebra", "CompilerProof", "GpuModel", "GpuElf", "GpuNative", "GpuProof", "Scalar", "Loan", "Transition", "Search", "Stream", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
+  for file in ["Gates", "Cut", "Owner", "Timing", "Plugin", "Wasm", "Affine", "Algebra", "CompilerProof", "GpuModel", "GpuElf", "GpuNative", "GpuProof", "Scalar", "Loan", "Transition", "Search", "Stream", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
     let result ← IO.Process.output {cmd := "lean", args := #["--run", s!"tests/{file}.lean"]}
     IO.print result.stdout
     IO.eprint result.stderr
     unless result.exitCode == 0 do throw (IO.userError s!"{file} tests failed")
-  for file in ["embedded.py", "source.py", "contracts.py", "owners.py", "library.py", "insert.py", "stack.py",
+  for file in ["embedded.py", "source.py", "contracts.py", "owners.py", "owner_compile.py", "owner_host.py", "library.py", "insert.py", "stack.py",
       "extents.py", "drain.py", "duet.py", "named.py", "log.py", "pop.py", "graph.py",
       "profile.py", "quotas.py", "portable_outputs.py", "debits.py", "growth.py", "plugins.py",
       "plugin_csv.py", "plugin_records.py", "plugin_width.py", "plugin_readers.py", "plugin_lookup.py",

@@ -66,5 +66,7 @@ The [owning frame experiment](../experiments/review/owners/README.md)
 checks a different client from the exported procedure through the
 compiled implementation. It separates the grant for delivery, the cost
 of the implementation, and the host's decision to accept the result.
-The next compiler question is how much of this translation can be
-derived from checked procedure structure.
+[Automatic compilation](Owners.md) now derives the translation from the
+typed procedure for one dense array that retains its input prefix. A
+stronger test is to derive it for a procedure that also transforms
+existing words, where length and capacity alone cannot describe the result.

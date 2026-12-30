@@ -381,7 +381,7 @@ def source (root : Modules.Project) (mode : String) (args : List String)
 Only fixed field names and natural numbers enter this format. Keep the
 standalone checker independent of Lean's elaboration libraries. -/
 private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
-    (values : Option (List Word)) : String :=
+    (values : Option (List Word)) (owner : Bool) : String :=
   let src := (host client).quote ns (values.getD [])
   let denied := a.gate.denialOps a.saves
   let depth := match client with | .inl _ => 1 | .inr _ => 2
@@ -394,17 +394,17 @@ private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
   let header := match values with
     | none => "\"schema\":\"lorenz.plugin.v1\""
     | some ws => "\"schema\":\"lorenz.plugin.v2\",\"words\":[" ++ csv (ws.map BitVec.toNat) ++ "]"
-  "{" ++ header ++ ",\"wordCount\":" ++ toString (host client).params ++ ",\"lengths\":[" ++
+  let abi := if owner then ",\"ownerABI\":\"append-v1\"" else ""
+  "{" ++ header ++ abi ++ ",\"wordCount\":" ++ toString (host client).params ++ ",\"lengths\":[" ++
     csv ns ++ "],\"source\":{" ++ source ++
     "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
 
-def target (root : Modules.Project) (opt : Wasm.Command.Options)
+def targetEntry (client : Entry ⊕ Pipeline) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result := do
   if opt.fromHeader || opt.search.receiptBytes.isSome then
     throw "--from-header and --receipt-bytes require a closed pool"
   authorize caps 1
-  let client ← parseProgram root
   let e := host client
   let ns := (opt.invocation.map (·.lengths)).getD []
   let values := opt.invocation.bind (·.words)
@@ -413,11 +413,16 @@ def target (root : Modules.Project) (opt : Wasm.Command.Options)
     throw "--quote-json requires --words when an argument bounds scratch"
   let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths values
   let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
-  if json then return ⟨quoteJson client a ns values,a.bytes⟩
+  if json then return ⟨quoteJson client a ns values opt.owner.isSome,a.bytes⟩
   let detail := match quote with
     | none => ""
     | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"
   return ⟨s!"certified {summary client}\n{a.bill.describe} input_offset=0 " ++
     s!"{a.layout} import=lorenz.publish{detail}",a.bytes⟩
+
+def target (root : Modules.Project) (opt : Wasm.Command.Options)
+    (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
+    Except String Wasm.Command.Result := do
+  targetEntry (← parseProgram root) opt caps input extra
 
 end Lorenz.Plugin.Command

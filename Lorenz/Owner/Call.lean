@@ -1,0 +1,61 @@
+import Lorenz.Owner.Export
+
+/-!
+# From a selected export to its typed call
+
+The input shape check constructs the same layout as the elaborator.
+A report observes arbitrary words, sizes and tags. The proof includes
+the refunded amounts and the branch that retains the input owner.
+-/
+namespace Lorenz.Owner
+open Named Static Store
+
+private def words : (fs : Fields) → (args : List Word) →
+    fs.all (fun f => f.2 == .word) → fs.length = args.length →
+    {x : Value fs // (layout fs).measure.view x = wordView args}
+  | [], [], _, _ => ⟨(),rfl⟩
+  | [], _::_, _, h => nomatch h
+  | _::_, [], _, h => nomatch h
+  | (_,k)::fs, x::xs, h, len => by
+    simp only [List.all_cons,Bool.and_eq_true,beq_iff_eq] at h
+    obtain ⟨rfl,rest⟩ := h
+    obtain ⟨a,ha⟩ := words fs xs rest (Nat.succ.inj len)
+    refine ⟨(x,a),?_⟩
+    change Fact.Tree.pair (.atom x.toNat) ((layout fs).measure.view a) = _
+    rw [ha]
+    rfl
+
+def pack {keys : List String} (xs args : List Word) (arity : keys.length = args.length)
+    (fs : Fields) (ok : arguments fs = some keys) :
+    {x : Value fs // (layout fs).measure.view x = .pair (bufferSize.view (.ofList xs)) (wordView args)} := by
+  unfold arguments at ok
+  split at ok
+  · rename_i k fs
+    split at ok
+    · rename_i scalars
+      cases ok
+      obtain ⟨a,h⟩ := words fs args scalars (by simpa using arity)
+      refine ⟨(Buffer.ofList xs,a),?_⟩
+      change Fact.Tree.pair (bufferSize.view _) ((layout fs).measure.view a) = _
+      rw [h]
+    · contradiction
+  · contradiction
+
+namespace Artifact
+variable {p : Procedure} {limit : Nat} (a : Artifact p limit)
+    (xs args : List Word) (arity : a.keys.length = args.length) (fuel space depth : Word)
+
+def request : Option Observation :=
+  let x := (pack xs args arity _ a.layoutOk).val
+  let b : Budget := ⟨fuel.toNat,space.toNat,depth.toNat⟩
+  (staged p.invoke.code xs.length x b).map (observeResult (layout p.body.ys).measure)
+
+theorem offer (len : xs.length ≤ limit) (fits : xs.length < 2^32) :
+    Reports xs (a.entry.offer [xs] (fuel::space::depth::args))
+      (a.request xs args arity fuel space depth) := by
+  rw [entry,Script.improve_offer]
+  exact a.source.offer_staged a.generated a.unique xs len fits args arity _
+    (pack xs args arity _ a.layoutOk).property fuel space depth
+
+end Artifact
+end Lorenz.Owner

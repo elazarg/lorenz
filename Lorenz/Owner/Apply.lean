@@ -91,15 +91,16 @@ def observeResult {β : Type} (j : Account β) (r : β × Usage) : Observation :
 /-- The attempted payload, prior to any host decision, gives the complete
 observation and price of the original staged call. A missing offer is
 equivalent to a denied procedure grant. -/
-theorem Witness.offer {α β : Type} {i : Account α} {j : Account β}
-    {code : Prog Op (Buffer × α) β} (w : Witness (pair bufferSize i) j code)
+theorem Witness.offer_staged {α β : Type} {i : Account α} {j : Account β}
+    {code : Prog Op α β} (w : Witness i j code)
     {keys : List String} {limit : Nat} {script : Script}
     (generated : planScript w.plan keys limit = some script) (unique : Distinct keys)
     (xs : List Scalar.Word) (limit_ok : xs.length ≤ limit) (fits : xs.length < 2^32)
     (args : List Scalar.Word) (arity : keys.length = args.length)
-    (a : α) (packed : i.view a = wordView args) (fuel space depth : Scalar.Word) :
+    (a : α) (packed : i.view a = .pair (bufferSize.view (.ofList xs)) (wordView args))
+    (fuel space depth : Scalar.Word) :
     Reports xs ((script.entry (params keys) limit).offer [xs] (fuel::space::depth::args))
-      ((invoke code xs a ⟨fuel.toNat,space.toNat,depth.toNat⟩).map (observeResult j)) := by
+      ((staged code xs.length a ⟨fuel.toNat,space.toNat,depth.toNat⟩).map (observeResult j)) := by
   let v := register keys xs fuel space depth args
   obtain ⟨money,read,data⟩ := loaded xs fuel space depth unique arity
   have len : (size limit).eval v = xs.length := by
@@ -108,21 +109,18 @@ theorem Witness.offer {α β : Type} {i : Account α} {j : Account β}
     change min (register keys xs fuel space depth args "len(input)").toNat limit = _
     rw [read,BitVec.toNat_ofNat,Nat.mod_eq_of_lt fits,Nat.min_eq_left limit_ok]
   obtain ⟨r,step,obs⟩ := Plan.compile_ok len w.plan (initial keys) generated
-  have model : (initial keys).eval xs v = (pair bufferSize i).view (.ofList xs,a) := by
-    change _ = Fact.Tree.pair (bufferSize.view (.ofList xs)) (i.view a)
-    rw [packed]
-    exact data
+  have model : (initial keys).eval xs v = i.view a := data.trans packed.symm
   rw [model,w.sound] at step
   dsimp only [v] at step obs
   rw [money] at step obs
   let b : Budget := ⟨fuel.toNat,space.toNat,depth.toNat⟩
-  cases hr : code.run sem (.ofList xs,a) (b.cells - (xs.length+1)) with
+  cases hr : code.run sem a (b.cells - (xs.length+1)) with
   | mk out work =>
-    change some (j.view (code.run sem (.ofList xs,a) (b.cells - (xs.length+1))).1,
-      (code.run sem (.ofList xs,a) (b.cells - (xs.length+1))).2) = some r at step
+    change some (j.view (code.run sem a (b.cells - (xs.length+1))).1,
+      (code.run sem a (b.cells - (xs.length+1))).2) = some r at step
     rw [hr] at step
     cases step
-    rw [Script.offer,invoke_of_run _ _ _ _ hr]
+    rw [Script.offer,staged_of_run _ _ _ _ hr]
     change Reports xs (script.eval (register keys xs fuel space depth args))
       ((if ((stage xs.length).seq work).Fits b then some (out,(stage xs.length).seq work)
         else none).map (observeResult j))

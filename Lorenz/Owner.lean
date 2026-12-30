@@ -45,35 +45,36 @@ theorem remaining (n : Nat) (b : Budget) :
   simp [stage, Usage.remaining, Demand.ofGate, Demand.remaining, Demand.zero]
   all_goals omega
 
-variable {α β : Type} (p : Prog Op (Buffer × α) β)
-    (xs : List Word) (args : α) (b : Budget)
+section
+variable {α β : Type} (p : Prog Op α β) (n : Nat) (x : α) (b : Budget)
 
-/-- Staging is mandatory. A refused allocation *within* the call
-can still return a funded result, with its tag and remaining owner. -/
-def invoke : Option (β × Usage) :=
-  let u := stage xs.length
+/-- Apply the staging gate to an already packed input. At a procedure
+boundary the caller proves its view contains exactly one dense array of
+length `n` and the supplied scalar parameters. -/
+def staged : Option (β × Usage) :=
+  let u := stage n
   if u.Fits b then
-    (p.admit sem (Buffer.ofList xs, args) (u.remaining b)).map fun r =>
+    (p.admit sem x (u.remaining b)).map fun r =>
       (r.1, u.seq r.2)
   else none
 
 /-- Reduce this interface to a reference execution with free cells,
 including both the entry check and every gate inside the callee. -/
-theorem invoke_of_run {out : β} {work : Usage}
-    (step : p.run sem (Buffer.ofList xs, args) (b.cells - (xs.length + 1)) = (out,work)) :
-    let total := (stage xs.length).seq work
-    invoke p xs args b = if total.Fits b then some (out,total) else none := by
-  unfold invoke
+theorem staged_of_run {out : β} {work : Usage}
+    (step : p.run sem x (b.cells - (n + 1)) = (out,work)) :
+    let total := (stage n).seq work
+    staged p n x b = if total.Fits b then some (out,total) else none := by
+  unfold staged
   simp only [Usage.seq_fits (stage_valid _)]
-  let rest := (stage xs.length).remaining b
-  have actual : rest.cells = b.cells - (xs.length + 1) := by rw [show rest = _ from remaining _ _]
+  let rest := (stage n).remaining b
+  have actual : rest.cells = b.cells - (n + 1) := by rw [show rest = _ from remaining _ _]
   rw [← actual] at step
-  by_cases funded : (stage xs.length).Fits b
+  by_cases funded : (stage n).Fits b
   · simp only [funded, ite_true, true_and]
     by_cases paid : work.Fits rest
     · have admitted := (Prog.admit_iff valid p _ rest _).mpr ⟨step,paid⟩
       rw [admitted, ite_eq_left paid]; rfl
-    · have denied : p.admit sem (Buffer.ofList xs,args) rest = none := by
+    · have denied : p.admit sem x rest = none := by
         apply Option.eq_none_iff_forall_not_mem.mpr
         intro r ok
         obtain ⟨eq,fit⟩ := (Prog.admit_iff valid _ _ _ _).mp ok
@@ -82,5 +83,21 @@ theorem invoke_of_run {out : β} {work : Usage}
         exact paid fit
       rw [denied,ite_eq_right paid]; rfl
   · simp [funded]
+
+end
+
+variable {α β : Type} (p : Prog Op (Buffer × α) β)
+    (xs : List Word) (args : α) (b : Budget)
+
+/-- Staging is mandatory. A refused allocation *within* the call
+can still return a funded result, with its tag and remaining owner. -/
+def invoke : Option (β × Usage) :=
+  staged p xs.length (Buffer.ofList xs, args) b
+
+theorem invoke_of_run {out : β} {work : Usage}
+    (step : p.run sem (Buffer.ofList xs, args) (b.cells - (xs.length + 1)) = (out,work)) :
+    let total := (stage xs.length).seq work
+    invoke p xs args b = if total.Fits b then some (out,total) else none :=
+  staged_of_run p xs.length _ b step
 
 end Lorenz.Owner

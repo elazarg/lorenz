@@ -52,6 +52,7 @@ structure Options where
   suggest : Bool
   fromHeader : Bool := false
   invocation : Option Invocation := none
+  owner : Option (String × Nat) := none
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
@@ -76,6 +77,15 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if rest.count "--from-header" > 1 then throw "duplicate --from-header"
   let (args,word) ← take "--word" (rest.erase "--from-header")
   if fromHeader && word.isSome then throw "--from-header requires a named pool, incompatible with --word"
+  let (args,procName) ← take "--owner" args
+  let (args,capacity) ← take "--upto" args
+  let owner ← match procName,capacity with
+    | none,none => pure none
+    | none,some _ => throw "--upto requires --owner"
+    | some _,none => throw "--owner requires --upto MAX_INPUT"
+    | some key,some n => do
+      if word.isSome || fromHeader then throw "--owner requires a procedure library"
+      pure (some (key,(← CLI.parseWord n).toNat))
   let (args,sizes) ← take "--lengths" args
   let (args,values) ← take "--words" args
   let (args,budget) ← take "--request-ops" args
@@ -104,7 +114,7 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if search.minimizeRequest && invocation.isNone then throw "--min request-ops requires --lengths"
   if word.isSome && search.receiptBytes.isSome then throw "--receipt-bytes requires a pool"
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
-  return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation⟩
+  return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation,owner⟩
 
 structure Result where
   message : String
