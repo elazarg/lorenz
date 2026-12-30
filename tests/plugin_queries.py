@@ -24,11 +24,11 @@ def counts(times, lows, highs):
 
 
 def price(readers):
-    lengths = list(map(len, readers))
-    n = max(lengths)
+    n, l, h = map(len, readers)
+    pairs = min(l, h)
     # Two argument reads, dispatch and the published 8*bits(n)+29,
     # plus two advances and an emission. The sortedness scan costs 10*n.
-    return 10*n + n*(8*n.bit_length() + 36) + 16, sum(lengths) + n, None
+    return 10*n + pairs*(8*n.bit_length() + 36) + 16, n + l + h + pairs, None
 
 
 def ranges(tmp):
@@ -51,11 +51,13 @@ def ranges(tmp):
             assert [(k, i) for k, i in reads if k] == [(k, 4*j) for j in range(pairs) for k in (1, 2)]
             assert r.loads <= len(times) + 2*pairs*(1 + len(times).bit_length())
 
-    # Admission at n=4 costs 296. Actual calls charge the one-word table.
+    # Each query pays for one timestamp even though the endpoints have length four.
     trace = invoke("trace", RANGES, "--wasm", wasm, "7", "--reader", "7,8,0,1",
-                   "--reader", f"7,8,7,{MASK}", 296, 13, 1, 1)
+                   "--reader", f"7,8,7,{MASK}", 202, 13, 1, 1)
     expect("work=199 cells=13 frames=1", trace)
     expect("steps<=614416 cells<=16384", invoke("price", RANGES, 4096, 4096, 4096))
+    expect("steps<=41116 cells<=4099", invoke("price", RANGES, 4096, 1, 1))
+    expect("steps<=180250 cells<=12289", invoke("price", RANGES, 1, 4096, 4096))
     if NODE:
         # Fill every word in the page, then reuse the instance with an empty table.
         times = [i//2 for i in range(4092)] + [1 << 31, 1 << 31, MASK, MASK]
@@ -109,6 +111,45 @@ def scopes(tmp):
             assert node(wasm, *wire(readers), *args, "--certify", src, *extra)["sent"] == sent
 
 
+def named_prices(tmp):
+    text = RANGES.read_text().replace("../../lib/search.lorlib", "search.lorlib")
+    (tmp / "search.lorlib").write_text(SEARCH.read_text())
+    src = tmp / "priced.lor"
+    for term in ("bits(len(lows))", "bits(len(highs))", "bits(len(missing))", "bits(n)"):
+        src.write_text(text.replace("bits(len(times))", term))
+        error = invoke("check", src, reject=True)
+        if term in ("bits(len(lows))", "bits(len(highs))"):
+            expect("pass step estimate", error)
+        elif "missing" in term:
+            expect("expected a reader", error)
+        else:
+            expect("use either reader lengths", error)
+    src.write_text(text.replace("8*bits", "7*bits"))
+    expect("pass step estimate", invoke("check", src, reject=True))
+
+    # Price and run a search on the second and third ABI reader slots.
+    times, lows, highs = [0, 0, 8, 10, 11, 12, 13, 14], [0, 7], [9, 8]
+    for order in ((1, 0, 2), (1, 2, 0)):
+        names = ["times", "lows", "highs"]
+        signature = ", ".join("array " + names[i] for i in order)
+        src.write_text(text.replace("array times, array lows, array highs", signature))
+        readers = [[times, lows, highs][i] for i in order]
+        wasm = tmp / f"slot{order.index(0)}.wasm"
+        meter, bill = compile_checked(src, wasm, 3, limit=4096)
+        rows, replies = [], []
+        list(compare(src, wasm, (), meter, bill, rows, replies, readers, [],
+                     price([times, lows, highs]), [3, 1]))
+        if NODE:
+            assert engine(wasm, rows) == replies
+
+    growth = ("growth", RANGES, "countInRanges")
+    expect("growth=Theta(n*bits(n)) n=4096 value=614412", invoke(*growth, "--at", 4096))
+    expect("public pass_steps<=140*n+40972 growth=Theta(n) n=1 value=41112",
+           invoke(*growth, "--fixed", "times", 4096, "--at", 1))
+    expect("public pass_steps<=10*n+8*bits(n)+48 growth=Theta(n) n=4096 value=41112",
+           invoke(*growth, "--fixed", "lows", 1, "--fixed", "highs", 1, "--at", 4096))
+
+
 def signatures(tmp):
     src = tmp / "signatures.lor"
     client = """stream ask(mut array dst, array xs) returns word steps infer {
@@ -140,4 +181,5 @@ if __name__ == "__main__":
         ranges(Path(folder))
         scopes(Path(folder))
         signatures(Path(folder))
+        named_prices(Path(folder))
     print(f"Checked read-only stream queries (Node={bool(NODE)}, WABT={bool(WABT)})")

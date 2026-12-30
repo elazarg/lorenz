@@ -107,8 +107,8 @@ theorem signature (fast : Bool) :
     let e := (deployed fast).entry
     e.limit = 512 ∧ e.provider.readers = ["batch","policy"] ∧
       e.provider.params = ["control"] ∧ e.provider.body = (if fast then once else original) ∧
-      e.provider.stepRates = some [([(0,0),(0,0)],21),([(0,0),(1,1)],10),([(0,0)],37),([],27)] ∧
-      e.provider.widthRates = some [([(0,0)],1)] := by
+      e.provider.stepRates = some [([.pair 0 0,.pair 0 0],21),([.pair 0 0,.pair 1 1],10),([.pair 0 0],37),([],27)] ∧
+      e.provider.widthRates = some [([.pair 0 0],1)] := by
   dsimp only
   simp only [← Prod.mk.injEq]
   cases fast <;> kernel_rfl

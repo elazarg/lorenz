@@ -32,6 +32,12 @@ private def reader (readers : List String) : Parser Nat := do
   return i
 
 private def atom (readers : List String) (t : String) : Parser Part := do
+  if t == "bits" && (← get).take 2 == ["(","len"] then
+    expect "("
+    expect "len"
+    let i ← reader readers
+    expect ")"
+    return ⟨.depth,true,false,fun f => some (Rates.bits i, f)⟩
   if t == "len" then
     let i ← reader readers
     return ⟨.size,true,false,fun f => some (Rates.reader i, f)⟩
@@ -92,7 +98,7 @@ private def check (fn : String) (names : List String) (b : Block) (work : Bool) 
       else none
     if let some q := offer .shorter actual.val actual.property then return q
     -- Project at each original zip, before commutative products lose its order.
-    if actual.val.any (fun t => t.1.any fun i => i.1 != i.2) then
+    if actual.val.any (fun t => t.1.any Factor.projects) then
       if let some q := offer .first _ rfl then return q
       if let some q := offer .second _ rfl then return q
     throw s!"cannot prove '{fn}' {metric} estimate {Rates.render names actual.val} ≤ {Rates.render names p}"

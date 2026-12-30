@@ -4,21 +4,36 @@ import Lorenz.Loan.Compare
 /-!
 # Prices indexed by stream readers
 
-A factor is the length of one reader or the shorter of two lengths.
+A factor is a reader length, the shorter of two lengths, or a bit length.
 Pairing a reader with itself gives its ordinary length. Products merge
 lexicographically sorted keys, so nested scans have the same key in
 either order. Soundness only needs preservation of the factors.
 -/
 namespace Lorenz.Stream
 
-abbrev Factor := Nat × Nat
+inductive Factor where
+  | pair (i j : Nat)
+  | bits (i : Nat)
+  deriving DecidableEq, Repr
 
-def Factor.eval (len : Nat → Nat) (f : Factor) := min (len f.1) (len f.2)
+def Factor.eval (len : Nat → Nat) : Factor → Nat
+  | .pair i j => min (len i) (len j)
+  | .bits i => Loan.bits (len i)
+
+def Factor.«scoped» (arity : Nat) : Factor → Bool
+  | .pair i j => decide (i < arity ∧ j < arity)
+  | .bits i => decide (i < arity)
+
+def Factor.projects : Factor → Bool
+  | .pair i j => i != j
+  | .bits _ => false
 
 /-- A length takes one load. A minimum needs two loads, comparison,
 branch and the chosen load. Including multiplication costs two or six
-instructions respectively. -/
-def Factor.size (f : Factor) := if f.1 = f.2 then 1 else 3
+instructions respectively. A bit length takes 21 plus multiplication. -/
+def Factor.size : Factor → Nat
+  | .pair i j => if i = j then 1 else 3
+  | .bits _ => 11
 
 abbrev Rates := Polynomial (List Factor)
 
@@ -31,18 +46,22 @@ def eval (len : Nat → Nat) (p : Rates) := Polynomial.eval (weight len) p
 def atLengths (ns : List Nat) (p : Rates) := eval (fun i => ns[i]?.getD 0) p
 
 def «scoped» (arity : Nat) (p : Rates) : Bool :=
-  p.all fun t => t.1.all fun i => decide (i.1 < arity ∧ i.2 < arity)
+  p.all fun t => t.1.all (Factor.scoped arity)
 
 def lit (k : Nat) : Rates := if k = 0 then [] else [([], k)]
-def reader (i : Nat) : Rates := [([(i,i)], 1)]
-def pair (i j : Nat) : Rates := [([(min i j, max i j)], 1)]
+def reader (i : Nat) : Rates := [([.pair i i], 1)]
+def bits (i : Nat) : Rates := [([.bits i], 1)]
+def pair (i j : Nat) : Rates := [([.pair (min i j) (max i j)], 1)]
 def plus (x y : Rates) := Polynomial.merge (·+·) x y
 def join (x y : Rates) := Polynomial.merge max x y
 
 /- The kernel can evaluate the structural fold on literal keys. Compiled
 checkers use the standard library's tail-recursive merge directly. -/
-private def before (x y : Factor) : Bool :=
-  decide (x.1 < y.1 ∨ x.1 = y.1 ∧ x.2 ≤ y.2)
+private def before : Factor → Factor → Bool
+  | .pair i j, .pair k l => decide (i < k ∨ i = k ∧ j ≤ l)
+  | .bits i, .bits j => decide (i ≤ j)
+  | .pair .., .bits _ => true
+  | .bits _, .pair .. => false
 
 private def mergeHead (x : Factor) (next : List Factor → List Factor) : List Factor → List Factor
   | [] => x :: next []
@@ -73,6 +92,9 @@ theorem eval_lit (len : Nat → Nat) (k : Nat) : eval len (lit k) = k := by
 
 theorem eval_reader (len : Nat → Nat) (i : Nat) : eval len (reader i) = len i := by
   simp [reader, eval, Polynomial.eval, weight, Factor.eval]
+
+theorem eval_bits (len : Nat → Nat) (i : Nat) : eval len (bits i) = Loan.bits (len i) := by
+  simp [bits, eval, Polynomial.eval, weight, Factor.eval]
 
 theorem eval_pair (len : Nat → Nat) (i j : Nat) :
     eval len (pair i j) = min (len i) (len j) := by
@@ -114,21 +136,26 @@ def size (p : Rates) := p.foldl (fun n t => n + keySize t.1 + 1) 0
 product restores key order when a reader moves past another factor. -/
 private def project (right : Bool) (c : Nat) : List Factor → Rates
   | [] => [([],c)]
-  | (i,j) :: xs => times (reader (if right then j else i)) (project right c xs)
+  | .pair i j :: xs => times (reader (if right then j else i)) (project right c xs)
+  | .bits i :: xs => times (bits i) (project right c xs)
 
 private theorem project_le (len : Nat → Nat) (right : Bool) (c : Nat) (xs : List Factor) :
     weight len xs * c ≤ eval len (project right c xs) := by
   induction xs with
   | nil => exact Nat.le_refl _
   | cons f xs ih =>
-    obtain ⟨i,j⟩ := f
-    rw [project, eval_times, eval_reader]
-    change min (len i) (len j) * weight len xs * c ≤ _
+    change Factor.eval len f * weight len xs * c ≤ _
     rw [Nat.mul_assoc]
-    apply Nat.mul_le_mul _ ih
-    split
-    · exact Nat.min_le_right ..
-    · exact Nat.min_le_left ..
+    cases f with
+    | bits i =>
+      rw [project, eval_times, eval_bits]
+      exact Nat.mul_le_mul_left _ ih
+    | pair i j =>
+      rw [project, eval_times, eval_reader,Factor.eval]
+      apply Nat.mul_le_mul _ ih
+      split
+      · exact Nat.min_le_right ..
+      · exact Nat.min_le_left ..
 
 /-- Keep each term if possible, otherwise try either projection. Several
 terms can now share a key. Combine their coefficients before the final
@@ -163,7 +190,7 @@ def fits (x y : Rates) : Bool :=
     decide (work ≤ Polynomial.workLimit) &&
       (Polynomial.le x y ||
         (decide (7 * work + 6 * n * (n+1) ≤ Polynomial.workLimit) &&
-          x.any (fun t => t.1.any fun f => f.1 != f.2) &&
+          x.any (fun t => t.1.any Factor.projects) &&
           (Polynomial.le (relax false y x) y || Polynomial.le (relax true y x) y)))
 
 theorem fits_sound {x y : Rates} (h : fits x y = true) (len : Nat → Nat) :
@@ -181,11 +208,14 @@ theorem eval_mono (p : Rates) {len len' : Nat → Nat} (le : ∀ i, len i ≤ le
     induction is with
     | nil => exact Nat.le_refl _
     | cons i is ih =>
-      have first := le i.1
-      have second := le i.2
-      exact Nat.mul_le_mul (show Factor.eval len i ≤ Factor.eval len' i by
-        unfold Factor.eval
-        omega) ih
+      refine Nat.mul_le_mul (show Factor.eval len i ≤ Factor.eval len' i from ?_) ih
+      cases i with
+      | pair a b =>
+        have := le a
+        have := le b
+        simp only [Factor.eval]
+        omega
+      | bits a => exact Loan.bits_mono (le a)
   induction p with
   | nil => exact Nat.le_refl _
   | cons t _ ih => exact Nat.add_le_add (Nat.mul_le_mul_right t.2 (mono t.1)) ih
@@ -201,8 +231,12 @@ theorem eval_congr {arity : Nat} {p : Rates} (h : Rates.scoped arity p = true)
     have same : is.map (Factor.eval len) = is.map (Factor.eval len') := by
       apply List.map_congr_left
       intro i hi
-      have both := of_decide_eq_true (List.all_eq_true.mp h.1 i hi)
-      simp only [Factor.eval, eq _ both.1, eq _ both.2]
+      have ok := List.all_eq_true.mp h.1 i hi
+      cases i with
+      | pair a b =>
+        have both : a < arity ∧ b < arity := of_decide_eq_true ok
+        simp only [Factor.eval, eq _ both.1, eq _ both.2]
+      | bits a => rw [Factor.eval, Factor.eval, eq a (of_decide_eq_true ok)]
     simp only [eval, Polynomial.eval, weight, same]
     exact congrArg (_ + ·) (ih h.2)
 
@@ -215,12 +249,20 @@ private theorem bySize_eval (x : Loan.Bound) (n : Nat) :
   unfold bySize
   split <;> simp [Loan.Bound.eval, Nat.mul_comm]
 
+private def multiply : Factor → Loan.Bound → Loan.Bound
+  | .pair .., b => bySize b
+  | .bits _, b => .mul b .depth
+
+private theorem multiply_eval (f : Factor) (x : Loan.Bound) (n : Nat) :
+    (multiply f x).eval n = f.eval (fun _ => n) * x.eval n := by
+  cases f <;> simp [multiply, bySize_eval, Factor.eval, Loan.Bound.eval, Nat.mul_comm]
+
 private def term (is : List Factor) (c : Nat) : Loan.Bound :=
-  is.foldr (fun _ => bySize) (.lit c)
+  is.foldr multiply (.lit c)
 
 private theorem term_eval (is : List Factor) (c n : Nat) :
     (term is c).eval n = weight (fun _ => n) is * c := by
-  induction is <;> simp_all [term, weight, Factor.eval, bySize_eval, Loan.Bound.eval, Nat.mul_assoc]
+  induction is <;> simp_all [term, weight, multiply_eval, Loan.Bound.eval, Nat.mul_assoc]
 
 /-- Substitute the common length bound for every reader. This also gives
 a bound for memory sizing when only a maximum input length is known. -/
@@ -249,8 +291,9 @@ def render (names : List String) (p : Rates) : String :=
   if p.isEmpty then "0" else
   String.intercalate " + " <| p.map fun (is, c) =>
     let reader := fun (i : Nat) => "len(" ++ names[i]?.getD s!"#{i}" ++ ")"
-    let factors := is.map fun (i,j) =>
-      if i = j then reader i else "min(" ++ reader i ++ "," ++ reader j ++ ")"
+    let factors := is.map fun
+      | .pair i j => if i = j then reader i else "min(" ++ reader i ++ "," ++ reader j ++ ")"
+      | .bits i => "bits(" ++ reader i ++ ")"
     String.intercalate "*" (if c == 1 && !is.isEmpty then factors else toString c :: factors)
 
 end Rates

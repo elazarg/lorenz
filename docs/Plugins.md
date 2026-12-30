@@ -572,7 +572,9 @@ for a in lows, b in highs {
 ranges=examples/plugins/ranges.lor
 "$l" compile "$ranges" "$dir/ranges.wasm" --pages 1
 "$l" price "$ranges" 4096 4096 4096
-node tools/plugin.mjs "$dir/ranges.wasm" 0,1,2,2,2,9 --reader 2,0,5 --reader 3,0,4 436 18 1 1
+"$l" price "$ranges" 4096 1 1
+"$l" growth "$ranges" countInRanges --fixed times 4096 --at 1
+node tools/plugin.mjs "$dir/ranges.wasm" 0,1,2,2,2,9 --reader 2,0,5 --reader 3,0,4 256 15 1 1
 ```
 
 This sends `[3,1,0]` in one call. The first interval includes all
@@ -587,8 +589,16 @@ evaluated in the caller's scope before writing the result. Each call
 pays for argument evaluation, one dispatch step and the callee's
 published step price at the reader's length. Here the two argument
 reads and the [search](../Proofs/SearchPrice.lean) together with
-dispatch cost exactly `8*bits(len(times)) + 32` steps. The host pays
-for one publication regardless of the number of queries.
+dispatch cost exactly `8*bits(len(times)) + 32` steps. A valid batch
+with credit attempts one publication, even when it has no queries.
+
+Write `t` for the timestamp count and `q` for the shorter endpoint
+count. The plugin reserves `10*t + q*(8*bits(t) + 36) + 16` steps
+and the input size plus `q` cells. Checking order contributes `10*t`
+once. At 4,096 timestamps, each extra pair adds 140 steps and three
+cells. One pair needs 41,116 steps and 4,099 cells. A full page of
+4,096 pairs needs 614,416 steps and 16,384 cells. The `growth` command
+prices the stream alone, so add four steps for the plugin.
 
 The [Wasm compiler](../Lorenz/Plugin/Query.lean) currently accepts
 single-array, read-only functions with assignments, `partition`,
@@ -1278,8 +1288,10 @@ A host that needs a deadline must enforce its own.
 This target supports single-reader scans, zip and merge in any nesting
 order, along with word parameters, linked scalar helpers, local
 assignments, conditionals, checked indexed reads, emissions and pending
-updates. A function with `finish` or `update` uses one extra local for
-the output checkpoint. Both gates accept sums, products and `bits(n)`. The
+updates. Read-only array calls can use the [search subset](#call-a-read-only-array-function).
+A function with `finish` or `update` uses one extra local for
+the output checkpoint. Both gates accept sums, products, `bits(n)`
+and the bit length of an individual reader length. The
 compiler also handles maxima inferred from branches. For example, a
 stream that copies the input or emits two words needs `n + max(n, 2)`
 cells. A [checked crossing](../Lorenz/Loan/Crossing.lean) lets the guest

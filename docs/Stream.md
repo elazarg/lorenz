@@ -165,6 +165,13 @@ of the names makes no difference. This factor can occur in products
 and sums, including nested scans. Only two reader lengths can occur
 inside this minimum.
 
+The term `bits(len(a))` is the number of binary digits in the reader
+length, with zero digits for an empty reader. A [batch of interval
+queries](Plugins.md#call-a-read-only-array-function) uses
+`min(len(lows),len(highs))*bits(len(times))`. The number of visits
+depends on the two query readers. The search depth depends on the
+separate timestamp table.
+
 A zip can still charge either reader alone. The checker tries paired
 lengths and the two consistent choices of side across a body. It can
 also prove that a published paired price fits a more generous one-sided
@@ -182,6 +189,13 @@ An open [plugin](Plugins.md#set-a-portable-price) can use actual lengths
 at admission. A pool can use upper bounds on individual lengths when
 [pricing a call](#pricing-a-call). A one-size library `price` query
 uses the common ceiling obtained by replacing all lengths with `n`.
+
+Use `call f(a, x, y) into count;` to apply a read-only loan function
+to the whole reader `a` and two word arguments. Its return value
+replaces the existing writable word `count`. The call charges the
+argument expressions and one dispatch step, plus the published price
+of `f` at `len(a)`. The [interval example](../examples/plugins/ranges.lor)
+uses the result in the next emission.
 
 A local write, return, emission or `finish` costs the expression price plus one.
 A register equality or inequality with a literal takes one step. Other

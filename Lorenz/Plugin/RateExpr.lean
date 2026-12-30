@@ -1,5 +1,6 @@
 import Lorenz.Plugin.Plan
 import Lorenz.Plugin.Price
+import Lorenz.Plugin.Depth
 import Lorenz.Stream.Rates
 
 /-!
@@ -15,12 +16,14 @@ namespace Lorenz.Plugin
 open Wasm
 open Lorenz.Stream (Factor Rates)
 
-/-- A single reader keeps its original one-instruction load. Two
-different readers need a comparison and one selected load. -/
-private def factor (f : Factor) : Expr :=
-  let a := Expr.get (lenSlot f.1)
-  let b := Expr.get (lenSlot f.2)
-  if f.1 = f.2 then a else .branch (.bin .lt a b) a b
+/-- A single reader keeps its original one-instruction load. Select
+the appropriate ABI slot for each length, including bit lengths. -/
+private def factor : Factor → Expr
+  | .pair i j =>
+    let a := Expr.get (lenSlot i)
+    let b := Expr.get (lenSlot j)
+    if i = j then a else .branch (.bin .lt a b) a b
+  | .bits i => bitLengthAt (lenSlot i)
 
 private def factors (acc : Expr) : List Factor → Expr
   | [] => acc
@@ -47,15 +50,20 @@ private def lengthAt (w : Env) (i : Nat) := (w (lenSlot i)).toNat
 
 private theorem factor_ok (w : Env) (f : Factor) :
     Price.Computes w (factor f) (Factor.eval (lengthAt w) f) := by
-  by_cases same : f.1 = f.2
-  · simp only [factor,Factor.eval,same,Nat.min_self]
-    exact ⟨_,rfl,fun _ => rfl⟩
-  simp only [factor,ite_eq_right same,Factor.eval,lengthAt]
-  by_cases lt : w (lenSlot f.1) < w (lenSlot f.2)
-  · refine ⟨w (lenSlot f.1),by simp [Expr.eval,Bin.apply,truth,lt],fun _ => ?_⟩
-    exact (Nat.min_eq_left (Nat.le_of_lt (BitVec.lt_def.mp lt))).symm
-  · refine ⟨w (lenSlot f.2),by simp [Expr.eval,Bin.apply,truth,lt],fun _ => ?_⟩
-    exact (Nat.min_eq_right (Nat.le_of_not_lt (mt BitVec.lt_def.mpr lt))).symm
+  cases f with
+  | bits i =>
+    simp only [factor,Factor.eval,lengthAt]
+    exact ⟨_,bitLengthAt_eval w _,fun h => by rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt h]⟩
+  | pair i j =>
+    by_cases same : i = j
+    · simp only [factor,Factor.eval,same,Nat.min_self]
+      exact ⟨_,rfl,fun _ => rfl⟩
+    simp only [factor,ite_eq_right same,Factor.eval,lengthAt]
+    by_cases lt : w (lenSlot i) < w (lenSlot j)
+    · refine ⟨w (lenSlot i),by simp [Expr.eval,Bin.apply,truth,lt],fun _ => ?_⟩
+      exact (Nat.min_eq_left (Nat.le_of_lt (BitVec.lt_def.mp lt))).symm
+    · refine ⟨w (lenSlot j),by simp [Expr.eval,Bin.apply,truth,lt],fun _ => ?_⟩
+      exact (Nat.min_eq_right (Nat.le_of_not_lt (mt BitVec.lt_def.mpr lt))).symm
 
 private theorem factors_ok (w : Env) (xs : List Factor) {acc : Expr} {v : Nat}
     (start : Price.Computes w acc v) :
@@ -122,13 +130,18 @@ theorem rateExpr_ok {q : Rates} (p : Plan) (w : Env) (ok : Rates.scoped p.reader
   simpa [rateExpr] using terms_ok w q (acc := none) (v := 0) rfl
 
 private theorem factor_cost (f : Factor) :
-    (factor f).cost.unary.Le ⟨2 * Factor.size f,2,1⟩ := by
-  by_cases h : f.1 = f.2 <;>
-    simp [factor,Factor.size,h,Expr.cost,Cost.unary,Cost.binary,Cost.branch,Cost.Le]
+    (factor f).cost.unary.Le ⟨2 * Factor.size f,2,5⟩ := by
+  cases f with
+  | bits i =>
+    rw [factor,bitLengthAt_cost]
+    exact .refl _
+  | pair i j =>
+    by_cases h : i = j <;>
+      simp [factor,Factor.size,h,Expr.cost,Cost.unary,Cost.binary,Cost.branch,Cost.Le]
 
 private theorem factors_cost (xs : List Factor) (acc : Expr) (n : Nat)
-    (start : acc.cost.Le ⟨2*n+1,3,1⟩) :
-    (factors acc xs).cost.Le ⟨2*(n+Rates.keySize xs)+1,3,1⟩ := by
+    (start : acc.cost.Le ⟨2*n+1,3,5⟩) :
+    (factors acc xs).cost.Le ⟨2*(n+Rates.keySize xs)+1,3,5⟩ := by
   induction xs generalizing acc n with
   | nil => exact start
   | cons f xs ih =>
@@ -140,7 +153,7 @@ private theorem factors_cost (xs : List Factor) (acc : Expr) (n : Nat)
     omega
 
 private theorem scaled_cost (xs : List Factor) (c : Nat) :
-    (scaled xs c).cost.Le ⟨2*Rates.keySize xs+1,3,1⟩ := by
+    (scaled xs c).cost.Le ⟨2*Rates.keySize xs+1,3,5⟩ := by
   unfold scaled
   split
   · rename_i f rest
@@ -153,8 +166,8 @@ private theorem scaled_cost (xs : List Factor) (c : Nat) :
   · simpa using factors_cost xs (.const (BitVec.ofNat 32 c)) 0 (by simp [Expr.cost,Cost.Le])
 
 private theorem terms_cost (q : Rates) (acc : Option Expr) (n : Nat)
-    (start : (acc.getD (.const 0)).cost.Le ⟨2*n+1,4,1⟩) :
-    (terms acc q).cost.Le ⟨2*(q.foldl (fun k t => k + Rates.keySize t.1 + 1) n)+1,4,1⟩ := by
+    (start : (acc.getD (.const 0)).cost.Le ⟨2*n+1,4,5⟩) :
+    (terms acc q).cost.Le ⟨2*(q.foldl (fun k t => k + Rates.keySize t.1 + 1) n)+1,4,5⟩ := by
   induction q generalizing acc n with
   | nil => exact start
   | cons pair q ih =>
@@ -168,11 +181,12 @@ private theorem terms_cost (q : Rates) (acc : Option Expr) (n : Nat)
       have term := scaled_cost xs c
       cases acc <;> simp only [Option.getD_some,Expr.cost,Cost.binary,Cost.Le] at * <;> omega
 
-/-- A plain factor costs a load and a multiplication. A minimum
-costs at most five instructions plus the multiplication. Comparisons
-finish before the next factor, so they can reuse the same label. -/
+/-- A plain factor costs a load and a multiplication. A minimum and a
+bit length cost five and twenty-one instructions respectively before
+multiplication. All five branches of a bit length finish before the
+next factor begins. -/
 theorem rateExpr_cost (q : Rates) :
-    (rateExpr q).cost.Le ⟨2 * Rates.size q + 1,4,1⟩ :=
+    (rateExpr q).cost.Le ⟨2 * Rates.size q + 1,4,5⟩ :=
   terms_cost q none 0 (by simp [Expr.cost,Cost.Le])
 
 end Lorenz.Plugin

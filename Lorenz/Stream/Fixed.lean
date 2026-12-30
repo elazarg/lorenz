@@ -21,18 +21,30 @@ private theorem pin_eval (i n : Nat) :
 
 /-- An unpinned reader in a zip can be shorter than its fixed partner.
 Keep that minimum for concrete prices, including when n is zero. -/
-private def factor (f : Factor) : Bound :=
-  match pin pins f.1, pin pins f.2 with
+private def pair (i j : Nat) : Bound :=
+  match pin pins i, pin pins j with
   | some 0, _ | _, some 0 => .lit 0
   | some a, some b => .lit (min a b)
   | some k, none | none, some k => .capped k
   | none, none => .size
 
+private def factor : Factor → Bound
+  | .pair i j => pair pins i j
+  | .bits i =>
+    match pin pins i with
+    | some k => .lit (Loan.bits k)
+    | none => .depth
+
 private theorem factor_eval (f : Factor) (n : Nat) :
     (factor pins f).eval n = Factor.eval (fun i => (lengths pins n)[i]?.getD 0) f := by
-  rw [Factor.eval, ← pin_eval, ← pin_eval]
-  unfold factor
-  split <;> simp [Bound.eval, Nat.min_comm, *]
+  cases f with
+  | pair i j =>
+    rw [Factor.eval, ← pin_eval, ← pin_eval, factor]
+    unfold pair
+    split <;> simp [Bound.eval, Nat.min_comm, *]
+  | bits i =>
+    rw [Factor.eval, ← pin_eval, factor]
+    cases pin pins i <;> rfl
 
 private def product : Bound → Bound → Bound
   | .lit 0, _ | _, .lit 0 => .lit 0
@@ -46,9 +58,9 @@ private theorem product_eval (x y : Bound) (n : Nat) :
   split <;> simp [Bound.eval]
 
 private def visits : Scan → Bound
-  | .each i _ => factor pins (i,i)
-  | .zip i j .. => factor pins (i,j)
-  | .merge i j .. => (factor pins (i,i)).plus (factor pins (j,j))
+  | .each i _ => factor pins (.pair i i)
+  | .zip i j .. => factor pins (.pair i j)
+  | .merge i j .. => (factor pins (.pair i i)).plus (factor pins (.pair j j))
   | .times k => .lit k
 
 private theorem visits_eval (s : Scan) (n : Nat) :

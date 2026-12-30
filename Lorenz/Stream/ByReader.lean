@@ -29,11 +29,12 @@ private theorem scanRates_ok (len : Nat → Nat) (zip : ZipPrice) (s : Scan) :
     Rates.eval_lit, Nat.le_refl]
   cases zip <;> simp [Rates.eval_pair, Rates.eval_reader, Nat.min_le_left, Nat.min_le_right]
 
-/-- An explicit polynomial contract can charge a bit length or a
-capped length to its reader. Uniform inference keeps both in full. -/
+/-- Keep a search bill logarithmic in its own reader. A capped length
+can be charged to that same reader in an explicit polynomial. -/
 private def loanRates (i : Nat) : Loan.Bound → Rates
   | .lit n => Rates.lit n
-  | .size | .depth | .capped _ => Rates.reader i
+  | .size | .capped _ => Rates.reader i
+  | .depth => Rates.bits i
   | .add a b => Rates.plus (loanRates i a) (loanRates i b)
   | .mul a b => Rates.times (loanRates i a) (loanRates i b)
   | .join a b => Rates.join (loanRates i a) (loanRates i b)
@@ -43,12 +44,7 @@ private theorem loanRates_ok (len : Nat → Nat) (i : Nat) (b : Loan.Bound) :
   induction b with
   | lit | size => simp [loanRates, Loan.Bound.eval, Rates.eval_lit, Rates.eval_reader]
   | capped => rw [loanRates, Rates.eval_reader]; exact Nat.min_le_left ..
-  | depth =>
-    rw [loanRates, Rates.eval_reader, Loan.Bound.eval, Loan.bits]
-    split
-    · exact Nat.zero_le _
-    · rename_i h
-      exact (Nat.log2_lt h).mpr Nat.lt_two_pow_self
+  | depth => rw [loanRates, Rates.eval_bits]; exact Nat.le_refl _
   | add _ _ h k => rw [loanRates, Rates.eval_plus]; exact Nat.add_le_add h k
   | mul _ _ h k => rw [loanRates, Rates.eval_times]; exact Nat.mul_le_mul h k
   | join _ _ h k =>
@@ -112,7 +108,8 @@ theorem Block.rates_uniform (b : Block) (work : Bool) (n : Nat) :
 -- Bound the unmerged terms, including surrounding reader factors.
 private def loanSlots (depth : Nat) : Loan.Bound → Nat
   | .lit _ => depth + 1
-  | .size | .depth | .capped _ => depth + 2
+  | .size | .capped _ => depth + 2
+  | .depth => depth + 12
   | .add a b | .join a b => loanSlots depth a + loanSlots depth b
   | .mul a b => loanSlots depth a * loanSlots 0 b
 

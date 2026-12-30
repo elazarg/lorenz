@@ -2,7 +2,10 @@ use "../../lib/search.lorlib";
 
 // Count timestamps in each inclusive interval. Reversed endpoints give zero.
 // Reject the whole batch if the timestamps decrease or a bound is missing.
-stream countInRanges(mut array dst, array times, array lows, array highs) returns word steps infer {
+stream countInRanges(mut array dst, array times, array lows, array highs)
+    returns word
+    budget steps 10*len(times) + min(len(lows),len(highs))*(8*bits(len(times)) + 36) + 12
+    width min(len(lows),len(highs)) {
   let valid = len(lows) == len(highs);
   let prev = 0;
   for t in times {

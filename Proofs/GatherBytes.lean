@@ -55,8 +55,8 @@ def body : Block :=
 theorem checked : deployed.entry.provider.body = body := by kernel_rfl
 
 theorem price (t n : Nat) : deployed.entry.quote [t,n] = ⟨6*n+11,t+n+n,1⟩ := by
-  have work : deployed.entry.provider.stepRates = some [([(1,1)],6),([],7)] := by kernel_rfl
-  have room : deployed.entry.provider.widthRates = some [([(1,1)],1)] := by kernel_rfl
+  have work : deployed.entry.provider.stepRates = some [([.pair 1 1],6),([],7)] := by kernel_rfl
+  have room : deployed.entry.provider.widthRates = some [([.pair 1 1],1)] := by kernel_rfl
   simp [Entry.quote, Func.costAt, Func.widthAt, work, room, amount, Rates.atLengths,
     Rates.eval, Polynomial.eval, Rates.weight, Factor.eval, Nat.mul_comm n, Nat.add_assoc]
 
