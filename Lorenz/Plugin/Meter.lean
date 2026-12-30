@@ -150,9 +150,17 @@ never have to re-evaluate a prefix to find the next environment. -/
 def Code.meterWith (rs : Stream.Readers) (load : Nat → Nat → Option Word) : Code → State → Option State × Cost
   | .skip, s => (some s, ⟨0,0,0⟩)
   | .stop, s => (some {s with stopped := true}, ⟨1,0,0⟩)
-  | .set i e, s => ((Code.set i e).eval rs s, (e.spent s.env).unary)
-  | .emit e, s => ((Code.emit e).eval rs s, emitCost (e.spent s.env))
-  | .finish e, s => ((Code.finish e).eval rs s, (e.spent s.env).enter ⟨2,1,0⟩)
+  -- Charge the expression before passing the state to the executor.
+  -- Keeping the old state alive here forces a copy on every push.
+  | .set i e, s =>
+    let c := e.spent s.env
+    ((Code.set i e).eval rs s, c.unary)
+  | .emit e, s =>
+    let c := e.spent s.env
+    ((Code.emit e).eval rs s, emitCost c)
+  | .finish e, s =>
+    let c := e.spent s.env
+    ((Code.finish e).eval rs s, c.enter ⟨2,1,0⟩)
   | .update index old value hit, s =>
     let c := index.spent s.env
     match index.eval s.env with

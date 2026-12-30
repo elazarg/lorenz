@@ -325,8 +325,9 @@ used for display preserves the numeric value.
 skip inactive visits. `iter_stopped` proves that the remaining reference
 iterations would leave the frame unchanged at zero cost.
 
-These are abstract Lorenz charges. The reference pass materializes a Lean list,
-and its interpreter uses list lookups for word slots and reader indexing.
+These are abstract Lorenz charges. The interpreter stores pending output
+in an array in delivery order. It materializes a list for the final
+result and uses a lazy table for indexed reader lookups.
 Its host runtime and memory are outside this model. Reservation, refusal
 and the cost of running both passes belong to the caller.
 

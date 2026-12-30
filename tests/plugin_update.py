@@ -40,6 +40,10 @@ def dynamic(tmp):
     wasm = tmp / "histogram.wasm"
     meter, bill = compile_checked(HIST, wasm, 1, ("--pages", 1, "--ops", 500000), LIMIT)
     assert request_ops(HIST, wasm, [4096]) <= 250000
+    # Exercise the whole page through both the CLI and raw engines.
+    zeros = ",".join(["0"] * LIMIT)
+    trace = invoke("trace", HIST, "--wasm", wasm, zeros, 13*LIMIT+10, 2*LIMIT, 1, 1)
+    expect("sent=[" + str(LIMIT) + ",0" * (LIMIT-1) + "]", trace)
     rows, replies = [], []
 
     def check(xs, full):

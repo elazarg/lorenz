@@ -59,13 +59,13 @@ private theorem visits (h : Heads) {le} (ok : h.agrees le)
     · simp only [List.isEmpty, Bool.false_or, Bool.not_true, Bool.false_and, Bool.false_eq_true,
         ite_false, List.tail_cons, List.headD_cons]
       rw [ih _ _ (by simp; omega)]
-      simp [send, Frame.output, Sink.push]
+      simp [send, Frame.output]
     · simp only [List.isEmpty, Bool.true_or, ite_true, List.tail_cons, List.headD_cons]
       rw [ih _ _ (by simp; omega)]
-      simp [send, Frame.output, Sink.push]
+      simp [send, Frame.output]
     · simp only [List.isEmpty, Bool.false_or, Bool.not_false, Bool.true_and, List.tail_cons,
         List.headD_cons, List.cons_merge_cons]
-      split <;> rw [ih _ _ (by simp; omega)] <;> simp [send, Frame.output, Sink.push]
+      split <;> rw [ih _ _ (by simp; omega)] <;> simp [send, Frame.output]
 
 /-- No sortedness premise is needed for exact agreement on the output. -/
 theorem run (f : Func) (h : Heads) (body : f.body = h.block) {le} (ok : h.agrees le)

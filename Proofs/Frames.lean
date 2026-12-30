@@ -91,7 +91,7 @@ private theorem stuff_step (rs : Readers) :
     simp [encoderStep, set, emit, Block.code, Block.exits, guardRunning, Prog.run,
       Prog.thenRun, sem, test_eq, Act.apply, Expr.eval, Expr.run, Bin.eval,
       observe, register, Frame.env_write, env_mk, output_push, stuff, zero] <;>
-    exact ⟨rfl, rfl⟩
+    exact ⟨by simp [Frame.output, Frame.write], rfl⟩
 
 private theorem consume_step (order : Bool) (rs : Readers) :
     Fold.Implements rs "x" (decoderStep order) (register "phase") consume := by
@@ -114,6 +114,10 @@ private theorem encoder_run (f : Func) (body : f.body = encoderBody) (xs : List 
   unfold Func.run Func.pass
   rw [body]
   let start := (f.start [xs] []).write "frame.raw" 0
+  let scan := Block.scan (.each 0 "x") encoderStep
+  let done := ((scan.code [xs]).run sem start 0).1
+  change (((done.sink.push 0).push 1).data.reverse, done.env "frame.raw") = _
+  rw [Sink.push_data, Sink.push_data]
   exact congrArg encoded (scanned (stuff_step [xs]) rfl 0 start 0)
 
 private theorem decoder_run (f : Func) (order : Bool) (body : f.body = decoderBody order)

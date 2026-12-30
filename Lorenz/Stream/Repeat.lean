@@ -151,7 +151,7 @@ theorem repeat_emit (rs : Readers) (f : Frame) (e : Expr) (key x : String)
   have h : Repeats rs (.seq .skip (.step (.emit (.var x)))) ok
       (fun ws => (f.env x :: ws,false)) := by
     rintro s _ active ⟨rfl,same⟩
-    exact ⟨⟨congrArg (· :: s.sink.data) (same x fresh),same⟩,rfl,active⟩
+    exact ⟨⟨(Sink.push_data s.sink (s.env x)).trans (congrArg (· :: s.sink.data) (same x fresh)),same⟩,rfl,active⟩
   have hide : ∀ (s : Frame) z ws, ok s.env s.sink ws → ok (s.write key z).env s.sink ws := by
     rintro s z ws ⟨data,same⟩
     exact ⟨data,fun y ne => by rw [Frame.env_write, ite_eq_right ne, same y ne]⟩

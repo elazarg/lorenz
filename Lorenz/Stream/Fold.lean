@@ -59,7 +59,7 @@ theorem env_mk (f : Frame) o c stopped :
     Frame.env ⟨f.vars, o, c, stopped⟩ = f.env := rfl
 
 theorem output_push (f : Frame) (x : Word) vars cursors stopped :
-    Frame.output ⟨vars, f.sink.push x, cursors, stopped⟩ = x :: f.output := rfl
+    Frame.output ⟨vars, f.sink.push x, cursors, stopped⟩ = x :: f.output := f.sink.push_data x
 
 theorem output_write (f : Frame) k x : (f.write k x).output = f.output := rfl
 theorem cursors_write (f : Frame) k x : (f.write k x).cursors = f.cursors := rfl

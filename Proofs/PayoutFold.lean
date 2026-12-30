@@ -240,7 +240,7 @@ private theorem pairs (fast : Bool) (batch policy xs : List Word) (a : Account)
         have parity : tail.length % 2 = 0 := by simp at size; omega
         rw [pairs fast batch policy tail c (even_next even) parity valid]
         cases h : firstAt key a.pos 0 batch <;>
-          simp [c,b,sum,own,h,keyState,amountState,Sink.push,Function.comp_def]
+          simp [c,b,sum,own,h,keyState,amountState,Function.comp_def]
       · rename_i fail
         rw [rejected_step fast batch policy tail b x v,ite_eq_right (fun ok => fail ok.1)]
         rfl
@@ -271,7 +271,7 @@ theorem simulated (fast : Bool) (batch policy : List Word) (control : Word) :
     · rename_i complete
       have good : (initial batch policy control).valid = 1#32 := by simp [initial,size,complete]
       rw [pairs fast batch policy batch _ (by simp [initial]) size good]
-      simp [initial,Sink.empty]
+      simp [initial]
     · rename_i bad
       exact rejected fast batch policy batch _ (by simp [initial,bad])
   · rw [rejected fast batch policy batch _ (by simp [initial,size])]

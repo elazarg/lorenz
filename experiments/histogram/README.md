@@ -56,3 +56,26 @@ sixteen repetitions of the bytes 0 through 255. Only Node executes the
 large rescan. On smaller cases the script also compares source traces
 with the meter, including out-of-range keys, one-unit shortfalls,
 missing credit and host refusal.
+
+## Replaying indexed changes
+
+Run `python3 -B experiments/histogram/replay.py` to measure the full
+`trace` command, including startup and formatting, on repeated updates
+to the first or last bin. Supply `--previous PATH` for a Lorenz
+executable built at `a0b98de`. The script compares complete replies,
+including both source and target charges, before reporting medians.
+
+The earlier interpreter kept the newest word at the head of a list.
+Replacing the first bin traversed the whole list on each update. The
+[output buffer](../../Lorenz/Stream/Sink.lean) now uses an array in
+delivery order. The [meter](../../Lorenz/Plugin/Meter.lean) computes
+the expression cost before changing the state so that an old reference
+need not force an array copy.
+
+In a five-run comparison with other builds running, 4,096 updates to
+bin zero fell from 1,092 ms to 26 ms. At 8,192 they fell from 4,423 ms
+to 32 ms. The last bin was already cheap on a list. At 8,192 its
+measured median increased from 40 ms to 76 ms. The reason to switch
+is the cost of an arbitrary update. These are interpreter measurements
+and depend on the workload and scheduling. Neither the certified Wasm
+bytes nor their instruction count depends on the representation.

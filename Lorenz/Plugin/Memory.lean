@@ -166,7 +166,7 @@ private theorem Agrees.emit (ok : Agrees p before s m) (reserved : 4 + p.readers
   mark yes := by
     simp [push,Machine.inc,Machine.set,Wasm.store,Stream.Sink.push,ok.mark yes]
   scratch := by
-    simpa only [push,Machine.inc,Machine.set,State.output,Stream.Sink.push,List.length_reverse,
+    simpa only [push,Machine.inc,Machine.set,State.output,Stream.Sink.push_data,List.length_reverse,
       s.sink.length_eq,List.reverse_cons] using extend ok.scratch v
   stop := ok.stop
   untouched j hj := by
