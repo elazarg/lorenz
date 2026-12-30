@@ -22,6 +22,7 @@ from plugin_frequencies import BINS, SCAN, answers, price as frequency_price
 from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
 import plugin_pipeline as pipeline
+from plugin_ports import decision
 import plugin_readers as multi
 from plugin_records import CSV, paths as filter_paths
 from plugin_repeat import REPEAT, VARINT, leb128
@@ -47,6 +48,7 @@ RANGES = multi.EX / "ranges.lor"
 COMPACT = multi.EX / "ranges-compact.lor"
 TELEMETRY = multi.EX / "telemetry.lor"
 ALARMS = multi.EX / "alarms.lor"
+FALLBACK = multi.EX / "alarm-fallback.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -67,6 +69,7 @@ class Case:
     reaches_cap: bool = False
     writes: list[tuple[int, int]] | None = None
     helper_words: list[list[int]] | None = None
+    route: dict[str, bool] | None = None  # replies in source order
 
     @property
     def params(self):
@@ -75,7 +78,15 @@ class Case:
 
     @property
     def ack(self):
-        return self.status != 3
+        return list(self.route.values()) if self.route else self.status != 3
+
+    @property
+    def attempts(self):
+        if self.sent is None:
+            return []
+        if not self.route:
+            return [("publish", self.ack)]
+        return decision(self.sent, self.route, self.ack, self.args[3], self.status != 0)[1]
 
 
 def stage(samples, count):
@@ -303,7 +314,10 @@ def talos(path, staged, meter, seed):
         return list(zip(values[::2], values[1::2], strict=True))
 
     manifest = path.with_suffix(".inputs")
-    tests = [f"{';'.join(map(csv, mem))}|{csv(s.params)}|{int(s.ack)}" for s, mem in staged]
+    tests = []
+    for s, mem in staged:
+        replies = s.ack if s.route else [s.ack]
+        tests.append(f"{';'.join(map(csv, mem))}|{csv(s.params)}|{csv(map(int, replies))}")
     manifest.write_text("\n".join(tests))
     cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), csv(meter.caps),
            str(meter.buffers[0][1])]
@@ -315,7 +329,7 @@ def talos(path, staged, meter, seed):
         cmd.append(csv(seed))
     output = subprocess.check_output(cmd, text=True, timeout=120)
     for line in output.splitlines():
-        status, ops, stack, control, pages, reads, writes, tees, frames, pairs_out, ends, log = line.split()
+        status, ops, stack, control, pages, reads, writes, tees, frames, pairs_out, ends, log, calls = line.split()
         assert int(pages) == meter.pages
         sent = None
         if log != "-":
@@ -325,7 +339,12 @@ def talos(path, staged, meter, seed):
         loads, stores = numbers(reads), pairs(writes)
         result = Result(int(status), sent, int(ops), int(stack), int(control), len(loads), len(stores))
         slots = [numbers(frame) for frame in frames.split(";")]
-        yield Observation(result, loads, stores, pairs(tees), slots, numbers(pairs_out), pairs(ends))
+        attempts = []
+        if calls != "-":
+            for call in calls.split(","):
+                name, answer = call.split(":")
+                attempts.append((name, bool(int(answer))))
+        yield Observation(result, loads, stores, pairs(tees), slots, numbers(pairs_out), pairs(ends), attempts)
 
 
 class Build(NamedTuple):
@@ -367,7 +386,7 @@ def build(root, source, extra=(), baseline=False, *, compact=False):
             offsets = ",".join(str(meter.buffers[i % 2][0]) for i in range(len(meter.cuts)-1))
             layout += f" intermediate_offset={offsets}"
         layout += " guest_frames=2"
-    expect(layout + " import=lorenz.publish", text)
+    expect(layout + " import=" + ",".join("lorenz." + name for name in meter.ports), text)
     bill = report(text)
     assert (file.stat().st_size, meter.locals, meter.pages) == (bill["bytes"], bill["locals"], bill["pages"])
     return Build(file, source, extra, bill, meter)
@@ -382,7 +401,11 @@ def trace(file, source, extra, sample):
             raw = file.with_suffix(f".reader{i}")
             raw.write_bytes(bytes(xs))
             data.extend(["--reader-bytes" if i else "--bytes", raw])
-    return invoke("trace", source, "--wasm", file, *data, *sample.args, *extra, *([] if sample.ack else ["--refuse"]))
+    replies = [] if sample.ack else ["--refuse"]
+    if sample.route:
+        refused = ",".join(name for name, yes in sample.route.items() if not yes)
+        replies = ["--decline", refused] if refused else []
+    return invoke("trace", source, "--wasm", file, *data, *sample.args, *extra, *replies)
 
 
 def check_prices(source, sample, meter, observed):
@@ -508,6 +531,20 @@ def check_access(source, sample, meter, observed, pending):
         assert scratch[:len(sample.sent)] == sample.sent
 
 
+def named_engine(file, rows):
+    program = """
+import {readFileSync} from 'node:fs'
+import {load} from './tools/plugin.mjs'
+const run = load(readFileSync(process.argv[1]))
+const rows = JSON.parse(readFileSync(0, 'utf8'))
+const callbacks = route => Object.fromEntries(
+  Object.entries(route).reverse().map(([name, yes]) => [name, () => yes]))
+console.log(JSON.stringify(rows.map(([xs, args, route]) => run(xs, args, callbacks(route)))))
+"""
+    cmd = [NODE, "--input-type=module", "-e", program, file]
+    return json.loads(subprocess.check_output(cmd, input=json.dumps(rows), text=True, timeout=30))
+
+
 def check_node_memory(file, meter, staged, stores, seed):
     """Observe the inputs and all scratch bytes, including stale regions."""
     program = """
@@ -515,9 +552,12 @@ import {readFileSync} from 'node:fs'
 const [path] = process.argv.slice(1)
 const module = new WebAssembly.Module(readFileSync(path))
 let calls, ack
-const exports = new WebAssembly.Instance(module, {lorenz: {
-  publish(off, n) { calls.push([off >>> 0, n >>> 0]); return Number(ack) }
-}}).exports
+const lorenz = Object.fromEntries(WebAssembly.Module.imports(module).map(({name}) =>
+  [name, (off, n) => {
+    calls.push([name, off >>> 0, n >>> 0])
+    return Number(ack[name])
+  }]))
+const exports = new WebAssembly.Instance(module, {lorenz}).exports
 const {memory} = exports
 const view = new DataView(memory.buffer)
 const [size, offsets, scratch, seed, rows] = JSON.parse(readFileSync(0, 'utf8'))
@@ -534,7 +574,7 @@ for (const [sources, params, reply] of rows) {
   console.log(JSON.stringify([status, calls, Buffer.from(memory.buffer).toString('base64')]))
 }
 """
-    rows = [(mem, s.params, s.ack) for s, mem in staged]
+    rows = [(mem, s.params, s.route or {"publish": s.ack}) for s, mem in staged]
     cmd = [NODE, "--input-type=module", "-e", program, file]
     first = meter.buffers[0][0]
     data = json.dumps([meter.itemsize, meter.offsets, first, seed, rows])
@@ -545,7 +585,7 @@ for (const [sources, params, reply] of rows) {
     for (s, mem), writes, line in zip(staged, stores, output.splitlines(), strict=True):
         status, calls, page = json.loads(line)
         assert status == s.status
-        assert calls == ([] if s.sent is None else [[meter.scratch, len(s.sent)]])
+        assert calls == [[port, meter.scratch, len(s.sent)] for port, _ in s.attempts]
         for i, words in enumerate(mem):
             struct.pack_into(f"<{len(words)}{fmt}", image, meter.offsets[i], *words)
         for address, value in writes:
@@ -558,8 +598,10 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
     subprocess.run(["wasm2wat", "--no-debug-names", file, "-o", path], check=True)
     code = instrument(path.read_text())
     assert samples and all(len(s.readers) == meter.readers for s in samples)
-    rows = [(host_input(s.readers), s.args, s.ack) for s in samples]
-    native = engine(file, rows)
+    named = meter.ports != ["publish"]
+    assert all((list(s.route) if s.route else ["publish"]) == meter.ports for s in samples)
+    rows = [(host_input(s.readers), s.args, s.route or s.ack) for s in samples]
+    native = named_engine(file, rows) if named else engine(file, rows)
     owning = owner_quotes is not None
     append_only = owning and owner_quotes[0]["ownerABI"] == "append-v1"
     if append_only:
@@ -574,7 +616,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
     queries = source in (RANGES, COMPACT, TELEMETRY, BINS, SCAN)
-    snapshot = (owning or pending or meter.packed or meter.chain or queries or
+    snapshot = (named or owning or pending or meter.packed or meter.chain or queries or
                 source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT))
     def address(reader, offset):
         if reader == -1:
@@ -585,26 +627,31 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
 
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
-        spent = int(s.sent is not None)
+        spent = len(s.attempts)
         remaining = s.args[3] - spent
-        assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
-        reads, writes = [], []
+        wanted = dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining)
+        if named:
+            wanted["attempts"] = [dict(port=name, accepted=yes) for name, yes in s.attempts]
+        assert node == wanted, key
+        reads, writes, attempts = [], [], []
         lengths = tuple(map(len, s.readers))
         within = all(n <= cap for n, cap in zip(lengths, meter.caps, strict=True))
         if within and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if within and (owning or meter.packed or queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
+        if within and (named or owning or meter.packed or queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
             words = tuple(s.args[4:])
             request = (lengths, words)
             if owning:
                 q = owner_quotes[lengths[0]]
                 assert q["guest"]["ops"] == limit
                 quotes[request] = q["source"], q["guest"]
-            elif meter.packed and request not in quotes:
+            elif (meter.packed or named) and request not in quotes:
                 raw = ",".join(map(str, lengths))
-                q = json.loads(invoke("certify", source, file, *extra, "--lengths", raw, "--quote-json"))
-                assert q["elementBytes"] == 1 and q["guest"]["ops"] == limit
+                flags = ("--words", ",".join(map(str, words))) if source == FALLBACK else ()
+                q = json.loads(invoke("certify", source, file, *extra, "--lengths", raw, *flags, "--quote-json"))
+                assert q.get("elementBytes", 4) == meter.itemsize and q["guest"]["ops"] == limit
+                assert q.get("ports", ["publish"]) == meter.ports and q["source"]["calls"] == len(meter.ports)
                 quotes[request] = q["source"], q["guest"]
             elif request not in quotes:
                 quotes[request] = (query_quote(source, file, lengths, limit) if queries else
@@ -615,7 +662,8 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
             assert bool(missing) == (s.status == 0), key
             limit = guest["denialOps"][missing] if missing else guest["ops"]
         actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads,
-                           writes=writes, pending=pending)
+                           writes=writes, pending=pending, attempts=attempts)
+        assert external.attempts == attempts == s.attempts, key
         assert external.reads == [address(r, off) for r, off in reads], key
         assert writes == [addr for addr, _ in external.writes], key
         assert (actual.status, actual.sent) == (s.status, s.sent), key
@@ -652,6 +700,9 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
         text = trace(file, source, () if meter.packed else extra, s)
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
         expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
+        if named:
+            log = ",".join(f"{port}={'accepted' if ok else 'refused'}" for port, ok in s.attempts)
+            expect(f"attempts=[{log}]", text)
         expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
         if source in (BINS, SCAN, ALARMS):
             check_usage(source, s, text)
@@ -1685,6 +1736,53 @@ def check_bytes(folder, baseline):
     check(*built, [pair, *boundaries(pair), over])
 
 
+def offers(row, ports):
+    # Accept at each possible position or refuse all. Test one spare
+    # credit as well as every way of exhausting the route early.
+    n = len(ports)
+    for first in range(n+1):
+        route = {name: i >= first for i, name in enumerate(ports)}
+        for calls in range(n+2):
+            args = [*row.args[:3], calls, *row.args[4:]]
+            status = 4 if first < min(n, calls) else 2 if calls < n else 3
+            yield replace(row, name=f"accept {first}, credits {calls}", args=args, route=route,
+                          status=status, sent=row.sent if calls else None)
+    for i in range(3):
+        yield replace(shortfall(row, i), route=dict.fromkeys(ports, False))
+
+
+def check_ports(folder, baseline):
+    # Two imports move the wrapper to function 2 and its private pass to 3.
+    built = build(folder, FALLBACK, baseline=baseline)
+    m = built.meter
+    assert m.ports == ["primary", "backup"] and m.chain and m.pages == 1
+    xs, out, base = [24, 104, 17, 99], [0, 1, 3], m.scratch
+    writes = stores_at(base, [0]*3) + [(base+4, 1), (base+8, 3)]
+    row = Case("alarm", [xs], [3992, 8, 1, 2, 80, 4], 4, out, out,
+               [0, 4, 8, 12, 0, 4, base+4, 8, 12, base+8], writes=writes, helper_words=[[80, 4]])
+    bad = Case("invalid slots", [xs], [3992, 5, 1, 2, 80, 1], 1, scratch=[1],
+               reads=[0, 4, 8, 12], route={"primary": False, "backup": True})
+    caps = check(*built, [*offers(row, m.ports), bad], pending=True)
+    check_request_cap(built, (4,), caps[4,], ("--words", "80,4"))
+
+    # Three imports in a direct byte plugin. An attempted empty offer
+    # still consumes one credit at each reached port.
+    src = folder / "fallback-frame.lor"
+    lib = "decode-frame.lorlib"
+    (folder / lib).write_bytes((ENTRY.parent / lib).read_bytes())
+    src.write_text(ENTRY.read_text().replace("publish with", "publish to local else mirror else archive with"))
+    built = build(folder, src, ("--packed", "--pages", 1), baseline)
+    ports = ["local", "mirror", "archive"]
+    assert built.meter.ports == ports and built.meter.pages == 1
+    out = [42, 0, 255]
+    row = Case("frame", [wire(out)], [63, 12, 1, 3], 4, out, out, list(range(6)), stores=3)
+    route = dict(zip(ports, [False, True, True], strict=True))
+    extra = [Case("empty", [[0, 1]], [31, 4, 1, 1], 2, [], [], route=route),
+             Case("empty", [[0, 1]], [31, 4, 1, 2], 4, [], [], route=route),
+             Case("bad escape", [[0, 2]], [31, 4, 1, 3], 1, route=route)]
+    check(*built, [*offers(row, ports), *extra])
+
+
 def check_builds(folder, baseline):
     for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
         swap = SWAP if entry == ENTRY else multi.SWAP
@@ -1733,10 +1831,11 @@ if __name__ == "__main__":
     parser.add_argument("--lorenz", type=Path, default=driver.ROOT / ".lake/build/bin/lorenz")
     subset = parser.add_mutually_exclusive_group()
     subset.add_argument("--owners-only", action="store_true", help="only replay compiled owner procedures")
-    subset.add_argument("--packed-only", action="store_true", help="only replay packed byte plugins")
+    subset.add_argument("--packed-only", action="store_true", help="only replay single-port packed byte plugins")
+    subset.add_argument("--ports-only", action="store_true", help="only replay named publication routes")
     args = parser.parse_args()
     driver.CLI = args.lorenz.resolve()
-    if not args.packed_only:
+    if not args.packed_only and not args.ports_only:
         print("compiled owners, baseline and selected")
         with TemporaryDirectory() as folder:
             check_owners(Path(folder))
@@ -1745,10 +1844,13 @@ if __name__ == "__main__":
     for baseline in (True, False):
         print("baseline" if baseline else "selected")
         with TemporaryDirectory() as folder:
-            check_bytes(Path(folder), baseline)
+            if not args.ports_only:
+                check_bytes(Path(folder), baseline)
             if not args.packed_only:
+                check_ports(Path(folder), baseline)
+            if not args.packed_only and not args.ports_only:
                 check_builds(Path(folder), baseline)
-    if args.packed_only:
+    if args.packed_only or args.ports_only:
         sys.exit(0)
     print("baseline and fused unpack, default and compact varint")
     with TemporaryDirectory() as folder:

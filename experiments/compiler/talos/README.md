@@ -12,9 +12,9 @@ python3 -B "$experiment/runtime.py" "$scratch/runtime"
 LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.py" --lorenz .lake/build/bin/lorenz
 ```
 
-Only the last command is needed for another replay. Append `--packed-only`
-for the 42 packed byte calls or `--owners-only` for the 426 compiled
-owner calls. The setup script
+Only the last command is needed for another replay. Append `--ports-only`
+for the 84 named-port calls, `--packed-only` for the 42 single-port
+packed calls or `--owners-only` for the 426 compiled owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
 It checks each SHA256 before use and builds the execution slice in the
 scratch directory. For offline setup append `--source PATH` pointing to that
@@ -29,6 +29,28 @@ which Talos loads through `Module.initialStore`. In `SmallStep.lean` the
 script retains the executable transitions, initialization and bounded
 runner verbatim, omitting the relational proof development. This experiment
 does not check the upstream proofs.
+
+## Ordered publication attempts
+
+Both builds of [alarm-fallback](../../../examples/plugins/alarm-fallback.lor)
+offer `[0,1,3]` to `primary` then `backup`. With no credit the selected
+guest runs 425 operations and returns status 2 without an offer.
+After one refusal with one credit it also returns 2, but spends that
+credit and runs 433 operations. Acceptance at the first port takes 429
+operations. Reaching both ports takes 437. All four paths make the
+same ten loads and five stores, including the two alarm position updates.
+
+The harness also compiles a packed [decoder](../../../examples/plugins/receive.lor)
+with three ports, `local`, `mirror` and `archive`. Each build checks 16
+alarm and 26 decoder calls covering every first acceptance, all refusals,
+zero through one spare credit, short grants and invalid input. An empty
+offer still consumes credit and remains distinct from no offer.
+
+Talos records the import and reply at each host transition. WABT uses
+one reporting function per port. Both compare the payload at each attempt
+with the first one. Node binds callbacks in reverse registration order.
+The replay covers synchronous Boolean replies. The [host tests](../../../tests/plugin_ports_host.py)
+check exceptions separately.
 
 ## Packed bytes
 
@@ -674,9 +696,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,748 calls check
+## What the 1,832 calls check
 
-The script runs 849 calls on the reference builds and repeats them on
+The script runs 891 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
@@ -688,9 +710,10 @@ and alarms requests also use the supplied word arguments for pricing.
   WABT's validated disassembly. Outside the owner cases Lorenz `trace`
   checks the same outcome and path costs on every row, using `--bytes`
   above the CLI's CSV limit.
-  A second Node instance runs all owners and chains, packed bytes, both interleave clients, merge,
-  both ranges clients, histogram, rescan, guarded update, unpack and varint directly.
-  It records the address and count at publication. The harness compares every
+  A second Node instance runs all owners and chains, named ports, packed
+  bytes, both interleave clients, merge, both ranges clients, histogram,
+  rescan, guarded update, unpack and varint directly. It records the port,
+  address and count at each publication. The harness compares every
   memory page after each return with the initial memory, staged inputs
   and stores observed by Talos and WABT.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
@@ -715,8 +738,8 @@ WABT stage the same reader prefixes and stale suffixes for admitted calls.
 Denied calls receive their declared lengths with no staged input words.
 
 Talos, WABT and the Python meter must agree on status, attempted payload,
-operations, operand and control peaks, and ordered load and store
-addresses. Talos and WABT also compare every store value, the read
+ordered ports and replies, operations, operand and control peaks, and
+ordered load and store addresses. Talos and WABT also compare every store value, the read
 and write counts per helper, both words returned by every producer,
 and the final parameter and local slots
 of each executed function. For multiple readers the
@@ -734,7 +757,8 @@ input staging and host work.
 
 To replay another plugin, call `check(*build(folder, source), cases)`
 with a list of `Case` values. Give one vector per reader and list
-the four grants before any word parameters. The harness selects `run`
+the four grants before any word parameters. For named ports give `route`
+as a dictionary of Boolean replies in source order. The harness selects `run`
 or `runN`. Pass `("--packed",)` as the third argument of `build` for
 `runBytes` or `runBytesN`. Each reader starts after the full capacities of all earlier
 readers, even when their staged prefixes are short. Optional

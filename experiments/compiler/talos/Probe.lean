@@ -14,11 +14,13 @@ private def publisher (width : Nat) (ack : UInt32) : HostFn Log where
   invoke st args :=
     match args with
     | [.i32 off, .i32 n] =>
-      if st.host.isSome || off.toNat + width * n.toNat > st.mem.pages * 65536 then
-        .Trap st "duplicate or invalid publish"
+      if off.toNat + width * n.toNat > st.mem.pages * 65536 then
+        .Trap st "invalid publish"
       else
         let words := (List.range n.toNat).map fun i => element st.mem width (off.toNat + width * i)
-        .Return [.i32 ack] { st with host := some (off, words) }
+        let offer := some (off, words)
+        if st.host.isSome && st.host != offer then .Trap st "publication changed between ports"
+        else .Return [.i32 ack] { st with host := offer }
     | _ => .Trap st "invalid signature"
 
 private def u32 (s : String) : IO UInt32 := do
@@ -62,7 +64,10 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (width upper : Nat
   let [input,params,reply] := row.splitOn "|" | throw <| IO.userError "malformed test"
   let sources ← (input.splitOn ";").mapM numbers
   let args ← numbers params
-  let ack ← u32 reply
+  let replies ← numbers reply
+  let ports := m.imports.length
+  unless replies.length == ports && replies.all (· ≤ 1) do
+    throw <| IO.userError "expected one boolean per port"
   let f :: _ := m.funcs | throw <| IO.userError "missing entry"
   let helpers := m.funcs.length - 1
   let chain := helpers > 0
@@ -82,8 +87,8 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (width upper : Nat
     let word := if i ≥ base then seed[(i-base)/width]? else
       regions.findSome? fun (start, xs) => if start ≤ i/width then xs[i/width-start]? else none
     ((word.getD 0) >>> (8 * (i%width)).toUInt32).toUInt8 }
-  let host : HostEnv Log := { funcs := [publisher width ack] }
-  let start ← match initSingleModuleConfig m host 1 { s with mem } (args.reverse.map Value.i32) with
+  let host : HostEnv Log := { funcs := replies.map (publisher width) }
+  let start ← match initSingleModuleConfig m host ports { s with mem } (args.reverse.map Value.i32) with
     | .ok c => pure c
     | .error err => throw <| IO.userError err.message
   let mut c := start
@@ -93,6 +98,7 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (width upper : Nat
   let mut tees : List Nat := []
   let mut reads : List Nat := []
   let mut writes : List Nat := []
+  let mut attempts : List String := []
   -- Physical scratch can outlive a pass. Only its freshly initialized prefix
   -- is eligible for handoff, pending updates or publication.
   let mut lowWords : Array UInt32 := #[]
@@ -120,7 +126,8 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (width upper : Nat
       | .instruction (.call i) =>
         let .running callee := next.expr | throw <| IO.userError "missing callee"
         unless chain && t.calls.isEmpty && t.control.isEmpty && callee.calls.length == 1 &&
-            i == frames.length + 2 && i ≤ m.funcs.length && t.locals.values.reverse == callee.locals.params do
+            i == ports + 1 + frames.length && i ≤ ports + helpers &&
+            t.locals.values.reverse == callee.locals.params do
           throw <| IO.userError "unexpected private call"
       | .instruction (.localTee slot) =>
         let .i32 v :: _ := t.locals.values | throw <| IO.userError "expected i32 selector"
@@ -205,12 +212,18 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (width upper : Nat
       | .administrative .returnFromFunction =>
         let .ret :: _ := t.code | throw <| IO.userError "expected explicit return"
         frames := (← snapshot t.locals) :: frames.reverse
-      | .host 0 =>
-        let .call 0 :: _ := t.code | throw <| IO.userError "expected direct call"
+      | .host i =>
+        let .call j :: _ := t.code | throw <| IO.userError "expected direct call"
+        unless j == i && i == attempts.length && i < args[4]!.toNat &&
+            (replies.take i).all (· == 0) do throw <| IO.userError "out-of-order or unfunded offer"
         let .i32 n :: .i32 off :: _ := t.locals.values | throw <| IO.userError "bad publication"
         unless off.toNat == dest && n.toNat ≤ high do throw <| IO.userError "stale publication"
         if chain && (t.calls.length != 1 || frames.length + 1 != helpers) then
           throw <| IO.userError "only the consumer can publish"
+        let .running caller := next.expr | throw <| IO.userError "host did not return"
+        let .i32 ack :: _ := caller.locals.values | throw <| IO.userError "missing host reply"
+        unless ack == replies[i]! do throw <| IO.userError "wrong reply"
+        attempts := s!"{m.imports[i]!.name}:{ack}" :: attempts
       | _ => throw <| IO.userError "unexpected transition"
       c := next
     | .done [.i32 v] =>
@@ -233,7 +246,8 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (width upper : Nat
       let counts := s!"{v} {steps - exits} {operands} {labels} {final.pages}"
       let accesses := s!"{csv reads.reverse} {csv writes.reverse} {csv tees.reverse}"
       let limits := if chain then 0 :: 0 :: ends.reverse else [reads.length, writes.length / 2]
-      IO.println s!"{counts} {accesses} {String.intercalate ";" frames} {csv handoff.reverse} {csv limits} {out}"
+      let log := if attempts.isEmpty then "-" else String.intercalate "," attempts.reverse
+      IO.println s!"{counts} {accesses} {String.intercalate ";" frames} {csv handoff.reverse} {csv limits} {out} {log}"
       return
     | .trapped reason =>
       throw <| IO.userError s!"unexpected trap {reason.message}"
@@ -264,8 +278,10 @@ def main (argv : List String) : IO Unit := do
     | .ok m => pure m
     | .error err => throw <| IO.userError err
   let some decl := m.memory | throw <| IO.userError "expected memory"
-  let imp : ImportDecl := ⟨"lorenz", "publish", [.i32, .i32], [.i32]⟩
-  unless m.imports == [imp] && readers > 0 && m.findExport entry == some 1 &&
+  let ports := m.imports.map ImportDecl.name
+  let expected : List ImportDecl := ports.map fun name => ⟨"lorenz", name, [.i32, .i32], [.i32]⟩
+  unless !ports.isEmpty && ports.length ≤ 16 && ports == ports.eraseDups && m.imports == expected &&
+    readers > 0 && m.findExport entry == some ports.length &&
     m.memoryExports == [("memory", 0)] && decl.data.isEmpty && !decl.is64 &&
     m.startFunc.isNone && m.importedMemories.isEmpty && m.memoriesWithinLimit &&
     m.importedGlobals.isEmpty && m.tables.isEmpty && m.elements.isEmpty &&
