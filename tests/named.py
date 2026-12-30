@@ -18,7 +18,9 @@ def programs():
         checked = invoke("check", path)
         if checked.startswith("plugin "):
             assert checked == invoke("portable", path)
-            expect("n=0", invoke("price", path, 0))
+            count = re.search(r"\breaders=(\d+)\b", checked)
+            readers = int(count[1]) if count else 1
+            expect("n=0", invoke("price", path, *([0] * readers)))
             continue
         for mode, estimate in [("check", checked),
                                ("portable", invoke("portable", path, 10**15, 10**15, 10**6))]:
