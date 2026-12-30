@@ -38,8 +38,9 @@ same answer, try to prove that the smaller description suffices.
 
 For one fixed execution, [peak demand and signed net debit](Model.md#what-must-the-caller-have-available)
 already characterize funding against every future demand. When the
-result determines the next operation, the caller needs to know which
-debit goes with which result. When storage affects control flow, the
+result determines the next operation, [one common peak and the worst
+debit per result](Model.md#when-the-reserve-depends-on-the-result)
+suffice for a fixed set of paths. When storage affects control flow, the
 set of possible results may itself depend on the grant. Generalizing
 the fixed-execution result is the central research question.
 

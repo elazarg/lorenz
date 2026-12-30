@@ -1,6 +1,7 @@
 import Lorenz.Source
 import Lorenz.Trace
 import Lorenz.Timing
+import Lorenz.OutcomeDemand
 import Lorenz.Verify
 import Lorenz.Pool
 import Lorenz.Owner

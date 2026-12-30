@@ -8,10 +8,11 @@
 constraints.** What does a call need, what does it deliver, and what
 can the caller afford afterwards?
 
-A worker can spend 21 steps delivering a message or spend seven on a
-refusal. If the caller needs 14 steps for a backup only on refusal,
-21 steps cover the whole choice. [The contract](docs/Purchase.md)
-keeps the outcome and its charge together.
+A [worker with a full log](docs/Purchase.md) can spend 21 steps
+delivering a message or spend seven on a refusal. If the caller needs
+14 steps for a backup only on refusal, 21 steps cover the whole choice.
+[The proof](docs/Model.md#when-the-reserve-depends-on-the-result)
+explains exactly which facts the caller needs.
 
 Start with the [research goal](docs/Goal.md) and [roadmap](docs/Roadmap.md).
 The current focus is the information a function must pass to its caller.

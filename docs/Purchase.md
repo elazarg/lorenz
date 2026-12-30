@@ -37,6 +37,14 @@ With 25 it can succeed. At the same 21-step grant the two cases leave
 would overdraw. Funding the refused call with seven steps would also
 fail because the copy gate is tested before it returns the unused work.
 
+Suppose a backup needs 14 steps only after refusal. The delivery path
+needs 21 steps and no reserve. The refusal path needs `max(19, 7 + 14)`.
+One grant of 21 therefore covers both. Reserving 14 on either path
+would require 35. [The worker proof](../Proofs/WorkerFunding.lean)
+checks the step calculation against the original provider. The
+[general rule](Model.md#when-the-reserve-depends-on-the-result)
+characterizes exactly which changes preserve every such budget.
+
 ## A provider swap that changes the answer
 
 The [experiment](../experiments/review/debits/) has no named quotas.

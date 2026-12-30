@@ -156,6 +156,50 @@ can select a more expensive path. Price composition on a fixed path
 does not imply monotone behavior across paths. [Exact funding](Funding.md)
 shows how to check every path selected by a larger memory grant.
 
+### When the reserve depends on the result
+
+Fix a nonempty finite list of possible paths. Each path gives the
+caller an observation `o` and has a valid demand `(p,d)` for one resource.
+Observations may repeat. A caller chooses a nonnegative integer reserve
+`k(o)` for what it will do next. One initial balance must cover every
+path. Assume changing that balance does not change the list.
+
+Let `P` be the largest peak and `D(o)` the largest signed debit among
+paths returning `o`. Then the least common balance is
+
+```text
+max(P, max over possible o of (D(o) + k(o)))
+```
+
+Each path imposes two inequalities. The balance must cover its peak,
+and subtracting its debit must leave its reserve. Taking their maximum
+gives the formula. [`requiredFor_iff`](../Lorenz/OutcomeDemand.lean)
+proves the equivalence, including when a path frees resources.
+
+**Which replacements preserve every such caller's budget?** The
+[necessary and sufficient conditions](../Lorenz/OutcomeDemand.lean)
+are that the common peak does not rise, every new observation was
+already possible, and the worst debit for each retained observation
+does not rise. Different old paths may witness the peak and the debit.
+
+A caller reserving zero detects an increased peak. Otherwise, suppose
+a new path returns `o` with debit `d` and no old path returning `o`
+charged that much. Reserve `P + 1 − d` after `o` and zero elsewhere,
+where `P` is the old peak. Every old path fits `P`. The new path needs
+at least `P + 1`. This argument also detects an entirely new observation.
+Dropping an outcome can preserve funding while violating a delivery
+promise. The theorem compares budgets only.
+
+For [the worker](Purchase.md), delivery costs 21 steps, refusal peaks
+at 19 and spends seven. A 14-step backup on refusal therefore fits 21.
+Swapping the two net debits while keeping the same maximum peak and
+maximum debit would require 35. Conversely, raising just the refusal
+peak to 21 leaves **every** common price unchanged. Once the caller
+knows that only refusal is possible, the two prices at zero reserve
+differ. The [Lean example](../Proofs/WorkerFunding.lean) connects the
+original paths to the worker and tests both changes as hypothetical
+alternatives.
+
 ### Where does physical distance enter?
 
 The same calculation has a [timing interpretation](../Lorenz/Timing.lean).

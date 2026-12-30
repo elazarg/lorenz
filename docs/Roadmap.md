@@ -14,24 +14,28 @@ A caller that needs 14 steps **only on refusal** can afford either
 outcome. Adding the delivery cost to the fallback price would ask
 for 35.
 
-The [existing algebra](../Lorenz/Residual.lean) solves this for a
-fixed path. The [step checker](../Lorenz/StepPricing.lean) already
-uses outcome-specific debit clauses. Determine exactly what information
-these clauses must preserve.
+**Established for a fixed set of paths.** [The replacement criterion](Model.md#when-the-reserve-depends-on-the-result)
+extends the fixed-path calculation to a caller that sees the result and
+chooses a reserve accordingly. One common peak and the largest debit
+for each possible result suffice. A new result can also break a budget.
+The [worker proof](../Proofs/WorkerFunding.lean) covers the original
+implementation for arbitrary full log lengths with positive credit.
 
-1. Fix the observations. First let the caller see a result and choose
-   a reserve for each result. Hold the possible paths fixed.
-2. Derive the least initial balance that works for every path. Compare
-   providers by whether every funded continuation stays funded.
-3. Remove one field at a time. Prove it redundant or give a distinguishing
-   continuation. Include refunds, repeated results and unreachable results.
-4. Change the assumptions. Let the available storage select a path,
-   then let the returned owner change the next call's storage. Find the
-   smallest case that breaks the preceding rule.
+**Current question.** What if the caller knows the storage grant before
+choosing a step budget? Raising the refusal peak from 19 to 21 leaves
+every common budget unchanged when both results are possible. When
+storage rules out delivery, 19 and 21 become distinguishable. This
+[small counterexample](../Proofs/WorkerFunding.lean) gives the next test.
 
-The first deliverable is a Lean statement of the replacement criterion
-with examples showing its limits. Keep [funding a refusal and
-guaranteeing delivery](Funding.md) separate throughout.
+1. Index the set of possible outcomes by the caller's public information.
+   Start with a range of free cells. Compare exact knowledge, a lower
+   bound, and a grant the caller can choose.
+2. Compose two calls. Keep the returned buffer's capacity, credit and
+   live footprint tied to the outcome when computing the next grant.
+   Check against [the existing failover proof](../Proofs/Failover.lean).
+3. Determine which facts the caller can forget without changing any
+   answer. For each necessary fact give a distinguishing caller. Keep
+   [guaranteeing delivery](Funding.md) separate from funding a refusal.
 
 ## 2. Next — compose the contracts
 

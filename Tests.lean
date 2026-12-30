@@ -20,6 +20,20 @@ example : (Loan.Block.seq (.act (.assign "i" (.lit 10)))
 example : (Demand.ofGate 2 5).seq (.ofGate 4 0) = ⟨2, 1⟩ := by decide
 example : (Demand.ofGate 10 3).seq (.ofGate 5 0) = ⟨12, 12⟩ := by decide
 
+-- Both paths return the same observation. One sets the peak and
+-- the other sets the least refund. No single path witnesses both.
+private def refunds : List (Bool × Demand) :=
+  [(true, .ofGate 9 15), (true, .ofGate 2 4)]
+private def combined : List (Bool × Demand) := [(true, .ofGate 9 11)]
+example : ∀ k, Demand.requiredFor combined k ≤ Demand.requiredFor refunds k := by
+  apply (Demand.requiredFor_le_iff (by simp [combined, Demand.valid_ofGate])).mpr
+  simp [combined, refunds, Demand.requiredFor, Demand.required, Demand.seq, Demand.ofGate]
+example : Demand.requiredFor refunds (fun _ => 12) = 10 := by decide
+-- Even a zero-cost path changes the guarantee if it adds a new result.
+example : Demand.requiredFor refunds (fun b => if b then 0 else 10) = 9 ∧
+    Demand.requiredFor ((false, .zero) :: refunds) (fun b => if b then 0 else 10) = 10 := by
+  decide
+
 -- The same request is refused in a small pool and accepted in a larger one.
 -- In either case the full copying gate is necessary.
 example : (Buffer.ofList [1, 2]).reserveUsage 1 3 =
