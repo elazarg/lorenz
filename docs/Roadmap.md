@@ -12,13 +12,20 @@ control total, groups repeated payees, looks up their limits and appends
 the accepted report to an audit buffer. The host can decline publication.
 No money moves.
 
-Run the **same binaries** on fresh inputs. Find a grant under which the
-worker can afford to report a storage refusal. Give it one more cell and
-show it now lacks the steps to finish the write. Then fund the write.
-For each case predict the outcome, report, calls spent, retained capacity
-and remaining grant. Repeat with a replacement and an unchanged client.
-Someone with only the public contract should be able to reproduce the
-predictions.
+Run `LORENZ=./lorenz node experiments/review/batch/window.mjs` in the
+download. On four fresh bytes the caller knows there can be at most
+two distinct payees. Give the owner 47 steps, 20 cells and two frames.
+For two payees it can start a write but cannot finish it. Withhold one
+cell and the owner can guarantee a reply. It writes the one-payee
+report or returns a storage refusal with nine steps refunded. With 66
+steps both writes fit.
+
+The [compiled solver](../examples/compiler/batch-window.lorlib) chooses
+the largest safe cell grant **before seeing the payload**. The
+[composition proof](../Proofs/BatchRespond.lean) connects the two
+quotation binaries to delivery for each checked policy. Its guarantee
+covers every report size up to the bound. A caller who knows the
+exact payload can sometimes do better. See [the trace and assumptions](../experiments/review/batch/README.md#choose-a-grant-that-guarantees-a-reply).
 
 The [two-owner example](OwnerAppend.md) already shows the local boundary.
 With three destination words and two source words, 27 steps and 12 cells

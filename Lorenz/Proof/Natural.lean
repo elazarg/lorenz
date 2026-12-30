@@ -40,11 +40,26 @@ private def low : Term Nat → Nat
 private theorem low_ok (env : Nat → Word) (t : Term Nat) :
     low t ≤ (t.eval env).toNat := by cases t <;> simp [eval,low]
 
+/- A saturated debit uses its own balance as an upper bound. Interval
+bounds alone lose that relationship as soon as the balance varies. -/
+private def clamped (x : Term Nat) : Term Nat → Bool
+  | .bin .min a b => decide (x = a ∨ x = b)
+  | _ => false
+
+private theorem clamp_le {x y : Term Nat} (h : clamped x y) (args : Nat → Word) :
+    (y.eval args).toNat ≤ (x.eval args).toNat := by
+  cases y <;> try contradiction
+  case bin op a b =>
+    cases op <;> try contradiction
+    have e : x = a ∨ x = b := of_decide_eq_true h
+    simp only [eval,Bin.eval,BitVec.le_def]
+    rcases e with rfl | rfl <;> split <;> omega
+
 private def safe (op : Bin) (x y : Term Nat) : Bool :=
   match op with
   | .add => high cap x + high cap y < 2^32
   | .mul => high cap x * high cap y < 2^32
-  | .sub => high cap y ≤ low x
+  | .sub => decide (high cap y ≤ low x) || clamped x y
   | .div | .min | .max | .eq | .le => true
   | _ => false
 
@@ -95,7 +110,10 @@ private theorem binary_ok {op : Bin} {x y : Term Nat} (h : safe cap op x y) :
   cases op <;> simp [safe] at h
   case add => exact (BitVec.toNat_add ..).trans (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.add_le_add hx hy) h))
   case mul => exact (BitVec.toNat_mul ..).trans (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mul_le_mul hx hy) h))
-  case sub => exact BitVec.toNat_sub_of_le (BitVec.le_def.mpr (Nat.le_trans hy (Nat.le_trans h (low_ok env x))))
+  case sub =>
+    apply BitVec.toNat_sub_of_le
+    apply BitVec.le_def.mpr
+    exact h.elim (fun le => Nat.le_trans hy (Nat.le_trans le (low_ok env x))) (fun eq => clamp_le eq env)
   case div => exact BitVec.toNat_udiv
   case min => simp only [Bin.eval,BitVec.le_def,binary,number,Nat.min_def]; split <;> rfl
   case max => simp only [Bin.eval,BitVec.le_def,binary,number,Nat.max_def]; split <;> rfl

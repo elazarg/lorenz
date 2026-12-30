@@ -24,6 +24,7 @@ import Proofs.BatchMeter
 import Proofs.BatchForecast
 import Proofs.BatchChoices
 import Proofs.BatchQuoteSweep
+import Proofs.BatchRespond
 import Proofs.BatchSwapBudget
 import Proofs.Receive
 import Proofs.GatherFrame

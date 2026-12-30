@@ -29,7 +29,7 @@ arithmetic, length formulas and a separate decoder.
 Run `node experiments/review/batch/installed.mjs` with the same `LORENZ`.
 [The example](installed.mjs) calls `installBatch()` before accepting
 requests. It installs the decoder, all three policy choices, the owner
-and the function that calculates the whole request grant. After that,
+and both [grant calculations](#choose-a-grant-that-guarantees-a-reply). After that,
 plans, fresh workers and changes of policy need no subprocess. The test
 makes the checker unavailable, then tries 257 batches. For each it checks
 a short grant, a refused offer and a successful append.
@@ -154,6 +154,75 @@ refusal and does no second pass. At 20 cells the allocation fits, so the
 procedure must also pay 19 steps to replay the six-word copy. A denial
 leaves the audit alone and makes no offer. On publication the old
 three-cell payload is released.
+
+## Choose a grant that guarantees a reply
+
+Run `node experiments/review/batch/window.mjs` with the same `LORENZ`.
+Leave the audit at `[9,8,7]` before each request. The caller knows the
+message has four bytes. Two payees would need a six-word report. The
+caller can pay for a refusal on that report, or a write for one payee.
+
+| Owner steps | Cells offered | Granted | Distinct payees | Decision | Calls | Step refund |
+| ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 47 | 20 | 20 | 2 | Denied without an offer | 4 | — |
+| 47 | 20 | 19 | 2 | Space refusal | 5 | 9 |
+| 47 | 20 | 19 | 1 | Write | 4 | 0 |
+| 66 | 20 | 20 | 2 | Write | 5 | 0 |
+
+The first row uses the raw driver. The other rows call `respond` on
+an [openFunded worker](budget.mjs). Its usual `run` method still
+requires the complete write grant. Both check the full transport
+budget, credits and guest operation ceiling before reading any byte.
+
+```js
+const worker = openFunded([9,8,7], 'rows')
+const grant = worker.quote(4)
+grant.owner = {steps:47, cells:20, frames:2}
+const limits = new Map([[7,200],[1,100]])
+const result = worker.respond({bytes:[7,30,1,90], control:120, limits}, grant)
+```
+
+Expect `result.reason === 'space'`, `result.withheld === 1` and the
+original audit. A withheld cell never enters the owner's grant. The
+nine refunded steps come from the refusal itself. Change the third
+byte to 7 and the same decision appends `[7,120,80]`, using 42 steps.
+Set the offer to 46 steps and `respond` returns `unfunded` before
+reading either message. There is then no safe grant for **every**
+report size. A caller that knows there is only one payee could still
+use the raw driver.
+
+### Why 19 is the largest safe grant
+
+Let `d` be the audit length and `k` the maximum number of triples.
+At most 512 decoded words come from the wire, every payee needs two
+words and every triple must fit in the 4,096-word audit. For a wire
+of `b` bytes the solver therefore covers all counts from zero through
+`k = min(floor(min(512,b)/2), floor((4096-d)/3))`. A nonempty report
+of `j` triples needs `d+3*j+2` cells just to stage both inputs.
+
+- A write costs `2*d+24*j+12` steps. It starts when the grant also
+  covers `max(d+3*j,2*d)` new cells.
+- A refusal costs `2*d+15*j+11` steps at the peak.
+- An empty append needs `d+12` steps and `d+2` cells.
+
+The [solver](../../../examples/compiler/batch-window.lorlib) finds
+the first unaffordable write. It caps the grant one cell below that
+resize and checks there is still enough to stage and refuse the largest
+report. If all writes fit the step grant, it can grant all offered cells
+provided staging fits too. Zero means no feasible grant. The offer uses
+two or more frames and 32-bit step and cell counts. Beyond 2,560 wire
+bytes only the decoder can run, so the host skips the solver.
+
+[Maximality](../../../Proofs/BatchWindow.lean) holds for this whole
+interval of sizes. A caller with more knowledge of the payload might
+rule out some sizes. The [compiled helper](../../../Proofs/BatchWindowSolver.lean)
+costs at most 96 guest instructions and has no memory. It adds to the
+576 instructions for the ordinary quote. Neither price includes host
+work. [The composition proof](../../../Proofs/BatchRespond.lean) shows
+that after these checks every transferred report that fits the audit
+gets an owner offer. The grant preserves every publication possible
+under any safe grant within the original offer. Validation can still
+fail, a lookup can miss and the external sink can still decline.
 
 ## Replace the policy under a target limit
 

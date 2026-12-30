@@ -375,6 +375,15 @@ roots = ["Proofs.AllowanceRowsSource", "Proofs.AllowanceRowsBytes"]
 needs = ["rowAllowanceStream", "rowAllowanceClient"]
 
 [[input_file]]
+name = "workerWindow"
+path = "examples/compiler/batch-window.lorlib"
+
+[[lean_lib]]
+name = "BatchWindowSources"
+roots = ["Proofs.BatchWindowBytes"]
+needs = ["workerWindow"]
+
+[[input_file]]
 name = "workerQuote"
 path = "examples/compiler/batch-quote.lorlib"
 

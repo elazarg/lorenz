@@ -29,6 +29,12 @@ def main():
                                 "--ops", str(ops), "--pages", "0", "--request-ops", str(total),
                                 *(options if op == "compile" else [])], cwd=ROOT, check=True, timeout=30)
             assert price.read_bytes() == image(proof), "different quote helper"
+        src = "examples/compiler/batch-window.lorlib"
+        window = Path(tmp) / "window.wasm"
+        for op in ("compile", "certify"):
+            subprocess.run([env["LORENZ"], op, src, window, "--word", "ownerCells",
+                            "--ops", "96", "--pages", "0"], cwd=ROOT, check=True, timeout=30)
+        assert window.read_bytes() == image("BatchWindowBytes"), "different owner grant helper"
     check = Path(__file__).with_name("check.mjs")
     for proof, flags in (("AllowanceBytes", []), ("AllowanceFastBytes", ["--fast"]),
                          ("AllowanceRowsBytes", ["--rows"])):
@@ -41,7 +47,8 @@ def main():
         assert actual == expected, f"worker images differ from the deployment with {proof}"
         print("Matched all three batch images to the deployed-byte proofs with", proof)
         subprocess.run([node, check, *flags], env=env, cwd=ROOT, check=True, timeout=120)
-    for script in ("retained.mjs", "funded.mjs", "providers.mjs", "replacement.mjs", "installed.mjs"):
+    for script in ("retained.mjs", "funded.mjs", "providers.mjs", "replacement.mjs", "installed.mjs",
+                   "window.mjs"):
         subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
                        check=True, timeout=120)
 

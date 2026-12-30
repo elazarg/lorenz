@@ -84,8 +84,20 @@ LORENZ="$lorenz" node experiments/review/batch/funded.mjs
 Twelve bytes and a three-word audit need at most 4,414 transport steps,
 60 cells, one frame and nine host calls. The separate owner grant covers
 growth. This message uses five calls and appends `[501,3200,300,733,1200,0]`.
-Try [changing the grant by one cell](experiments/review/batch/README.md#predict-the-next-call)
-to see how a paid refusal becomes a denial and then a successful write.
+[One more cell](experiments/review/batch/README.md#predict-the-next-call)
+can let the owner start a write it cannot finish. A second
+[compiled function](examples/compiler/batch-window.lorlib) chooses
+the largest grant that guarantees a reply for every report size
+within the bound. Try two messages of equal length with one or two
+distinct payees.
+
+```sh
+LORENZ="$lorenz" node experiments/review/batch/window.mjs
+```
+
+With 47 steps offered it grants 19 of 20 cells. One payee fits.
+Two get a storage refusal with nine steps returned. At 66 steps
+[both writes fit](experiments/review/batch/README.md#choose-a-grant-that-guarantees-a-reply).
 
 [Try three grouping algorithms](experiments/review/batch/README.md#replace-the-policy-under-a-target-limit)
 with the same client. An early exit lowers the reserve to 3,262 steps.

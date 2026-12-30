@@ -18,11 +18,34 @@ function loadQuote() {
   return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.run
 }
 
-// Install all five worker images and the quotation function. Later
+let installedWindow
+function loadWindow() {
+  const {bytes} = compileChecked('window','examples/compiler/batch-window.lorlib',
+    ['--word','ownerCells','--ops','96','--pages','0'])
+  return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports.run
+}
+
+// The answer is the largest safe word grant, or null if no grant can
+// guarantee an offer for every report that fits the audit. Long wires
+// can only reach the decoder, so no owner needs funding for those.
+export function responseOwner(bytes, audit, offer) {
+  if (natural(bytes) > 13104 || natural(audit) > 4096) throw RangeError('batch size outside deployment')
+  if (bytes > 2560) return {steps:0, cells:0, frames:0}
+  const {steps,cells,frames} = offer
+  if (natural(steps) > 0xffffffff || natural(cells) > 0xffffffff)
+    throw RangeError('owner offer outside word range')
+  if (natural(frames) < 2) return null
+  const solve = installedWindow ??= loadWindow()
+  const grant = solve(bytes, audit, steps, cells) >>> 0
+  return grant ? {steps, cells:grant, frames:2} : null
+}
+
+// Install all five worker images and both quotation functions. Later
 // requests need neither the compiler nor source files, even if they
 // select another policy or have a previously unseen length.
 export function installBatch() {
   installedQuote ??= loadQuote()
+  installedWindow ??= loadWindow()
   return Object.freeze([...fittingPolicies()])
 }
 
@@ -79,14 +102,22 @@ function reservations(stages) {
 export function openFunded(initial = [], provider = 'original') {
   const worker = openBatch(initial, null, provider)
   let d = worker.read().length, busy = false
-  return {
-    read:worker.read,
-    quote:bytes => quoteBatch(bytes, d, provider),
-    run(request, grant, publish = () => true) {
+  function execute(partial) {
+    return function(request, grant, publish = () => true) {
       if (busy) throw Error('cannot reenter a funded batch')
       busy = true
       try {
         const bytes = request.bytes, length = bytes.length, quote = quoteBatch(length, d, provider)
+        let withheld = 0
+        if (partial && length <= 2560) {
+          const {steps, cells, frames} = grant.owner
+          const owner = responseOwner(length, d, {steps, cells, frames})
+          if (!owner) return {reason:'unfunded', short:'owner', quote, spent:0}
+          withheld = cells-owner.cells
+          quote.owner = owner
+          // Validate against the same offer the solver saw.
+          grant = {source:grant.source, owner:{steps, cells, frames}, calls:grant.calls, guestOps:grant.guestOps}
+        }
         const short = shortfall(grant, quote)
         if (short) return {reason:'unfunded', short, quote, spent:0}
         // Copy exactly the priced extent, even if the caller's array
@@ -100,11 +131,18 @@ export function openFunded(initial = [], provider = 'original') {
         const reserved = reservations(receipt.stages)
         if (receipt.spent > quote.calls || reserved.guestOps > quote.guestOps ||
             axes.some(k => reserved.source[k] > quote.source[k]) ||
-            ['denied','owner-denied','space','quota'].includes(receipt.reason)) {
+            ['denied','owner-denied','quota'].includes(receipt.reason) ||
+            (!partial && receipt.reason === 'space')) {
           throw Error('receipt exceeds batch reservation')
         }
-        return {...receipt, quote, reserved}
+        return partial ? {...receipt, quote, reserved, withheld} : {...receipt, quote, reserved}
       } finally { busy = false }
     }
+  }
+  return {
+    read:worker.read,
+    quote:bytes => quoteBatch(bytes, d, provider),
+    run:execute(false),
+    respond:execute(true)
   }
 }

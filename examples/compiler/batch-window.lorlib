@@ -1,0 +1,19 @@
+export ownerCells;
+
+// Find the largest grant that can pay for storage or a refusal for
+// every whole report that could reach the owner. Zero means decline.
+// b is the wire length, d the number of audit words (at most 4096).
+fn ownerCells(word b, word d, word fuel, word space) returns word steps infer {
+  let k = min(min(512,b) / 2,(4096-d) / 3);
+
+  // j triples can be copied. Stay below the first unaffordable resize.
+  let base = 2*d+12;
+  let j = min(k,(fuel-min(fuel,base)) / 24);
+  let next = d+3*(j+1);
+  let cap = next+1+max(next,2*d);
+  let cells = select(k <= j,space,min(space,cap));
+  if k == 0 {
+    return select(d+12 <= fuel,select(d+2 <= space,space,0),0);
+  }
+  return select(2*d+15*k+11 <= fuel,select(d+3*k+2 <= cells,cells,0),0);
+}
