@@ -10,8 +10,11 @@ The two prices use the actual lengths supplied for each reader.
 namespace Lorenz.Library.Gather
 open Plugin Lorenz.Stream Scalar
 
+def library := include_str "../examples/plugins/gather-valid.lorlib"
+
 def source : Named.Source :=
-  ⟨"gather.lor", [("gather.lor", include_str "../examples/plugins/gather.lor")]⟩
+  ⟨"gather.lor", [("gather-valid.lorlib",library),
+    ("gather.lor", include_str "../examples/plugins/gather.lor")]⟩
 
 def cap : Wasm.Bill := ⟨⟨135226,3,3⟩,14,1,289⟩
 

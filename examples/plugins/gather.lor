@@ -1,13 +1,3 @@
-// Publish values in request order, including repeats. One missing index
-// invalidates the whole request. The table may be empty.
-stream gatherValid(mut array dst, array table, array indexes) returns word
-    budget infer {
-  let bad = 0;
-  for i in indexes {
-    if index value = i in table { emit dst value; }
-    else { set bad = 1; }
-  }
-  return bad == 0;
-}
+use "gather-valid.lorlib";
 
 plugin gatherValid upto 4096 publish with quota(Calls);

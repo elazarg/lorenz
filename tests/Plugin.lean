@@ -159,9 +159,7 @@ private def multiple : IO Unit := do
   check (decide (denied = some ⟨0,none⟩) && fee.ops == 20) "length gate skipped middle reader"
 
 private def lookup : IO Unit := do
-  let file := "examples/plugins/gather.lor"
-  let text ← IO.FS.readFile file
-  let some client := Plugin.client? ⟨file,[(file,text)]⟩ | throw (IO.userError "loading gather")
+  let some client := Plugin.client? Library.Gather.source | throw (IO.userError "loading gather")
   let choice ← IO.ofExcept (Plugin.select client.parsed {} [] none none [])
   let p := choice.checked.plan
   let bytes := choice.bytes

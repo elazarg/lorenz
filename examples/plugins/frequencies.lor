@@ -1,0 +1,6 @@
+use "../../lib/histogram.lorlib";
+use "gather-valid.lorlib";
+
+// Count the events once, then answer every query in request order.
+plugin histogram upto (8064,128) accept 1
+  then gatherValid publish with quota(Calls);

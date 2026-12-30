@@ -25,12 +25,12 @@ def exit_width(tmp):
     replacement = tmp / "index.lorlib"
     src = tmp / "same-client.lor"
     old = (ROOT / "experiments/review/lookup/scan.lor").read_text()
-    fast = (EX / "gather.lor").read_text()
+    fast = (EX / "gather-valid.lorlib").read_text()
 
     def library(program):
         return "export gatherValid;\n" + program.split("plugin gatherValid")[0]
 
-    replacement.write_text(library(fast))
+    replacement.write_text(fast)
     src.write_text("""use "scan.lorlib";
 plugin gatherValid(table, indexes) upto 4096
   budget steps 14*len(indexes)*len(table) + 9*len(indexes) + 7

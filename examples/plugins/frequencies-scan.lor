@@ -1,0 +1,16 @@
+// Answer each query with a fresh pass over the events. Only the
+// answers take up scratch space. Reject the batch on an invalid key.
+stream rescan(mut array dst, array events, array indexes) returns word budget infer {
+  let valid = 1;
+  for i in indexes {
+    if i >= len(events) { set valid = 0; }
+    let count = 0;
+    for v in events {
+      if v == i { set count = count + 1; }
+    }
+    emit dst count;
+  }
+  return valid;
+}
+
+plugin rescan upto (8064,128) publish with quota(Calls);

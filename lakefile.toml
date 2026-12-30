@@ -114,6 +114,10 @@ name = "gatherSource"
 path = "examples/plugins/gather.lor"
 
 [[input_file]]
+name = "gatherValid"
+path = "examples/plugins/gather-valid.lorlib"
+
+[[input_file]]
 name = "gatherCount"
 path = "lib/gather.lorlib"
 
@@ -154,5 +158,5 @@ name = "Proofs"
 needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoderSource",
   "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
   "pairClient", "stockSource", "receiptSource", "searchSource", "rangesClient", "rangesSource", "compactClient",
-  "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource",
+  "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource", "gatherValid",
   "histogramClient", "unpackClient", "mergeClient", "gatherCount", "gatherFrame", "payoutClient", "payoutSource", "payoutReplacement", "framedPayout"]

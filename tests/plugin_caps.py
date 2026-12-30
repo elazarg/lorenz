@@ -134,7 +134,7 @@ for (let i = 0; i < 3; ++i) {
 
 
 def gather():
-    return (EX / "gather.lor").read_text().split("\nplugin ")[0]
+    return (EX / "gather-valid.lorlib").read_text().removeprefix("export gatherValid;")
 
 
 def replacements(tmp):
@@ -285,6 +285,7 @@ def syntax(tmp):
            invoke("run", COMPACT, "-", "--reader", malformed, "--reader", "-",
                   MASK, MASK, 1, 1, reject=True))
     src = tmp / "syntax.lor"
+    (tmp / "gather-valid.lorlib").write_bytes((EX / "gather-valid.lorlib").read_bytes())
     original = (EX / "gather.lor").read_text()
     for shape, reason in [("()", "expected 2 reader capacities"),
                           ("(1)", "expected 2 reader capacities"),
