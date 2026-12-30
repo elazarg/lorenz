@@ -34,8 +34,8 @@ theorem deployed (mem : Memory.Words) (host : List Word → Bool)
       fee.Le (a.boundAt (sizes rs)) ∧ (a.boundAt (sizes rs)).Le a.bill.toCost := by
   have run := a.dispatch rs args steps cells frames calls mem host
   simp only [invokeMeter,a.decoded,Memory.fromWords_start]
-  exact ⟨run [] len count arity loaded (fun _ => .inl rfl),
-    run _ len count arity loaded (fun _ => .inr rfl),
+  exact ⟨run [] len count arity loaded (fun _ => unrestricted _),
+    run _ len count arity loaded (fun _ => restricted _),
     a.tally_le rs args steps cells frames calls len count arity,a.boundAt_le _⟩
 
 end Certificate

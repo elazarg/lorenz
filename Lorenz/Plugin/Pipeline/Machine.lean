@@ -18,20 +18,41 @@ abbrev Watch := List Access
 
 /-- A separate access mask for every call. Reusing storage does not
 carry over the previous occupant's permission to read a word. -/
-def guards : Pipeline → Route → Stream.Readers → List Word → Watch
+structure Region where
+  plan : Plan
+  sizes : List Nat
+  high : Nat
+
+def Region.access (r : Region) : Access := Memory.regions r.plan r.sizes r.high
+
+def permits : List Region → Watch → Prop
+  | [], _ => True
+  | r :: rs, w => (w.headD {}).Covers r.plan r.sizes r.high ∧ permits rs w.tail
+
+theorem unrestricted (rs : List Region) : permits rs [] := by
+  induction rs with
+  | nil => trivial
+  | cons _ _ ih => exact ⟨Memory.default_covers ..,ih⟩
+
+theorem restricted (rs : List Region) : permits rs (rs.map Region.access) := by
+  induction rs with
+  | nil => trivial
+  | cons _ _ ih => exact ⟨Memory.regions_cover ..,ih⟩
+
+def regions : Pipeline → Route → Stream.Readers → List Word → List Region
   | .last e, route, rs, args =>
-    [Memory.regions route.start.plan (sizes rs) (e.provider.pass rs args).1.sink.high]
+    [⟨route.start.plan,sizes rs,(e.provider.pass rs args).1.sink.high⟩]
   | .more e t, .more a rest, rs, args =>
     let left := rs.take e.provider.readers.length
     let xs := args.take e.provider.params.length
     let sent := e.provider.run left xs
-    Memory.regions a.plan (sizes left) (e.provider.pass left xs).1.sink.high ::
+    ⟨a.plan,sizes left,(e.provider.pass left xs).1.sink.high⟩ ::
       (if sent.2 = 0 then [] else
-        t.guards rest (sent.1 :: rs.drop e.provider.readers.length) (args.drop e.provider.params.length))
+        t.regions rest (sent.1 :: rs.drop e.provider.readers.length) (args.drop e.provider.params.length))
   | .more .., .last _, _, _ => []
 
 def watch (c : Pipeline) (m : Image) (rs : Stream.Readers) (args : List Word) : Watch :=
-  c.guards m.route rs args
+  (c.regions m.route rs args).map Region.access
 
 def Call.enter (a : Call) (env : Env) (mem : Words) : Machine :=
   ⟨Scalar.values (a.args.map env),mem,false⟩

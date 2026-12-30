@@ -217,7 +217,7 @@ private def payout : IO Unit := do
     "payout reference wrapped a natural sum"
 
 private def checkChain {src bytes cap} (r : Chain.Replay src bytes cap) : IO Unit := do
-  let choice ← IO.ofExcept (Chain.select r.client.parsed {} [] none none [])
+  let choice ← IO.ofExcept (Pipeline.select r.client.parsed.pipeline {} [] none none [])
   check (choice.bytes.data == bytes.data) "two-stage solver and verified bytes differ"
   check (decide (choice.bill = cap)) "two-stage deployment price changed"
 

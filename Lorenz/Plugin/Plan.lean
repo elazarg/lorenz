@@ -21,22 +21,13 @@ def Code.temps : Code → Nat
   | .probe _ _ _ y n => max 1 (max y.temps n.temps)
   | .loop t b => t.temps + b.temps
 
-/-- A producer leaves space for the external readers of its consumer.
-The consumer reads the intermediate in slot zero and the remaining
-external readers in order. Its input limit may exceed their stride.
-A routed stage specifies independent word offsets for reader zero and
-scratch, allowing a later stage to reuse an inactive buffer. -/
+/-- A dense plan places the output after all reader slots. A routed
+pass has independent offsets for its first reader and its destination.
+Its other readers follow the fixed external stride. -/
 inductive Placement where
   | dense
-  | front (extra : Nat)
-  | back (prior stride : Nat)
   | routed (origin prior stride dest : Nat)
   deriving DecidableEq, Repr
-
-/-- In these layouts every reader lies below the scratch region by construction. -/
-def Placement.ordered : Placement → Prop
-  | .routed .. => False
-  | _ => True
 
 structure Plan where
   readers : Nat
@@ -61,34 +52,19 @@ def Plan.atSite (p : Plan) (place : Placement) (pages : Nat) : Plan :=
 /-- Word offsets in the fixed-size linear memory. -/
 def Plan.base (p : Plan) (r : Nat) :=
   match p.placement with
-  | .dense | .front _ => r * p.limit
-  | .back prior stride =>
-    if r = 0 then (prior + (p.readers - 1)) * stride
-    else (prior + (r - 1)) * stride
+  | .dense => r * p.limit
   | .routed origin prior stride _ =>
     if r = 0 then origin else (prior + (r - 1)) * stride
 
 def Plan.scratch (p : Plan) :=
   match p.placement with
   | .dense => p.readers * p.limit
-  | .front extra => (p.readers + extra) * p.limit
-  | .back prior stride => (prior + (p.readers - 1)) * stride + p.limit
   | .routed _ _ _ dest => dest
 
 theorem Plan.reader_end (p : Plan) {r : Nat} (ok : r < p.readers)
-    (ordered : p.placement.ordered) :
-    p.base r + p.limit ≤ p.scratch := by
-  simp only [base, scratch]
-  cases h : p.placement with
-  | dense => simpa [Nat.succ_mul] using Nat.mul_le_mul_right p.limit (show r+1 ≤ p.readers from ok)
-  | front extra =>
-    simpa [Nat.succ_mul] using Nat.mul_le_mul_right p.limit (show r+1 ≤ p.readers+extra by omega)
-  | back prior stride =>
-    simp only
-    split
-    · exact Nat.le_refl _
-    · exact Nat.add_le_add_right (Nat.mul_le_mul_right stride (by omega)) _
-  | routed => rw [h] at ordered; contradiction
+    (dense : p.placement = .dense) : p.base r + p.limit ≤ p.scratch := by
+  simpa [base,scratch,dense,Nat.succ_mul] using
+    Nat.mul_le_mul_right p.limit (show r+1 ≤ p.readers from ok)
 
 /-- Multiple inputs need a temporary for the maximum length before admission. -/
 def Plan.top (p : Plan) := if p.readers ≤ 1 then 0 else p.first + p.body.temps

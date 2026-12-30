@@ -44,7 +44,7 @@ produces identical bytes.
 Let `n` and `p` be wire and policy lengths, each at most 512. Decode promises
 `8n + 7` pass steps and at most `n` words. Substitute this width for the batch
 length in payout's `21n² + 10np + 37n + 27`. Two separate invocations add
-eight steps. The [combined gate](../../../Lorenz/Plugin/Chain/Price.lean)
+eight steps. The [combined gate](../../../Lorenz/Plugin/Pipeline/Price.lean)
 adds six, charging for dispatch and a test per pass, one split and one call.
 
 | Implementation | Steps | Peak guest cells | Wasm pages |

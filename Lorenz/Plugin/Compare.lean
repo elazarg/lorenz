@@ -1,5 +1,5 @@
 import Lorenz.Plugin.Agreement
-import Lorenz.Plugin.Chain.Relink
+import Lorenz.Plugin.Relink
 import Lorenz.Stream.Correspondence
 import Lorenz.Stream.Identity
 
@@ -90,14 +90,6 @@ def Entry.compareGates {a b : Entry} (ok : b.covers a = true) :
   if rev : a.covers b then
     let law ← a.compare b
     return ⟨⟨law.down,same_gates rev ok⟩⟩
-  else throw changedGate
-
-def Chain.compareGates {a b : Chain} (ok : b.covers a = true) :
-    Except String (PLift (a.Agrees b)) := do
-  if rev : a.covers b then
-    let first ← a.first.compare b.first
-    let last ← a.last.compare b.last
-    return ⟨⟨compose first.down last.down,same_gates rev ok⟩⟩
   else throw changedGate
 
 end Lorenz.Plugin

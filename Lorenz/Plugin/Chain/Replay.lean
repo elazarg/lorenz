@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Chain.Deployed
+import Lorenz.Plugin.Pipeline.Replay
 import Lorenz.Plugin.Chain.Source
 import Lorenz.Proof.Client
 
@@ -12,23 +12,19 @@ reader checks all submitted bytes against the selected pair.
 namespace Lorenz.Plugin.Chain
 
 abbrev Client (src : Named.Source) := src.Program (P := fun _ => Chain) parse
-abbrev Strategy := (e : Entry) → Except String (Plugin.Prepared e)
+abbrev Strategy := Pipeline.Strategy
 
+/-- The same pipeline certificate, with named slots for a two-pass proof. -/
 structure Replay (src : Named.Source) (bytes : ByteArray) (bill : Wasm.Bill) where
   client : Client src
-  certificate : Certificate client.parsed bytes
+  certificate : Pipeline.Certificate client.parsed.pipeline bytes
   price : certificate.bill = bill
 
 def client? (src : Named.Source) : Option (Client src) :=
   src.program? (P := fun _ => Chain) parse
 
-def check? (c : Chain) (bytes : ByteArray) (bill : Wasm.Bill) (first last : Strategy) :
-    Option {x : Certificate c bytes // x.bill = bill} := do
-  let l ← (first c.first).toOption
-  let r ← (last c.last).toOption
-  let p ← (prepare (c := c) l r).toOption
-  let x ← (certify p bytes).toOption
-  if h : x.bill = bill then return ⟨x,h⟩ else none
+def check? (c : Chain) (bytes : ByteArray) (bill : Wasm.Bill) (first last : Strategy) :=
+  Pipeline.check? c.pipeline bytes bill [first,last]
 
 def replay (src : Named.Source) (bytes : ByteArray) (bill : Wasm.Bill) (first last : Strategy)
     (loaded : (client? src).isSome)
@@ -38,15 +34,58 @@ def replay (src : Named.Source) (bytes : ByteArray) (bill : Wasm.Bill) (first la
   let y := (check? x.parsed bytes bill first last).get accepted
   ⟨x,y.val,y.property⟩
 
+open Memory (Access)
+open Wasm (Word)
+
+structure Watch where
+  first : Access := {}
+  last : Access := {}
+
+/-- Give each function the initialized reader prefixes and its own
+scratch peak, including stores later discarded by a checkpoint. -/
+def watch (c : Chain) (m : Pipeline.Image) (rs : Stream.Readers) (args : List Word) : Watch :=
+  let left := rs.take c.cut
+  let x := args.take c.splitAt
+  let middle := (c.first.provider.run left x).1
+  let right := middle :: rs.drop c.cut
+  ⟨Memory.regions m.first (sizes left) (c.first.provider.pass left x).1.sink.high,
+   Memory.regions m.last (sizes right) (c.last.provider.pass right (args.drop c.splitAt)).1.sink.high⟩
+
+def invokeMeter (m : Pipeline.Image) (bytes : ByteArray) (mem : Memory.Words)
+    (lens : List Word) (steps cells frames calls : Word) (args : List Word) (host : List Word → Bool)
+    (w : Watch := {}) :=
+  Pipeline.invokeMeter m bytes mem lens steps cells frames calls args host [w.first,w.last]
+
 namespace Replay
 open Wasm (Word)
 variable {src bytes bill} (r : Replay src bytes bill)
 
-abbrev plan : Image := r.certificate.image
+abbrev plan : Pipeline.Image := r.certificate.image
 
 def invoke (mem : Memory.Words) (lens : List Word) (steps cells frames calls : Word)
     (args : List Word) (host : List Word → Bool) (w : Watch := {}) : Option Outcome :=
   (invokeMeter r.plan bytes mem lens steps cells frames calls args host w).1
+
+private theorem form (c : Chain) (g : Plan) (d : c.pipeline.Lowered) :
+    ∃ x y, d.route g (Pipeline.Slots.start g) c.pipeline.buffers = .more x (.last y) := by
+  cases d with
+  | more a rest =>
+    cases rest
+    exact ⟨_,_,rfl⟩
+
+private theorem covers (rs : Stream.Readers) (args : List Word) :
+    let c := r.client.parsed
+    let w := c.watch r.plan rs args
+    let regions := c.pipeline.regions r.plan.route rs args
+    Pipeline.permits regions [{},{}] ∧ Pipeline.permits regions [w.first,w.last] := by
+  obtain ⟨x,y,h⟩ := form _ r.certificate.gate r.certificate.code
+  change r.plan.route = _ at h
+  simp only [watch,Pipeline.Image.first,Pipeline.Image.last,h,Pipeline.Route.start,
+    Pipeline.Route.finish,pipeline,Pipeline.regions,cut,splitAt,Pipeline.permits]
+  split
+  · exact ⟨⟨Memory.default_covers ..,trivial⟩,⟨Memory.regions_cover ..,trivial⟩⟩
+  · exact ⟨⟨Memory.default_covers ..,Memory.default_covers ..,trivial⟩,
+      ⟨Memory.regions_cover ..,Memory.regions_cover ..,trivial⟩⟩
 
 /-- The checked deployment has an exact module bill. Each invocation
 also has a (usually much smaller) bound computed from the input lengths. -/
@@ -64,9 +103,19 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
     go {} = expected ∧ go (r.client.parsed.watch r.plan rs args) = expected ∧
       fee.Le (r.certificate.boundAt (sizes rs)) ∧
       (r.certificate.boundAt (sizes rs)).Le bill.toCost := by
-  have h := r.certificate.deployed rs args steps cells frames calls len count arity mem host loaded
-  rw [r.price] at h
-  exact h
+  have stage : r.client.parsed.pipeline.admitted (sizes rs) (allowance steps cells frames) = true →
+      Memory.Staged r.plan.gate mem rs := by
+    rw [pipeline,Pipeline.admitted_two]
+    exact loaded
+  have go := r.certificate.dispatch rs args steps cells frames calls mem host
+  have cap := r.certificate.boundAt_le (sizes rs)
+  have paid : r.certificate.bound = bill.toCost := congrArg Wasm.Bill.toCost r.price
+  rw [paid] at cap
+  simp only [invokeMeter,Pipeline.invokeMeter,plan,r.certificate.decoded,Memory.fromWords_start]
+  rw [← Pipeline.run_two]
+  exact ⟨go _ len count arity stage (fun _ => (r.covers rs args).1),
+    go _ len count arity stage (fun _ => (r.covers rs args).2),
+    r.certificate.tally_le rs args steps cells frames calls len count arity,cap⟩
 
 /-- A single external array begins at zero. A denial can be replayed
 without any staging premise. The second stage sees only the retained
@@ -93,7 +142,7 @@ theorem execute_single {funded : Prop} {expected : Outcome} {guarded : Watch}
       rw [count] at hi
       have zero : i = 0 := by omega
       subst i
-      simpa [plan,Prepared.image,Plan.base,Stream.readAt] using loaded (gate.mp yes))
+      simpa [plan,Pipeline.Prepared.image,Pipeline.Prepared.gate,Plan.base,Stream.readAt] using loaded (gate.mp yes))
   rw [ran,watched] at proof
   exact proof
 

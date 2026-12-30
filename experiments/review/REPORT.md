@@ -169,7 +169,7 @@ The 790-byte build in `2ba6c7e` demonstrated a different loss. The
 consumer can see at most 512 candidates, yet the original deployment
 price allowed it to order 4,096. Keeping the two extents separate
 reduced the whole-module ceiling from 422,414,509 to 9,383,597
-instructions with identical bytes. The [general proof](../../Lorenz/Plugin/Chain/Certificate.lean)
+instructions with identical bytes. The [general proof](../../Lorenz/Plugin/Pipeline/Ceiling.lean)
 preserves all previously sufficient instruction caps.
 
 At four readings, selecting three still reserved 2,895,404 source

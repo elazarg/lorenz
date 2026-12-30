@@ -51,7 +51,7 @@ and refusal. These finite comparisons test the result algorithm.
 All use one page, one source frame and at most one publication. The
 two-stage program needs two guest frames. Its 9,383,590 instruction
 ceiling now covers every request. Before `db3032f` the same bytes had
-a deployment ceiling of 422,414,502. The [compiler](../../Lorenz/Plugin/Chain/Certificate.lean)
+a deployment ceiling of 422,414,502. The [compiler](../../Lorenz/Plugin/Pipeline/Ceiling.lean)
 now retains the 512-word limit on the intermediate reader even when
 the memory stride is 4,096.
 One seeded full-size trace used 3,575,359 source steps and 9,163,119

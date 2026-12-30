@@ -73,7 +73,7 @@ theorem Certificate.denial_ops {e : Entry} {bytes : ByteArray} (c : Certificate 
       c.plan.denialOps.forBudget (e.quote ns) (allowance steps cells frames) := by
   let w := Scalar.values (arguments ns args steps cells frames calls)
   have len : span ns < 2^32 := by
-    have h := c.plan.reader_end (r := 0) (by rw [c.readers]; exact e.positive) (by rw [c.dense]; trivial)
+    have h := c.plan.reader_end (r := 0) (by rw [c.readers]; exact e.positive) c.dense
     rw [c.limit] at h
     have := c.address
     omega

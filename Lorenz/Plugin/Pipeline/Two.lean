@@ -43,3 +43,29 @@ theorem usage_two :
   · rfl
 
 end Lorenz.Plugin.Pipeline
+
+namespace Lorenz.Plugin.Chain
+open Scalar
+
+variable (c : Chain) (rs : Stream.Readers) (args : List Word) (b : Budget)
+  (calls : Nat) (host : List Word → Bool)
+
+theorem cells_eq (gate : c.admitted (sizes rs) b = true) :
+    let a := c.first.provider.pass (rs.take c.cut) (args.take c.splitAt)
+    let held := (sizes rs).sum + a.1.sink.high
+    let n := if a.1.env "$result" = 0 then held else
+      held + (c.last.provider.pass (a.1.output.reverse :: rs.drop c.cut)
+        (args.drop c.splitAt)).1.sink.high
+    (c.usage rs args b calls).cells = .ofGate n n := by
+  rw [← Pipeline.usage_two,Pipeline.cells_eq _ _ _ _ _ (by rwa [Pipeline.admitted_two])]
+  simp only [Pipeline.passes,cut,splitAt,Nat.add_assoc]
+  split <;> rfl
+
+theorem conservation :
+    let r := c.run rs args b calls host
+    (⟨calls⟩ : Store.Quota "Calls").split r.spent =
+      .inl (⟨r.remaining calls⟩, ⟨r.spent⟩) ∧ r.remaining calls + r.spent = calls := by
+  rw [← Pipeline.run_two]
+  exact Pipeline.conservation ..
+
+end Lorenz.Plugin.Chain

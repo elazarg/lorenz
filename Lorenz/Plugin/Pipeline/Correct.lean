@@ -61,13 +61,6 @@ private theorem last_finish (e : Entry) (rs : Readers) (args : List Word)
   by_cases h : (e.provider.run rs args).2 = 0#32 <;>
     simp [settle_eq,finish,Entry.offer,Publication.finish,h]
 
-private theorem covered {p : Plan} {ns : List Nat} {n : Nat} {mask : Watch}
-    (h : mask = [] ∨ ∃ rest, mask = Memory.regions p ns n :: rest) :
-    (mask.headD {}).Covers p ns n := by
-  rcases h with rfl | ⟨_,rfl⟩
-  · exact Memory.default_covers ..
-  · exact Memory.regions_cover ..
-
 /-- The physical route follows the source offer on both ordinary memory
 and memory restricted to each stage's actual access regions. -/
 private theorem execute (d : Lowered c) (g : Plan) (host : List Word → Bool) (mask : Watch)
@@ -75,7 +68,7 @@ private theorem execute (d : Lowered c) (g : Plan) (host : List Word → Bool) (
     (slots : s.Ready g.arity w rs args steps cells frames calls)
     (ready : b.Ready s c g.pages mem rs) (size : span (sizes rs) ≤ c.limit)
     (arity : args.length = c.params)
-    (cover : mask = [] ∨ mask = c.guards (d.route g s b) rs args) :
+    (cover : permits (c.regions (d.route g s b) rs args) mask) :
     (d.route g s b).execute g.arity host w mem mask =
       (some (finish (c.offer rs args) calls host),
         (d.route g s b).tally steps cells frames calls rs args) := by
@@ -86,15 +79,14 @@ private theorem execute (d : Lowered c) (g : Plan) (host : List Word → Bool) (
     have all : args.take (last e).splitAt = args := List.take_of_length_le (Nat.le_of_eq arity)
     rw [full,all] at init ok
     simp only [first] at init ok
-    have charge := ok.charged (mask.headD {}) (covered (cover.imp_right fun h => ⟨[],h⟩))
+    have charge := ok.charged (mask.headD {}) cover.1
     simp only [Lowered.route,Route.execute,init,charge,ok.finish,ok.flag,ok.quota,Route.tally,
       Code.meter_eval,ok.logical,Option.getD_some,ok.status,offer,last_finish]
     rfl
   | @more e t a rest ih =>
     obtain ⟨init,r,out,ok⟩ := head_pass (c := .more e t) a slots ready size arity
     simp only [first,cut,splitAt] at init ok
-    have charge := ok.charged (mask.headD {}) (covered (cover.imp_right fun h =>
-      by rw [h,Lowered.route,guards]; exact ⟨_,rfl⟩))
+    have charge := ok.charged (mask.headD {}) cover.1
     have rd : (atCall a s b g.pages).plan.readers = e.provider.readers.length := a.readers
     have wd : (atCall a s b g.pages).params = e.provider.params.length := by
       simp [Call.params,atCall,Plan.atSite,a.arity,a.readers]
@@ -118,12 +110,9 @@ private theorem execute (d : Lowered c) (g : Plan) (host : List Word → Bool) (
       rw [sizes,List.map_cons,List.map_drop]
       exact next_le sized size width
     have next := ih mask.tail sized.2 scope remaining fit (by simp [arity,params]) (by
-      rcases cover with rfl | rfl
-      · exact .inl rfl
-      · right
-        dsimp only [z,left,xs] at bad
-        simp only [Lowered.route,guards,List.tail_cons,ite_eq_right bad]
-        rfl)
+      dsimp only [z,left,xs] at bad
+      simp only [Lowered.route,regions,permits,ite_eq_right bad] at cover
+      exact cover.2)
     dsimp only [z,left,xs] at bad next
     simp only [ite_eq_right bad,next,Entry.offer,bne_iff_ne,ite_eq_left bad,Option.bind_some]
     rfl
@@ -135,7 +124,7 @@ theorem Prepared.dispatch (a : Prepared c) (rs : Readers) (args : List Word)
     (loaded : c.admitted (sizes rs) (allowance steps cells frames) = true →
       Memory.Staged a.image.gate mem rs)
     (cover : c.admitted (sizes rs) (allowance steps cells frames) = true →
-      mask = [] ∨ mask = c.watch a.image rs args) :
+      permits (c.regions a.image.route rs args) mask) :
     a.image.dispatch (Memory.start rs args steps cells frames calls mem) host mask =
       (some (c.run rs args (allowance steps cells frames) calls.toNat host),
         a.image.tally rs args steps cells frames calls) := by

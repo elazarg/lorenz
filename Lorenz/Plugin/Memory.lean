@@ -39,13 +39,13 @@ theorem Separate.mono {rs : Stream.Readers} {width high : Nat}
   obtain ⟨room,side⟩ := h r valid
   exact ⟨room,side.imp_right (Nat.le_trans (Nat.add_le_add_left fits _))⟩
 
-/-- Legacy layouts reserve all reader slots before the output. -/
-theorem Separate.of_ordered {rs : Stream.Readers} {width : Nat}
-    (ordered : p.placement.ordered) (size : span (sizes rs) ≤ p.limit)
+/-- A dense layout reserves all reader slots before the output. -/
+theorem Separate.of_dense {rs : Stream.Readers} {width : Nat}
+    (dense : p.placement = .dense) (size : span (sizes rs) ≤ p.limit)
     (room : p.scratch + width ≤ p.pages * 16384) : Separate p rs width := by
   intro r valid
   have length := Nat.le_trans (Stream.length_readAt rs r _ (bounded rs)) size
-  have below := Nat.le_trans (Nat.add_le_add_left length _) (p.reader_end valid ordered)
+  have below := Nat.le_trans (Nat.add_le_add_left length _) (p.reader_end valid dense)
   exact ⟨Nat.le_trans below (Nat.le_trans (Nat.le_add_right ..) room),.inl below⟩
 
 theorem Agrees.input {rs : Stream.Readers} (ok : Agrees p before s m)
@@ -1174,30 +1174,6 @@ theorem routed_sound {e : Entry} (c : Prepared e)
   simp only [start,initial_env]
   rfl
 
-/-- Dense and two-stage wrappers establish separation from the input
-limit and their placement convention. -/
-theorem placed_sound {e : Entry} (c : Prepared e)
-    (place : Placement) (pages : Nat) (ordered : place.ordered)
-    (address : (c.plan.atSite place pages).scratch < 2^30)
-    (space : pages ≤ 65536 ∧ (c.plan.atSite place pages).scratch + e.provider.width e.limit ≤ pages * 16384)
-    (rs : Stream.Readers) (args : List Word)
-    (steps cells frames calls : Word) (mem : Words) {r : State}
-    (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
-    (arity : args.length = e.provider.params.length) (funded : span (sizes rs) ≤ e.limit)
-    (loaded : Staged (c.plan.atSite place pages) mem rs)
-    (logical : c.plan.body.eval rs (initial rs args steps cells frames calls) = some r)
-    (width : r.sink.high ≤ e.provider.width (span (sizes rs))) :
-    let before := start rs args steps cells frames calls mem
-    ∃ out, run (c.plan.atSite place pages) before = some out ∧ Result (c.plan.atSite place pages) before (sizes rs) r out
-      (c.plan.body.spent rs (initial rs args steps cells frames calls)) ∧
-      out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
-      slice out.mem ((BitVec.ofNat 32 (4 * (c.plan.atSite place pages).scratch)).toNat / 4) (out.env c.plan.slots).toNat =
-        r.output.reverse := by
-  have layout : Separate (c.plan.atSite place pages) rs (e.provider.width e.limit) :=
-    Separate.of_ordered ordered (by change _ ≤ c.plan.limit; rwa [c.limit]) space.2
-  exact routed_sound c place pages address space rs args steps cells frames calls mem len count
-    arity funded loaded layout logical width
-
 theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) {r : State}
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
@@ -1211,7 +1187,8 @@ theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args 
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
       slice out.mem ((BitVec.ofNat 32 (4 * c.plan.scratch)).toNat / 4) (out.env c.plan.slots).toNat =
         r.output.reverse :=
-  placed_sound c c.plan.placement c.plan.pages (by rw [c.dense]; trivial) c.address c.memory.2
-    rs args steps cells frames calls mem len count arity funded loaded logical width
+  routed_sound c c.plan.placement c.plan.pages c.address c.memory.2
+    rs args steps cells frames calls mem len count arity funded loaded
+    (Separate.of_dense c.dense (by change _ ≤ c.plan.limit; rwa [c.limit]) c.memory.2.2) logical width
 
 end Lorenz.Plugin.Memory

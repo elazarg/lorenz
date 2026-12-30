@@ -40,7 +40,7 @@ theorem pass {e : Entry} (a : Plugin.Prepared e) (place : Placement) (pages : Na
     ∃ r out, Passed e (a.plan.atSite place pages) rs args steps cells frames calls mem r out := by
   have limit : e.limit < 2^32 := by
     have bound := a.plan.reader_end (r := 0) (by rw [a.readers]; exact e.positive)
-      (by rw [a.dense]; trivial)
+      a.dense
     rw [a.limit] at bound
     have := a.address
     omega
