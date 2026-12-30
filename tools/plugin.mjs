@@ -4,6 +4,19 @@ import { spawnSync } from 'node:child_process'
 import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
+// The guest attempted publication and spent a credit without returning
+// a status. For nested calls, the cause may have its own receipt.
+export class PublicationError extends Error {
+  constructor(cause, sent, calls) {
+    super('host publication failed after spending one call credit', { cause })
+    this.name = 'PublicationError'
+    Object.defineProperty(this, 'receipt', {
+      value: Object.freeze({ status: null, sent, spent: 1, remaining: calls - 1 }),
+      enumerable: true
+    })
+  }
+}
+
 function word(n) {
   if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw Error('expected an unsigned 32-bit word')
   return n
@@ -175,9 +188,17 @@ function instantiate(bytes, check) {
         if (offset !== scratch || offset + 4 * size > view.byteLength ||
             active.input + size > active.cells) throw Error('invalid publication interval')
         const payload = Array.from({ length: size }, (_, i) => view.getUint32(offset + 4 * i, true))
-        active.sent = payload
-        const ok = active.publish(Object.freeze(payload))
-        if (typeof ok !== 'boolean') throw Error('the host must return a synchronous Boolean reply')
+        active.sent = Object.freeze(payload)
+        const { calls, publish } = active
+        let ok
+        try {
+          ok = publish(payload)
+          if (typeof ok !== 'boolean') {
+            throw new TypeError('the host must return a synchronous Boolean reply')
+          }
+        } catch (cause) {
+          throw new PublicationError(cause, payload, calls)
+        }
         active.status = ok ? 4 : 3
         return Number(ok)
       }
@@ -232,6 +253,8 @@ function instantiate(bytes, check) {
 
 // One reader takes a flat vector as before. Multi-reader plugins take
 // one vector per reader, in the order of the stream signature.
+// Asynchronous callbacks are unsupported. A throw or a non-Boolean reply
+// raises PublicationError with the debit for this invocation.
 function runner({ readers, invoke }) {
   return (input, args, publish) => invoke(readers === 1 ? [input] : input, args, publish)
 }

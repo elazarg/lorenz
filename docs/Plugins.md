@@ -479,6 +479,17 @@ Stage the next input explicitly. Unused memory can retain old data.
 The trusted host can see scratch on invalid input. Only the length
 passed to `publish` identifies the current attempted payload.
 
+A callback must return a synchronous Boolean. Returning `false` gives
+status 3. Throwing or returning any other type aborts guest execution.
+The Node API then throws a `PublicationError` with the original `cause`
+and a frozen `receipt` containing `status: null`, the attempted `sent`
+payload, `spent: 1` and the remaining credit count. A downstream error
+can carry a separate receipt in the cause chain. The callback may have
+performed a side effect before throwing. Never treat the exception as
+evidence that it is safe to retry. Errors before a callback, such as a
+mismatched input length, have no such debit. Asynchronous callbacks
+are unsupported. The Lean host model assumes a total Boolean reply.
+
 `load` assumes the caller already certified these exact bytes against
 the intended source and caps. For submitted bytes, use
 [`loadCertified`](#check-the-guest-budget-for-one-request). Bounds cover guest instructions, memory pages,

@@ -379,6 +379,75 @@ stream pairs(mut array dst, array keys, array values) returns word
     print("Checked four reader price combinations, pinned gates, replacement and rejected bounds")
 
 
+def check_publication_errors(tmp):
+    """A downstream failure can occur after the upstream call was spent."""
+    if not NODE:
+        return
+    receive, gather = tmp / "receive.wasm", tmp / "gather.wasm"
+    invoke("compile", EX / "receive.lor", receive)
+    invoke("compile", EX / "gather.lor", gather)
+    program = """
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {loadCertified, PublicationError} from './tools/plugin.mjs'
+
+const read = loadCertified(readFileSync(process.argv[1]), 'examples/plugins/receive.lor', [4])
+const lookup = loadCertified(readFileSync(process.argv[2]), 'examples/plugins/gather.lor', [3,2])
+const wire = [2,1,0,1], table = [100,200,300]
+const first = [43,8,1,1], second = [23,7,1,1]
+const forward = keys => lookup([table, keys], second).status === 4
+
+function check(error, sent, remaining) {
+  assert.ok(error instanceof PublicationError)
+  assert.deepEqual(error.receipt, {status: null, sent, spent: 1, remaining})
+  assert.ok(Object.isFrozen(error.receipt))
+  assert.ok(Object.isFrozen(error.receipt.sent))
+  assert.throws(() => { error.receipt = null }, TypeError)
+  return error.cause
+}
+
+function failure(input, publish, sent) {
+  try {
+    read(input, first, publish)
+  } catch (error) {
+    return check(error, sent, 0)
+  }
+  assert.fail('expected a publication error')
+}
+
+// Both wires have four words. The escaped zero yields only one key.
+assert.equal(read(wire, first, forward).status, 4)
+const mismatch = failure([0,0,0,1], forward, [0])
+assert.match(mismatch.message, /input lengths differ/)
+assert.ok(!(mismatch instanceof PublicationError))
+assert.throws(() => forward([0]), e =>
+  !(e instanceof PublicationError) && /input lengths differ/.test(e.message))
+
+// When the downstream callback itself throws, both attempts count.
+const original = new Error('delivery failed')
+let attempted
+const nested = failure(wire, keys => lookup([table, keys], [23,7,1,2], payload => {
+  attempted = payload
+  throw original
+}), [2,1])
+assert.equal(check(nested, [300,200], 1), original)
+assert.equal(nested.receipt.sent, attempted)
+
+const reentry = failure(wire, () => read(wire, first), [2,1])
+assert.match(reentry.message, /reenter/)
+for (const reply of [() => 1, async () => true]) {
+  const cause = failure(wire, reply, [2,1])
+  assert.ok(cause instanceof TypeError)
+  assert.match(cause.message, /synchronous Boolean/)
+}
+assert.deepEqual(read(wire, first, () => false),
+  {status: 3, sent: [2,1], spent: 1, remaining: 0})
+assert.equal(read(wire, first, forward).status, 4)
+"""
+    subprocess.run([NODE, "--input-type=module", "-e", program, receive, gather], cwd=ROOT,
+                   check=True, timeout=10, env=dict(os.environ, LORENZ=str(CLI)))
+
+
 def host_guards(wasm):
     # Accessing a single element before all gates pass would throw.
     source = """
@@ -495,5 +564,6 @@ if __name__ == "__main__":
             old = check_payout(tmp, client)
             assert check_payout(tmp, client, SWAP) == old
         check_requests(tmp)
+        check_publication_errors(tmp)
         check_prices(tmp)
         check_triple(tmp)
