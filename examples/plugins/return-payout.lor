@@ -1,0 +1,11 @@
+use "decode-frame.lorlib";
+use "summarize.lorlib";
+use "../../lib/framing.lorlib";
+
+// The first two providers must accept. A valid empty report gets its own frame.
+plugin decodeFrame upto 512 budget steps 8*n + 7 width n
+  then payout(batch, policy)
+    budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27
+    width len(batch)
+  then stuffFrame budget steps 10*n + 9 width 2*n + 2 accept 1
+  publish with quota(Calls);

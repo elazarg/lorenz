@@ -1,7 +1,7 @@
 # Run a plugin on new input
 
 A plugin gives a host one operation on one or more immutable arrays
-and optional word arguments. Each of its one or two stages can be a
+and optional word arguments. Each stage can be a
 [stream](Stream.md) or a [mutable scan](#reuse-an-in-place-scan-on-new-data). If every stage accepts and the host supplied a
 `Calls` unit, the guest tries to publish the final output once. By
 default a nonzero return word means acceptance. The [client can set
@@ -355,8 +355,8 @@ plugin decodeFrame upto 512 budget steps 8*n + 7 width n
   publish with quota(Calls);
 ```
 
-Supply the first stage's readers followed by the second stage's remaining
-readers. Supply both sets of word arguments in stage order. The only
+Supply the first stage's readers followed by the remaining readers of
+each later stage. Supply every word argument in stage order. The only
 external arrays here are `wire` and `policy`. The only word is `control`.
 
 ```sh
@@ -390,10 +390,10 @@ A [second experiment](../experiments/review/pipeline/RESERVATIONS.md)
 finds that a late affordability check can spend steps before refusing
 a request that the current gate denies for free.
 
-[Source usage](../Lorenz/Plugin/Chain/Usage.lean) counts one reusable
+[Source usage](../Lorenz/Plugin/Pipeline/Usage.lean) counts one reusable
 frame. The guest uses two live function activations, the entry wrapper
 and one helper. The target counts the wrapper's locals plus the larger
-helper's locals. [The deployment proof](../Lorenz/Plugin/Chain/Deployed.lean)
+helper's locals. [The deployment proof](../Lorenz/Plugin/Pipeline/Deployed.lean)
 checks the outcome, access restrictions and instruction charge for
 both functions in one memory. Only the last helper may call the host.
 The intermediate **is visible in exported memory** even after rejection.
@@ -408,6 +408,57 @@ both providers preserves status and attempted words for every request.
 The proof allows different bills and different old scratch contents.
 An arbitrary replacement that passes `relink` needs its own proof about
 the data.
+
+## Add an output frame without another call
+
+Repeat `then` to connect another provider. The
+[return payout client](../examples/plugins/return-payout.lor) adds
+`then stuffFrame budget steps 10*n + 9 width 2*n + 2 accept 1` before
+`publish`. The encoder returns the number of input words. Accepting
+zero lets a valid empty report send the frame `[0,1]`.
+
+```sh
+report=examples/plugins/return-payout.lor
+"$l" compile "$report" "$dir/report.wasm" --pages 1 --lengths 8,4
+"$l" trace "$report" --wasm "$dir/report.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2157 46 1 1 18
+node tools/plugin.mjs "$dir/report.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2157 46 1 1 18
+"$l" trace "$report" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2156 46 1 1 18
+```
+
+The funded request offers `[7,13,8,5,0,1]` once. The default build
+executes 1,514 guest instructions. A shortfall of one step denies
+the whole request before the decoder reads anything. If any private
+stage rejects its input, the wrapper stops and retains the credit.
+
+For `k` stages, add the stage prices, including any client tests, and
+`2*k + 2` steps for dispatches, flag tests, one split and one host call.
+Price each next reader zero at the preceding width ceiling.
+Add the external input lengths and every scratch width to obtain
+the source cell reservation. One source frame suffices for all stages.
+The parser accepts up to 64 stages. The usual expression size,
+address and target limits still apply.
+
+The compiler [alternates two scratch regions](../Lorenz/Plugin/Pipeline/Handoff.lean).
+By the time the encoder runs, the decoder's output is dead. The encoder
+can therefore use that space, even when it needs more room than the
+decoder did. The wrapper reserves the larger of the two widths.
+Use the `scratch` export to locate the final payload. Intermediate
+data may be visible or overwritten, including on failure.
+
+The [framed histogram](../examples/plugins/framed-histogram.lor)
+uses this layout to count keys and frame the bins. For a 4,002-word
+wire the source reserves 20,012 cells. The entire deployment through
+4,095 words fits in one 16,384-word page. It holds 4,095 input words,
+8,192 words for either decoded keys or encoded counts, and 4,095 bins.
+
+```sh
+bins=examples/plugins/framed-histogram.lor
+"$l" target "$bins" --lengths 4002 --pages 1 --ops 540000
+"$l" trace "$bins" 2,0,0,2,9,0,1 249 37 1 1
+```
+
+This wire decodes to `[2,0,2,9]`. The key 9 has no bin. The histogram
+is `[1,0,2,0]` and the only offer is `[1,0,0,2,0,0,0,1]`.
 
 ## Read a table by index
 
@@ -634,11 +685,11 @@ exact submitted bytes. There is no extra runtime gate. Match the actual
 lengths and binary to the ones certified. Both counts exclude the cost
 of the host callback.
 
-For two stages the deployment ceiling follows each reader separately.
+For multiple stages the deployment ceiling follows each reader separately.
 If stage one can emit at most two words and stage two also reads a
 four-word policy, the two scans cost at most two and four visits.
 If stage one can expand to 14 words, the policy scan still needs only
-four visits. The [bound](../Lorenz/Plugin/Chain/Certificate.lean) uses
+four visits. The [bound](../Lorenz/Plugin/Pipeline/Ceiling.lean) uses
 the producer's promised width even when the memory layout reserves a
 larger stride. The [test](../tests/plugin_chain.py) checks both directions.
 
@@ -782,6 +833,13 @@ and bytes. Use `--baseline` to reproduce the reference bytes. The source
 gates are identical. Every generated module must
 pass the independent instruction reader. If none fit, the search
 has only ruled out the plans it tried.
+
+For up to three stages the [search](../Lorenz/Plugin/Pipeline/Choices.lean)
+tries every combination of the eligible implementations. For longer
+pipelines it merges duplicate bodies at each position, then tries at
+most 32 combinations. This includes uniform choices and mixed choices
+based on estimated helper costs. The checker always prices and rereads
+the complete module before accepting it.
 
 ```sh
 "$l" compile "$src" "$dir/reference.wasm" --baseline
@@ -944,10 +1002,10 @@ the payout example.
 
 Reader `i` starts at byte `4 * i * limit` of the fixed, exported
 `memory`, counting from zero. Scratch starts at `4 * k * limit`. With
-two passes the first uses that address and the immutable i32 global
-`scratch` gives the byte offset of final output. Interpret it as unsigned.
-The intermediate region has room for the larger of the first provider's
-maximum width and the input stride. Only the initialized reader prefixes
+multiple passes, the immutable i32 global `scratch` gives the byte
+offset of final output. Interpret it as unsigned. The first buffer
+accommodates the input stride and the largest odd-numbered output.
+The second buffer fits the largest even-numbered output. Only the initialized reader prefixes
 and the required scratch count toward the source reservation. The target
 page bill covers every reserved region in full. The only import
 is `lorenz.publish(byteOffset,wordCount) -> i32`. A zero reply refuses.

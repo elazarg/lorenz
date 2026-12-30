@@ -62,9 +62,9 @@ function preflight(bytes, readers, arity, output) {
     expect(0x21)
     require(leb() === i)
   }
-  function deny() {
+  function exitIf(status) {
     expect(0x04, 0x40, 0x41)
-    require(leb(true) === 0)
+    require(leb(true) === status)
     expect(0x0f, 0x0b)
   }
 
@@ -74,11 +74,21 @@ function preflight(bytes, readers, arity, output) {
     return pos + n
   }
 
-  // A chain exports one immutable i32 byte offset. Verify the declaration
-  // before using the value, including offsets with the high bit set.
-  for (const id of [1, 2, 3, 5]) pos = section(id)
-  const chain = bytes[pos] === 6
-  if (chain) {
+  // The publication import and wrapper precede the private stages. Count
+  // functions, not types, since two helpers can share a signature.
+  pos = section(1)
+  const importsEnd = section(2)
+  require(leb() === 1)
+  pos = importsEnd
+  const functionsEnd = section(3)
+  const count = leb()
+  require(count > 0 && count <= functionsEnd - pos)
+  const stages = count - 1
+  pos = functionsEnd
+  pos = section(5)
+  // A pipeline exports one immutable i32 byte offset. Verify the
+  // declaration before using it, including offsets with the high bit set.
+  if (stages) {
     const end = section(6)
     require(leb() === 1)
     expect(0x7f, 0, 0x41)
@@ -88,10 +98,10 @@ function preflight(bytes, readers, arity, output) {
   } else require(output === undefined)
   pos = section(7)
   require(section(10) === bytes.length)
-  require(leb() === (chain ? 3 : 1))
+  require(leb() === count)
   const bodySize = leb()
   const end = pos + bodySize
-  require(chain ? end < bytes.length : end === bytes.length)
+  require(stages ? end < bytes.length : end === bytes.length)
   const start = pos
   require(leb() === 1)
   const locals = leb()
@@ -117,7 +127,7 @@ function preflight(bytes, readers, arity, output) {
   const limit = leb(true)
   require(limit >= 0 && readers * limit < 2 ** 30)
   expect(0x4b)
-  deny()
+  exitIf(0)
 
   for (const slot of [1, 2]) {
     get(slot)
@@ -130,21 +140,55 @@ function preflight(bytes, readers, arity, output) {
       else require([0x05, 0x0b, 0x49, 0x6a, 0x6c].includes(op))
     }
     expect(0x49)
-    deny()
+    exitIf(0)
   }
   get(3)
   expect(0x45)
-  deny()
+  exitIf(0)
 
   require(pos < end)
-  // The first scratch region in a chain holds unpublished intermediate
-  // words. It is at least one input stride wide and can be larger.
+  const gateEnd = pos
+  if (stages) {
+    require(locals === (readers === 1 ? 1 : 2))
+    // Each helper consumes the previous length, the four grants, then
+    // successive external lengths and word parameters in source order.
+    const words = 4 + readers
+    let nextLength = 5, nextWord = words
+    for (let i = 0; i < stages; i++) {
+      get(i === 0 ? 0 : arity)
+      for (let j = 1; j <= 4; j++) get(j)
+      const firstWord = nextWord
+      while (bytes[pos] === 0x20) {
+        pos++
+        const slot = leb()
+        if (slot < words) {
+          require(nextWord === firstWord && slot === nextLength)
+          nextLength++
+        } else {
+          require(slot === nextWord && nextWord < arity)
+          nextWord++
+        }
+      }
+      expect(0x10)
+      require(leb() === i + 2)
+      if (i + 1 < stages) {
+        set(arity)
+        expect(0x45)
+        exitIf(1)
+      }
+    }
+    expect(0x0b)
+    require(pos === end && nextLength === words && nextWord === arity)
+  }
+  // Odd stages write immediately after the inputs. Even stages write
+  // beyond that first buffer, which reserves at least one input stride.
   const base = 4 * readers * limit
-  const scratch = chain ? output.value >>> 0 : base
-  require(!chain || (scratch % 4 === 0 && scratch >= base + 4 * limit))
+  const scratch = stages ? output.value >>> 0 : base
+  if (stages && stages % 2 === 0) require(scratch % 4 === 0 && scratch >= base + 4 * limit)
+  else require(scratch === base)
 
   const signature = [0x60, ...sized(Array(arity).fill(0x7f)), 1, 0x7f]
-  const body = [...bytes.subarray(start, pos), 0x41, 1, 0x0b]
+  const body = [...bytes.subarray(start, gateEnd), 0x41, 1, 0x0b]
   const module = new WebAssembly.Module(Uint8Array.from([
     ...bytes.subarray(0, 8), 1, ...sized([1, ...signature]), 3, 2, 1, 0,
     7, 6, 1, 2, 0x6f, 0x6b, 0, 0, // export function 0 as "ok"

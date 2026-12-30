@@ -1,0 +1,52 @@
+import Lorenz.Plugin.Pipeline.Certificate
+import Lorenz.Plugin.Pipeline.Emit
+import Lorenz.Plugin.Search
+import Lorenz.Plugin.Pipeline.Choices
+
+/-!
+# Select a checked sequence under a common budget
+
+Generation and replay consider the same bounded collection of
+implementations. Compare complete modules at the requested lengths.
+-/
+namespace Lorenz.Plugin.Pipeline
+
+structure Artifact (c : Pipeline) where
+  bytes : ByteArray
+  checked : Certificate c bytes
+
+def Artifact.bill {c} (a : Artifact c) := a.checked.bill
+def Artifact.opsAt {c} (a : Artifact c) (ns : List Nat) := (a.checked.boundAt ns).ops
+
+structure Selection (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+    extends Artifact c where
+  within : toArtifact.bill.Fits (req.limit toArtifact.bill)
+  request : toArtifact.opsAt ns ≤ ops.getD (toArtifact.opsAt ns)
+
+private def plans (c : Pipeline) (baseline : Bool) : List (Except String (Prepared c)) :=
+  (choices c baseline).map (·.bind prepare)
+
+/-- Try the reference implementation first. Preserve its diagnostic if
+no sequence matches all instructions and wrapper call sites. -/
+def validate (c : Pipeline) (bytes : ByteArray) : Except String (Certificate c bytes) := do
+  let mut failure := none
+  for plan in plans c false do
+    match plan.bind (certify · bytes) with
+    | .ok checked => return checked
+    | .error msg => if failure.isNone then failure := some msg
+  throw (failure.getD "no plugin pipeline implementation")
+
+private def generate {c : Pipeline} (p : Prepared c) : Except String (Artifact c) := do
+  let bytes := emit p.image
+  return ⟨bytes,← certify p bytes⟩
+
+def select (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
+    (input : Option ByteArray) (extra : List Wasm.Proposal) :
+    Except String (Selection c req ns ops) := do
+  let ⟨a,h,r⟩ ← Search.choose (Artifact.bill (c := c)) Artifact.opsAt
+    (fun bytes => return ⟨bytes,← validate c bytes⟩)
+    (fun baseline => (plans c baseline).map (·.bind generate))
+    req ns ops input extra
+  return ⟨a,h,r⟩
+
+end Lorenz.Plugin.Pipeline

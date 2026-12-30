@@ -4,8 +4,9 @@ Count visits in the entry and its private functions. A loop's back edge targets
 the first instruction in the body. The implicit function label, delimiters, instance
 initialization, and host work are outside the measurements. The export and
 length guard determine the number and size of the immutable input regions.
-In a chain the producer's retained prefix becomes one more immutable reader.
-Only the consumer can publish.
+Each private call can read its own external prefixes and the retained output
+of its predecessor. Scratch alternates between two regions and is initially
+unwritten on every visit. Only the last helper can publish.
 """
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -48,7 +49,7 @@ def _instruction(line):
             return op, int(memarg[1] or 0)
     if op in ("i32.const", "local.get", "local.set", "local.tee", "br", "br_if"):
         return op, int(arg)
-    if line in ("call 0", "call 2", "call 3"):
+    if op == "call" and arg.isdecimal():
         return op, int(arg)
     if line in BINARY or line in ("else", "end", "i32.eqz", "select", "return"):
         return op, 0
@@ -86,13 +87,14 @@ class _Memory:
             raise ValueError("wrong number of input arrays")
         self.lengths = [args[0], *args[5:4+module.readers]]
         self.stride = 4 * module.input_limit
-        self.cut = module.cut
+        self.cuts = module.cuts
+        self.index = 0
         self.middle = module.readers * self.stride
         self.scratch = module.scratch
-        self.base = self.middle
+        self.buffers = module.buffers
+        self.base, self.store_end = self.buffers[0]
         self.intermediate = None
         self.end = 65536 * module.pages
-        self.store_end = self.scratch if module.chain else self.end
         self.inputs = None
         self.output = bytearray()
 
@@ -110,9 +112,12 @@ class _Memory:
         # Never make those words readable by the consumer.
         if 4*length > len(self.output):
             raise ValueError("intermediate length exceeds written prefix")
+        self.origin, self.origin_end = self.base, self.store_end
         self.intermediate = self.output[:4*length]
+        self.index += 1
+        # Even on reuse, a pass starts with no initialized output.
+        self.base, self.store_end = self.buffers[self.index % 2]
         self.output = bytearray()
-        self.base, self.store_end = self.scratch, self.end
 
     def load(self, address, offset, reads):
         # An effective address does not wrap at 32 bits. A cursor cannot
@@ -122,11 +127,12 @@ class _Memory:
         self.stage()
         if offset < self.middle:
             reader, disp = divmod(offset, self.stride)
-            if (reader < self.cut) != (self.intermediate is None):
+            first = self.cuts[self.index-1] if self.index else 0
+            if not first <= reader < self.cuts[self.index]:
                 raise ValueError("reader belongs to the other pass")
             data = self.inputs[reader]
-        elif self.intermediate is not None and offset < self.scratch:
-            reader, disp = len(self.inputs), offset - self.middle
+        elif self.intermediate is not None and self.origin <= offset < self.origin_end:
+            reader, disp = len(self.inputs) + self.index - 1, offset - self.origin
             data = self.intermediate
         else:
             raise ValueError("load outside input regions")
@@ -154,7 +160,7 @@ class _Memory:
 
     def publish(self, address, length):
         self.stage()
-        if address != self.scratch or 4*length > len(self.output):
+        if address != self.scratch or address != self.base or 4*length > len(self.output):
             raise ValueError("publication outside written scratch prefix")
         return list(struct.unpack_from(f"<{length}I", self.output))
 
@@ -179,8 +185,8 @@ class _Function:
 
     @cached_property
     def count(self):
-        # The producer returns its count last. Other passes supply it as
-        # the second argument to publish. The mark is the following local.
+        # Producers return the count last. The terminal helper supplies it
+        # as the second argument to publish. The mark is the following local.
         pc = len(self.code) if self.results == 2 else self.code.index(("call", 0))
         op, slot = self.code[pc-1]
         if op != "local.get" or slot < self.arity:
@@ -203,29 +209,65 @@ class _Function:
         return cur, store
 
 
-def _chain_cut(gate, first, last, readers):
-    """Recover the reader partition from the wrapper's two argument lists."""
-    calls = [[i for op, i in f.code if op == "call"] for f in (gate, first, last)]
-    if (calls != [[2, 3], [], [0]] or first.arity + last.arity != gate.arity + 5 or
+def _chain_cuts(gate, helpers, readers):
+    """Check every call and recover the cumulative external reader counts."""
+    sites = [(pc, arg) for pc, (op, arg) in enumerate(gate.code) if op == "call"]
+    if ([i for _, i in sites] != list(range(2, 2 + len(helpers))) or
             any(op in ("i32.load", "i32.store") for op, _ in gate.code)):
         raise ValueError("invalid chain call structure")
-    pc = gate.code.index(("call", 2))
+
+    # After the head length and four grants come consecutive slices of
+    # external lengths and word parameters. Neither slice can be reused.
+    cuts = []
     words = 4 + readers
-    # Lengths and grants precede all word parameters. Count those passed
-    # to the producer, including its first length in local zero.
-    cut = sum(slot < words for _, slot in gate.code[pc-first.arity:pc]) - 4
-    if not 1 <= cut <= readers:
-        raise ValueError("invalid chain reader partition")
-    split = words + first.arity - (4 + cut)
-    front = [*range(4 + cut), *range(words, split)]
-    back = [gate.arity, 1, 2, 3, 4, *range(4 + cut, words), *range(split, gate.arity)]
-    expected = ([("local.get", i) for i in front] +
-                [("call", 2), ("local.set", gate.arity), ("i32.eqz", 0), ("if", 0),
-                 ("i32.const", 1), ("return", 0), ("end", 0)] +
-                [("local.get", i) for i in back] + [("call", 3)])
-    if gate.code[pc-first.arity:] != expected:
+    length, word = 5, words
+    start = sites[0][0] - helpers[0].arity
+    expected = []
+    for (pc, i), fn in zip(sites, helpers):
+        last = i == len(helpers) + 1
+        if [arg for op, arg in fn.code if op == "call"] != ([0] if last else []):
+            raise ValueError("invalid chain call structure")
+        extra = gate.code[pc-fn.arity+5:pc]
+        n = sum(slot < words for _, slot in extra)
+        k = fn.arity - 5 - n
+        args = [0 if i == 2 else gate.arity, 1, 2, 3, 4,
+                *range(length, length+n), *range(word, word+k)]
+        expected.extend(("local.get", slot) for slot in args)
+        expected.append(("call", i))
+        if not last:
+            expected.extend([("local.set", gate.arity), ("i32.eqz", 0), ("if", 0),
+                             ("i32.const", 1), ("return", 0), ("end", 0)])
+        length += n
+        word += k
+        cuts.append(length - 4)
+    if start < 0 or length != words or word != gate.arity or gate.code[start:] != expected:
         raise ValueError("invalid chain forwarding")
-    return cut
+    return tuple(cuts)
+
+
+def _buffers(helpers, low, stride, final, end):
+    """Recover the alternating output regions, in bytes, from emitted offsets."""
+    if not helpers:
+        return ((low, end),)
+    if len(helpers) % 2 == 0:
+        high = final
+    else:
+        # Only the final address is exported. On an odd route it is the
+        # low address. The other base appears in even helpers' stores and
+        # in the next helpers' reads of the preceding output. Loads from
+        # low in the latter are pending updates, not intermediate reads.
+        if final != low:
+            raise ValueError("invalid chain scratch offset")
+        bases = {offset for fn in helpers[1::2] for op, offset in fn.code if op == "i32.store"}
+        bases.update(offset for fn in helpers[2::2] for op, offset in fn.code
+                     if op == "i32.load" and offset > low)
+        if len(bases) > 1:
+            raise ValueError("inconsistent intermediate offsets")
+        # An unused upper region has no address in the listing.
+        high = next(iter(bases), end)
+    if high % 4 or not low + stride <= high <= end:
+        raise ValueError("invalid chain scratch offset")
+    return ((low, high), (high, end))
 
 
 class Module:
@@ -272,7 +314,9 @@ class Module:
             raise ValueError("expected plugin function and memory exports")
         exports.remove('(export "memory" (memory 0))')
         entry = re.fullmatch(r'\(export "run([1-9][0-9]*)?" \(func 1\)\)', exports.pop())
-        results = [1, 2, 1] if self.chain else [1]
+        if self.chain and len(funcs) < 3:
+            raise ValueError("expected at least two private helpers")
+        results = [1] + [2] * (len(funcs)-2) + [1] if self.chain else [1]
         if (imports != ["(type (func (param i32 i32) (result i32)))"] or
                 [f.results for f in funcs] != results or not self.pages or not entry or entry[1] == "1"):
             raise ValueError("expected a Lorenz publishing plugin")
@@ -280,7 +324,7 @@ class Module:
         gate = funcs[0]
         self.code = gate.code
         self.arity = gate.arity
-        # The wrapper stays live while its two helpers run sequentially.
+        # The wrapper stays live while all helpers run sequentially.
         self.locals = gate.locals + max((f.locals for f in funcs[1:]), default=0)
         self.readers = int(entry[1] or 1)
         if self.arity < self.readers + 4:
@@ -288,23 +332,27 @@ class Module:
         if self.readers > 1 and gate.locals == self.arity:
             raise ValueError("missing local for reader maximum")
         self.input_limit = _input_limit(self.code, self.readers, gate.locals)
-        self.scratch = 4 * self.readers * self.input_limit
-        self.cut = self.readers
-        if self.chain:
-            self.cut = _chain_cut(*funcs, self.readers)
-            if scratch % 4 or scratch < self.scratch + 4 * self.input_limit:
-                raise ValueError("invalid chain scratch offset")
-            self.scratch = scratch
-        elif any(op == "call" and arg for op, arg in gate.code):
-            raise ValueError("unexpected helper call")
-        if self.scratch > min(MASK, 65536 * self.pages):
+        stride = 4 * self.input_limit
+        low = self.readers * stride
+        end = 65536 * self.pages
+        self.scratch = scratch if self.chain else low
+        if max(low, self.scratch) > min(MASK, end):
             raise ValueError("input regions exceed memory")
+        if self.chain:
+            self.cuts = _chain_cuts(gate, funcs[1:], self.readers)
+        else:
+            if any(op == "call" and arg for op, arg in gate.code):
+                raise ValueError("unexpected helper call")
+            self.cuts = (self.readers,)
+        self.cut = self.cuts[0]
+        self.buffers = _buffers(funcs[1:], low, stride, self.scratch, end)
 
     def run(self, words, args, accept=True, *, limit=None, reads=None, writes=None, pending=False):
         """Use one flat vector or N vectors. Supply the raw guest arguments
         [length0, steps, cells, frames, calls, *other_lengths, *parameters].
         Pass a list as reads to record each (reader, byte offset within reader).
-        For a chain reader number self.readers denotes the intermediate.
+        Reader self.readers + i denotes the retained output of helper i
+        (numbered from zero), regardless of physical buffer reuse.
         Set pending=True for emitted updates. A guarded scratch read records
         (-1, absolute byte address). Pass a list as writes for the absolute
         byte address of every store, including appends and replacements.
@@ -368,7 +416,9 @@ class Module:
                     loads += 1
                     if writeback is not None:
                         raise ValueError("nested load during pending update")
-                    if pending and arg == memory.base:
+                    # At zero stride a zero-width destination can share
+                    # the previous reader's base. It has no update sites.
+                    if pending and arg == memory.base and memory.base < memory.store_end:
                         cur, store = fn.update_site(pc)
                         count, mark = slots[fn.count], slots[fn.count+1]
                         writeback = store, stack[-1], count, mark
@@ -392,7 +442,7 @@ class Module:
                     if labels or len(stack) != helper.arity:
                         raise ValueError("unexpected stack at helper call")
                     stack = execute(helper, stack)
-                    if arg == 2:
+                    if helper.results == 2:
                         memory.seal(stack[-1])
                 elif op == "call":
                     if sent is not None:

@@ -1,0 +1,242 @@
+import Lorenz.Plugin.Pipeline.Ceiling
+import Lorenz.Plugin.Pipeline.Gate
+import Lorenz.Plugin.Pipeline.Mono
+
+/-!
+# The pipeline meter respects both ceilings
+
+An admitted request enters with exact reader lengths. At each call the
+published width replaces the actual length of the first reader in the
+next quote. Subsequent readers still have their exact external lengths.
+The deployment ceiling retains only the preceding width and the stride.
+-/
+namespace Lorenz.Plugin.Pipeline
+open Wasm (Cost Env Word)
+open Memory (inputTest priceTest wordTest ret gateMeter terminal)
+open Lorenz.Stream (Readers)
+
+private theorem append_mono {a b A B : Cost} (ha : a.Le A) (hb : b.Le B) :
+    (appendCost a b).Le (appendCost A B) := by
+  simp only [Cost.Le, appendCost] at *
+  omega
+
+private theorem before (a b : Cost) : a.Le (appendCost a b) := by
+  simp only [Cost.Le, appendCost]
+  omega
+
+private theorem after (a b : Cost) : b.Le (appendCost a b) := by
+  simp only [Cost.Le, appendCost]
+  omega
+
+private theorem price_mono {a b : Cost} (h : a.Le b) : (priceTest a).Le (priceTest b) := by
+  simp only [Cost.Le, priceTest] at *
+  omega
+
+private theorem terminal_le (flag calls : Word) : (terminal flag calls).Le (terminal 1 1) := by
+  change (terminal flag calls).Le ⟨12,2,1⟩
+  unfold terminal Cost.Le
+  split <;> (try split) <;> decide
+
+private theorem gate_path (p : Plan) (w : Env) :
+    let path := gateMeter p w
+    path.2.Le (if path.1 = some true then checks p else appendCost (checks p) ret) := by
+  let v := p.gateEnv w
+  have time := append_mono (.refl (inputTest p)) (price_mono (p.steps.spent_le v))
+  have room := append_mono time (price_mono (p.cells.spent_le v))
+  have depth := append_mono room (.refl wordTest)
+  have space := (before ..).trans depth
+  have work := (before ..).trans space
+  have start := (before ..).trans work
+  unfold gateMeter
+  dsimp only
+  split
+  · exact append_mono start (.refl ret)
+  split
+  · exact work.trans (before ..)
+  split
+  · exact append_mono work (.refl ret)
+  split
+  · exact space.trans (before ..)
+  split
+  · exact append_mono space (.refl ret)
+  split
+  · exact append_mono depth (.refl ret)
+  · exact depth
+
+private theorem forward_mono (a : Call) {x y X Y : Cost} (hx : x.Le X) (hy : y.Le Y) :
+    (a.forward x y).Le (a.forward X Y) :=
+  append_mono (append_mono (append_mono (.refl _) hx) (.refl _)) hy
+
+private theorem settle_mono (a : Call) {x X : Cost} (hx : x.Le X) (flag calls : Word) :
+    (a.settle x flag calls).Le (a.settle X 1 1) :=
+  append_mono (append_mono (.refl _) hx) (terminal_le flag calls)
+
+namespace Lowered
+variable {c : Pipeline} (d : Lowered c) (g : Plan) (s : Slots) (b : Buffers) (prior : Option Nat)
+
+/-- A return on denial or invalid intermediate can always be paid
+from the unexecuted suffix, which includes a publication path. -/
+private theorem ret_le (shape : Option (List Nat)) :
+    ret.Le (d.ceiling g s b prior shape) := by
+  induction d generalizing s b prior shape with
+  | last a =>
+    rw [ceiling]
+    exact (show ret.Le (terminal 1 1) by unfold Cost.Le; decide).trans (after ..)
+  | more a rest ih =>
+    rw [ceiling]
+    exact (ih _ _ _ _).trans (after ..)
+
+private theorem ceiling_le (ns : List Nat) :
+    (d.ceiling g s b prior (some ns)).Le (d.ceiling g s b prior none) := by
+  induction d generalizing s b prior ns with
+  | last a =>
+    simp only [ceiling]
+    exact settle_mono _ (Code.withPaths_le ..) 1 1
+  | more a rest ih =>
+    simp only [ceiling,Option.map_some,Option.map_none]
+    exact forward_mono _ (Code.withPaths_le ..) (ih _ _ _ _)
+
+end Lowered
+
+/-- The head may be shorter than quoted. The quote itself fits the
+previous pass's deployment width, or the stride at the first call. -/
+private structure Inputs (limit stride : Nat) (prior : Option Nat)
+    (xs : List Word) (rs : Readers) (n : Nat) : Prop where
+  size : xs.length ≤ n
+  valid : span (n :: sizes rs) ≤ limit
+  head : n ≤ prior.getD stride
+  tail : span (sizes rs) ≤ stride
+
+namespace Inputs
+
+variable {limit stride : Nat} {prior : Option Nat} {xs : List Word} {rs : Readers} {n : Nat}
+
+private theorem take (h : Inputs limit stride prior xs rs n) (k : Nat) :
+    Inputs limit stride prior xs (rs.take k) n := by
+  have sub : span (sizes (rs.take k)) ≤ span (sizes rs) := by
+    rw [sizes,List.map_take]
+    exact span_le.mpr fun _ hi => span_le.mp (Nat.le_refl _) _ (List.mem_of_mem_take hi)
+  obtain ⟨head,tail⟩ := Nat.max_le.mp h.valid
+  exact ⟨h.size,Nat.max_le.mpr ⟨head,Nat.le_trans sub tail⟩,h.head,Nat.le_trans sub h.tail⟩
+
+private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code) (s : State) :
+    (p.spent (xs :: rs) s).Le
+      (bodyCeiling p limit stride prior (some (n :: sizes rs))) := by
+  have actual : span (sizes (xs :: rs)) ≤ limit :=
+    Nat.max_le.mpr ⟨Nat.le_trans h.size (Nat.max_le.mp h.valid).1,(Nat.max_le.mp h.valid).2⟩
+  apply p.spent_le_withPaths
+  · cases prior with
+    | none => exact p.spent_le_ceiling _ _ actual
+    | some width =>
+      apply p.spent_le_withPaths _ _ (p.spent_le_ceiling _ _ actual)
+      intro i
+      cases i with
+      | zero => exact Nat.le_trans h.size h.head
+      | succ i => exact Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) h.tail
+  intro i
+  cases i with
+  | zero => exact h.size
+  | succ i =>
+    simp only [Stream.readAt,sizes,List.getElem?_cons_succ,List.getElem?_map]
+    cases rs[i]? <;> exact Nat.le_refl _
+
+private theorem next {e : Entry} {t : Pipeline} (h : Inputs e.limit stride prior xs rs n)
+    (sized : (more e t).Sized) {k : Nat} (cut : e.provider.readers.length = k + 1)
+    (args : List Word) :
+    Inputs t.limit stride (some (e.provider.width e.limit))
+      (e.provider.run (xs :: rs.take k) args).1 (rs.drop k)
+      (e.provider.widthAt (n :: sizes (rs.take k))) := by
+  have width := e.provider.widthAt_le _ (span_le.mp (h.take k).valid)
+  refine ⟨?_,?_,width,?_⟩
+  · have hi := (e.pass_priced (xs :: rs.take k) args).2
+    dsimp only [Stream.Func.run,Stream.Frame.output]
+    rw [List.length_reverse,Stream.Sink.length_eq]
+    exact Nat.le_trans (Nat.le_trans (Stream.Sink.bounded _) hi)
+      (e.provider.widthAt_cons_mono (sizes (rs.take k)) h.size)
+  · have valid := next_le sized h.valid width
+    simpa only [cut,List.drop_succ_cons,sizes,List.map_drop] using valid
+  · rw [sizes,List.map_drop]
+    exact span_le.mpr fun _ hi => span_le.mp h.tail _ (List.mem_of_mem_drop hi)
+
+end Inputs
+
+private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : Slots)
+    (b : Buffers) (prior : Option Nat) (steps cells frames calls : Word)
+    (xs : List Word) (rs : Readers) (args : List Word) (n : Nat)
+    (sized : c.Sized) (count : (xs :: rs).length = c.readers) (arity : args.length = c.params)
+    (fit : Inputs c.limit g.limit prior xs rs n) :
+    ((d.route g s b).tally steps cells frames calls (xs :: rs) args).Le
+      (d.ceiling g s b prior (some (n :: sizes rs))) := by
+  induction d generalizing s b prior xs rs args n with
+  | last a =>
+    simp only [route,Route.tally,ceiling]
+    exact settle_mono _ (fit.spent a.plan.body _) _ _
+  | @more e t a rest ih =>
+    obtain ⟨k,cut⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
+    have readers : (atCall a s b g.pages).plan.readers = k+1 := a.readers.trans cut
+    have params : (atCall a s b g.pages).params = e.provider.params.length := by
+      change a.plan.arity - (4 + a.plan.readers) = _
+      rw [a.arity,a.readers,Nat.add_sub_cancel_left]
+    simp only [Pipeline.readers,cut,List.length_cons] at count
+    rw [Pipeline.params] at arity
+    have countIn : (xs :: rs.take k).length = e.provider.readers.length := by
+      rw [List.length_cons,List.length_take_of_le (by omega),cut]
+    have arityIn : (args.take e.provider.params.length).length = e.provider.params.length :=
+      List.length_take_of_le (by omega)
+    have countOut (ys : List Word) : (ys :: rs.drop k).length = t.readers := by
+      have := t.readers_pos
+      rw [List.length_cons,List.length_drop]
+      omega
+    have arityOut : (args.drop e.provider.params.length).length = t.params := by
+      rw [List.length_drop,arity,Nat.add_sub_cancel_left]
+    simp only [route,Route.tally,ceiling,Option.map_some,readers,params,cut,
+      List.take_succ_cons,List.drop_succ_cons,
+      show (sizes rs).take k = sizes (rs.take k) from List.map_take.symm,
+      show (sizes rs).drop k = sizes (rs.drop k) from List.map_drop.symm]
+    refine forward_mono _ ((fit.take k).spent a.plan.body _) ?_
+    split
+    · exact rest.ret_le ..
+    obtain ⟨r,ran,out,_⟩ := a.pass _ _ steps cells frames calls countIn arityIn
+    have result : (atCall a s b g.pages).plan.body.eval (xs :: rs.take k)
+        (initial (xs :: rs.take k) (args.take e.provider.params.length) steps cells frames calls)
+        = some r := ran
+    simp only [Code.meter_eval,result,Option.getD_some,out]
+    exact ih _ _ _ _ _ _ _ sized.2 (countOut _) arityOut (fit.next sized cut _)
+
+namespace Prepared
+variable {c : Pipeline} (a : Prepared c)
+
+/-- The length-specific ceiling is never larger than the deployment bill,
+even when the caller submits lengths outside the accepted domain. -/
+theorem boundAt_le (ns : List Nat) : (a.boundAt ns).Le a.bound :=
+  append_mono (.refl _) (a.code.ceiling_le ..)
+
+/-- The wrapper checks the whole request before entering the first helper.
+A rejected request requires no bound on a helper's input lengths. -/
+theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : Word)
+    (len : span (sizes rs) < 2^32) (count : rs.length = c.readers) (arity : args.length = c.params) :
+    (a.image.tally rs args steps cells frames calls).Le (a.boundAt (sizes rs)) := by
+  have gate := gate_path a.image.gate (initial rs args steps cells frames calls).env
+  dsimp only at gate
+  simp only [Image.tally,boundAt]
+  split
+  · rename_i pass
+    rw [ite_eq_left pass] at gate
+    rw [a.gateMeter rs args steps cells frames calls len count,Option.some.injEq] at pass
+    have valid := ((c.admitted_iff _ _).mp pass).1
+    apply append_mono gate
+    cases rs with
+    | nil =>
+      have := c.readers_pos
+      rw [List.length_nil] at count
+      omega
+    | cons xs rs =>
+      obtain ⟨head,tail⟩ := Nat.max_le.mp valid
+      exact a.code.tally_le a.gate (Slots.start a.gate) c.buffers none steps cells frames calls
+        xs rs args xs.length a.sized count arity ⟨Nat.le_refl _,valid,head,tail⟩
+  · rename_i deny
+    rw [ite_eq_right deny] at gate
+    exact gate.trans (append_mono (.refl _) (a.code.ret_le ..))
+
+end Prepared
+end Lorenz.Plugin.Pipeline

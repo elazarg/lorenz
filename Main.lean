@@ -2,7 +2,7 @@ import Lorenz
 import Lorenz.Demo
 import Lorenz.Growth
 import Lorenz.Plugin.Command
-import Lorenz.Plugin.Compare
+import Lorenz.Plugin.Pipeline.Compare
 import Lorenz.Wasm.Command
 import Lorenz.Wasm.Source
 import Lorenz.Gpu.Command
@@ -36,7 +36,7 @@ private def usage : String := String.intercalate "\n" [
   "For plugin run and trace, replace CSV with --bytes PATH or --u32le PATH (little-endian words).",
   "For trace, put --wasm MODULE before the plugin inputs to meter those checked bytes.",
   "Use --reader CSV for additional CSVs. For files, mix --reader-bytes PATH and --reader-u32le PATH.",
-  "For two streams, give readers and words in stage order. Omit the second stream's first reader.",
+  "Give readers and words in stage order. Omit the first reader of each stage after the first.",
   "lorenz price FILE N [N ...]                quote a plugin at the given input lengths",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES --drops [CSV ...]",
@@ -551,20 +551,20 @@ private def relinkPool {files provider key} (s : Named.Rebuilt files provider ke
     let after ← (checkPool q []).mapError (s!"relinked client: {·}")
     return ⟨after.val,s.pool p q before.property after.property⟩
 
-/-- Check the effective plugin contracts, including both stages of a
-chain. The reverse comparison identifies unchanged admission gates. -/
+/-- Check every stage's effective contract. The reverse comparison
+identifies unchanged admission gates. -/
 private def relinkPlugin {files provider key} (s : Named.Rebuilt files provider key)
     (strict : Bool) : Except String Bool := do
-  match ← Plugin.parseAny s.client with
+  match ← Plugin.parseProgram s.client with
   | .inl _ =>
     let c ← Plugin.change s
     if strict then
       discard <| Plugin.Entry.compareGates c.compatible
     return c.before.covers c.after
   | .inr _ =>
-    let c ← Plugin.Chain.relink s
+    let c ← Plugin.Pipeline.relink s
     if strict then
-      discard <| Plugin.Chain.compareGates c.compatible
+      discard <| Plugin.Pipeline.compareGates c.compatible
     return c.before.covers c.after
 
 private def relink (client old new : String) (limits : Limits) (strict := false) : IO (Except String String) :=
@@ -669,7 +669,7 @@ private def sourceCommand (mode path : String) (args : List String) (limits : Li
       let file :: options := more | return .error s!"expected {flag} PATH"
       let need := Except.error s!"{flag} input requires a plugin"
       match ← withProvider path swap (fun _ => need)
-          (fun root => if root.tail.head? == some "plugin" then Plugin.parseAny root else need) with
+          (fun root => if root.tail.head? == some "plugin" then Plugin.parseProgram root else need) with
       | .error msg => return .error msg
       | .ok e => return ← Plugin.Command.fileAny e (mode == "trace") file options limits bytes format
   if bytes.isSome then

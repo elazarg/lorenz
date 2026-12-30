@@ -1,5 +1,5 @@
-import Lorenz.Plugin.Chain.Machine
-import Lorenz.Plugin.Chain.Certificate
+import Lorenz.Plugin.Pipeline.Machine
+import Lorenz.Plugin.Pipeline.Certificate
 
 /-! The budget gates run before any body or publication. A denied invocation
 pays only for the tests through the first shortfall, including the return.
@@ -95,15 +95,15 @@ theorem Certificate.denial_ops {e : Entry} {bytes : ByteArray} (c : Certificate 
   simp only [Memory.fromWords, raw_arguments]
   rw [stop]
 
-/-- The shared gate of a certified chain rejects before either helper
-runs, even with no initialized input or writable scratch in either pass. -/
-theorem Chain.Certificate.denial_ops {c : Chain} {bytes : ByteArray} (a : Chain.Certificate c bytes)
+/-- The shared gate of a certified pipeline rejects before any helper
+runs, even with no initialized input or writable scratch in any pass. -/
+theorem Pipeline.Certificate.denial_ops {c : Pipeline} {bytes : ByteArray} (a : Pipeline.Certificate c bytes)
     (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
-    (mem : Memory.Words) (host : List Word → Bool) (access : Chain.Watch)
+    (mem : Memory.Words) (host : List Word → Bool) (access : Pipeline.Watch)
     (valid : span ns ≤ c.limit) (count : ns.length = c.readers)
     (_arity : args.length = c.params)
     (denied : c.admitted ns (allowance steps cells frames) = false) :
-    let r := Chain.invokeMeter a.image bytes mem (ns.map (BitVec.ofNat 32))
+    let r := Pipeline.invokeMeter a.image bytes mem (ns.map (BitVec.ofNat 32))
       steps cells frames calls args host access
     r.1 = some ⟨0,none⟩ ∧ r.2.ops ≤
       a.image.gate.denialOps.forBudget (c.quote ns) (allowance steps cells frames) := by
@@ -116,22 +116,17 @@ theorem Chain.Certificate.denial_ops {c : Chain} {bytes : ByteArray} (a : Chain.
   have lengths : p.lengths (p.gateEnv w) = ns := by
     rw [p.lengths_gateEnv w (show 4 + c.readers ≤ c.arity from Nat.le_add_right ..)]
     exact p.lengths_arguments ns args steps cells frames calls len count
-  have fit : c.first.provider.widthAt ((p.lengths (p.gateEnv w)).take c.cut) < 2^32 := by
-    rw [lengths]
-    exact Nat.lt_of_le_of_lt (c.middle_le valid) (Nat.lt_trans a.limit_lt (by decide))
-  have priced := Chain.prices_ok a.fees (p := p) rfl (p.gateEnv w) fit
+  obtain ⟨work,space⟩ := c.quote_le_capacity a.sized count valid
+  have capacity := Nat.lt_of_le_of_lt space a.room
+  have priced := Pipeline.prices_ok a.fees (p := p) rfl (p.gateEnv w) (by rwa [lengths])
   rw [lengths] at priced
   obtain ⟨⟨u,hu,vu⟩,v,hv,vv⟩ := priced
-  obtain ⟨work,space⟩ := c.quote_le_capacity count valid
-  have capacity : c.capacity < 2^32 := by
-    have := a.memory
-    omega
-  rw [Chain.admitted, ite_eq_left valid] at denied
+  rw [Pipeline.admitted, ite_eq_left valid] at denied
   obtain ⟨stop,cost⟩ := denied_gate p w (c.quote ns) (by rw [top]; exact valid)
     ⟨u,hu,vu (Nat.lt_of_le_of_lt work a.clock)⟩
-    ⟨v,hv,vv (Nat.lt_of_le_of_lt space capacity)⟩ rfl denied
+    ⟨v,hv,vv capacity⟩ rfl denied
   refine stopped cost ?_
-  rw [Chain.invokeMeter,a.decoded]
+  rw [Pipeline.invokeMeter,a.decoded]
   conv =>
     lhs
     whnf
