@@ -67,10 +67,10 @@ class Observation(NamedTuple):
 
 def replay(code, sources, params, ack, meter, seed=()):
     wat = code + HOST.format(ack=int(ack))
-    regions = [(4*i*meter.input_limit, xs) for i, xs in enumerate(sources)]
-    assert all(len(xs) <= meter.input_limit for xs in sources)
+    regions = list(zip(meter.offsets, sources, strict=True))
+    assert all(len(xs) <= cap for xs, cap in zip(sources, meter.caps, strict=True))
     if seed:
-        regions.append((4 * meter.readers * meter.input_limit, seed))
+        regions.append((meter.buffers[0][0], seed))
     for address, xs in regions:
         raw = struct.pack(f"<{len(xs)}I", *xs)
         image = "".join(f"\\{x:02x}" for x in raw)

@@ -54,7 +54,7 @@ private def bounds (locals : Locals) (slot high : Nat) : IO (Nat × Nat) := do
   unless k ≤ n && n.toNat ≤ high do throw <| IO.userError "unwritten output prefix"
   return (k.toNat, n.toNat)
 
-private def measurePlugin (m : Wasm.Module) (readers limit upper : Nat) (seed : Array UInt32)
+private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (seed : Array UInt32)
     (row : String) : IO Unit := do
   let [input,params,reply] := row.splitOn "|" | throw <| IO.userError "malformed test"
   let sources ← (input.splitOn ";").mapM numbers
@@ -64,19 +64,20 @@ private def measurePlugin (m : Wasm.Module) (readers limit upper : Nat) (seed : 
   let helpers := m.funcs.length - 1
   let chain := helpers > 0
   let counters := (if chain then m.funcs.tail else m.funcs).map fun fn => counter fn.body
-  unless sources.length == readers && f.params.length == args.length && args.length ≥ readers + 4 do
+  unless sources.length == caps.length && f.params.length == args.length && args.length ≥ caps.length + 4 do
     throw <| IO.userError "wrong arity"
   let s : Store Log := m.initialStore
-  let base := 4 * readers * limit
+  let base := 4 * caps.sum
   let stop := s.mem.pages * 65536
-  unless base + 4*seed.size ≤ upper && upper ≤ stop && sources.all (·.length ≤ limit) do
+  unless base + 4*seed.size ≤ upper && upper ≤ stop &&
+      (sources.zip caps).all (fun (xs, cap) => xs.length ≤ cap) do
     throw <| IO.userError "input or seed too large"
   -- A short prefix may leave earlier words in the same reader region.
   -- A denied call receives its real lengths but can have no staged data.
-  let xs := (sources.map List.toArray).toArray
+  let regions := (caps.scanl Nat.add 0).zip (sources.map List.toArray)
   let mem := { s.mem with bytes := fun i =>
-    let words := xs[i/4/limit]?.getD #[]
-    let word := if i ≥ base then seed[(i-base)/4]? else words[i/4%limit]?
+    let word := if i ≥ base then seed[(i-base)/4]? else
+      regions.findSome? fun (start, xs) => if start ≤ i/4 then xs[i/4-start]? else none
     ((word.getD 0) >>> (8 * (i%4)).toUInt32).toUInt8 }
   let host : HostEnv Log := { funcs := [publisher ack] }
   let start ← match initSingleModuleConfig m host 1 { s with mem } (args.reverse.map Value.i32) with
@@ -99,8 +100,9 @@ private def measurePlugin (m : Wasm.Module) (readers limit upper : Nat) (seed : 
   let mut ends : List Nat := []
   let mut handoff : List Nat := []
   let mut retained := 0
-  -- Independent safety stop. Include transitions for exiting control labels.
-  for steps in [:310001] do
+  -- A full 16,000-word table needs a larger stop, including label exits.
+  let fuel := if caps.all (· == caps.headD 0) then 310000 else 750000
+  for steps in [:fuel+1] do
     match c.expr with
     | .running t =>
       operands := max operands t.locals.values.length
@@ -212,9 +214,9 @@ private def measurePlugin (m : Wasm.Module) (readers limit upper : Nat) (seed : 
       for i in [lowWords.size:seed.size] do
         unless final.read32 (base + 4*i).toUInt32 == seed[i]! do
           throw <| IO.userError "changed scratch suffix"
-      for (words,r) in sources.zipIdx do
-        for (word,i) in words.zipIdx do
-          unless final.read32 (4*(r*limit+i)).toUInt32 == word do
+      for (start,words) in regions do
+        for (word,i) in words.toList.zipIdx do
+          unless final.read32 (4*(start+i)).toUInt32 == word do
             throw <| IO.userError "changed input"
       for (startAt,words) in [(base,lowWords), (upper,highWords)] do
         for (word,i) in words.toList.zipIdx do
@@ -231,14 +233,15 @@ private def measurePlugin (m : Wasm.Module) (readers limit upper : Nat) (seed : 
   throw <| IO.userError "probe step cap exhausted"
 
 def main (argv : List String) : IO Unit := do
-  let file :: tests :: count :: stride :: split :: extra := argv
-    | throw <| IO.userError "expected WAT, inputs, readers, limit and scratch boundary"
+  let file :: tests :: count :: limits :: split :: extra := argv
+    | throw <| IO.userError "expected WAT, inputs, readers, capacities and scratch boundary"
   let seed ← match extra with
     | [] => pure #[]
     | [xs] => (·.toArray) <$> numbers xs
     | _ => throw <| IO.userError "expected one scratch seed"
   let readers := (← u32 count).toNat
-  let limit := (← u32 stride).toNat
+  let caps := (← numbers limits).map UInt32.toNat
+  unless caps.length == readers do throw <| IO.userError "expected one capacity per reader"
   let entry := if readers == 1 then "run" else s!"run{readers}"
   let m ← match Wasm.Decoder.Wat.decodeForVerification (← IO.FS.readFile file) with
     | .ok m => pure m
@@ -251,7 +254,7 @@ def main (argv : List String) : IO Unit := do
     m.importedGlobals.isEmpty && m.tables.isEmpty && m.elements.isEmpty &&
     m.tags.isEmpty && m.extraMemories.isEmpty do
     throw <| IO.userError "unsupported module profile"
-  let base := 4 * readers * limit
+  let base := 4 * caps.sum
   let results : List (List ValueType) := m.funcs.map (·.results)
   let upper := (← u32 split).toNat
   match results, m.globals, m.globalExports with
@@ -262,7 +265,8 @@ def main (argv : List String) : IO Unit := do
     let layout := if rest.length % 2 == 1 then base else upper
     unless rest.length ≥ 2 && rest == List.replicate (rest.length - 1) [.i32,.i32] ++ [[.i32]] &&
         !g.isMut && g.initExpr.isEmpty && off.toNat == layout && upper % 4 == 0 &&
-        base + 4*limit ≤ upper do throw <| IO.userError "invalid chain layout"
+        caps.all (· == caps.headD 0) && base + 4*caps.headD 0 ≤ upper do
+      throw <| IO.userError "invalid chain layout"
   | _, _, _ => throw <| IO.userError "unexpected functions or globals"
   for row in (← IO.FS.readFile tests).splitOn "\n" do
-    unless row.isEmpty do measurePlugin m readers limit upper seed row
+    unless row.isEmpty do measurePlugin m caps upper seed row

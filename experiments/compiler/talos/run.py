@@ -1,6 +1,7 @@
 """Replay certified single- and multi-reader plugins. Run from the Lorenz root."""
 import argparse
 from base64 import b64decode
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from itertools import islice, product
 import json
@@ -36,6 +37,7 @@ INTERLEAVE = multi.EX / "interleave.lor"
 PAIRS = multi.EX / "interleave-lengths.lor"
 MERGE = multi.EX / "merge.lor"
 RANGES = multi.EX / "ranges.lor"
+COMPACT = multi.EX / "ranges-compact.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -294,7 +296,7 @@ def talos(path, staged, meter, seed):
     manifest = path.with_suffix(".inputs")
     tests = [f"{';'.join(map(csv, mem))}|{csv(s.params)}|{int(s.ack)}" for s, mem in staged]
     manifest.write_text("\n".join(tests))
-    cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), str(meter.input_limit),
+    cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), csv(meter.caps),
            str(meter.buffers[0][1])]
     if seed:
         cmd.append(csv(seed))
@@ -337,6 +339,8 @@ def build(root, source, extra=(), baseline=False, *, compact=False):
         expect(f"input<={LIMIT} words=0 steps<=8*n + 11 cells<=n + n frames<=1 Calls<=1", text)
     meter = Module(file.read_bytes())
     expect(f"input<={meter.input_limit} words={meter.arity - meter.readers - 4}", text)
+    if meter.shaped:
+        expect("capacities=(" + ",".join(map(str, meter.caps)) + ")", text)
     layout = f"input_offset=0 scratch_offset={meter.scratch}"
     if meter.chain:
         offsets = ",".join(str(meter.buffers[i % 2][0]) for i in range(len(meter.cuts)-1))
@@ -389,8 +393,7 @@ def check_prices(source, sample, meter, observed):
 def check_access(source, sample, meter, observed, pending):
     entry, *helpers = observed.slots
     lengths = list(map(len, sample.readers))
-    stride = 4 * meter.input_limit
-    middle = meter.readers * stride
+    middle = meter.buffers[0][0]
     reserved = meter.readers + 4
     assert entry[:reserved] == sample.params[:reserved]
     assert [len(frame) for frame in observed.slots] == [
@@ -459,9 +462,9 @@ def check_access(source, sample, meter, observed, pending):
         for addr in observed.reads[r:r_end]:
             assert addr % 4 == 0
             if addr < middle:
-                reader, offset = divmod(addr, stride)
+                reader = bisect_right(meter.offsets, addr) - 1
                 assert (meter.cuts[i-1] if i else 0) <= reader < meter.cuts[i]
-                assert offset < 4 * lengths[reader]
+                assert addr - meter.offsets[reader] < 4 * lengths[reader]
             elif base <= addr < stop:
                 # Talos additionally checks the live count and checkpoint.
                 assert pending and sample.reads is not None and addr < base + 4*len(buf)
@@ -482,7 +485,7 @@ def check_node_memory(file, meter, staged, stores, seed):
     """Observe the inputs and all scratch bytes, including stale regions."""
     program = """
 import {readFileSync} from 'node:fs'
-const [path, stride] = process.argv.slice(1)
+const [path] = process.argv.slice(1)
 const module = new WebAssembly.Module(readFileSync(path))
 let calls, ack
 const exports = new WebAssembly.Instance(module, {lorenz: {
@@ -490,10 +493,10 @@ const exports = new WebAssembly.Instance(module, {lorenz: {
 }}).exports
 const {memory} = exports
 const view = new DataView(memory.buffer)
-const [scratch, seed, rows] = JSON.parse(readFileSync(0, 'utf8'))
+const [offsets, scratch, seed, rows] = JSON.parse(readFileSync(0, 'utf8'))
 seed.forEach((x, i) => view.setUint32(scratch + 4*i, x, true))
 for (const [sources, params, reply] of rows) {
-  sources.forEach((xs, i) => xs.forEach((x, j) => view.setUint32(i*stride + 4*j, x, true)))
+  sources.forEach((xs, i) => xs.forEach((x, j) => view.setUint32(offsets[i] + 4*j, x, true)))
   calls = []
   ack = reply
   const run = exports[sources.length === 1 ? 'run' : 'run' + sources.length]
@@ -501,11 +504,10 @@ for (const [sources, params, reply] of rows) {
   console.log(JSON.stringify([status, calls, Buffer.from(memory.buffer).toString('base64')]))
 }
 """
-    stride = 4 * meter.input_limit
     rows = [(mem, s.params, s.ack) for s, mem in staged]
-    cmd = [NODE, "--input-type=module", "-e", program, file, str(stride)]
-    first = meter.readers * stride
-    data = json.dumps([first, seed, rows])
+    cmd = [NODE, "--input-type=module", "-e", program, file]
+    first = meter.buffers[0][0]
+    data = json.dumps([meter.offsets, first, seed, rows])
     output = subprocess.check_output(cmd, input=data, text=True, timeout=30)
     image = bytearray(meter.pages * 65536)
     struct.pack_into(f"<{len(seed)}I", image, first, *seed)
@@ -514,7 +516,7 @@ for (const [sources, params, reply] of rows) {
         assert status == s.status
         assert calls == ([] if s.sent is None else [[meter.scratch, len(s.sent)]])
         for i, words in enumerate(mem):
-            struct.pack_into(f"<{len(words)}I", image, i*stride, *words)
+            struct.pack_into(f"<{len(words)}I", image, meter.offsets[i], *words)
         for address, value in writes:
             struct.pack_into("<I", image, address, value)
         assert image == b64decode(page), (file.stem, s.name)
@@ -531,12 +533,13 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
     seed = [0xFEEDFACE] * 8 if pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
-    snapshot = pending or meter.chain or source in (INTERLEAVE, PAIRS, MERGE, RANGES, REPEAT, VARINT)
+    ranges = source in (RANGES, COMPACT)
+    snapshot = pending or meter.chain or ranges or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
     def address(reader, offset):
         if reader == -1:
             return offset  # pending update
         if reader < meter.readers:
-            return 4 * reader * meter.input_limit + offset
+            return meter.offsets[reader] + offset
         return meter.buffers[(reader-meter.readers) % 2][0] + offset
 
     for i, ((s, mem), node, external) in enumerate(matches):
@@ -546,14 +549,15 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
         reads, writes = [], []
         lengths = tuple(map(len, s.readers))
-        if max(lengths) <= meter.input_limit and lengths not in caps:
+        within = all(n <= cap for n, cap in zip(lengths, meter.caps, strict=True))
+        if within and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if source in (TOPK_COUNT, WINDOW, CASCADE, RANGES) and lengths in caps:
+        if within and (ranges or source in (TOPK_COUNT, WINDOW, CASCADE)):
             words = tuple(s.args[4:])
             request = (lengths, words)
             if request not in quotes:
-                quotes[request] = (range_quote(file, lengths, limit) if source == RANGES else
+                quotes[request] = (range_quote(source, file, lengths, limit) if ranges else
                                    word_quote(source, file, lengths[0], words, limit))
             grant, guest = quotes[request]
             missing = next((k for k, paid in zip(("steps", "cells", "frames"), s.args)
@@ -574,13 +578,17 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         check_access(source, s, meter, observed, pending)
         if snapshot:
             stores.append(observed.writes)
-        if max(lengths) > meter.input_limit:
-            assert actual.ops == (6 if meter.readers == 1 else 8 + 6*(meter.readers-1)), key
+        if not within:
+            early = 6 if meter.readers == 1 else 8 + 6*(meter.readers-1)
+            if meter.shaped:
+                early += 4*meter.readers
+                assert (actual.stack, actual.control) == (3, 1), key
+            assert actual.status == 0 and actual.ops == early, key
         text = trace(file, source, extra, s)
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
         expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
         expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
-        if source == RANGES and s.sent is not None:
+        if ranges and s.sent is not None:
             # Successful validation spends seven of the ten steps per timestamp.
             steps, cells = range_price(lengths)
             expect(f"work={steps-3*lengths[0]} cells={cells} frames=1", text)
@@ -683,11 +691,11 @@ def range_price(lengths):
     return 10*t + pairs*(8*t.bit_length() + 36) + 16, t + l + h + pairs
 
 
-def range_quote(file, lengths, limit):
+def range_quote(source, file, lengths, limit):
     steps, cells = range_price(lengths)
-    expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1", invoke("price", RANGES, *lengths))
+    expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1", invoke("price", source, *lengths))
     raw = ",".join(map(str, lengths))
-    q = json.loads(invoke("certify", RANGES, file, "--lengths", raw, "--quote-json"))
+    q = json.loads(invoke("certify", source, file, "--lengths", raw, "--quote-json"))
     assert q["lengths"] == list(lengths)
     assert q["source"] == dict(steps=steps, cells=cells, frames=1, calls=1)
     assert max(q["guest"]["denialOps"].values()) <= q["guest"]["ops"] == limit
@@ -721,8 +729,13 @@ def range_cases(meter):
         ("missing low", [5, 6], [5], [5, 6]),
         ("three bits", list(range(7)), [0], [7]),
         ("four bits", list(range(8)), [0], [7]),
-        ("full table", [i//2 for i in range(LIMIT)], [0], [0]),
     ]
+    if meter.shaped:
+        # Fill every input region and write the last word of the only page.
+        cases += [("full page", [0]*15999+[255], [0]*127+[254], [1]*127+[255]),
+                  ("after full page", [0], [255], [255])]
+    else:
+        cases.append(("full table", [i//2 for i in range(LIMIT)], [0], [0]))
     for name, times, lows, highs in cases:
         inputs = [times, lows, highs]
         args = [*range_price(list(map(len, inputs))), 1, 1]
@@ -736,7 +749,7 @@ def range_cases(meter):
         # Only the validation scan breaks. The zipped scan still runs both
         # searches on every complete pair and leaves its result in scratch.
         for j, (a, b) in enumerate(zip(lows, highs)):
-            reads.extend([4*(LIMIT+j), 4*(2*LIMIT+j)])
+            reads.extend([meter.offsets[1]+4*j, meter.offsets[2]+4*j])
             left = partition(times, a, reads)
             right = partition(times, b+1, reads)  # Python successor can reach 2^32
             scratch.append(right-left if a <= b else 0)
@@ -746,20 +759,28 @@ def range_cases(meter):
         yield row
         if name == "duplicates":
             yield from boundaries(row)
-    for i in range(3):
+    for i, cap in enumerate(meter.caps):
         inputs = [[0], [0], [0]]
-        inputs[i] = [0]*(LIMIT+1)
+        inputs[i] = [0]*(cap+1)
         yield Case(f"reader {i} over capacity", inputs, [MASK]*4, 0)
 
 
-def check_ranges(folder, baseline):
-    built = build(folder, RANGES, baseline=baseline)
+def check_ranges(folder, baseline, source):
+    built = build(folder, source, baseline=baseline)
     meter = built.meter
-    assert (meter.readers, meter.input_limit, meter.scratch, meter.pages) == (3, LIMIT, 12*LIMIT, 1)
+    assert meter.readers == 3 and meter.pages == 1
+    if source == COMPACT:
+        assert meter.shaped and meter.caps == [16000, 128, 128]
+        assert meter.offsets == [0, 64000, 64512] and meter.scratch == 65024
+        assert built.bill["ops"] == 650252
+        full = tuple(meter.caps)
+    else:
+        assert not meter.shaped and meter.caps == [LIMIT]*3 and meter.scratch == 12*LIMIT
+        full = (LIMIT, 1, 1)
     caps = check(*built, list(range_cases(meter)))
-    for lengths in ((8, 6, 6), (1, 4, 4), (LIMIT, 1, 1)):
+    for lengths in ((8, 6, 6), (1, 4, 4), full):
         check_request_cap(built, lengths, caps[lengths])
-        print(f"ranges: {lengths} ceiling {caps[lengths]}")
+        print(f"{source.stem}: {lengths} ceiling {caps[lengths]}")
 
 
 def histogram_access(xs, base, dest):
@@ -1146,7 +1167,8 @@ def check_builds(folder, baseline):
     check_pipelines(folder, baseline)
     check_words(folder, baseline)
     check_direct_count(folder, baseline)
-    check_ranges(folder, baseline)
+    for source in (RANGES, COMPACT):
+        check_ranges(folder, baseline, source)
     for entry, limit, params in ((DELTA, 5461, [0, 0]), (TOPK, 4096, [1])):
         built = build(folder, entry, baseline=baseline)
         meter = built.meter

@@ -302,6 +302,22 @@ request and both mismatches in endpoint counts leave the credit intact.
 Exceeding any reader limit or falling short on steps, cells or frames
 returns before the first memory access.
 
+[Compact ranges](../../../examples/plugins/ranges-compact.lor) runs the
+same searches with room for 16,000 timestamps and 128 intervals in one
+page. The three inputs start at bytes 0, 64,000 and 64,512. Scratch starts
+at byte 65,024. Each build gets 21 requests, including one that fills
+the page. Its 15,999 zeros and final 255 give 15,999 matches for each
+of 127 intervals `[0,1]` and one for `[254,255]`. The last result lands at
+byte 65,532. With 178,960 steps and 16,384 cells the guest executes
+467,969 operations, including 19,839 loads and 128 stores. The certified
+ceiling is 650,252. The next request searches for 255 in the single
+timestamp `[0]` and returns zero despite the stale suffix.
+
+Each reader is tested one word over its own limit with full grants.
+Both 129-word endpoint cases still fit under the maximum of 16,000.
+All three denials take 32 operations with operand peak three, one
+control label and no loads or stores.
+
 ## Zip and merge
 
 [Interleave](../../../examples/plugins/interleave.lor), its
@@ -440,9 +456,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,054 calls check
+## What the 1,096 calls check
 
-The script runs 502 calls on the reference builds and repeats them on
+The script runs 523 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
@@ -454,8 +470,8 @@ cascade requests also use the supplied word arguments for pricing.
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
   A second Node instance runs all chains, both interleave clients, merge,
-  ranges, histogram, guarded update, unpack and varint directly. It records
-  the address and count at publication. The harness compares every
+  both ranges clients, histogram, guarded update, unpack and varint directly.
+  It records the address and count at publication. The harness compares every
   memory page after each return with the initial memory, staged inputs
   and stores observed by Talos and WABT.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
@@ -492,14 +508,16 @@ pending words during updates. Every pass starts with an empty logical
 output even when reusing a physical region.
 Each store must extend its own scratch prefix by one word or overwrite
 an existing word. Talos checks the inputs and both scratch regions
-again at return and stops after 310,000 transitions per call.
+again at return. Its safety stop is 310,000 transitions per call,
+raised to 750,000 for unequal capacities to cover the full page.
 The two external replays share WABT's disassembly step. Counts exclude
 input staging and host work.
 
 To replay another plugin, call `check(*build(folder, source), cases)`
 with a list of `Case` values. Give one vector per reader and list
 the four grants before any word parameters. The harness selects `run`
-or `runN` and stages the vectors at the compiled stride. Optional
+or `runN`. Each reader starts after the full capacities of all earlier
+readers, even when their staged prefixes are short. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
 addresses, store count, final scratch contents and `local.tee` slots and values.
 For updates in any pass, use `pending=True` with expected `reads`,
