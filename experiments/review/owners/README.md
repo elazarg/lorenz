@@ -81,6 +81,16 @@ evaluator. It counts guest operations, loads and stores. The fitted
 per-word costs are observations over these samples. Only the certified
 ceilings apply to every input. Host work is excluded.
 
+The automatic build uses 1,806 bytes, one page and a ceiling of
+188,765 guest operations for 4,096 input words. A smaller certified
+ceiling need not mean fewer operations on a particular input. On a
+4,096-word all-zero payload the automatic guest uses 188,632 operations
+and writes tentative data. The hand-written guest detects the width
+failure by counting zeros, uses 82,086 operations and writes five report
+words. For 4,094 nonzero words and a successful first reservation the
+automatic guest uses 118,984 operations and the hand-written one uses
+168,070. Only the latter rereads the payload after a successful plan.
+
 ## A hand-written comparison
 
 The [candidate implementation](../../../examples/owners/frame-target.lor)

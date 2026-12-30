@@ -1,5 +1,4 @@
-import Lorenz.Owner.Retry
-import Lorenz.Owner.Apply
+import Lorenz.Owner.Change
 
 /-!
 # A typed call that reads the owner's existing words
@@ -10,67 +9,6 @@ the delivered data and the complete gate receipt, including retries.
 -/
 namespace Lorenz.Owner
 open Scalar Static Store Loan.Measured
-
-inductive Change where
-  | direct (b : Stream.Block)
-  | speculative (pass post : Stream.Block)
-
-def Change.body : Change → Stream.Block
-  | .direct b => b
-  | .speculative a b => .seq a b
-
-def Change.retains : Change → Bool
-  | .direct _ => false
-  | .speculative .. => true
-
-def footer (retain : Bool) (xs : List Scalar.Word) :=
-  if retain then readChoice xs else readFooter
-
-def Change.width (readers params : List String) (c : Change) :
-    Stream.Width readers params c.body :=
-  match c with
-  | .direct b => .structural _ _ b
-  | .speculative a b => Stream.checkpointWidth readers params a b
-
-def Paths.change (n : Quantity) (prior : Charges) (paths : Paths) : Option Change :=
-  match paths.route n prior with
-  | some b => some (.direct b)
-  | none => (paths.retry n prior).map (fun (a,b) => .speculative a b)
-
-theorem Paths.change_ok {xs : List Scalar.Word} {s : Stream.Frame} {n : Quantity}
-    (len : ∀ v : Env, (∀ k, safeName k → v k = s.env k) → n.eval v = xs.length)
-    (empty : fetch s.env = fun _ => 0)
-    (input : s.env "len(input)" = BitVec.ofNat 32 xs.length)
-    (live : s.stopped = false) (start : s.output = []) (mark : s.sink.mark = 0)
-    (paths : Paths) (prior : Charges) {c : Change} (ok : paths.change n prior = some c) :
-    Routed xs s prior paths c.body (footer c.retains xs) := by
-  unfold change at ok
-  split at ok
-  · rename_i h
-    cases ok
-    exact paths.route_ok len empty input live start prior h
-  · obtain ⟨⟨a,b⟩,h,rfl⟩ := Option.map_eq_some_iff.mp ok
-    exact paths.retry_ok len empty input live start mark prior h
-
-def changes (p : Plan) (keys : List String) (limit : Nat) : Option Change :=
-  let n := size limit
-  let prior := staging n
-  let space := (Space.start (.read (.var "$space"))).after prior.cells
-  (p.paths n (initial keys) space).prune.change n prior
-
-def transform (b : Change) (keys : List String) (limit : Nat) : Plugin.Entry where
-  provider := {
-    name := "owner"
-    target := "$out"
-    readers := ["input"]
-    params := params keys
-    returnsWord := true
-    body := b.body
-    work := .structural _ _ _
-    output := Change.width _ _ b }
-  limit := limit
-  positive := Nat.zero_lt_one
-  returns := rfl
 
 private theorem fresh (keys : List String) (safe : keys.all safeName)
     (xs args : List Scalar.Word) (fuel space depth : Scalar.Word)
@@ -128,10 +66,10 @@ theorem Witness.offer_transform {α β : Type} {i : Account α} {j : Account β}
       (size limit).eval v = xs.length :=
     read_size v limit_ok fits ((same "len(input)" (by decide)).trans input)
   have clear := fresh keys safe xs args fuel space depth arity
-  unfold changes at generated
-  dsimp only at generated
+  obtain ⟨lift,selected⟩ := changes_selected generated
+  unfold versions at selected
   obtain ⟨v,μ,r,same,pick,wire⟩ :=
-    Paths.change_ok len clear input rfl rfl rfl _ _ generated
+    Paths.change_ok len clear input rfl rfl rfl _ _ selected
   have view := ((initial_eq xs same μ keys safe).trans data).trans packed.symm
   have budget : grant v = ⟨fuel.toNat,space.toNat,depth.toNat⟩ := by
     rw [← money]

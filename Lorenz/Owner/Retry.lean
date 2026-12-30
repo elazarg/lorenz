@@ -63,18 +63,18 @@ private theorem post_ok {xs : List Word} {t : Stream.Frame} {n : Quantity} {q : 
       · exact hn hb
     · contradiction
 
-def retry (paths : Paths) (n : Quantity) (prior : Charges) :
+def retry (paths : Paths) (n : Quantity) (prior : Charges) (lift : Bool) :
     Option (Stream.Block × Stream.Block) := do
   let q ← paths.candidate
-  return (← q.speculate n.high, ← paths.post q n prior)
+  return (← q.speculate n.high lift, ← paths.post q n prior)
 
 theorem retry_ok {xs : List Word} {s : Stream.Frame} {n : Quantity}
     (len : ∀ v : Env, (∀ k, safeName k → v k = s.env k) → n.eval v = xs.length)
     (empty : fetch s.env = fun _ => 0)
     (input : s.env "len(input)" = BitVec.ofNat 32 xs.length)
     (live : s.stopped = false) (start : s.output = []) (mark : s.sink.mark = 0)
-    (paths : Paths) (prior : Charges) {a b : Stream.Block}
-    (ok : paths.retry n prior = some (a,b)) : Routed xs s prior paths (.seq a b) (readChoice xs) := by
+    (paths : Paths) (prior : Charges) {a b : Stream.Block} {lift : Bool}
+    (ok : paths.retry n prior lift = some (a,b)) : Routed xs s prior paths (.seq a b) (readChoice xs) := by
   simp only [retry,Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Prod.mk.injEq] at ok
   obtain ⟨q,_,a,ha,b,hb,rfl,rfl⟩ := ok
   have bound : xs.length ≤ n.high := by rw [← len s.env (fun _ _ => rfl)]; exact n.eval_le _

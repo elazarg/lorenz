@@ -1,4 +1,5 @@
 import Lorenz.Owner.Optimize
+import Lorenz.Owner.Change
 import Lorenz.Owner.Prune
 import Lorenz.Owner.Rollback
 import Lorenz.Stream.Measured.Checkpoint
@@ -77,9 +78,64 @@ private def nested : Block :=
 
 example : (do
     let b ← instrument nested
-    let t := Fold.exec [[3,4]] b {vars := []}
+    let t := Fold.exec [[3,4]] b {vars := [("len(input)",2)]}
     return (t.output.reverse,t.env "$cost",t.env "$width",t.stopped)) =
     some ([7,3,7,4],17,4,false) := by decide +kernel
+
+private def probe (body : Block) (xs : List Word) (size : Nat := xs.length) := do
+  let b ← instrument body
+  let t := Fold.exec [xs] b {vars := [("len(input)",BitVec.ofNat 32 size)]}
+  return (t.output.reverse,t.env "$cost",t.env "$width",t.stopped)
+
+-- A possible outer break guards even a closed continuation. Neither this scan
+-- nor a fixed repeat can use the reader length for its counters.
+private def early : Block :=
+  .scan (.each 0 "x") (.seq
+    (.branch (.cond (.var "x")) (.step .stop) .skip)
+    (.scan (.times 2) send))
+
+example : probe early [0,2,0] 99 = some ([7,7],15,2,false) ∧
+    probe early [1,0] 99 = some ([],5,0,false) ∧
+    probe (.scan (.times 0) send) [] 99 = some ([],1,0,false) := by decide +kernel
+
+-- The fixed inner visit cost folds into the outer reader coefficient.
+-- Only the original eight source ticks per word remain in the loop.
+private def twice : Block :=
+  .scan (.each 0 "x") (.scan (.times 2) (.step (.emit (.var "x"))))
+
+example : probe twice [] = some ([],1,0,false) ∧
+    probe twice [4,5] = some ([4,4,5,5],17,4,false) ∧
+    (instrument twice).map (fun b => (b.bound true).eval 64 - (b.bound true).eval 0) =
+      some (8 * 64) := by decide +kernel
+
+-- Two reader loops use the same host length, even if the source shadows it.
+example : probe (.seq (.step (.assign "len(input)" (.lit 7)))
+    (.scan (.each 0 "x") (.scan (.each 0 "y") (.step (.emit (.var "y"))))))
+    [3,4] = some ([3,4,3,4],19,4,false) := by decide +kernel
+
+example : (instrument (.scan (.each 1 "x") send)).isNone ∧
+    (instrument (.scan (.zip 0 0 "x" "y") send)).isNone := by decide +kernel
+
+-- When the prefix overwrites a constant after another assignment we
+-- can fold the value into both uses. A read of a live word must stay.
+private def updates (x : Expr) : Prefix.Bindings :=
+  [("a",x), ("b",.bin .add (.var "a") (.lit 1)), ("a",.lit 9)]
+
+example : (match Prefix.coalesce (updates (.lit 7)) with
+  | [("b",.lit 8),("a",.lit 9)] => true
+  | _ => false) = true := by decide +kernel
+
+example : (Prefix.coalesce (updates (.var "x"))).length = 3 ∧
+    (Prefix.coalesce [("a",.lit 0),("a",.bin .add (.var "a") (.var "n"))]).length = 1 :=
+  by decide +kernel
+
+-- A cheaper deployment maximum can hide a larger empty-input cost.
+private def many := Change.direct (.scan (.each 0 "x") (.step (.assign "a" (.lit 0))))
+private def once := Change.direct (.step (.assign "a" (.lit 0)))
+
+example : ((transform once [] 64).quote [64]).steps < ((transform many [] 64).quote [64]).steps ∧
+    ((transform many [] 64).quote [0]).steps < ((transform once [] 64).quote [0]).steps ∧
+    many.affordable once [] 64 = false := by decide +kernel
 
 -- Discarded scratch can be reused, but its earlier peak still counts.
 private def peak (keep : Expr) (n : Nat) :=

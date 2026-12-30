@@ -202,6 +202,33 @@ the [checkpoint proof](../Lorenz/Stream/Measured/Checkpoint.lean).
 Including the input, the reservation is `3*n + 10` words. At `n = 4096`
 that is 12,298 words.
 
+## Check an optimization across lengths
+
+A loop without an early exit can charge its fixed work and output count
+once at entry. If a scan can break, it pays only for the visits entered,
+including the one that breaks. The [measurement proof](../Lorenz/Stream/Measured/Instrument.lean)
+also handles a fixed repeat nested in a scan.
+
+Moving charges out of the framing loop saved eight operations per input
+word but initially added ten to the setup. That would have increased
+the price of an empty or one-word request. [Constant propagation and
+dead assignment elimination](../Lorenz/Stream/Coalesce.lean) simplify
+the initial counter writes. The compiler [compares the two transport
+bills](../Lorenz/Owner/Change.lean) before selecting the alternative.
+If either work or scratch coverage is inconclusive it keeps the original.
+`changes_admitted` proves this preserves every funded transport grant.
+
+| Measured procedure | Transport steps before → after | Guest ceiling before → after | Wasm bytes before → after |
+|---|---:|---:|---:|
+| Frame, up to 4,096 | `26n + 181` → `18n + 179` | 221,535 → 188,765 | 1,825 → 1,806 |
+| Threshold crossings, up to 4,096 | `26n + 122` → `22n + 122` | 192,756 → 176,372 | 1,263 → 1,255 |
+| Varint, up to 2,048 | `158n + 116` → `150n + 116` | 405,744 → 389,360 | 1,540 → 1,525 |
+
+The first column of prices applies at each length `n`. The guest ceilings
+and sizes describe these particular builds. A new build still needs its
+own Wasm certificate. [The tests](../tests/owner_stream.py) include the
+two smaller procedures and check both kinds of denial.
+
 ## Inspect the wire
 
 ```sh

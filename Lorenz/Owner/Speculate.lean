@@ -1,4 +1,5 @@
 import Lorenz.Owner.Emission
+import Lorenz.Stream.Coalesce
 import Lorenz.Stream.Measured.Init
 import Lorenz.Stream.Measured.Same
 
@@ -15,9 +16,9 @@ open Loan.Measured (fetch slot tally Safe safeName safe_eval safeName_ne_tally s
 open Stream.Measured (init init_exits init_appends init_exec instrument instrument_exits
   instrument_exec safeName_ne_width)
 
-private structure Pass (q : Emission) (limit : Nat) where
+private structure Pass (q : Emission) (limit : Nat) (lift : Bool) where
   body : Stream.Block
-  measured : instrument q.func.body = some body
+  measured : instrument q.func.body lift = some body
   appends : body.appends = true
   closed : q.func.body.exits = false
   one : q.func.readers.length = 1
@@ -26,11 +27,11 @@ private structure Pass (q : Emission) (limit : Nat) where
   room : q.func.width q.limit < 2^32
   safe : ∀ e ∈ q.args, Safe e
 
-private def pass? (q : Emission) (limit : Nat) : Option (Pass q limit) := do
+private def pass? (q : Emission) (limit : Nat) (lift : Bool) : Option (Pass q limit lift) := do
   if h : q.func.body.exits = false ∧ q.func.readers.length = 1 ∧ limit ≤ q.limit ∧
       q.func.cost q.limit < 2^32 ∧ q.func.width q.limit < 2^32 ∧ q.args.all Safe then
     let ⟨closed,one,covered,clock,room,safe⟩ := h
-    match measured : instrument q.func.body with
+    match measured : instrument q.func.body lift with
     | none => none
     | some b =>
       if appends : b.appends then
@@ -38,21 +39,31 @@ private def pass? (q : Emission) (limit : Nat) : Option (Pass q limit) := do
       else none
   else none
 
-def speculate (q : Emission) (limit : Nat) : Option Stream.Block :=
-  (pass? q limit).map fun p => .seq (init q.func q.args) p.body
+private def setup (lift : Bool) (b : Stream.Block) :=
+  if lift then Stream.Prefix.optimize Stream.Prefix.coalesce b else b
 
-theorem speculate_appends {q : Emission} {limit : Nat} {code : Stream.Block}
-    (ok : q.speculate limit = some code) : code.appends = true := by
+private theorem setup_exec (lift : Bool) (b : Stream.Block) (rs : Stream.Readers) (s : Stream.Frame) :
+    exec rs (setup lift b) s = exec rs b s := by
+  unfold setup
+  split
+  · exact Stream.Prefix.optimize_exec _ Stream.Prefix.coalesce_ok _ _ _
+  · rfl
+
+def speculate (q : Emission) (limit : Nat) (lift : Bool) : Option Stream.Block :=
+  (pass? q limit lift).map fun p => setup lift (.seq (init q.func q.args) p.body)
+
+theorem speculate_appends {q : Emission} {limit : Nat} {code : Stream.Block} {lift : Bool}
+    (ok : q.speculate limit lift = some code) : code.appends = true := by
   obtain ⟨p,_,rfl⟩ := Option.map_eq_some_iff.mp ok
-  simp [Stream.Block.appends,init_appends,p.appends]
+  cases lift <;> simp [setup,Stream.Prefix.optimize_appends,Stream.Block.appends,init_appends,p.appends]
 
-theorem speculate_exits {q : Emission} {limit : Nat} {code : Stream.Block}
-    (ok : q.speculate limit = some code) : code.exits = false := by
+theorem speculate_exits {q : Emission} {limit : Nat} {code : Stream.Block} {lift : Bool}
+    (ok : q.speculate limit lift = some code) : code.exits = false := by
   obtain ⟨p,_,rfl⟩ := Option.map_eq_some_iff.mp ok
-  simp [Stream.Block.exits,init_exits,instrument_exits p.measured,p.closed]
+  cases lift <;> simp [setup,Stream.Prefix.optimize_exits,Stream.Block.exits,init_exits,instrument_exits p.measured,p.closed]
 
-theorem speculate_ok (q : Emission) {limit : Nat} {code : Stream.Block}
-    (ok : q.speculate limit = some code) (xs : List Word) (s : Stream.Frame)
+theorem speculate_ok (q : Emission) {limit : Nat} {code : Stream.Block} {lift : Bool}
+    (ok : q.speculate limit lift = some code) (xs : List Word) (s : Stream.Frame)
     (len : xs.length ≤ limit) (empty : fetch s.env = fun _ => 0)
     (input : s.env "len(input)" = BitVec.ofNat 32 xs.length) (live : s.stopped = false)
     (start : s.output = []) :
@@ -64,11 +75,13 @@ theorem speculate_ok (q : Emission) {limit : Nat} {code : Stream.Block}
   let args := q.words s.env
   let u := exec [xs] (init q.func q.args) s
   let t := exec [xs] p.body u
+  rw [setup_exec]
   simp only [exec_seq,init_exits,Bool.false_and,Bool.false_eq_true,ite_false]
   obtain ⟨vars,zero,blank,out,active,checkpoint,kept⟩ :=
     init_exec q.func q.args xs s p.one p.safe empty input live
   obtain ⟨emit,result,count,amount,running,mark,keep⟩ :=
     instrument_exec q.func p.measured p.closed xs args u (out.trans start) active vars zero blank
+      ((kept "len(input)" (by decide)).trans input)
   have same (k : String) (h : safeName k) : t.env k = s.env k :=
     (keep k (safeName_ne_tally h) (safeName_ne_width h) (safeName_ne_slot h)).trans (kept k h)
   have words_eq : q.words t.env = args :=
