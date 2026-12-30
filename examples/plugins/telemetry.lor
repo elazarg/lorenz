@@ -1,0 +1,9 @@
+use "ranges.lorlib";
+stream send16(mut array dst, array counts) steps infer {
+  for count in counts {
+    emit dst (count >> 8);
+    emit dst (count & 255);
+  }
+}
+
+plugin countInRanges upto (15744, 128, 128) then send16 accept 1 publish with quota(Calls);

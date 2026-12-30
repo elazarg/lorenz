@@ -637,8 +637,11 @@ plugin countInRanges upto (16000, 128, 128) publish with quota(Calls);
 Supply one unsigned word count per immutable reader, in signature
 order. Zero is allowed. Scalar arguments and the destination take no
 position in the tuple. For a single limit `upto 4096`, each reader
-can hold up to 4,096 words. Pipelines with `then` require a scalar
-limit for their common input stride.
+can hold up to 4,096 words. With `then`, list all external readers
+in stage order. Skip reader zero of each later stage. Its reservation
+comes from the preceding stage's width. For example, if the first
+stage takes a batch and the second takes its result and a policy,
+`upto (4096, 12)` reserves 4,096 batch words and 12 policy words.
 
 ```sh
 compact=examples/plugins/ranges-compact.lor
@@ -660,6 +663,57 @@ credit. A `price` or `--lengths` query reports the offending reader.
 The [proof](../Proofs/RangesBytes.lean) covers both the 4,096-word
 and compact layouts. The [tests](../tests/plugin_caps.py) exercise
 each region at capacity and reuse the instance with shorter data.
+
+### Publish an interval report on one page
+
+The [telemetry client](../examples/plugins/telemetry.lor) uses the
+same counter, then writes each count as two big-endian bytes. It
+accepts up to 15,744 sorted timestamps and 128 inclusive intervals.
+A reversed interval counts zero. Decreasing timestamps or unequal
+endpoint counts invalidate the whole report.
+
+```lorenz
+use "ranges.lorlib";
+
+stream send16(mut array dst, array counts) steps infer {
+  for count in counts {
+    emit dst (count >> 8);
+    emit dst (count & 255);
+  }
+}
+
+plugin countInRanges upto (15744, 128, 128) then send16 accept 1 publish with quota(Calls);
+```
+
+```sh
+telemetry=examples/plugins/telemetry.lor
+"$l" compile "$telemetry" "$dir/telemetry.wasm" --pages 1 --ops 500000 --allow Calls=1
+"$l" certify "$telemetry" "$dir/telemetry.wasm" --lengths 15744,128,128 --quote-json
+LORENZ="$l" node tools/plugin.mjs "$dir/telemetry.wasm" 0,1,2,2,2,9 \
+  --reader 2,0,5 --reader 3,0,4 288 21 1 1 --write "$dir/packet16" \
+  --certify "$telemetry" --pages 1 --ops 500000 --allow Calls=1
+od -An -tu1 "$dir/packet16"
+```
+
+The call offers `[0,3,0,1,0,0]` for counts 3, 1 and 0. One credit
+pays for the attempt, including a refusal. The host writes a byte
+per word. In guest memory each byte still occupies a 32-bit word.
+At full capacity the 16,000 input words, 128 private counts and
+256 output words occupy one page. The quote is 177,557 steps,
+16,384 cells and one source frame.
+
+| External capacities | Wasm pages | Certified guest instructions | Module bytes |
+| --- | ---: | ---: | ---: |
+| `15744` | 6 | 19,381,047 | 1,320 |
+| `(15744, 128, 128)` | 1 | 470,083 | 1,342 |
+
+The larger deployment must also handle 15,744 intervals. Both use
+the same stages and source pricing. The [application proof](../Proofs/Telemetry.lean)
+uses the timestamp limit to show no count can overflow 16 bits.
+The [binary proof](../Proofs/TelemetryBytes.lean) connects that result
+to the selected module. The [tests](../tests/plugin_telemetry.py)
+cover a full page, shorter requests on the same instance, exhausted
+credits and a host that refuses to overwrite an existing file.
 
 ## Update pending output
 
@@ -1316,10 +1370,12 @@ the payout example.
 Each reader starts at four times the sum of all preceding capacities
 in the fixed, exported `memory`. Scratch follows the last reservation.
 For a common limit, reader `i` starts at byte `4 * i * limit`, counting
-from zero, and scratch starts at `4 * k * limit`. With multiple passes, the immutable i32 global `scratch` gives the byte
-offset of final output. Interpret it as unsigned. The first buffer
-accommodates the input stride and the largest odd-numbered output.
-The second buffer fits the largest even-numbered output. Only the initialized reader prefixes
+from zero, and scratch starts at `4 * k * limit`. With multiple passes,
+the immutable i32 global `scratch` gives the byte offset of final output.
+Interpret it as unsigned. The two buffers fit the largest odd-numbered
+and even-numbered outputs respectively. The scalar layout also reserves
+at least one input stride for the first buffer. With a tuple either
+buffer can have zero width. Only the initialized reader prefixes
 and the required scratch count toward the source reservation. The target
 page bill covers every reserved region in full. The only import
 is `lorenz.publish(byteOffset,wordCount) -> i32`. A zero reply refuses.

@@ -7,6 +7,7 @@ import Proofs.HistogramBytes
 import Proofs.DeltaBytes
 import Proofs.TopKBytes
 import Proofs.CountTopK
+import Proofs.TelemetryBytes
 import Proofs.FramedPayout
 import Proofs.ReturnPayout
 import Proofs.FramedHistogram
@@ -232,6 +233,7 @@ private def checkPipeline {src bytes cap} (r : Pipeline.Replay src bytes cap) : 
 
 private def framed : IO Unit := do
   checkPipeline Library.CountTopK.deployed
+  checkPipeline Library.Telemetry.deployed
   checkPipeline Library.FramedHistogram.deployed
   checkPipeline Library.ReturnPayout.deployed
   checkChain Library.GatherFrame.deployed
