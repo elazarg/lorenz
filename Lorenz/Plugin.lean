@@ -8,3 +8,5 @@ import Lorenz.Plugin.Substitution
 import Lorenz.Plugin.Search
 import Lorenz.Plugin.Chain.Relink
 import Lorenz.Plugin.Chain.Replay
+import Lorenz.Plugin.Pipeline.Two
+import Lorenz.Plugin.Pipeline.Compare

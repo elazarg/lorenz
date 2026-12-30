@@ -1,0 +1,45 @@
+import Lorenz.Plugin.Pipeline.Usage
+import Lorenz.Plugin.Chain.Usage
+
+/-! The two-stage specialization preserves admission, settlement and
+realized source usage for every budget and host response. -/
+namespace Lorenz.Plugin.Pipeline
+open Scalar
+
+variable (c : Chain) (rs : Stream.Readers) (args : List Word) (b : Budget) (calls : Nat)
+  (host : List Word → Bool)
+
+theorem quote_two (ns : List Nat) :
+    (more c.first (.last c.last)).quote ns = c.quote ns := by
+  simp [quote,amounts,stages,Chain.quote,Chain.cut,Nat.add_assoc]
+  omega
+
+theorem admitted_two (ns : List Nat) (b : Budget) :
+    (more c.first (.last c.last)).admitted ns b = c.admitted ns b := by
+  rw [admitted,quote_two]
+  rfl
+
+theorem run_two :
+    (more c.first (.last c.last)).run rs args b calls host = c.run rs args b calls host := by
+  rw [run,publication,admitted_two,Chain.run_publication]
+  rfl
+
+private theorem fees (flag : Word) (credits : Nat) :
+    1 + (if flag != 0 then (if 0 < credits then 2 else 1) else 0) =
+    (if flag = 0 then 1 else if 0 < credits then 3 else 2) := by
+  by_cases h : flag = 0#32 <;> simp [h] <;> split <;> rfl
+
+theorem usage_two :
+    (more c.first (.last c.last)).usage rs args b calls = c.usage rs args b calls := by
+  simp only [usage,Chain.usage,admitted_two,passes,Chain.cut,Chain.splitAt]
+  split
+  · split
+    · rw [Usage.seq_assoc,Usage.tick_seq]
+      rfl
+    · simp only [Nat.add_assoc,Usage.seq_assoc,Usage.tick_seq]
+      -- The two implementations group the final test with different fees.
+      congr 6
+      exact fees _ _
+  · rfl
+
+end Lorenz.Plugin.Pipeline

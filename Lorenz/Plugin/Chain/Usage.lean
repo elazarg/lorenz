@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Chain.Entry
+import Lorenz.Plugin.Pipeline.Mono
 
 /-!
 # Source usage of a two-pass chain
@@ -7,33 +8,6 @@ The two dispatches reuse one frame. The input regions and the first
 pass's scratch stay live through the second pass. A failed first pass
 skips the second pass and leaves the call credit untouched.
 -/
-namespace Lorenz.Stream
-
-/-- Raising only the intermediate length is safe for uniform bills
-and for polynomials in individual reader lengths. -/
-theorem amount_cons_mono (bill : Loan.Bound) (detail : Option Rates) (ns : List Nat)
-    {m n : Nat} (h : m ≤ n) :
-    amount bill detail (m :: ns) ≤ amount bill detail (n :: ns) := by
-  cases detail with
-  | none =>
-    exact bill.mono (Nat.max_le.mpr ⟨Nat.le_trans h (Nat.le_max_left ..), Nat.le_max_right ..⟩)
-  | some rates =>
-    unfold amount Rates.atLengths
-    apply Rates.eval_mono
-    intro i
-    cases i with
-    | zero => exact h
-    | succ => exact Nat.le_refl _
-
-theorem Func.costAt_cons_mono (f : Func) (ns : List Nat) {m n : Nat} (h : m ≤ n) :
-    f.costAt (m :: ns) ≤ f.costAt (n :: ns) :=
-  amount_cons_mono f.work.bill f.stepRates ns h
-
-theorem Func.widthAt_cons_mono (f : Func) (ns : List Nat) {m n : Nat} (h : m ≤ n) :
-    f.widthAt (m :: ns) ≤ f.widthAt (n :: ns) :=
-  amount_cons_mono f.output.bill f.widthRates ns h
-
-end Lorenz.Stream
 
 namespace Lorenz.Plugin.Chain
 open Scalar
