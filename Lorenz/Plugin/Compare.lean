@@ -12,7 +12,7 @@ def Compare.fits (b : Stream.Block) : Bool := (Stream.Identity.bindings? b).isSo
 
 private def recognize (e : Entry) : Except String (Scan e.provider) := do
   let some q := read? e.provider
-    | throw s!"cannot prove matching offers for '{e.provider.name}', expected one forward scan with at most one emission per visit"
+    | throw s!"cannot prove matching offers for '{e.provider.name}', stream bodies differ after renaming and the visit comparison needs one forward scan with at most one emission per visit"
   return q
 
 /-- The two signatures may rename every slot, including the binder. -/
