@@ -57,7 +57,7 @@ def provider : Stream.Func where
   params := f.params
   returnsWord := false
   body := p.edit.pass p.key
-  work := {
+  work := .structural _ _ _ {
     bill := f.quote.bill.plus (.mul (.lit 2) .size)
     valid := fun n => by
       rw [p.edit.pass_work, Bound.eval_plus, ← p.shape]

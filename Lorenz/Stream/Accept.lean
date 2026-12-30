@@ -60,14 +60,13 @@ private theorem bill_eval (f : Func) (e : Expr) (n : Nat) :
     simp only [Rates.uniform_eval, Rates.eval_plus, Rates.eval_lit]
     rw [← Rates.uniform_eval, q.same]
 
-private def work (f : Func) (e : Expr) : Loan.Quote ((appendTest f.body e).bound true).bound where
+private def work (f : Func) (e : Expr) : Work f.readers f.params (appendTest f.body e) where
   bill := bill f e
-  valid n := by
-    have h := f.work.valid n
-    rw [Formula.bound_eval] at h
-    rw [bill_eval, Formula.bound_eval]
-    simpa [appendTest, Block.bound, Formula.eval, Formula.lit, Act.cost, Func.cost] using
-      Nat.add_le_add_right h (e.cost + 1)
+  valid rs args n h := by
+    rw [bill_eval, ← Usage.tick_seq]
+    let r := f.pass rs args
+    have test := (Valid.step (.assign "$result" e)).guarded f.body.exits
+    exact Usage.seq_mono (f.work.valid rs args n h) (test r.1 (r.2.cells.remaining 0)).1
 
 private def steps (f : Func) (e : Expr) :
     Option (RateQuote (appendTest f.body e) true f.readers.length (work f e).bill) :=

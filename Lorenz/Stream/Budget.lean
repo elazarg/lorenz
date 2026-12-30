@@ -104,10 +104,10 @@ private def uniform {b work arity p} (q : Checked b work arity p) :
     rw [Formula.bound_eval, Block.bound_priceAt, Rates.uniform_eval]
     exact q.covers _
 
-def steps (fn : String) (readers : List String) (body : Block) (policy : StepPolicy Ceiling) :
-    Except String ((q : Loan.Quote (body.bound true).bound) ×
+def steps (fn : String) (readers params : List String) (body : Block) (policy : StepPolicy Ceiling) :
+    Except String ((q : Work readers params body) ×
       Option (RateQuote body true readers.length q.bill)) := do
-  let inferred := Loan.Quote.exact (body.bound true).bound
+  let inferred := Work.structural readers params body
   match policy with
   | .infer => return ⟨inferred, none⟩
   | .check (.common b) | .publish (.common b) =>
@@ -118,7 +118,8 @@ def steps (fn : String) (readers : List String) (body : Block) (policy : StepPol
   | .check (.readers p) | .publish (.readers p) =>
     let proof ← check fn readers body true p
     if let .publish _ := policy then
-      return ⟨uniform proof, some ⟨p,proof.inRange,rfl,proof.covers⟩⟩
+      return ⟨Work.structural readers params body (uniform proof),
+        some ⟨p,proof.inRange,rfl,proof.covers⟩⟩
     return ⟨inferred, none⟩
 
 /-- A width estimate may have fewer scan multipliers than the original

@@ -300,6 +300,18 @@ def Frame.start (readers params : List String) (rs : Readers) (args : List Word)
   let sizes := (readers.zip rs).map fun (key,xs) => ("len(" ++ key ++ ")", BitVec.ofNat 32 xs.length)
   { vars := params.zip args ++ sizes }
 
+/-- A uniform step price covers the actual pass from the declared inputs.
+Its proof may exploit facts about the initial frame and the visits reached. -/
+structure Work (readers params : List String) (body : Block) where
+  bill : Loan.Bound
+  valid : ∀ rs args n, (∀ xs ∈ rs, xs.length ≤ n) →
+    ((body.code rs).run sem (Frame.start readers params rs args) 0).2.Le (.tick (bill.eval n))
+
+def Work.publish {rs ps b} (w : Work rs ps b) (target : Loan.Bound)
+    (ok : w.bill.fits target = true) : Work rs ps b :=
+  ⟨target, fun inputs args n h =>
+    (w.valid inputs args n h).trans (Usage.tick_mono (Loan.Bound.fits_sound ok n))⟩
+
 /-- `phi[u]` is saved capacity when the tracked word `key` equals `u` at a
 visit boundary. Each visit adds `rate` slots. For a pair decoder the table
 `[0, 4]` with rate four saves four slots while waiting for the second word. -/
@@ -384,7 +396,7 @@ structure Func where
   params : List String
   returnsWord : Bool
   body : Block
-  work : Loan.Quote (body.bound true).bound
+  work : Work readers params body
   output : Width readers params body
   bySteps : Option (RateQuote body true readers.length work.bill) := none
   byWidth : Option (RateQuote body false readers.length output.bill) := none

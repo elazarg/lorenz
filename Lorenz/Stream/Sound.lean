@@ -168,11 +168,18 @@ theorem Block.valid (b : Block) (rs : Readers) (n : Nat)
   rw [bound_priceAt, bound_priceAt]
   exact b.validFor rs _ (fun i => length_readAt rs i n h)
 
+/-- Lift a quote for the full structural schedule to a proof about the pass. -/
+def Work.structural (readers params : List String) (body : Block)
+    (q : Loan.Quote (body.bound true).bound := .exact _) : Work readers params body where
+  bill := q.bill
+  valid rs args n h :=
+    (body.valid rs n h (Frame.start readers params rs args) 0).1.trans
+      (Usage.tick_mono (by simpa only [Formula.bound_eval] using q.valid n))
+
 theorem Func.work_bounded (f : Func) (readers : Readers) (args : List Word) (n : Nat)
     (h : ∀ xs ∈ readers, xs.length ≤ n) :
     (f.pass readers args).2.Le (.tick (f.cost n)) :=
-  (f.body.valid readers n h (f.start readers args) 0).1.trans
-    (Usage.tick_mono (by simpa only [Func.cost, Formula.bound_eval] using f.work.valid n))
+  f.work.valid readers args n h
 
 /-- An arbitrary collection of reader lengths fits the reservation
 obtained by setting each length to a common ceiling. -/

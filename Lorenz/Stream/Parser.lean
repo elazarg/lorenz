@@ -191,7 +191,7 @@ def parseFunc (helpers : List Helper) : Parser Func := do
   else pure none
   let sizes := readers.map fun r => "len(" ++ r ++ ")"
   let body ← block 16 { helpers, target, readers, names := params ++ sizes } returnsWord .braced
-  let ⟨work,bySteps⟩ ← Budget.steps fn readers body policy
+  let ⟨work,bySteps⟩ ← Budget.steps fn readers params body policy
   let ⟨output,byWidth⟩ ← Budget.width fn readers params body width
   return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth⟩
 
