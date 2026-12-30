@@ -1,0 +1,86 @@
+{
+  "accepted": 0,
+  "guests": {
+    "adler": {
+      "training": 141826,
+      "work": 283652,
+      "max": 35627
+    },
+    "crc": {
+      "training": 146450,
+      "work": 292900,
+      "max": 36478
+    },
+    "length": {
+      "training": 682892,
+      "work": 1387956,
+      "max": 229386
+    },
+    "valid": {
+      "training": 544667,
+      "work": 715586,
+      "max": 163819
+    },
+    "request": {
+      "training": 217055,
+      "work": 473891,
+      "max": 58480
+    },
+    "response": {
+      "training": 216286,
+      "work": 477132,
+      "max": 58787
+    },
+    "json_array": {
+      "training": 946860,
+      "work": 2194590,
+      "max": 409620
+    },
+    "compress": {
+      "training": 130364,
+      "work": 530272,
+      "max": 153415
+    },
+    "find": {
+      "training": 39164,
+      "work": 109903,
+      "max": 25696
+    },
+    "bounded": {
+      "training": 39206,
+      "work": 109987,
+      "max": 25699
+    }
+  },
+  "all": {
+    "calls": 280,
+    "budget": 3104770,
+    "proof": {
+      "completed": 0,
+      "skipped": 280,
+      "cutoffs": 0,
+      "discarded": 0,
+      "useful": 0,
+      "idle": 3104770
+    },
+    "fuel": {
+      "completed": 128,
+      "skipped": 151,
+      "cutoffs": 1,
+      "discarded": 106035,
+      "useful": 2998735,
+      "idle": 0
+    },
+    "measured": {
+      "completed": 132,
+      "skipped": 120,
+      "cutoffs": 28,
+      "discarded": 334924,
+      "useful": 2769567,
+      "idle": 279
+    }
+  },
+  "subset": null,
+  "stopForCoverage": true,
+  "stopForFuel": true
+}
