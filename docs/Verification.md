@@ -163,6 +163,20 @@ module under the requested limits. Search gives no optimality guarantee.
 | [`--word FN --sweep PARAM COUNT`](Compiler.md#budget-several-calls-to-one-word-function) | [`Sweep.checked`](../Lorenz/Wasm/Sweep.lean) covers the whole sequence using one operation balance, including each refund. `least_ops` and `refused_iff` cover the checked candidate list. [A complete price query](../Proofs/BatchQuoteSweep.lean) returns the proved account for any certified implementation. The shipped quote needs at most 576 guest operations. |
 | Open `--word FN` | [`Wasm.Kernel.paid`](../Lorenz/Wasm/WordCheck.lean) connects a call funded at the source price to the same result in the module for arbitrary arguments. `feedback` can tighten the published upper bound using the decoded result range. A cheaper target leaves the source price unchanged. |
 
+An [experimental checker](../Lorenz/Wasm/Ceiling/Certificate.lean)
+also takes ordinary integer Wasm modules without a source plan.
+`Ceiling.Certified.prefix` bounds every finite execution prefix of
+`run` with a given maximum first argument. The remaining arguments
+are arbitrary. The [model](../Lorenz/Wasm/Ceiling/Semantics.lean)
+allows arbitrary loads, global reads and callback replies and charges
+an instruction even if it traps. [The proof rule](../Lorenz/Wasm/Ceiling/Check.lean)
+checks the budget left at each proposed control point. A
+[nonterminating guest](../Proofs/CeilingReader.lean) has no finite
+certificate, even at length zero. This needs ordinary Wasm validation
+and assumes agreement of the [decoder](../Lorenz/Wasm/Ceiling/Decode.lean)
+and instruction model with the engine. It proves no memory discipline,
+useful result or bound on host work or re-entry.
+
 For a direct plugin with publication imports, [the reader](../Lorenz/Plugin/Read.lean)
 also checks a [second decoding](../Lorenz/Wasm/PrefixDecode.lean)
 of the admission instructions. The decoder resolves the exported function
