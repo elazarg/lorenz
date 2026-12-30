@@ -177,6 +177,13 @@ and assumes agreement of the [decoder](../Lorenz/Wasm/Ceiling/Decode.lean)
 and instruction model with the engine. It proves no memory discipline,
 useful result or bound on host work or re-entry.
 
+[Three literal examples](../Proofs/CeilingExamples.lean) from clang
+are checked by the regular Lean build. The [standalone experiment](../experiments/compiler/ceilings/README.md)
+can also search for a proof using Z3. Lean checks every transfer even
+when the proposal comes from a saved file. The deployment ceilings
+and the [experimental tables per length](../experiments/review/ceilings/RESULTS.md)
+have different evidence.
+
 For a direct plugin with publication imports, [the reader](../Lorenz/Plugin/Read.lean)
 also checks a [second decoding](../Lorenz/Wasm/PrefixDecode.lean)
 of the admission instructions. The decoder resolves the exported function

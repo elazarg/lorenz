@@ -23,7 +23,7 @@ one binary. This changed our engineering priority. It gives us no
 general result about C or human demand.
 
 The comparison used experimental analyzers. A separate
-[proof on literal module bytes](../Lorenz/Wasm/Ceiling/Certificate.lean)
+[proof on literal module bytes](../experiments/compiler/ceilings/README.md)
 lets a solver propose how many instructions to leave at the next loop.
 Lean checks that every path pays the next balance. Even a refusal,
 a trap or an interrupted host call consumes instructions. A bound
