@@ -1,6 +1,6 @@
 # Which guarantees survive composition?
 
-Results of the [review plan](PLAN.md) through `8ef15f5`. The main design
+Results of the [review plan](PLAN.md) through `dc926f7`. The main design
 change was to separate **the result a client promises** from the account
 of **everything released while producing it**. The main change in deployment
 was to admit inputs the compiler has never seen. A small binary for a
@@ -50,6 +50,69 @@ At 8,191 bytes, [the replay](locals.py) used 7.71 CPU seconds before and
 0.13 after keeping one value per slot, with the same 639,002 guest
 operations. These are observations from one run. [The formal bound](../../Lorenz/Plugin/Locals.lean)
 is on the number of retained bindings.
+
+## What authorizes the next effect?
+
+[Framed payout](../../examples/plugins/framed-payout.lor) receives a wire
+image, a separate policy table and an expected total. A good frame supplies
+a payment batch to a second provider. Only the final report can trigger a
+callback. Both stages use ordinary loops over data arriving
+after compilation. Neither has to trust a count supplied by the caller.
+
+The [comparison](pipeline/README.md) checks 15,118 requests across nine
+configurations. Joining two single-pass modules in host code made two
+callbacks on success and one even when policy rejected the batch.
+A single wrapper with private helpers reduced these to one and zero.
+On the measured valid inputs it took two additional guest instructions
+compared with host chaining. The intermediate is still in exported memory.
+
+For wire `[7,10,8,5,7,3,0,1]`, policy `[7,20,8,5]` and total 18, a grant
+of 2,064 steps, 28 cells and a frame admits all four builds. With both
+original providers the report `[7,13,8,5]` takes 623
+steps and 22 cells. The same reserved cells can be lent out again after
+the call. The [external execution](../compiler/talos/README.md) shows why
+target limits need a separate check on every swap.
+
+| Decoder | Payout | Bytes | Guest operations on sample | Bound at (8,4) | Control depth |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original | Original | 845 | 1,343 | 3,842 | 7 |
+| Original | Replacement | 853 | 1,136 | 3,838 | 8 |
+| Replacement | Original | 845 | 1,369 | 3,826 | 7 |
+| Replacement | Replacement | 853 | 1,162 | 3,822 | 8 |
+
+[Lean](../../Proofs/FramedPayout.lean) checks the same source client with
+all four pairs of providers. The proof relates the four exact binaries to
+one mathematical decision on every representable input, allowance and
+Boolean host reply. It requires initialized input prefixes only on
+admission. It covers the ordered report, the first cap per payee, conservation
+of the natural total, denial and the single credit spent on attempted
+publication. A compatible price alone does not establish any of those
+data properties. [An echo decoder](pipeline/RESERVATIONS.md) passes the
+price check and changes the reported payments.
+
+Three decisions follow from exercising the boundary.
+
+* **Keep admission up front.** Pricing the consumer at the producer's
+  declared width is conservative. With steps alone constrained, a perfect
+  prediction of the actual length recovered 44 of 96 valid payout requests.
+  With steps and cells constrained together, it recovered five. Testing
+  after the first pass recovered the same five and left 32 paid shortfalls.
+  [The alternatives](pipeline/RESERVATIONS.md) are simulations. The cases
+  are deliberately varied stress tests, with no traffic frequencies assumed.
+* **Make acceptance a client decision.** A library gather returns its
+  miss count. A framer returns its input length. Treating both words as
+  permissions suppresses all complete selections and can authorize partial
+  ones. The [new client](../../examples/plugins/gather-frame.lor) tests
+  the first count for zero and accepts every framed result, at six extra
+  steps and no extra scratch. The [proof](../../Proofs/GatherFrame.lean)
+  covers empty selections, repeated indexes, missing entries and the
+  length limit needed to exclude counter wraparound.
+* **Retain the prices the host checked.** A [queue](../../tests/plugin_quote.mjs)
+  can reserve source steps, guest instructions and call credits from one
+  immutable quote. Two invalid inputs can have identical replies and
+  different costs. A source denial spends no steps, yet its guest executes
+  the gate. The [three denial bounds](../../Lorenz/Plugin/Denial.lean)
+  depend on which resource runs short first.
 
 ## Client evidence
 
@@ -134,6 +197,8 @@ python3 -B "$review/locals.py"
 python3 -B "$review/reuse.py"
 python3 -B "$review/distance.py"
 python3 -B "$review/economy.py"
+python3 -B "$review/pipeline/check.py"
+python3 -B "$review/pipeline/reservations.py"
 ```
 
 Pass `--baseline-only --lorenz PATH` to `scope.py` and `publication.py`
