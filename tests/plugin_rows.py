@@ -5,9 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import source
+from plugin_chain import compare as compare_single
 from plugin_meter import MASK, Module
+from plugin_readers import compile_checked
 from plugin_values import APP, LIB, LIMITS, SAMPLE, compare
-from plugins import EX, WABT, expect, invoke, report
+from plugins import EX, NODE, WABT, engine, expect, invoke, report
 
 ROWS = EX / "allowance-rows.lor"
 PROVIDER = ROWS.with_suffix(".lorlib")
@@ -111,6 +113,92 @@ def paired(folder):
         invoke("check", path, reject=True)
 
 
+ACCESS = """stream touch(mut array dst {payee,total,limit}, array batch {payee,amount},
+             word i) returns word steps infer {
+  emit dst {payee = 7, total = 5, limit = 8};
+  emit dst {payee = 9, total = 10, limit = 12};
+  let amount = 0;
+  let hit = i;
+  if index x = i in batch.amount {
+    set amount = x;
+    if index k = i in batch.payee { set amount = amount + k; }
+  } else { set amount = 99; }
+  update dst[hit].total as old = old + amount + hit into hit;
+  emit dst {payee = i, total = amount, limit = hit};
+  return 1;
+}
+plugin touch upto 8 publish with quota(Calls);
+"""
+
+
+def field_access(folder):
+    src, wasm = folder / "touch.lor", folder / "touch.wasm"
+    for old, new, why in [
+            ("in batch.amount", "in batch", "requires a field name"),
+            ("in batch.amount", "in batch.other", "unknown field"),
+            ("batch {payee,amount}", "batch", "no named fields"),
+            ("dst[hit].total", "dst[hit]", "requires a field name"),
+            ("dst[hit].total", "dst[hit].amount", "unknown field"),
+            ("as old", "as amount", "duplicate stream name"),
+            ("into hit", "into i", "not writable"),
+            ("set amount = 99", "set amount = x", "unknown word"),
+            ("limit = hit", "limit = old", "unknown word")]:
+        src.write_text(ACCESS.replace(old, new))
+        expect(why, invoke("check", src, reject=True))
+
+    # Each nontrivial ordinal adds two steps once. Sharing the result
+    # between the overflow test and address calculation avoids a second charge.
+    src.write_text(ACCESS.replace("dst[hit]", "dst[hit + 1]").replace("index x = i", "index x = i + 1"))
+    expect("steps<=94", invoke("price", src, 6))
+
+    src.write_text(ACCESS)
+    meter, bill = compile_checked(src, wasm, 1, limit=8)
+    rows, replies = [], []
+    # 2*i + 1 wraps to 1 and 3*i + 1 wraps to 0 or 2 on the large
+    # ordinals below. A miss must not touch either array.
+    for xs, i in [([], 0), ([11, 12, 13], 0)] + [
+            ([11, 12, 13, 14, 15, 16], n)
+            for n in (0, 1, 2, 3, 0x80000000, 0x55555555, 0xaaaaaaab, MASK)]:
+        valid = len(xs) % 2 == 0
+        found = valid and 2*i < len(xs)
+        amount = sum(xs[2*i:2*i+2]) if found else 99
+        out = [7, 5, 8, 9, 10, 12, i, amount, int(i < 2)]
+        reads = [(0, 8*i + 4), (0, 8*i)] if found else []
+        if valid and i < 2:
+            out[3*i+1] += amount + i
+            reads.append((-1, 4*(8 + 3*i + 1)))
+        for r, seen in compare_single(src, wasm, (), meter, bill, rows, replies, [xs], [i],
+                                      (90, len(xs)+9, None), out if valid else None,
+                                      full=i == 1, pending=True):
+            assert seen == reads and r.stores == (9 + int(i < 2) if valid else 0)
+    if NODE:
+        assert engine(wasm, rows) == replies
+
+    # An odd position still refers to the containing pair. A large shift
+    # gives zero. Both bounds and the masked update fit without a guard.
+    for shift, cost, total, amount in [(1, 70, 40, 27), (MASK, 74, 36, 23)]:
+        src.write_text(ACCESS.replace("= i in batch", f"= i >> {shift} in batch")
+                             .replace("dst[hit]", "dst[hit & 1]"))
+        expect(f"steps<={cost}", invoke("price", src, 6))
+        expect(f"sent=[7,5,8,9,{total},12,3,{amount},1]",
+               invoke("trace", src, "11,12,13,14,15,16", cost, 15, 1, 1, 3))
+
+    # Literal and bounded ordinals compile to the same bytes as word indices.
+    for n, (ordinal, index) in enumerate([("1", "4"), ("hit & 255", "(hit & 255) * 3 + 1")]):
+        field = f"dst[{ordinal}].total"
+        src.write_text(ACCESS.replace("dst[hit].total", field))
+        named = folder / f"named-{n}.wasm"
+        invoke("compile", src, named)
+        flat = src.read_text().replace("dst {payee,total,limit}", "dst").replace(field, f"dst[{index}]")
+        for a, b, c in [(7, 5, 8), (9, 10, 12), ("i", "amount", "hit")]:
+            flat = flat.replace(f"emit dst {{payee = {a}, total = {b}, limit = {c}}};",
+                                f"emit dst {a}; emit dst {b}; emit dst {c};")
+        src.write_text(flat)
+        raw = folder / f"flat-{n}.wasm"
+        invoke("compile", src, raw)
+        assert named.read_bytes() == raw.read_bytes()
+
+
 def syntax(folder):
     decl = folder / "syntax.lorlib"
     simple = """export collect;
@@ -168,6 +256,7 @@ if __name__ == "__main__":
     source.CLI = parser.parse_args().lorenz.resolve()
     with TemporaryDirectory() as tmp:
         syntax(Path(tmp))
+        field_access(Path(tmp))
         paired(Path(tmp))
         payments(Path(tmp))
-    print("Checked ordered record views, grouped output, entry guards and nested record prices")
+    print("Checked record fields, pending updates, grouped output, entry guards and nested record prices")

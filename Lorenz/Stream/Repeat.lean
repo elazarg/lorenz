@@ -121,11 +121,13 @@ private def tracked (key : String) (inv : Env → Sink → α → Prop)
 /-- The invariant ignores the private local and the body preserves it.
 The initial count is sampled before the first visit, even for a body
 that overwrites all the words used to compute that count. -/
-theorem repeated (h : Repeats rs b inv step) (e : Expr) (key : String)
+theorem countdown (h : Repeats rs b inv step) (e : Expr) (key : String)
     (hide : ∀ (s : Frame) x v, inv s.env s.sink v → inv (s.write key x).env s.sink v)
     (keep : ∀ s, s.stopped = false → (exec rs b s).env key = s.env key)
-    (f : Frame) {a : α} (live : f.stopped = false) (init : inv f.env f.sink a) :
-    let out := exec rs (.repeatWord key e b) f
+    (f : Frame) {a : α} (live : f.stopped = false) (init : inv f.env f.sink a)
+    {fuel : Nat} (fit : (e.eval f.env).toNat ≤ fuel) :
+    let out := exec rs (.seq (.step (.assign key e))
+      (.scan (.times fuel) (.seq (.step (.countDown key)) b))) f
     inv out.env out.sink (repeatUntil step (e.eval f.env).toNat a) ∧
       out.cursors = f.cursors ∧ out.stopped = false := by
   have one : Repeats rs (.seq (.step (.countDown key)) b) (tracked key inv) (ticking step) := by
@@ -141,17 +143,26 @@ theorem repeated (h : Repeats rs b inv step) (e : Expr) (key : String)
       simp only [exec_seq, exec_step, Act.apply, Block.exits, z, ite_false, ticking,
         stopped_write, alive, Bool.and_false, Bool.false_eq_true]
       exact ⟨⟨key_eq,next.1⟩,next.2⟩
+  let w := e.eval f.env
+  have start : tracked key inv (f.write key w).env (f.write key w).sink (w,a) :=
+    ⟨by simp [Frame.env_write], hide _ _ _ init⟩
+  have result := times one fuel (f.write key w) live start
+  have post := result.1.2
+  rw [ticks _ _ _ _ fit] at post
+  rw [exec_seq]
+  exact ⟨post,result.2⟩
+
+theorem repeated (h : Repeats rs b inv step) (e : Expr) (key : String)
+    (hide : ∀ (s : Frame) x v, inv s.env s.sink v → inv (s.write key x).env s.sink v)
+    (keep : ∀ s, s.stopped = false → (exec rs b s).env key = s.env key)
+    (f : Frame) {a : α} (live : f.stopped = false) (init : inv f.env f.sink a) :
+    let out := exec rs (.repeatWord key e b) f
+    inv out.env out.sink (repeatUntil step (e.eval f.env).toNat a) ∧
+      out.cursors = f.cursors ∧ out.stopped = false := by
   unfold Block.repeatWord
   split
   · exact times h _ f live init
-  · let w := e.eval f.env
-    have start : tracked key inv (f.write key w).env (f.write key w).sink (w,a) :=
-      ⟨by simp [Frame.env_write], hide _ _ _ init⟩
-    have result := times one (min e.upper Scalar.largest) (f.write key w) live start
-    have post := result.1.2
-    rw [ticks _ _ _ _ (repeat_limit e f.env)] at post
-    rw [exec_seq]
-    exact ⟨post,result.2⟩
+  · exact countdown h e key hide keep f live init (repeat_limit e f.env)
 
 private theorem copies (x : Word) (n : Nat) (ws : List Word) :
     repeatUntil (fun ys => (x :: ys,false)) n ws = List.replicate n x ++ ws := by

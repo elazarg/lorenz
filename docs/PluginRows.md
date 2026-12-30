@@ -20,7 +20,8 @@ plugin rgba upto 28086 publish with quota(Calls);
 
 Give each record 1 to 64 distinct fields. A record loop scans one
 reader forward. You can nest scans and use `break`. Record readers
-do not support reverse scans, limits, paired scans or indexed reads.
+support indexed field reads. Reverse, limited and paired scans still
+require unlabeled readers.
 
 ## Check the shape and price
 
@@ -72,7 +73,8 @@ read-only within the loop. The provider compares record numbers to
 group repeated payees in first-appearance order.
 
 Declare `mut array dst {payee,total,limit}` and supply every label in
-that order in each `emit`. Record outputs cannot use `finish` or `update`.
+that order in each `emit`. A record output can update one field at a
+time. It cannot use `finish`.
 
 ```v
 emit dst {payee = p.payee, total = total, limit = 0};
@@ -107,3 +109,42 @@ match. A [replacement](PluginReplacement.md) may rename array parameters
 and add labels to an unlabeled interface, as the last command does.
 It must preserve every declared field and its position. A numeric
 lookup must still use the declared record width as its stride.
+
+## Read and update an individual field
+
+This stream copies each payment, then deducts a fee from one payment
+if the amount covers it. Both uses of `i` refer to a zero-based record
+number. For `i = 1`, the amount and total are at word offset 3.
+
+```v
+stream deduct(mut array dst {payee,total}, array batch {payee,amount},
+              word i, word fee) returns word steps infer {
+  for p in batch { emit dst {payee = p.payee, total = p.amount}; }
+  let hit = 0;
+  if index x = i in batch.amount {
+    if x >= fee { update dst[i].total as old = old - fee into hit; }
+  }
+  return hit;
+}
+
+plugin deduct upto 512 publish with quota(Calls);
+```
+
+With input `[2,9,3,12]`, `i = 1` and `fee = 4`, the result is
+`[2,9,3,8]`. The quote for four input words is 86 steps and eight cells.
+
+The read binds `x` only in its success arm. A miss takes the optional
+`else` arm. The update binds `old` only in the replacement expression.
+A [pending output](Stream.md#pending-output) hit changes that field and sets
+`hit` to 1. A miss leaves the output alone and sets `hit` to 0.
+Here a missing payment or insufficient amount prevents publication.
+
+For a labeled array the field name is required. Each operation evaluates
+its ordinal once. If multiplying by the record width and adding the field
+offset would exceed `0xffffffff`, the operation misses before accessing
+memory. The ordinal expression itself still uses wrapping word arithmetic.
+A literal ordinal such as `dst[1].total` compiles directly to a word offset.
+For bounded ordinals the checker can omit the overflow test. For example,
+`pos >> 1` always fits a two-word record address, including its second
+field. An arbitrary word parameter still needs the check even when the
+plugin accepts only short arrays.

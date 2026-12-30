@@ -123,9 +123,9 @@ function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names
           } else literal = leb(true)
           depths.push(1)
         } else {
-          // A row price divides by its literal stride. Never copy a
-          // potentially trapping division into the admission function.
-          const divide = op === 0x6e && divisor > 0 && divisor <= 2 ** 30
+          // i32.const is signed LEB. div_u treats every nonzero i32
+          // literal as a positive stride, including those above 2^31-1.
+          const divide = op === 0x6e && divisor >= -(2 ** 31) && divisor < 2 ** 31 && divisor !== 0
           require((op === 0x49 || op === 0x6a || op === 0x6c || divide) && depths.length >= 2)
           depths.push(1 + Math.max(depths.pop(), depths.pop()))
         }

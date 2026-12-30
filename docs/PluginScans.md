@@ -192,6 +192,32 @@ price when the proof fails. A declared `budget steps` can still use
 that price. Pin the budget if the exact admission threshold matters
 across builds. A changed inferred price also changes the Wasm gate.
 
+### Repeat once per complete record
+
+If the count is a reader length divided by a positive word literal,
+the [checker](../Lorenz/Stream/RepeatRows.lean) can use the number of
+complete records directly. This also works inside another scan and
+as either side of `min`, as in `repeat min(request, len(batch) / 3)`.
+The other operand is still sampled once. A tighter literal limit or
+an unconditional exit on the first visit keeps its smaller count.
+
+```v
+stream single(mut array dst, array batch) returns word steps infer {
+  repeat len(batch) / 3 { emit dst 7; }
+  return 1;
+}
+plugin single upto 512 publish with quota(Calls);
+```
+
+The grant is `3*rows(n,3) + 7` steps and `n + rows(n,3)` cells.
+Six words need 13 steps and eight cells. A seventh word adds a cell
+and leaves the output unchanged. Use a [record reader](PluginRows.md)
+when a trailing fragment should invalidate the request.
+
+A previously published price can rely on the finite word countdown.
+If the record price fails that contract, the checker tries the original
+countdown and checks both steps and width again.
+
 ## Zip or merge two inputs
 
 The [interleaver](../examples/plugins/interleave.lor) reads a pair of

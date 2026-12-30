@@ -6,6 +6,24 @@ open Lorenz
 open Scalar (Word)
 open Stream
 
+-- The second word of row zero has been committed. Row one is pending.
+-- A large literal whose address would wrap to row one must miss.
+private def amend (i : Word) : List Word × Word :=
+  let sink := (((Sink.empty.push 5).push 6).finish 1).push 7
+  let t := Fold.exec [] (RowAccess.update 2 1 (.lit i) "old" (.lit 9) "hit")
+    {vars := [], sink := sink.push 8}
+  (t.output.reverse, t.env "hit")
+
+#guard amend 0 == ([5,6,7,8],0)
+#guard amend 1 == ([5,6,7,9],1)
+#guard amend 0x80000001 == ([5,6,7,8],0)
+
+-- Include the field offset in the static check. At this upper bound
+-- the first word of a triple just fits but the second would wrap.
+private def ordinal : Scalar.Expr := .bin .min (.var "i") (.lit 0x55555555)
+#guard RowAccess.direct 3 0 ordinal
+#guard !RowAccess.direct 3 1 ordinal
+
 -- Only the actual reader length is bounded at entry. An arbitrary
 -- parameter with the same internal name must not inherit that fact.
 private def tracked : Block :=

@@ -1,6 +1,8 @@
 import Lorenz.Scalar
 import Lorenz.Stream.Budget
 import Lorenz.Stream.Rows
+import Lorenz.Stream.RowAccess
+import Lorenz.Stream.RepeatRows
 
 /-! Streams share the scalar lexer, word expressions and resolved helpers.
 Readers resolve to fixed slots. Bindings introduced by a scan or probe are
@@ -18,6 +20,7 @@ private structure Scope where
   mutableWords : List String := []
   records : List String := []
   inScan : Bool := false
+  rowCounts : Bool := true
 
 private def Scope.fresh (s : Scope) (key : String) : Parser Unit := do
   if s.target == key || s.readers.contains key || s.names.contains key || s.records.contains key then
@@ -42,15 +45,24 @@ private def Scope.writable (s : Scope) : Parser String := do
   unless s.mutableWords.contains key do throw s!"'{key}' is not writable stream state"
   return key
 
+private def fieldIndex (array : String) (fields : List String) : Parser (Option Nat) := do
+  if fields.isEmpty then
+    if (← get).head? == some "." then throw s!"array '{array}' has no named fields"
+    return none
+  unless ← accept "." do throw s!"record array '{array}' requires a field name"
+  let field ← name
+  let some k := fields.idxOf? field | throw s!"unknown field '{field}' of '{array}'"
+  return some k
+
 /-- The old word is visible only in the replacement expression. The
 index and the hit destination use the surrounding scope. -/
-private def Scope.update (s : Scope) : Parser Act := do
+private def Scope.update (s : Scope) : Parser Block := do
   let target ← name
   unless target == s.target do throw s!"update requires the stream destination '{s.target}'"
-  unless s.rows.output.isEmpty do throw s!"cannot update record output '{target}'"
   expect "["
   let index ← s.expr
   expect "]"
+  let field ← fieldIndex target s.rows.output
   expect "as"
   let (old,inner) ← s.binder
   expect "="
@@ -58,7 +70,8 @@ private def Scope.update (s : Scope) : Parser Act := do
   expect "into"
   let hit ← s.writable
   expect ";"
-  return .update index old value hit
+  if let some k := field then return RowAccess.update s.rows.output.length k index old value hit
+  return .step (.update index old value hit)
 
 /-- A single statement writes a whole record. The labels at the call site
 must match the published field order, including fields with identical types. -/
@@ -183,7 +196,7 @@ private def Scope.scan (s : Scope) (depth : Nat) : Parser ((Block → Block) × 
   let (item,inner) ← s.binder
   return (Block.scan (.merge i j x y prefer item), inner)
 
-private def Scope.test (s : Scope) : Parser (Test × Scope) := do
+private def Scope.test (s : Scope) : Parser ((Block → Block → Block) × Scope) := do
   -- A field or ordinal named index remains an ordinary word in tests.
   if let "index" :: _ :: "=" :: _ ← get then
     expect "index"
@@ -191,8 +204,12 @@ private def Scope.test (s : Scope) : Parser (Test × Scope) := do
     expect "="
     let e ← s.expr
     expect "in"
-    return (.probe (← s.reader).1 e x, sx)
-  return (.cond (← s.expr), s)
+    let (i,reader) ← s.reader (allowRows := true)
+    let fields := (s.rows.inputs.lookup i).getD []
+    if let some k ← fieldIndex reader fields then
+      return (RowAccess.probe fields.length k i e x,sx)
+    return (Block.branch (.probe i e x), sx)
+  return (Block.branch (.cond (← s.expr)), s)
 
 private def block : Nat → Scope → Bool → BranchForm → Parser Block
   | 0, _, _, _ => throw "stream blocks nested too deeply"
@@ -228,7 +245,7 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
         expect ";"
         body := .seq body (.step (.assign key e))
       | "update" =>
-        body := .seq body (.step (← scope.update))
+        body := .seq body (← scope.update)
       | "emit" | "finish" =>
         body := .seq body (← scope.output op)
       | "break" =>
@@ -243,11 +260,13 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
         let count ← scope.expr
         let loop ← block depth { scope with inScan := true } false .braced
         -- Nested loops have distinct depths. Siblings can reuse a private counter.
-        body := .seq body (.counted ("$repeat" ++ toString depth) count loop)
+        let key := "$repeat" ++ toString depth
+        let lower := if scope.rowCounts then Block.countedOn scope.readers else Block.counted
+        body := .seq body (lower key count loop)
       | "if" =>
-        let (g,inner) ← scope.test
+        let (branch,inner) ← scope.test
         let (yes,no) ← ifBranches (block depth inner false) (block depth scope false) .skip
-        body := .seq body (.branch g yes no)
+        body := .seq body (branch yes no)
         if form == .elseIf then return body
       | t => throw s!"unexpected stream statement '{t}'"
     throw "more than 256 statements in a stream block"
@@ -307,14 +326,28 @@ def parseFunc (helpers : List Helper) (loans : List Loan.Func := []) : Parser Fu
   else pure none
   let sizes := readers.map fun r => "len(" ++ r ++ ")"
   let scope := { helpers, loans, target, readers, rows, names := params ++ sizes : Scope }
-  let body := Rows.protect readers rows.inputs (← block 16 scope returnsWord .braced)
-  let ⟨work,bySteps⟩ ← Budget.steps fn readers params body policy
-  let ⟨output,byWidth⟩ ← Budget.width fn readers params body width
-  if detailed then
-    let w := Budget.readerWork work
-    let o := Budget.readerWidth output
-    return ⟨fn,target,readers,params,returnsWord,body,w.selected,o.selected,w.detail,o.detail,rows⟩
-  return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth,rows⟩
+  let price (body : Block) : Except String Func := do
+    let body := Rows.protect readers rows.inputs body
+    let ⟨work,bySteps⟩ ← Budget.steps fn readers params body policy
+    let ⟨output,byWidth⟩ ← Budget.width fn readers params body width
+    if detailed then
+      let w := Budget.readerWork work
+      let o := Budget.readerWidth output
+      return ⟨fn,target,readers,params,returnsWord,body,w.selected,o.selected,w.detail,o.detail,rows⟩
+    return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth,rows⟩
+  let tokens ← get
+  let body ← block 16 scope returnsWord .braced
+  match price body with
+  | .ok f => return f
+  | .error message =>
+    -- A published constant cap can cover the word countdown but not
+    -- unbounded natural row counts. Retry that schedule only on a
+    -- failed explicit contract. No parse or price error is waived.
+    if width.isSome && tokens.contains "repeat" then
+      set tokens
+      let counted ← block 16 {scope with rowCounts := false} returnsWord .braced
+      if let .ok f := price counted then return f
+    throw message
 
 /-- Enter just after the declaration keyword. Leave all following tokens intact. -/
 def parse (helpers : List Helper) (tokens : List String) : Except String (Func × List String) :=

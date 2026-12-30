@@ -24,6 +24,10 @@ as the baseline. The consumer stays unchanged.
   other IDs with suffix scans. Each scans at most one suffix per group.
   The 256-row limit determines the mask size and countdown cap.
 
+* `counted` uses `len(batch)/2` for the hybrid's visit bound.
+* `namedSlots` uses record fields for updates. `named` also uses
+  record fields to probe a suffix, with a count bounded by the input.
+
 The [driver](check.mjs) checks original and independently [metered](../policy-control/meter.mjs)
 one-page guests against a JS Map oracle. It checks status, ordered lookups,
 replies and attempted publication, including invalid amounts, incomplete
@@ -57,5 +61,24 @@ All reserve 2,048 source cells. On the six-word sample hybrid charges
 countdown is priced at its full cap and the outer reserves 768 words
 even on short batches. Last, two and slots fit the original payment
 client. None of the alternatives fit the tighter row providers.
-Slots needs unlabeled output for updates. Suffix needs untyped input
-for indexed reads. Hybrid needs both.
+The same algorithm can now use [record fields](../../../docs/PluginRows.md)
+to read input and update output. The two slots implementations compile
+to the same size and instruction count on each workload.
+
+## What changes with a length-derived bound?
+
+Here are the grants on three pairs. With a fixed upper limit of 256,
+the hybrid reserves for 256 potential groups on every input. The
+[counted loop](../../../docs/PluginScans.md#repeat-once-per-complete-record)
+reserves for the pairs present. The named version also checks alignment
+at entry and handles field addresses.
+
+| Application | Hybrid steps | Counted steps | Named steps | Cells before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Payments | 83,958 | 924 | 977 | 1,542 → 24 |
+| Devices | 80,535 | 793 | 846 | 774 → 15 |
+
+Payment call reservations fall from 257 to four. At 256 distinct
+payees, counted executes 941,286 instructions versus hybrid's 940,767.
+This is an improvement in the short request's reservation. The scan
+still repeats work for each distinct payee.

@@ -59,12 +59,12 @@ an algorithm changes, and what work it takes to establish that guarantee.
    still cost more than a short request. Test sharing work across
    candidates and account for installation separately.
 3. **Which language feature earns its cost?** A [grouping experiment](../experiments/review/grouping/README.md)
-   beats the C control on 256 distinct payees, loses on 16 cycling keys
-   and reserves 83,958 steps for a six-word message. The record scan
-   needs 577. Try pricing nested scans by the available records and
-   updating named fields on pending output. Require a benefit on the
-   device telemetry workload too. Compare proof effort, program size,
-   grants and measured instructions before choosing a default.
+   cut a six-word reservation from 83,958 steps to 924 by pricing nested
+   scans from record counts. The same change cut the telemetry example
+   from 80,535 to 793. Named fields also work for reads and updates.
+   The ordinary payment scan needs just 577 steps. Compare the cost of
+   repeated scans and mutable tables on sparse and clustered inputs
+   before choosing a default.
 
 ## What counts as evidence
 

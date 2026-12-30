@@ -74,7 +74,7 @@ def main : IO Unit := do
       "plugin_csv.py", "plugin_records.py", "plugin_width.py", "plugin_readers.py", "plugin_lookup.py",
       "plugin_search.py", "plugin_chain.py", "plugin_quote.py", "plugin_table.py", "plugin_accept.py", "plugin_traversal.py",
       "plugin_varint.py", "plugin_byte_input_host.py",
-      "plugin_repeat.py", "plugin_scans.py", "plugin_visits.py", "plugin_update.py", "plugin_files.py",
+      "plugin_repeat.py", "repeat_rows.py", "plugin_scans.py", "plugin_visits.py", "plugin_update.py", "plugin_files.py",
       "plugin_packed.py", "plugin_packed_host.py", "plugin_delta.py", "plugin_topk.py", "plugin_cap.py",
       "plugin_same.py", "plugin_bit_conditions.py", "plugin_rename.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_queries.py", "plugin_caps.py", "plugin_telemetry.py", "plugin_infer.py",
       "plugin_frequencies.py", "plugin_choice.py", "plugin_objective.py",
