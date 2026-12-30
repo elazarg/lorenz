@@ -77,7 +77,7 @@ structure Receipt (c : Next owner) (h : owner.denote) (ws : c.Words) (s : Nat)
   contract : c.signature.contract.ensures (c.input h ws) s r
   fits : r.2.Fits (c.budget h)
   growth : (layout c.signature.results).measure.size r.1 ≤
-    owner.measure.size h + c.signature.bill.growth
+    owner.measure.size h + c.signature.bill.growAt (owner.measure.size h)
   balanced : Balanced owner.measure (layout c.signature.results).measure h r
 
 theorem run_receipt (c : Next owner) (f : c.signature.Implementation) (h : owner.denote)
@@ -178,17 +178,16 @@ theorem Receipt.yield_bound_of (receipt : c.Receipt h ws s r)
     {k : Kind} {handle : k.denote} (path : Yield k handle (layout c.signature.results) r.1)
     (next : Next k) :
     Within (next.budget handle)
-      (next.signature.bill.budget (owner.measure.size h + c.signature.bill.growth)) := by
+      (next.signature.bill.budget (owner.measure.size h + c.signature.bill.growAt (owner.measure.size h))) := by
   have le := Nat.le_trans path.size_le receipt.growth
-  exact ⟨Nat.add_le_add le (next.signature.bill.offer.steps.mono (Nat.add_le_add_right le _)),
-    Nat.add_le_add_right (Nat.mul_le_mul_left 2 le) _, Nat.le_refl _⟩
+  exact next.signature.bill.monotone le
 
 /-- A fresh allowance computed before the first call funds the continuation.
 The successor may use a different kind, provider and number of arguments. -/
 theorem Receipt.resume_of (receipt : c.Receipt h ws s r)
     {k : Kind} {handle : k.denote} (path : Yield k handle (layout c.signature.results) r.1)
     (next : Next k) (f : next.signature.Implementation) (args : next.Words) :
-    let b := next.signature.bill.budget (owner.measure.size h + c.signature.bill.growth)
+    let b := next.signature.bill.budget (owner.measure.size h + c.signature.bill.growAt (owner.measure.size h))
     let out := next.run f handle args b.cells
     next.dispatch f handle args b = some out ∧ next.Receipt handle args b.cells out :=
   next.dispatch_sound f _ args _ (receipt.yield_bound_of path next)
@@ -206,14 +205,14 @@ def yielded (c : Next owner) {k : Kind} {name : String}
 theorem Receipt.yield_bound (receipt : c.Receipt h ws s r)
     {k : Kind} {name : String} (one : c.signature.results = [(name, k)]) (next : Next k) :
     Within (next.budget (c.yielded one r.1))
-      (next.signature.bill.budget (owner.measure.size h + c.signature.bill.growth)) :=
+      (next.signature.bill.budget (owner.measure.size h + c.signature.bill.growAt (owner.measure.size h))) :=
   receipt.yield_bound_of (unpack one r.1).property next
 
 theorem Receipt.resume (receipt : c.Receipt h ws s r)
     {k : Kind} {name : String} (one : c.signature.results = [(name, k)]) (next : Next k)
     (f : next.signature.Implementation) (args : next.Words) :
     let successor := c.yielded one r.1
-    let b := next.signature.bill.budget (owner.measure.size h + c.signature.bill.growth)
+    let b := next.signature.bill.budget (owner.measure.size h + c.signature.bill.growAt (owner.measure.size h))
     let out := next.run f successor args b.cells
     next.dispatch f successor args b = some out ∧ next.Receipt successor args b.cells out :=
   receipt.resume_of (unpack one r.1).property next f args

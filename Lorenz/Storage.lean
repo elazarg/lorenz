@@ -95,31 +95,47 @@ def Storage.price (f : Storage) (u : Allowance) (visits : Nat) : Allowance :=
 
 variable {k : Kind} {p : Prog Op k.denote k.denote} {u : Allowance}
 
+/-- The per-visit bound replaces only the fixed cell allowance. Quoting
+this plan still adds the width charge to both peak and net. -/
+private def Storage.visitPlan (f : Storage) (u : Allowance) : Offer :=
+  { u.plan with cells := f.visit u }
+
 private theorem visit_paid (h : PriceBound k.measure k.measure p u)
     (shape : Shape k.measure k.measure p) (a : k.denote) (s n : Nat)
-    (room : k.measure.size a + u.growth ≤ n) :
+    (room : k.measure.size a + u.growAt (k.measure.size a) ≤ n) :
     let r := p.run sem a s
-    Funded (credit k a) (credit k r.1) r.2.cells (k.storage.visit u) := by
+    k.measure.size r.1 ≤ k.measure.size a + u.growAt (k.measure.size a) ∧
+    Funded (credit k a) (credit k r.1) r.2.cells
+      ((k.storage.visitPlan u).quote (u.width.eval (k.measure.size a)) n).cells := by
   obtain ⟨⟨growth,backing⟩,_,cell,_⟩ := h.paid a s n room
+  refine ⟨growth,?_⟩
   have balance := (shape.balanced a s).1
   have before := k.storage_bounds a
   have after := k.storage_bounds (p.run sem a s).1
   cases eq : k.storage.arrays <;>
     simp only [eq, Bool.false_eq_true, ite_true, ite_false, true_implies, Funded, credit,
-      Kind.reserve, Storage.visit, Offer.atSize] at * <;> omega
+      Kind.reserve, Storage.visitPlan, Storage.visit, Allowance.growAt, Allowance.quote,
+      Offer.quote] at * <;> omega
 
 private theorem repeat_paid (h : PriceBound k.measure k.measure p u)
     (shape : Shape k.measure k.measure p) (visits : Nat) (a : k.denote) (s n : Nat)
-    (room : k.measure.size a + visits * u.growth ≤ n) :
+    (room : k.measure.size a + (u.times visits).growAt (k.measure.size a) ≤ n) :
     let r := Prog.iter (p.run sem) visits a s
-    Funded (credit k a) (credit k r.1) r.2.cells ((k.storage.visit u).times visits) := by
+    Funded (credit k a) (credit k r.1) r.2.cells
+      (((k.storage.visitPlan u).times visits).quote
+        ((u.times visits).width.eval (k.measure.size a)) n).cells := by
   induction visits generalizing a s with
-  | zero => exact Funded.refl ..
+  | zero =>
+    simp only [Allowance.times, Width.eval_times_zero, Offer.quote_times_zero]
+    exact Funded.refl ..
   | succ count ih =>
-    rw [Nat.succ_mul] at room
-    have step := visit_paid h shape a s n (by omega)
-    have grow := (h.paid a s n (by omega)).1.1
-    exact step.seq (ih (p.run sem a s).1 ((p.run sem a s).2.cells.remaining s) (by omega))
+    have base := u.grow_times count (s := k.measure.size a) (Nat.le_refl _)
+    obtain ⟨grow,step⟩ := visit_paid h shape a s n (by omega)
+    have next := u.grow_times count grow
+    have rest := ih (p.run sem a s).1 ((p.run sem a s).2.cells.remaining s) (by omega)
+    simp only [Allowance.times, Width.times_succ, Offer.quote_times_succ]
+    exact (step.seq rest).weaken
+      (Offer.quote_seq _ _ n (u.width_seq (u.times count) grow)).2.1
 
 theorem PriceBound.reuse (h : PriceBound k.measure k.measure p u)
     (shape : Shape k.measure k.measure p) (visits : Nat) :
@@ -132,8 +148,9 @@ theorem PriceBound.reuse (h : PriceBound k.measure k.measure p u)
   refine ⟨grown,work,?_,frames⟩
   have loop := repeat_paid h shape visits a s n room
   have slack := k.reserve_le a
-  simp only [Funded, Storage.price, Storage.cells, credit, Prog.run, Offer.atSize,
-    Demand.meet, Demand.seq, Demand.ofGate] at old loop ⊢
+  simp only [Funded, Storage.price, Storage.cells, Storage.visitPlan, credit, Prog.run,
+    Allowance.quote, Allowance.times, Offer.quote, Offer.times, Demand.meet, Demand.seq,
+    Demand.ofGate] at old loop ⊢
   omega
 
 end Lorenz.Static

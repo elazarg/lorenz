@@ -120,6 +120,13 @@ uses the maximum over its readers for each pass. A repeated reader does
 not increase the maximum. A procedure's public polynomial instead uses
 the sum of the input lengths and pending widths, plus its declared growth.
 
+For a [stream call](Stream.md#pricing-a-call) without `upto`, the
+public allowance carries a capped affine width evaluated at the entry
+size. Add this width to the size before pricing a later operation.
+[The proof](../Lorenz/StreamPrice.lean) charges each such slot three
+steps and three cells. It covers the original call on every input,
+including a refused reservation.
+
 The linked `price` of a procedure starts that analysis with the size
 supplied by the caller. Each live input buffer and pending width is
 bounded by that size. Spare capacity, active alternatives and scalar

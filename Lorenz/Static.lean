@@ -29,7 +29,7 @@ def withFlow (p : Block i j) (f : Fact.Flow)
     releases := .closed p.code f h
     effects := ⟨p.effects.maySpend, fun t no _ a s => by
       simpa only [p.original] using p.effects.quiet t no .original a s⟩
-    portable := ⟨p.growth, p.plan⟩
+    portable := ⟨p.growth, p.plan, .zero⟩
     shaped := fun _ => p.shape
     priced := fun _ => by
       rw [p.correctGrowth, p.correctOffer]

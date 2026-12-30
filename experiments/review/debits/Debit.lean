@@ -87,15 +87,16 @@ theorem slower : ¬ fast.api.certifiesReceipt law slow.provider := by
   omega
 
 theorem offer_steps :
-    (fun n => (fast.api.bill.allowance.plan.atSize n).steps) =
-      fun _ => Demand.ofGate 16 0 := by kernel_rfl
+    (fun size n => (fast.api.bill.allowance.quote size n).steps) =
+      fun _ _ => Demand.ofGate 16 0 := by kernel_rfl
 
 theorem paid (b : Buffer) (w : Word) (s : Nat) :
     Funded b.stock.phi (phi (fastRun b w s).1.1) (fastRun b w s).2.steps (.ofGate 16 0) := by
   let f := fast.api.bind fast.provider fast.accepted
-  let n := (layout fast.api.params).measure.size (b,w,()) + fast.api.bill.growth
+  let size := (layout fast.api.params).measure.size (b,w,())
+  let n := size + fast.api.bill.growAt size
   have h := (f.priced.paid (b,w,()) s n (Nat.le_refl n)).2.1
-  rw [← show (fast.api.bill.allowance.plan.atSize n).steps = _ from congrFun offer_steps n]
+  rw [← show (fast.api.bill.allowance.quote size n).steps = _ from congrFun (congrFun offer_steps size) n]
   exact h
 
 /-- This theorem accepts any continuation with the stated per-exit bound.

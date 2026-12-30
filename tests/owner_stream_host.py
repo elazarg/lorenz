@@ -1,10 +1,13 @@
 """Run a framed packet through a retry and into a second certified owner."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+
+from owner_stream import MASK, default_frame, samples
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAME = "examples/owners/frame.lorlib"
@@ -15,11 +18,12 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {dense, loadOwner} from './tools/owner.mjs'
 
-const [dir, frameSource, codec] = process.argv.slice(1)
+const [dir, frameSource, codec, defaultSource] = process.argv.slice(1)
 const packet = readFileSync(dir + '/packet')
 const wire = xs => xs.flatMap(x => x === 0 ? [0,0] : [x]).concat(0,1)
 const raw = [...packet], expected = wire(raw)
-const frame = loadOwner(readFileSync(dir + '/frame.wasm'), frameSource,
+const frameBytes = readFileSync(dir + '/frame.wasm')
+const frame = loadOwner(frameBytes, frameSource,
                         {name: 'frame', upto: 4096, length: raw.length})
 const encode = loadOwner(readFileSync(dir + '/encodeFrom.wasm'), codec,
                          {name: 'encodeFrom', upto: 4096, length: expected.length})
@@ -79,6 +83,26 @@ const deltas = expected.map((x, i) => (x - (i ? expected[i-1] : 0)) >>> 0)
 const encoded = encode(retry.owner.compact(), [67,7,2,0])
 assert.throws(() => retry.owner.read(), /moved/)
 assert.deepEqual(encoded.owner.read(), deltas)
+
+// With identical logical grants, the capped call retains the zeros.
+// Restage those same words for the default call, which can grow past 4096.
+const bytes = readFileSync(dir + '/default.wasm')
+for (const [n, [steps, cells, depth]] of JSON.parse(readFileSync(0, 'utf8'))) {
+  const options = {name: 'frame', upto: 4096, length: n}
+  const capped = loadOwner(frameBytes, frameSource, options)
+  const run = loadOwner(bytes, defaultSource, options)
+  const zeros = new Array(n).fill(0), data = wire(zeros)
+  const kept = capped(dense(zeros), [steps, cells, depth])
+  assert.deepEqual([kept.status, kept.offer.tag, kept.sent.length], [4, 'right', 8])
+  const input = kept.owner.compact()
+  const short = run(input, [steps-1, cells, depth], run.quote.source, assert.fail)
+  assert.deepEqual([short.status, short.spent, short.sent, short.owner], [1,0,null,null])
+  assert.deepEqual(input.read(), zeros)
+  const full = run(input, [steps, cells, depth])
+  check(full, 'left', data, [steps, 0, cells, cells-data.length-1, 2, 2])
+  assert.notStrictEqual(full.owner, input)
+  assert.throws(() => input.read(), /moved/)
+}
 """
 
 
@@ -93,13 +117,17 @@ def main():
     with TemporaryDirectory() as folder:
         tmp = Path(folder)
         (tmp / "packet").write_bytes(bytes([42, 0, 7]))
-        for name, source in (("frame", FRAME), ("encodeFrom", CODEC)):
-            subprocess.run([cli, "compile", source, tmp / (name + ".wasm"),
+        expanded = default_frame(tmp)
+        for file, name, source in (("frame", "frame", FRAME), ("encodeFrom", "encodeFrom", CODEC),
+                                   ("default", "frame", expanded)):
+            subprocess.run([cli, "compile", source, tmp / (file + ".wasm"),
                             "--owner", name, "--upto", "4096"], cwd=ROOT,
                            stdout=subprocess.DEVNULL, check=True, timeout=15)
-        subprocess.run([node, "--input-type=module", "-e", HOST, tmp, FRAME, CODEC],
+        grants = [(len(xs), args) for xs, args, packet in samples("frame", MASK) if packet]
+        subprocess.run([node, "--input-type=module", "-e", HOST, tmp, FRAME, CODEC, expanded],
+                       input=json.dumps(grants), text=True,
                        cwd=ROOT, env=dict(os.environ, LORENZ=str(cli)), timeout=30, check=True)
-    print("Checked framing at 10, 11 and 12 cells and transferred the compacted result")
+    print("Checked compacted transfers and framing with capped and default stream calls")
 
 
 if __name__ == "__main__":

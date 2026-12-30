@@ -106,7 +106,7 @@ structure Block (i : Account α) (j : Account β) where
   allowed : Authority → Bool
   allowed_ok : ∀ env scope, (link env).allowed scope = allowed scope
   localPrice : LocalPrice i j link
-  stepAnalysis : StepAnalysis i j link portable.growth
+  stepAnalysis : StepAnalysis i j link portable.growAt
   /-- A source projection always refers to the original code. A replacement
   must supply its own witness, even when its price and clauses match. -/
   owner? : Option (Owner.Witness i j code)

@@ -33,7 +33,7 @@ to keep separate lengths. Only a stream promising a word ends in a
 on one pass. To [publish stable prices](Modules.md#publishing-a-price)
 for both work and output count, write `budget steps P width W`.
 For example, the framing stream above fits `budget steps 12*n + 10 width 2*n + 2`.
-The caller's `upto` still limits the requested output allocation.
+A caller can limit its requested output allocation with `upto`.
 
 - `let sum = seed;` introduces mutable local state. A record such as
   `state acc { sum = seed; count = 0; }` groups several words. Use
@@ -359,8 +359,26 @@ fails. With `growth`, `expanded width` shows the structural estimate and
 
 ### Pricing a call
 
-A call reserves space for the words the stream actually emits. For
-the static budget, a constant ceiling proved from the public width can
+A call reserves space for the words the stream actually emits. Omit
+`upto` to let the call grow with its input.
+
+```v
+call copyWords(dst, src) {
+  left dst array;
+} else {
+  right dst array;
+}
+```
+
+The [complete procedure](../lib/append.lorlib) publishes a
+[size-dependent price](Portable.md#growth-from-input-size) using the
+stream's public width. For this form the checker must recognize a
+bound `a*n+b` on the output, with nonnegative integer coefficients.
+The allocation still has to fit a 32-bit word. If the width is
+nonlinear, or a larger message must be refused, specify `upto N`.
+An explicit limit keeps the fixed reservation price.
+
+For a fixed limit, a constant ceiling proved from the public width can
 limit the cost of every call, even before considering particular inputs.
 For example,
 
@@ -423,8 +441,8 @@ and the cost of running both passes belong to the caller.
 ## Delivery through a pool call
 
 `Lorenz/Delivery.lean` checks the result of the full `Lorenz.Named.stream` command.
-Let `w` be the actual planned length, `limit` the call's `upto` value and
-`space` the free cells at entry. The call takes its delivery arm exactly
+Let `w` be the actual planned length, `limit` the call's `upto` value
+(or 2³²−1 when omitted) and `space` the free cells at entry. The call takes its delivery arm exactly
 when all three conditions hold.
 
 1. `w ≤ limit`.

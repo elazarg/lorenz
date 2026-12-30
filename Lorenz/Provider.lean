@@ -13,7 +13,7 @@ def Procedure.models (p : Procedure) (b : Bill) : Prop :=
   ∀ n (a : Value p.params) s, (layout p.params).measure.size a ≤ n →
     let r := (Prog.call p.body.code.code).run sem a s
     r.2.Fits (b.budget n) ∧
-    (layout p.body.ys).measure.size r.1 ≤ (layout p.params).measure.size a + b.growth ∧
+    (layout p.body.ys).measure.size r.1 ≤ (layout p.params).measure.size a + b.growAt n ∧
     Debit.Paid b.debits ((layout p.body.ys).measure.view r.1)
       ((layout p.params).measure.phi a) ((layout p.body.ys).measure.phi r.1) r.2.steps
 
@@ -21,7 +21,7 @@ theorem Signature.Implementation.billed {b : Signature} (f : b.Implementation)
     (n : Nat) (x : b.Input) (s : Nat) (size : (layout b.params).measure.size x ≤ n) :
     let r := f.code.run sem x s
     r.2.Fits (b.bill.budget n) ∧
-    (layout b.results).measure.size r.1 ≤ (layout b.params).measure.size x + b.bill.growth := by
+    (layout b.results).measure.size r.1 ≤ (layout b.params).measure.size x + b.bill.growAt n := by
   obtain ⟨⟨steps,cells,frames⟩,grow⟩ := f.isolated n x s size
   exact ⟨⟨steps.1,cells.1,frames.1⟩, grow⟩
 

@@ -35,9 +35,33 @@ The same calculation applies to `resume` and `cancel` via the methods
 declared on the handle. `if fits` uses the isolated price at the current
 handle size. It charges four steps for the test itself.
 
+## Growth from input size
+
+The [append procedure](../lib/append.lorlib) accepts a destination and
+a source. It can append every source word. Its inferred bill is
+
+```text
+steps<=s+(6*n + 6)+3*w cells<=2*s+0+3*w frames<=2 n=s+0+w w=min(4294967295,1*s+0)
+```
+
+`s` counts the words in **both** arrays on entry. The source has at
+most `s` words, and the allocator takes a 32-bit width. So `w` bounds
+the additional slots. Each contributes three steps and three cells to
+the allowance. On three input words, use `w = 3` and `n = 6`. The
+standalone price is 54 steps, 15 cells and two frames. This includes
+both passes even if the actual request fails after the first.
+
+For a sequence, update the size before pricing the next call. Two
+successive uses at size `s` can add at most `s` and then `2*s` words,
+for a total of `3*s`. The checker [composes these bounds](../Lorenz/Width.lean),
+limits the total by the sum of the caps and takes separate maxima of
+the coefficients at a branch. The same rule applies to each loop visit.
+A replacement must fit the original fixed growth, cap, slope and constant
+term. This test can decline some valid pointwise comparisons.
+
 ## Compose the whole pool
 
-First add growth along each sequence, take the larger growth across a
+For fixed growth, add it along each sequence, take the larger growth across a
 branch and multiply by the visit count for a loop. This gives the
 whole-pool `n`. Using that value for every call is safe. The checker
 also tries [local sizes](Prices.md#sizes-at-a-call) using each procedure's

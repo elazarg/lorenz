@@ -1,4 +1,5 @@
-import Lorenz.Offer
+import Lorenz.Width
+import Lorenz.WidthCharge
 
 /-!
 # Resource allowances for open calls
@@ -11,53 +12,104 @@ namespace Lorenz.Static
 structure Allowance where
   growth : Nat
   plan : Offer
+  width : Width
   deriving Repr
 
 namespace Allowance
 
+/-- A block can reserve a fixed number of slots and a further number
+depending on its entry size. The common size `n` used to price visits
+also includes every intermediate reservation. -/
+def growAt (x : Allowance) (s : Nat) := x.growth + x.width.eval s
+
+def quote (x : Allowance) (s n : Nat) := x.plan.quote (x.width.eval s) n
+
+theorem grow_mono (x : Allowance) {a b : Nat} (h : a ≤ b) : x.growAt a ≤ x.growAt b :=
+  Nat.add_le_add_left (x.width.mono h) _
+
+theorem quote_mono (x : Allowance) {a b n : Nat} (h : a ≤ b) :
+    (x.quote a n).Le (x.quote b n) :=
+  Offer.quote_mono (.refl _) (x.width.mono h)
+
 def seq (x y : Allowance) : Allowance :=
-  ⟨x.growth + y.growth, x.plan.seq y.plan⟩
+  ⟨x.growth + y.growth, x.plan.seq y.plan, x.width.seq y.width x.growth⟩
 
 def join (x y : Allowance) : Allowance :=
-  ⟨max x.growth y.growth, x.plan.join y.plan⟩
+  ⟨max x.growth y.growth, x.plan.join y.plan, x.width.join y.width⟩
 
 def times (x : Allowance) (n : Nat) : Allowance :=
-  ⟨n * x.growth, x.plan.times n⟩
+  ⟨n * x.growth, x.plan.times n, x.width.times x.growth n⟩
 
 def invoke (x : Allowance) : Allowance :=
-  ⟨x.growth, x.plan.invoke⟩
+  ⟨x.growth, x.plan.invoke, x.width⟩
+
+theorem width_seq (x y : Allowance) {s t : Nat} (h : t ≤ s + x.growAt s) :
+    x.width.eval s + y.width.eval t ≤ (x.seq y).width.eval s := by
+  apply Nat.le_trans _ (x.width.eval_seq y.width x.growth s)
+  exact Nat.add_le_add_left (y.width.mono (by unfold growAt at h; omega)) _
+
+theorem grow_seq (x y : Allowance) {s t : Nat} (h : t ≤ s + x.growAt s) :
+    x.growAt s + y.growAt t ≤ (x.seq y).growAt s := by
+  have := x.width_seq y h
+  simp only [growAt,seq] at *
+  omega
+
+theorem grow_join (x y : Allowance) (s : Nat) :
+    max (x.growAt s) (y.growAt s) ≤ (x.join y).growAt s := by
+  have := x.width.eval_join y.width s
+  simp only [growAt,join]
+  omega
+
+theorem times_succ (x : Allowance) (k s : Nat) :
+    (x.times (k+1)).growAt s = (x.seq (x.times k)).growAt s := by
+  simp only [growAt,times,seq,Width.times_succ,Nat.succ_mul,Nat.add_comm (k*x.growth)]
+
+theorem grow_times (x : Allowance) (k : Nat) {s t : Nat} (h : t ≤ s + x.growAt s) :
+    x.growAt s + (x.times k).growAt t ≤ (x.times (k+1)).growAt s := by
+  rw [times_succ]
+  exact x.grow_seq _ h
+
+theorem grow_le (x : Allowance) (s : Nat) : x.growAt s ≤ x.growth + x.width.cap :=
+  Nat.add_le_add_left (x.width.eval_le_cap _) _
 
 def Le (x y : Allowance) : Prop :=
-  x.growth ≤ y.growth ∧ ∀ n, (x.plan.atSize n).Le (y.plan.atSize n)
+  x.growth ≤ y.growth ∧ x.width.Le y.width ∧ ∀ n, (x.plan.atSize n).Le (y.plan.atSize n)
 
 variable {x y z w : Allowance}
 
 theorem Le.refl (x : Allowance) : x.Le x :=
-  ⟨Nat.le_refl _, fun _ => .refl _⟩
+  ⟨Nat.le_refl _, .refl _, fun _ => .refl _⟩
 
 theorem Le.trans (h : x.Le y) (k : y.Le z) : x.Le z :=
-  ⟨Nat.le_trans h.1 k.1, fun n => (h.2 n).trans (k.2 n)⟩
+  ⟨Nat.le_trans h.1 k.1, h.2.1.trans k.2.1, fun n => (h.2.2 n).trans (k.2.2 n)⟩
 
 theorem Le.seq (h : x.Le y) (k : z.Le w) : (x.seq z).Le (y.seq w) := by
-  refine ⟨Nat.add_le_add h.1 k.1, fun n => ?_⟩
+  refine ⟨Nat.add_le_add h.1 k.1, h.2.1.seq k.2.1 h.1, fun n => ?_⟩
   simp only [Allowance.seq, Offer.seq_at]
-  exact Usage.seq_mono (h.2 n) (k.2 n)
+  exact Usage.seq_mono (h.2.2 n) (k.2.2 n)
 
 theorem Le.join (h : x.Le y) (k : z.Le w) : (x.join z).Le (y.join w) := by
   refine ⟨Nat.max_le.mpr
-    ⟨Nat.le_trans h.1 (Nat.le_max_left ..), Nat.le_trans k.1 (Nat.le_max_right ..)⟩, fun n => ?_⟩
+    ⟨Nat.le_trans h.1 (Nat.le_max_left ..), Nat.le_trans k.1 (Nat.le_max_right ..)⟩,
+    h.2.1.join k.2.1, fun n => ?_⟩
   simp only [Allowance.join, Offer.join_at]
-  exact Usage.join_mono (h.2 n) (k.2 n)
+  exact Usage.join_mono (h.2.2 n) (k.2.2 n)
 
 theorem Le.times (h : x.Le y) (n : Nat) : (x.times n).Le (y.times n) := by
-  refine ⟨Nat.mul_le_mul_left n h.1, fun m => ?_⟩
+  refine ⟨Nat.mul_le_mul_left n h.1, h.2.1.times h.1 n, fun m => ?_⟩
   simp only [Allowance.times, Offer.times_at]
-  exact Usage.times_mono (h.2 m) n
+  exact Usage.times_mono (h.2.2 m) n
 
 theorem Le.invoke (h : x.Le y) : x.invoke.Le y.invoke := by
-  refine ⟨h.1, fun n => ?_⟩
+  refine ⟨h.1, h.2.1, fun n => ?_⟩
   simp only [Allowance.invoke, Offer.invoke_at]
-  exact Usage.invoke_mono (h.2 n)
+  exact Usage.invoke_mono (h.2.2 n)
+
+theorem Le.grow (h : x.Le y) (s : Nat) : x.growAt s ≤ y.growAt s :=
+  Nat.add_le_add h.1 (h.2.1.eval s)
+
+theorem Le.quote (h : x.Le y) (s n : Nat) : (x.quote s n).Le (y.quote s n) :=
+  Offer.quote_mono (h.2.2 n) (h.2.1.eval s)
 
 end Allowance
 

@@ -125,9 +125,9 @@ end PricedExit
 /-- The size variable has the same scope as in `PriceBound.paid`.
 There is a single witness for the return value and its charge. -/
 structure StepAnalysis {α β : Type} (i : Account α) (j : Account β)
-    (link : Providers → Prog Op α β) (growth : Nat) where
+    (link : Providers → Prog Op α β) (growth : Nat → Nat) where
   run : PricedExit.Query
-  sound : ∀ env a s n root m fuel rows left, i.size a + growth ≤ n →
+  sound : ∀ env a s n root m fuel rows left, i.size a + growth (i.size a) ≤ n →
     Holds root m (i.view a) → run fuel m = some (rows,left) →
     let r := (link env).run sem a s
     ∃ x ∈ rows, Holds root x.mark (j.view r.1) ∧

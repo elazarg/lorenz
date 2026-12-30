@@ -181,6 +181,7 @@ take their declared names. A result cannot overwrite another live owner.
 | `if e { ... } else { ... }` | Test a nonzero word. Both arms must agree on live names and types. |
 | `repeat N { ... }` | Execute N times and restore the owner types after each iteration. |
 | `for x in a upto N { ... }` | Probe N positions. The body runs for each existing word in that prefix. It gets a copy of the word and cannot access the borrowed array. |
+| `call f(dst, src) { ... } else { ... }` | Append a [stream](Stream.md#pricing-a-call) using its public width. Add `upto N` before the braces to set a fixed limit. |
 | `issue a e upto N;` | Turn a into `(pending \| array)`. A successful ticket or the original array must be handled. |
 | `reserve a e upto N { ... } else { ... }` | Both arms must return `a` as an array. Other live outputs must agree, as in `match`. See [payment on success](Quotas.md#pay-for-a-write). |
 | `fill a e;`, `cancel a;` | Write the reserved number of copies, or return the array with its spare capacity intact. |
@@ -278,7 +279,9 @@ The price includes dispatch. The initial `s` covers potential and the
 `2*s` cell term allows for overlapping allocations. The numbers bound
 extra demand above entry. Growth bounds the increase in logical size.
 Use a polynomial in `n` and `bits(n)` after `steps s +`. The other three
-ceilings are nonnegative integers. `price` prints the published ceiling
+ceilings here are nonnegative integers. A procedure can also infer
+[growth from input size](Portable.md#growth-from-input-size) for an
+append, including its work and storage. `price` prints the published ceiling
 and, for small enough bodies, a second estimate for the linked code. See
 [Procedure.billed and replaces_sound](../Lorenz/Provider.lean).
 
@@ -286,7 +289,9 @@ The named frontend accepts 128 live fields, 64 fields per signature list,
 32 nested block levels and 512 commands per block. A counted loop, visit
 or reservation may specify at most 4,096 iterations or slots. The compiler
 limits local operations and directly requested slots to 16,384 each per
-pool or procedure, expanding counted visits. A procedure call reuses its
+pool or procedure, expanding counted visits. Stream calls without a
+literal limit add their proved width to the price at the current size.
+A procedure call reuses its
 checked summary. Its arguments count locally. Its full growth and price
 are included in the caller's bounds. Both arms are checked, even inside a
 zero-iteration loop.

@@ -18,6 +18,8 @@ slot and up to two units of backing capacity plus potential. -/
 def Storage.netLimit (before after : Storage) (growth : Nat) : Int :=
   (after.most : Int) - before.least + (if after.arrays then 3 * growth else 0 : Nat)
 
+/-- Tighten the fixed debit. The quote adds the same width charge to
+either side of this minimum. -/
 def Allowance.atExit (u : Allowance) (before after : Storage) : Allowance :=
   let d := u.plan.cells
   { u with plan := { u.plan with cells :=
@@ -36,8 +38,9 @@ theorem PriceBound.atExit (h : PriceBound a.measure b.measure p u)
   have after := b.storage_bounds (p.run sem x s).1
   have net := cells.2
   cases eq : b.storage.arrays <;>
-    simp only [Allowance.atExit,Offer.atSize,Storage.netLimit,Growth,eq,ite_true,
-      Bool.false_eq_true,ite_false,true_implies] at grow after net ⊢ <;> omega
+    simp only [Allowance.atExit,Allowance.growAt,Allowance.quote,Offer.quote,
+      Storage.netLimit,Growth,eq,ite_true,Bool.false_eq_true,ite_false,true_implies]
+      at grow after net ⊢ <;> omega
 
 /-- Keep all guarantees at the current entry, including the peak.
 Only the credit available to a subsequent command can improve. -/

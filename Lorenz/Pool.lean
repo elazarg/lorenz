@@ -2,7 +2,7 @@ import Lorenz.Reclaim
 import Lorenz.Bill
 import Lorenz.Visit
 import Lorenz.Pop
-import Lorenz.Borrow
+import Lorenz.StreamPrice
 import Lorenz.Modules
 import Lorenz.Quota
 import Lorenz.QuotaFacts
@@ -195,15 +195,18 @@ private def Procedure.localPrice (p : Procedure) :
     LocalPrice (layout p.params).measure (layout p.body.ys).measure (fun e => (p.binding e).code) where
   cost mode n ms := match mode with
     | .linked => p.body.code.localPrice.call.cost .linked n ms
-    | .portable => ⟨p.bill.demand n,p.bill.allowance.plan.atSize (n + p.bill.growth),n + p.bill.growth,
+    | .portable => ⟨p.bill.demand n,p.bill.allowance.quote n (n + p.bill.growAt n),
+      n + p.bill.growAt n,
       LocalPrice.advance (.single p.signature.publish) 1 ms⟩
   sound mode env a s n root ms size h := by
     cases mode
     · exact p.body.code.localPrice.call.sound .linked env a s n root ms size h
     let f := p.binding env
     obtain ⟨direct,growth⟩ := f.isolated n a s size
-    have amortized := (f.priced.paid a s (n + p.bill.growth) (Nat.add_le_add size (Nat.le_refl _))).2
-    exact ⟨direct,amortized,Nat.le_trans growth (Nat.add_le_add size (Nat.le_refl _)),
+    have upper := Nat.add_le_add size (p.bill.allowance.grow_mono size)
+    have amortized := (f.priced.paid a s (n + p.bill.growAt n) upper).2
+    exact ⟨direct,amortized.weaken (p.bill.allowance.quote_mono size),
+      Nat.le_trans growth (Nat.add_le_add size (Nat.le_refl _)),
       LocalPrice.advance_ok (w := 1) (Fact.Describes.single (f.publish_sound a s)) h⟩
 
 /-- The public transfer includes the quota consequences of the signature.
@@ -346,7 +349,7 @@ private inductive Cmd where
   | reserve (key : String) (e : Scalar.Expr) (limit : Nat) (yes no : Body)
   | loan (f : Loan.Func) (key : String) (rs : List String) (args : Scalar.Args) (dest : Option String)
   | stream (f : Stream.Func) (key : String) (rs : List String) (args : Scalar.Args)
-      (dest : Option String) (limit : Nat) (yes no : Body)
+      (dest : Option String) (limit : Option Nat) (yes no : Body)
 
 private def call (ps : List Procedure) (lib : Library) (xs : Fields) : Parser Cmd := do
   let fn ← name
@@ -377,8 +380,7 @@ private def call (ps : List Procedure) (lib : Library) (xs : Fields) : Parser Cm
     expect ";"
     return .loan f key readers.reverse operands dest
   let some f := streamFn | throw "missing stream"
-  expect "upto"
-  let limit ← number 4096
+  let limit ← if ← accept "upto" then pure (some (← number 4096)) else pure none
   return .stream f key readers.reverse operands dest limit (← block) (← otherwise)
 
 private def width (lib : Library) (xs : Fields) : Parser (Scalar.Expr × Nat) := do
@@ -612,10 +614,14 @@ private def step (ts : Types) (ps : List Procedure) (build : Build) (xs : Fields
     let p ← pickLoan key xs
     let ⟨rs⟩ ← up (readers.mapM (reader · p.rest))
     let give ← deliver xs dest
-    let limit := streamLimit f rs limit
+    let (body,slots) ← match limit with
+      | some cap =>
+        let n := streamLimit f rs cap
+        pure (stream f p.rest key rs args n,n)
+      | none => pure (← StreamPrice.inferred f key rs args,0)
     let restore : Code (.pair .word (Packet p.rest)) (layout xs) := .seq (.second p.put) give
-    branches build xs l r (.seq p.take (.seq (stream f p.rest key rs args limit)
-      (.branch (.seq restore .inl) (.seq p.put .inr)))) limit
+    branches build xs l r (.seq p.take (.seq body
+      (.branch (.seq restore .inl) (.seq p.put .inr)))) slots
 
 /-- Count the printed tree, stopping before unsharing a large price.
 This limit concerns symbolic size, independently of the numeric bound. -/

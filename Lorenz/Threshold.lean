@@ -42,8 +42,8 @@ private theorem capped_eq (ceiling n : Nat) (p : Loan.Bound) :
 
 private def fits (b : Bill) (limits : Budget) (n : Nat) : Bool :=
   decide (b.offer.frames.peak ≤ limits.frames) &&
-  decide (2*n + b.offer.cells.peak ≤ limits.cells) &&
-  decide (n + capped (limits.steps + 1) (n + b.growth) b.offer.steps ≤ limits.steps)
+  decide (2*n + b.offer.cells.peak + 3*b.width.eval n ≤ limits.cells) &&
+  decide (n + capped (limits.steps + 1) (n + b.growAt n) b.offer.steps + 3*b.width.eval n ≤ limits.steps)
 
 private theorem fits_iff (b : Bill) (limits : Budget) (n : Nat) :
     b.fits limits n = true ↔ (b.budget n).steps ≤ limits.steps ∧
@@ -53,8 +53,8 @@ private theorem fits_iff (b : Bill) (limits : Budget) (n : Nat) :
 
 private theorem smaller (b : Bill) (limits : Budget) {x y : Nat} (le : x ≤ y)
     (ok : b.fits limits y = true) : b.fits limits x = true := by
-  have price := b.offer.steps.mono (Nat.add_le_add_right le b.growth)
-  simp only [fits_iff, budget] at *
+  have smaller := b.monotone le
+  simp only [fits_iff] at ok ⊢
   omega
 
 /-- Existence of the cut is used only in the proof. The executable

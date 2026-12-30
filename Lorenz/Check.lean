@@ -17,7 +17,7 @@ open Store
 budget, also evaluate the bill on the sizes reaching each operation.
 A published procedure summary has the same weight for every provider. -/
 def Block.portableQuote (p : Block unitSize unitSize) : Usage :=
-  let cached := p.portable.plan.atSize p.portable.growth
+  let cached := p.portable.quote 0 (p.portable.growAt 0)
   if p.flowWeight ≤ Fact.Analysis.allowance then
     cached.meet (p.localPrice.cost .portable 0 [.unknown]).amortized
   else cached

@@ -63,7 +63,7 @@ private theorem better {a : α} {r : β × Usage} {d c : Usage} {n : Nat}
   exact ⟨by omega,by omega,am.2.2⟩
 
 private def allowance (x : Block i j) : PriceMode → Allowance
-  | .linked => ⟨x.growth,x.plan⟩
+  | .linked => ⟨x.growth,x.plan,.zero⟩
   | .portable => x.portable
 
 private theorem priced (x : Block i j) (mode : PriceMode) (env : Providers) :
@@ -105,13 +105,14 @@ def first (x : Block i j) :
   cost mode n ms :=
     let l := x.localPrice.cost mode n (ms.map Mark.fst)
     let right := (Mark.shared ms true).snd
-    ⟨l.direct,l.amortized,n + (allowance x mode).growth,l.marks.map fun m => .pair m right⟩
+    ⟨l.direct,l.amortized,n + (allowance x mode).growAt n,l.marks.map fun m => .pair m right⟩
   sound mode env a s n root ms size h := by
     obtain ⟨m,mem,hm⟩ := h
     simp only [pair] at hm size
     obtain ⟨d,c,_,v,mv,hv⟩ := x.localPrice.sound mode env a.1 s n root (ms.map Mark.fst)
       (by omega) ⟨m.fst,List.mem_map.mpr ⟨_,mem,rfl⟩,hm.fst⟩
-    have g := ((priced x mode env).paid a.1 s (n + (allowance x mode).growth) (by omega)).1.1
+    have small := (allowance x mode).grow_mono (show i.size a.1 ≤ n by omega)
+    have g := ((priced x mode env).paid a.1 s (n + (allowance x mode).growAt n) (by omega)).1.1
     refine ⟨d,c.first k a.2,?_,.pair v (Mark.shared ms true).snd,
       List.mem_map.mpr ⟨v,mv,rfl⟩,hv,(Mark.shared_ok mem hm).snd⟩
     simp only [Prog.run,pair]
@@ -266,20 +267,21 @@ valid on every visit. A separate loop transfer supplies exit facts. -/
 def loop (x : Block i i) (visits : Nat) :
     LocalPrice i i (fun e => .loop visits (x.link e)) where
   cost mode n ms :=
-    let g := (allowance x mode).growth
+    let u := allowance x mode
     let entry := entryMark x visits ms
-    let step := x.localPrice.cost mode (n + (visits-1) * g) [entry]
+    let step := x.localPrice.cost mode (n + (u.times (visits-1)).growAt n) [entry]
     let flow := Analysis.loop visits x.flowWeight x.summarize
     let am := step.amortized.times visits
-    ⟨(step.direct.times visits).meet (restore n am),am,n + visits * g,
+    ⟨(step.direct.times visits).meet (restore n am),am,n + (u.times visits).growAt n,
       advance flow (1 + visits * x.flowWeight) ms⟩
   sound mode env a s n root ms size h := by
     let u := allowance x mode
     have paid : PriceBound i i (x.link (mode.target env)) u := priced x mode env
-    let upper := n + (visits-1) * u.growth
+    let upper := n + (u.times (visits-1)).growAt n
     let entry := entryMark x visits ms
     let step := x.localPrice.cost mode upper [entry]
-    have repeatBound (k : Nat) (b : α) (room : i.size b + k * u.growth ≤ upper + u.growth)
+    have repeatBound (k : Nat) (b : α) (room : k ≠ 0 →
+        i.size b + (u.times (k-1)).growAt (i.size b) ≤ upper)
         (t : Nat) (inv : ∀ j, j < k → Holds root entry
           (i.view (Prog.iter ((x.link (mode.target env)).run sem) j b t).1)) :
         let r := Prog.iter ((x.link (mode.target env)).run sem) k b t
@@ -287,20 +289,25 @@ def loop (x : Block i i) (visits : Nat) :
       induction k generalizing b t with
       | zero => exact ⟨.refl _,.refl ..,.refl ..,.refl _⟩
       | succ k ih =>
-        rw [Nat.succ_mul] at room
+        have bound := room (Nat.succ_ne_zero k)
+        rw [Nat.succ_sub_one] at bound
         obtain ⟨d,c,_⟩ := x.localPrice.sound mode env b t upper root [entry] (by omega)
           ⟨entry,List.mem_singleton_self _,inv 0 (Nat.zero_lt_succ k)⟩
-        have g := (paid.paid b t (upper + u.growth) (by omega)).1.1
-        obtain ⟨d',c'⟩ := ih ((x.link (mode.target env)).run sem b t).1 (by omega)
+        have g := (paid.paid b t _ (Nat.le_refl _)).1.1
+        have next : k ≠ 0 → i.size ((x.link (mode.target env)).run sem b t).1 +
+            (u.times (k-1)).growAt (i.size ((x.link (mode.target env)).run sem b t).1) ≤ upper := by
+          intro positive
+          have grow := u.grow_times (k-1) g
+          rw [Nat.sub_add_cancel (by omega : 1 ≤ k)] at grow
+          omega
+        obtain ⟨d',c'⟩ := ih ((x.link (mode.target env)).run sem b t).1 next
           (((x.link (mode.target env)).run sem b t).2.cells.remaining t) (fun j lt => inv (j+1) (by omega))
         exact ⟨Usage.seq_mono d d',c.seq c'⟩
-    obtain ⟨d,c⟩ := repeatBound visits a (by
-      unfold upper
-      cases visits <;> simp only [Nat.zero_mul,Nat.succ_sub_one,Nat.succ_mul] <;> omega) s
+    obtain ⟨d,c⟩ := repeatBound visits a
+        (fun _ => Nat.add_le_add size ((u.times _).grow_mono size)) s
         (entryMark_ok x (mode.target env) visits a s h)
-    have g := ((paid.times visits).paid a s (n + visits * u.growth)
-      (Nat.add_le_add size (Nat.le_refl _))).1.1
-    exact ⟨better size d c,c,Nat.le_trans g (Nat.add_le_add_right size _),
+    have g := ((paid.times visits).paid a s _ (Nat.le_refl _)).1.1
+    exact ⟨better size d c,c,Nat.le_trans g (Nat.add_le_add size ((u.times visits).grow_mono size)),
       advance_ok (w := 1 + visits * x.flowWeight) (fun fuel => Analysis.loop_sound i.view ((x.link (mode.target env)).run sem)
         x.summarize (x.covers (mode.target env)) visits x.flowWeight fuel a s) h⟩
 

@@ -11,7 +11,7 @@ namespace Lorenz.Loan.Bound
 
 /-- Slope and intercept. A constant scales a line and zero annihilates
 any formula. A join stays affine when one line dominates the other. -/
-private def line : Bound → Option (Nat × Nat)
+def line : Bound → Option (Nat × Nat)
   | .lit k => some (0,k)
   | .size => some (1,0)
   | .depth | .capped _ => none
@@ -31,7 +31,7 @@ private def line : Bound → Option (Nat × Nat)
     else if y.1 ≤ x.1 ∧ y.2 ≤ x.2 then some x
     else none
 
-private theorem line_sound {b : Bound} {r : Nat × Nat} (h : line b = some r) (n : Nat) :
+theorem line_sound {b : Bound} {r : Nat × Nat} (h : line b = some r) (n : Nat) :
     b.eval n = n * r.1 + r.2 := by
   induction b generalizing r
   case lit | size => cases h; simp [eval]

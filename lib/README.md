@@ -1,8 +1,8 @@
 # Lorenz libraries
 
 Each `.lorlib` is ordinary Lorenz source. Its first line lists the public names.
-Use a path relative to the client. All 15 modules can be imported together.
-They export 19 fixed-length functions, seven streams and five owning
+Use a path relative to the client. All 16 modules can be imported together.
+They export 19 fixed-length functions, seven streams and six owning
 procedures, plus the opaque `Stack` type.
 
 ## Sort and search
@@ -83,6 +83,26 @@ lookups may compress a path, so they still require write access.
   Products and sums wrap at 32 bits. Each output cell is written only
   when all inputs for its dot product exist. A short reader can therefore
   leave a partially updated destination.
+
+## Append a whole array
+
+[`appendAll(dst, src)`](append.lorlib) returns the source unchanged.
+A left result owns the enlarged destination. A right result owns the
+original destination, including its spare capacity. Try the
+[client](../examples/append.lor) with one cell less than it needs and
+then with enough space.
+
+```sh
+"$lorenz" price lib/append.lorlib appendAll 3
+"$lorenz" trace examples/append.lor 26 7 2
+"$lorenz" trace examples/append.lor 35 8 2
+"$lorenz" verify examples/append.lor 35 8 2 --published 17,7,42
+```
+
+At seven cells the caller publishes the original source `[7,42]`.
+At eight and above it publishes `[17,7,42]`. The procedure's
+[public price](../docs/Portable.md#growth-from-input-size) scales
+with the total length of the two arrays.
 
 ## Sorted insertion
 

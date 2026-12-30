@@ -358,7 +358,7 @@ private def describeNext (root : Modules.Project) (tag : String) (n : Nat) : Exc
     let sig := c.signature
     let b := sig.bill.budget n
     lines := lines ++ [s!"{role} {sig.heading}",
-      s!"  steps<={b.steps} cells<={b.cells} frames<={b.frames} output_size<={n + sig.bill.growth}"]
+      s!"  steps<={b.steps} cells<={b.cells} frames<={b.frames} output_size<={n + sig.bill.growAt n}"]
       ++ sig.clauses.map (fun x => "  ensures " ++ x.describe)
   return String.intercalate "\n" lines
 

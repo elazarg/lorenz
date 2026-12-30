@@ -121,7 +121,7 @@ def infer : {α β : Type} → Prog Op α β → Estimate
     ⟨a.growth, fun n => (a.cost n).invoke⟩
 
 
-def costOf (p : Prog Op α β) : Allowance := ⟨(infer p).growth, offer p⟩
+def costOf (p : Prog Op α β) : Allowance := ⟨(infer p).growth, offer p,.zero⟩
 
 def Funded (before after : Nat) (actual bound : Demand) : Prop :=
   actual.peak ≤ before + bound.peak ∧ actual.net + after ≤ (before : Int) + bound.net
@@ -145,9 +145,9 @@ The two net conditions let a caller safely forget private net changes. -/
 structure PriceBound (i : Account α) (j : Account β) (p : Prog Op α β) (u : Allowance) : Prop where
   cells : u.plan.cells.Valid
   frames : u.plan.frames.net ≤ 0
-  paid : ∀ a s n, i.size a + u.growth ≤ n →
+  paid : ∀ a s n, i.size a + u.growAt (i.size a) ≤ n →
     let r := p.run sem a s
-    Growth i j a r.1 u.growth ∧ Covered i j a r (u.plan.atSize n)
+    Growth i j a r.1 (u.growAt (i.size a)) ∧ Covered i j a r (u.quote (i.size a) n)
 
 end Lorenz.Static
 
@@ -165,9 +165,14 @@ structure Bill where
   growth : Nat
   offer : Offer
   debits : List Debit := []
+  width : Width := .zero
+
+def Bill.growAt (b : Bill) (s : Nat) := b.growth + b.width.eval s
 
 def Bill.budget (b : Bill) (n : Nat) : Budget :=
-  ⟨n + b.offer.steps.eval (n + b.growth), 2*n + b.offer.cells.peak, b.offer.frames.peak⟩
+  let extra := 3 * b.width.eval n
+  ⟨n + b.offer.steps.eval (n + b.growAt n) + extra,
+    2*n + b.offer.cells.peak + extra, b.offer.frames.peak⟩
 
 /-- Keep only the public information. In particular, there is no body
 available when proving a client against an interface. -/
@@ -189,7 +194,7 @@ end Signature
 change. Reserving the entire peak for a continuation is conservative.
 Frames return on every exit. -/
 def Bill.allowance (b : Bill) : Allowance :=
-  ⟨b.growth, b.offer.steps, ⟨b.offer.cells.peak, b.offer.cells.peak⟩, ⟨b.offer.frames.peak, 0⟩⟩
+  ⟨b.growth, ⟨b.offer.steps, ⟨b.offer.cells.peak, b.offer.cells.peak⟩, ⟨b.offer.frames.peak, 0⟩⟩, b.width⟩
 
 /-- A dispatch, including its frame and all implementation-private calls.
 The implementation must establish the advertised facts on every exit. -/

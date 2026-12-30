@@ -1,0 +1,14 @@
+use "../lib/append.lorlib";
+
+pool {
+  array dst;
+  push dst 17;
+  array src;
+  push src 7;
+  push src 42;
+  call appendAll(dst, src);
+  match dst {
+    left  { drop src; publish dst; }
+    right { drop dst; publish src; }
+  }
+}

@@ -10,6 +10,7 @@ from source import ROOT, expect, invoke
 # At n = 4 (three bits). Stream prices are (one pass, maximum width).
 # Owning procedures publish (steps, extra cells, frames) at size 4.
 PRICES = {
+    "append": dict(appendAll=(70, 20, 2)),
     "codec": dict(encode=37, decode=29, encodeTwice=78, decodeTwice=62),
     "distance": dict(editDistance=487),
     "forest": dict(forest_init=13, forest_find=101, forest_union=264, forest_connected=238),

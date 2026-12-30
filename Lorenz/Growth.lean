@@ -10,19 +10,36 @@ namespace Lorenz
 
 namespace Named.Bill
 
-/-- The isolated caller grants s + q(s+k). Keep the linear term even if
-the procedure has a constant offer. -/
+/-- Increasing the input by a constant covers every capped reservation.
+Keep the caller's linear term even for a constant offer. -/
 def stepGrowth (b : Bill) : Loan.Growth :=
   (Loan.Bound.add .size b.offer.steps).growth
 
 theorem stepGrowth_spec (b : Bill) :
     ∃ C N : Nat, 0 < C ∧ ∀ s ≥ N, b.stepGrowth.eval s ≤ (b.budget s).steps ∧
       (b.budget s).steps ≤ C * b.stepGrowth.eval s := by
-  apply Loan.Bound.growth_between (.add .size b.offer.steps) b.growth
+  apply Loan.Bound.growth_between (.add .size b.offer.steps) (b.growth + 3*b.width.cap)
   · intro s
-    exact Nat.add_le_add_left (b.offer.steps.mono (Nat.le_add_right s b.growth)) s
+    exact Nat.le_trans (Nat.add_le_add_left (b.offer.steps.mono
+      (Nat.le_add_right s (b.growAt s))) s) (Nat.le_add_right ..)
   · intro s
-    exact Nat.add_le_add_right (Nat.le_add_right s b.growth) _
+    have := b.width.eval_le_cap s
+    have h := b.offer.steps.mono (show s + b.growAt s ≤ s + (b.growth + 3*b.width.cap)
+      by unfold growAt; omega)
+    simp only [budget, Loan.Bound.eval]
+    omega
+
+def cellBase (b : Bill) : Loan.Bound := .add (.mul (.lit 2) .size) (.lit b.offer.cells.peak)
+
+theorem cellGrowth_spec (b : Bill) :
+    ∃ C N : Nat, 0 < C ∧ ∀ s ≥ N, b.cellBase.growth.eval s ≤ (b.budget s).cells ∧
+      (b.budget s).cells ≤ C * b.cellBase.growth.eval s := by
+  apply Loan.Bound.growth_between b.cellBase (3*b.width.cap)
+  · intro s; exact Nat.le_add_right ..
+  · intro s
+    have := b.width.eval_le_cap s
+    simp only [cellBase, budget, Loan.Bound.eval]
+    omega
 
 end Named.Bill
 
@@ -152,9 +169,13 @@ private def stream (f : Stream.Func) (o : Options) : Except String (List String)
 private def proc (p : Named.Procedure) (o : Options) : Except String (List String) := do
   let b := p.bill
   let q ← formula b.offer.steps
-  return [s!"proc {p.key}", s!"s bounds total input size, q(n)={q}",
-    ← row o "public steps" s!"s+q(s+{b.growth})" "s" b.stepGrowth (fun s => (b.budget s).steps),
-    ← metric o "public cells" (.add (.mul (.lit 2) .size) (.lit b.offer.cells.peak)) "s",
+  let width := if b.width.cap == 0 then "" else s!", w=min({b.width.cap},{b.width.rate}*s+{b.width.offset})"
+  let growth := if b.width.cap == 0 then "" else "+w"
+  let reserve := if b.width.cap == 0 then "" else "+3*w"
+  return [s!"proc {p.key}", s!"s bounds total input size, q(n)={q}{width}",
+    ← row o "public steps" s!"s+q(s+{b.growth}{growth}){reserve}" "s" b.stepGrowth (fun s => (b.budget s).steps),
+    ← row o "public cells" ((← formula b.cellBase "s") ++ reserve) "s" b.cellBase.growth
+      (fun s => (b.budget s).cells),
     ← metric o "public frames" (.lit b.offer.frames.peak) "s"]
 
 private def describe (d : Definition) (o : Options) : Except String (List String) := do

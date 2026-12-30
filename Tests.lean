@@ -76,7 +76,7 @@ def main : IO Unit := do
       "plugin_same.py", "plugin_pipeline.py", "plugin_routes.py", "plugin_queries.py", "plugin_caps.py", "plugin_telemetry.py", "plugin_infer.py",
       "plugin_frequencies.py", "plugin_choice.py", "plugin_objective.py",
       "plugin_handoff.py", "plugin_cascade.py", "plugin_alarms.py",
-      "branches.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "request_price.py", "review.py", "project_review.py", "laws.py", "comptime.py", "gpu.py", "wasm.py", "wasm_limits.py", "deployment.py", "receipt_budget.py", "feedback.py"] do
+      "branches.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "request_price.py", "width.py", "review.py", "project_review.py", "laws.py", "comptime.py", "gpu.py", "wasm.py", "wasm_limits.py", "deployment.py", "receipt_budget.py", "feedback.py"] do
     runScript s!"tests/{file}"
   for file in ["check.py", "replay.py"] do
     runScript s!"experiments/review/owners/{file}"

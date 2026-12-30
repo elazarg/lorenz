@@ -21,7 +21,7 @@ def contract (b : Signature) : Contract b.Input b.Output where
   ensures a _ r :=
     let i := (layout b.params).measure
     let j := (layout b.results).measure
-    r.2.Fits (b.bill.budget (i.size a)) ∧ j.size r.1 ≤ i.size a + b.bill.growth ∧
+    r.2.Fits (b.bill.budget (i.size a)) ∧ j.size r.1 ≤ i.size a + b.bill.growAt (i.size a) ∧
       Balanced i j a r ∧ r.2.Valid ∧ Fact.Satisfies b.clauses (i.view a) (j.view r.1) ∧
       Debit.Paid b.bill.debits (j.view r.1) (i.phi a) (j.phi r.1) r.2.steps
 

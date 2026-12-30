@@ -556,6 +556,14 @@ single-message provider.
 
 ## Libraries and replacement
 
+[`stream_min_trace`](../Lorenz/Delivery.lean) proves that narrowing a
+reservation to a proved upper bound on the output leaves the entire
+trace unchanged. [`StreamPrice.block`](../Lorenz/StreamPrice.lean)
+uses that equality to charge a width based on the input size.
+[`Width.eval_seq`](../Lorenz/Width.lean) covers both widths when the
+second operation receives the larger owner. Its refinement rule is
+preserved by sequences, choices and counted loops.
+
 [`PriceBound`](../Lorenz/Interface.lean) states the growth and amortized
 charge inequalities on executions. `Growth` bounds both logical size
 and capacity plus potential. A pure edit must preserve total backing

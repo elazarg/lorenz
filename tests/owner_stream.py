@@ -135,7 +135,28 @@ def inputs(name):
             yield [(1 << shift)-1, 1 << shift, MASK], []
 
 
+def default_frame(tmp):
+    """Keep the compiled reader limit, but leave both stream calls at their default."""
+    copyfile(ROOT / "lib/framing.lorlib", tmp / "framing.lorlib")
+    path = tmp / "frame-default.lorlib"
+    text = FRAME.read_text().replace("../../lib/framing.lorlib", "framing.lorlib")
+    assert text.count(" upto 4096") == 2
+    path.write_text(text.replace(" upto 4096", ""))
+    return path
+
+
 def samples(name, limit):
+    if name == "frame" and limit == MASK:
+        # These same inputs exceed the explicit 4,096-word cap below.
+        for n in (2048, 4096):
+            xs = [0]*n
+            data, once = plan(name, xs, [])
+            for cells in (3*n+4, 3*n+5):  # retry after dropping count, then direct
+                packet = result(name, xs, data, once, limit, cells)
+                assert packet[-8:-6] == [1, 2*n+2] and packet[-4] == cells
+                yield xs, [packet[-6], cells, 2], packet
+                yield xs, [packet[-6]-1, cells, 2], None
+        return
     for xs, words in inputs(name):
         data, once = plan(name, xs, words)
         n, cut = len(xs), len(xs) + 2 + len(data)
@@ -171,8 +192,9 @@ def publication(xs, packet):
     return packet
 
 
-def replay(wasm, meter, quotes, cases, upto, original=None):
+def replay(wasm, meter, quotes, cases, upto, original=None, *, reach_ops=None):
     rows, replies, tried = [], [], set()
+    full_costs = []
 
     def offer(xs, args, outer, packet, ack=True, short=None):
         calls = outer[3]
@@ -182,7 +204,7 @@ def replay(wasm, meter, quotes, cases, upto, original=None):
         rows.append((xs, outer + args, ack))
         replies.append(dict(status=status, sent=sent, spent=spent, remaining=calls-spent))
         n = len(xs)
-        if meter and (n <= 32 or short == "length"):
+        if meter and (n <= 32 or short == "length" or reach_ops is not None):
             guest = quotes[min(n, upto)]["guest"]
             reads, writes = [], []
             got = meter.run(xs, [n, *outer, *args], ack, limit=guest["ops"],
@@ -193,6 +215,13 @@ def replay(wasm, meter, quotes, cases, upto, original=None):
                 assert not reads and not writes
                 if short != "length":
                     assert got.ops <= guest["denialOps"][short]
+            elif reach_ops is not None:
+                # Even a retry scans the initialized prefix once. No store
+                # can borrow unused input space when the reader is half full.
+                assert reads == [(0, 4*i) for i in range(n)]
+                assert all(addr >= 4*upto for addr in writes)
+                if n == upto and status == 4:
+                    full_costs.append(got.ops)
             if spent:
                 # Retaining the input must not require a second scan to copy it.
                 # Scratch may still contain speculative words after the footer.
@@ -220,6 +249,8 @@ def replay(wasm, meter, quotes, cases, upto, original=None):
             offer(xs, args, [*outer[:3], 0], packet)
             offer(xs, args, [*outer[:3], 2], packet, ack=False)
     offer([0]*(upto+1), args, [MASK]*4, None, short="length")
+    if meter and reach_ops is not None:
+        assert reach_ops in full_costs, (reach_ops, full_costs)
     if NODE:
         for row, actual, expected in zip(rows, engine(wasm, rows), replies, strict=True):
             assert actual == expected, (wasm.name, row, actual, expected)
@@ -262,15 +293,16 @@ def check(tmp):
     # The stream's allocation cap and the compiled reader limit are separate.
     # Varint can write five tentative words per input before a refusal.
     clients = [(FRAME, [("frame", 4096, 4096)]),
+               (default_frame(tmp), [("frame", MASK, 4096)]),
                (DRIVER / "cases.lorlib", [("frame", 8, 8)]),
                (variant, [("starts", 4, 4096), ("pack", 16, 2048)])]
     count = same_words(tmp, variant)
     for path, specs in clients:
         groups = {name: list(samples(name, limit)) for name, limit, _ in specs}
         driver(path, groups)
-        for name, _, upto in specs:
+        for name, limit, upto in specs:
             cases = groups[name]
-            wasm = tmp / f"{name}-{upto}.wasm"
+            wasm = tmp / f"{name}-{limit}-{upto}.wasm"
             options = ("--owner", name, "--upto", upto, "--pages", 1)
             text = invoke("compile", path, wasm, *options)
             assert text == invoke("certify", path, wasm, *options)
@@ -282,7 +314,8 @@ def check(tmp):
             for q in quotes.values():
                 assert q["ownerABI"] == "rewrite-v2" and q["wordCount"] == 3 + int(name == "starts")
                 assert q["guest"]["ops"] <= bill["ops"]
-            count += replay(wasm, meter, quotes, cases, upto)
+            count += replay(wasm, meter, quotes, cases, upto,
+                            reach_ops=bill["ops"] if limit == MASK else None)
     print(f"Checked {count} owner stream requests (Node={bool(NODE)}, WABT meter={bool(WABT)})")
 
 
