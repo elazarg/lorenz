@@ -235,6 +235,9 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
 def main (argv : List String) : IO Unit := do
   let file :: tests :: count :: limits :: split :: extra := argv
     | throw <| IO.userError "expected WAT, inputs, readers, capacities and scratch boundary"
+  let (packed, extra) := match extra with
+    | "packed" :: rest => (true, rest)
+    | _ => (false, extra)
   let seed ← match extra with
     | [] => pure #[]
     | [xs] => (·.toArray) <$> numbers xs
@@ -242,6 +245,7 @@ def main (argv : List String) : IO Unit := do
   let readers := (← u32 count).toNat
   let caps := (← numbers limits).map UInt32.toNat
   unless caps.length == readers do throw <| IO.userError "expected one capacity per reader"
+  unless packed || caps.all (· == caps.headD 0) do throw <| IO.userError "inconsistent stride"
   let entry := if readers == 1 then "run" else s!"run{readers}"
   let m ← match Wasm.Decoder.Wat.decodeForVerification (← IO.FS.readFile file) with
     | .ok m => pure m
@@ -263,9 +267,12 @@ def main (argv : List String) : IO Unit := do
   | [.i32] :: rest, [g], [("scratch",0)] =>
     let .i32 off := g.init | throw <| IO.userError "expected i32 scratch"
     let layout := if rest.length % 2 == 1 then base else upper
+    -- Packed pipelines reserve the widest odd output between the buffers.
+    -- Only a uniform layout also reserves at least one whole input stride.
+    let gap := if packed then 0 else 4 * caps.headD 0
     unless rest.length ≥ 2 && rest == List.replicate (rest.length - 1) [.i32,.i32] ++ [[.i32]] &&
         !g.isMut && g.initExpr.isEmpty && off.toNat == layout && upper % 4 == 0 &&
-        caps.all (· == caps.headD 0) && base + 4*caps.headD 0 ≤ upper do
+        base + gap ≤ upper do
       throw <| IO.userError "invalid chain layout"
   | _, _, _ => throw <| IO.userError "unexpected functions or globals"
   for row in (← IO.FS.readFile tests).splitOn "\n" do

@@ -19,6 +19,7 @@ import plugin_lookup as lookup
 import plugin_pipeline as pipeline
 import plugin_readers as multi
 from plugin_repeat import REPEAT, VARINT, leb128
+from plugin_routes import INDEPENDENT
 import plugin_traversal as traversal
 import plugin_update as update
 from plugin_width import unpack
@@ -38,6 +39,7 @@ PAIRS = multi.EX / "interleave-lengths.lor"
 MERGE = multi.EX / "merge.lor"
 RANGES = multi.EX / "ranges.lor"
 COMPACT = multi.EX / "ranges-compact.lor"
+TELEMETRY = multi.EX / "telemetry.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -298,6 +300,8 @@ def talos(path, staged, meter, seed):
     manifest.write_text("\n".join(tests))
     cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), csv(meter.caps),
            str(meter.buffers[0][1])]
+    if meter.shaped:
+        cmd.append("packed")
     if seed:
         cmd.append(csv(seed))
     output = subprocess.check_output(cmd, text=True, timeout=120)
@@ -366,12 +370,13 @@ def trace(file, source, extra, sample):
 def check_prices(source, sample, meter, observed):
     # A length rejection precedes pricing. A steps denial skips every
     # assignment reserved for the subsequent cell check.
-    n = max(map(len, sample.readers))
+    lengths = list(map(len, sample.readers))
+    n = max(lengths)
     words = sample.args[4:]
     frame = observed.slots[0]
     slots = frame[meter.arity:len(frame) - int(meter.readers > 1)]
     expected = [0] * len(slots)
-    if n <= meter.input_limit and len(slots) > 1:
+    if len(slots) > 1 and all(x <= cap for x, cap in zip(lengths, meter.caps, strict=True)):
         if source == CASCADE:
             steps, _, widths = cascade_price(n, words)
             # The widths never grow. Each adjacent sum dominates every
@@ -382,6 +387,8 @@ def check_prices(source, sample, meter, observed):
             expected = [handoff_price(source, n, words[-1])[2], 0]
         elif source == GATHER_FRAME:
             expected = [n, 0]
+        elif source == TELEMETRY:
+            expected = [min(lengths[1:]), 0]
         else:
             # Other schedules still require matching Talos and WABT slots.
             expected = [*slots[:-1], 0]
@@ -533,7 +540,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
     seed = [0xFEEDFACE] * 8 if pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
-    ranges = source in (RANGES, COMPACT)
+    ranges = source in (RANGES, COMPACT, TELEMETRY)
     snapshot = pending or meter.chain or ranges or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
     def address(reader, offset):
         if reader == -1:
@@ -590,7 +597,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
         if ranges and s.sent is not None:
             # Successful validation spends seven of the ten steps per timestamp.
-            steps, cells = range_price(lengths)
+            steps, cells = range_price(lengths, meter.chain)
             expect(f"work={steps-3*lengths[0]} cells={cells} frames=1", text)
         if i == 0:
             print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
@@ -685,19 +692,25 @@ def stores_at(base, xs):
     return [(base + 4*j, x) for j, x in enumerate(xs)]
 
 
-def range_price(lengths):
+def range_price(lengths, packet=False):
     t, l, h = lengths
     pairs = min(l, h)
-    return 10*t + pairs*(8*t.bit_length() + 36) + 16, t + l + h + pairs
+    steps = 10*t + pairs*(8*t.bit_length() + 36) + 16
+    cells = t + l + h + pairs
+    # Dispatch send16, retaining the counts while the packet is written.
+    return (steps + 9*pairs + 5, cells + 2*pairs) if packet else (steps, cells)
 
 
 def range_quote(source, file, lengths, limit):
-    steps, cells = range_price(lengths)
-    expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1", invoke("price", source, *lengths))
+    packet = source == TELEMETRY
+    steps, cells = range_price(lengths, packet)
+    extra = f" intermediate<={min(lengths[1:])}" if packet else ""
+    expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1{extra}", invoke("price", source, *lengths))
     raw = ",".join(map(str, lengths))
     q = json.loads(invoke("certify", source, file, "--lengths", raw, "--quote-json"))
     assert q["lengths"] == list(lengths)
     assert q["source"] == dict(steps=steps, cells=cells, frames=1, calls=1)
+    assert q["guest"]["frames"] == (2 if packet else 1)
     assert max(q["guest"]["denialOps"].values()) <= q["guest"]["ops"] == limit
     return q["source"], q["guest"]
 
@@ -732,13 +745,20 @@ def range_cases(meter):
     ]
     if meter.shaped:
         # Fill every input region and write the last word of the only page.
-        cases += [("full page", [0]*15999+[255], [0]*127+[254], [1]*127+[255]),
-                  ("after full page", [0], [255], [255])]
+        if meter.chain:
+            # Straddle the byte boundary, then count the whole table and
+            # query the final timestamp alone. Keep --bytes input possible.
+            times = [0]*255 + [1]*256 + [2]*257
+            times += [3]*(meter.caps[0]-len(times)-1) + [255]
+            cases.append(("full page", times, [0, 1, 2]+[0]*124+[254], [0, 1, 2]+[255]*125))
+        else:
+            cases.append(("full page", [0]*15999+[255], [0]*127+[254], [1]*127+[255]))
+        cases.append(("after full page", [0], [255], [255]))
     else:
         cases.append(("full table", [i//2 for i in range(LIMIT)], [0], [0]))
     for name, times, lows, highs in cases:
         inputs = [times, lows, highs]
-        args = [*range_price(list(map(len, inputs))), 1, 1]
+        args = [*range_price(list(map(len, inputs)), meter.chain), 1, 1]
         reads, scratch = [], []
         valid = len(lows) == len(highs)
         for i, x in enumerate(times):
@@ -754,8 +774,21 @@ def range_cases(meter):
             right = partition(times, b+1, reads)  # Python successor can reach 2^32
             scratch.append(right-left if a <= b else 0)
         sent = [sum(a <= t <= b for t in times) for a, b in zip(lows, highs)] if valid else None
-        row = Case(name, inputs, args, 4 if valid else 1, sent, scratch, reads,
-                   writes=stores_at(meter.scratch, scratch), reaches_cap=name == "empty")
+        writes = stores_at(meter.buffers[0][0], scratch)
+        if meter.chain:
+            # Even an invalid producer can have emitted private counts.
+            # Only success permits send16 to read them and emit the packet.
+            counts = scratch
+            if sent is not None:
+                reads.extend(addr for addr, _ in writes)
+                sent = list(b"".join(n.to_bytes(2, "big") for n in sent))
+            scratch = sent or []
+            writes.extend(stores_at(meter.scratch, scratch))
+            row = Case(name, inputs, args, 4 if valid else 1, sent, scratch, reads,
+                       intermediate=counts, handoff=[int(valid), len(counts)], writes=writes)
+        else:
+            row = Case(name, inputs, args, 4 if valid else 1, sent, scratch, reads,
+                       writes=writes, reaches_cap=name == "empty")
         yield row
         if name == "duplicates":
             yield from boundaries(row)
@@ -769,7 +802,12 @@ def check_ranges(folder, baseline, source):
     built = build(folder, source, baseline=baseline)
     meter = built.meter
     assert meter.readers == 3 and meter.pages == 1
-    if source == COMPACT:
+    if source == TELEMETRY:
+        assert meter.shaped and meter.caps == [15744, 128, 128]
+        assert meter.offsets == [0, 62976, 63488] and meter.cuts == (3, 3)
+        assert meter.buffers == ((64000, 64512), (64512, 65536)) and meter.scratch == 64512
+        full = tuple(meter.caps)
+    elif source == COMPACT:
         assert meter.shaped and meter.caps == [16000, 128, 128]
         assert meter.offsets == [0, 64000, 64512] and meter.scratch == 65024
         assert built.bill["ops"] == (650252 if baseline else 470540)
@@ -781,6 +819,24 @@ def check_ranges(folder, baseline, source):
     for lengths in ((8, 6, 6), (1, 4, 4), full):
         check_request_cap(built, lengths, caps[lengths])
         print(f"{source.stem}: {lengths} ceiling {caps[lengths]}")
+
+
+def check_packed_route(folder, baseline):
+    # Telemetry consumes all three external readers in its first pass.
+    # Here each pass takes another external reader, including the last.
+    source = folder / "packed-route.lor"
+    source.write_text(INDEPENDENT.replace("upto 8", "upto (2,5,1,8,3)"))
+    built = build(folder, source, baseline=baseline)
+    m = built.meter
+    assert m.shaped and m.caps == [2, 5, 1, 8, 3] and m.cuts == (1, 2, 3, 4, 5)
+    assert m.offsets == [0, 8, 28, 32, 64] and m.buffers[0] == (76, 88)
+    inputs = [[10*i+j for j in range(n)] for i, n in enumerate(m.caps, 1)]
+    writes = [pair for i, xs in enumerate(inputs) for pair in stores_at(76 if i%2 == 0 else 88, xs)]
+    exact = Case("late readers", inputs, [6*19+62, 19+11, 1, 1], 4, inputs[-1], inputs[-1],
+                 list(range(0, 76, 4)), intermediate=inputs[0], writes=writes,
+                 handoff=[1, 2, 1, 5, 1, 1, 1, 8])
+    over = Case("last reader over capacity", [*inputs[:-1], [1]*4], [MASK]*4, 0)
+    check(*built, [exact, over])
 
 
 def histogram_access(xs, base, dest):
@@ -1167,8 +1223,9 @@ def check_builds(folder, baseline):
     check_pipelines(folder, baseline)
     check_words(folder, baseline)
     check_direct_count(folder, baseline)
-    for source in (RANGES, COMPACT):
+    for source in (RANGES, COMPACT, TELEMETRY):
         check_ranges(folder, baseline, source)
+    check_packed_route(folder, baseline)
     for entry, limit, params in ((DELTA, 5461, [0, 0]), (TOPK, 4096, [1])):
         built = build(folder, entry, baseline=baseline)
         meter = built.meter

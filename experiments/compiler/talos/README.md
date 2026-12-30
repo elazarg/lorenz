@@ -323,6 +323,34 @@ Both 129-word endpoint cases still fit under the maximum of 16,000.
 All three denials take 32 operations with operand peak three, one
 control label and no loads or stores.
 
+## Packing the counts into a telemetry report
+
+[Telemetry](../../../examples/plugins/telemetry.lor) uses the same
+searches on up to 15,744 timestamps and 128 intervals. A second pass
+reads the private counts and emits each as two byte values, high byte
+first. For `q` intervals this adds `9*q + 5` steps and `2*q` cells to
+the ranges grant. The two outputs coexist while the packet is written.
+
+Each build gets 21 requests. At capacity, the grant is 177,557 steps
+and 16,384 cells. The three inputs start at bytes 0, 62,976
+and 63,488. The replay checks all 128 counts at bytes 64,000 through
+64,508 and all 256 packet words at bytes 64,512 through 65,532.
+Counts of 255, 256, 257 and 15,744 start the packet with
+`[0,255,1,0,1,1,61,128]`. The last interval covers just the final
+timestamp. The next request uses one timestamp and returns `[0,0]`
+despite stale data in all five regions.
+
+An empty valid batch publishes an empty packet. A decreasing table or
+unpaired endpoint can leave private counts but skips the encoder.
+The replay varies credit and host acknowledgement, checks each short
+grant and exceeds each external capacity separately.
+
+Two further requests per build use a [five-pass client](../../../tests/plugin_routes.py)
+with capacities `(2,5,1,8,3)`. Each pass copies a different external
+reader. The fifth pass sets the odd buffer width to three, placing the
+buffers at bytes 76 and 88. A fourth word for the last reader must stop
+execution before any pass runs.
+
 ## Zip and merge
 
 [Interleave](../../../examples/plugins/interleave.lor), its
@@ -461,9 +489,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,096 calls check
+## What the 1,142 calls check
 
-The script runs 523 calls on the reference builds and repeats them on
+The script runs 546 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
