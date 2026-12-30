@@ -132,9 +132,45 @@ pairs with the expected selectors, including misses.
   `[0,4,128,136]` and exits the loop before the third request.
   The other admitted case misses in the inner lookup and sends `[7,42]`.
 
-## What the 558 calls check
+## Zip and merge
 
-The script runs 279 calls on the reference builds and repeats them on
+[Interleave](../../../examples/plugins/interleave.lor) and
+[merge](../../../examples/plugins/merge.lor) run the same asymmetric,
+empty, tied and unsigned inputs. A [separate traversal](../../../tests/plugin_traversal.py)
+predicts each load and output word. Both reference and selected builds
+give these results for `[1,4]` and `[2,4,7]`.
+
+| Client | Output | Loads | Stores | Guest operations | Request ceiling |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Interleave | `[1,2,4,4]` | 4 | 4 | 136 | 136 |
+| Merge | `[1,2,4,4,7]` | 8 | 5 | 269 | 284 |
+
+With reader lengths (4096,1), interleave reads only the words at bytes
+0 and 16,384. It finishes in 99 operations, the same as at (1,4).
+Merge drains either remaining tail. Unsorted inputs `[2,1]` and `[2,0]`
+make the left tie rule observable in the output `[2,1,2,0]`.
+
+The 16 interleave and 15 merge calls per build include both over-limit
+positions and a shortfall in each admission grant. A denial makes zero
+memory accesses. With no call credit the output is written privately.
+A refusal logs the attempted payload and spends one credit.
+
+## Gather then frame
+
+[Gather-frame](../../../examples/plugins/gather-frame.lor) runs 11
+requests per build. The two-reader producer gathers indexes `[1,2,1]`
+from `[10,0,7]`, returns `(1,3)` and leaves `[0,7,0]` at byte 32,768.
+The unary consumer sends `[0,0,7,0,0,0,1]` at byte 49,152. The selected
+build takes 350 operations, nine loads and ten stores.
+
+After shortening the table to `[9]`, indexes `[0,1,0]` retain two
+valid hits. The stale entry at index 1 stays unread. The producer
+returns `(0,2)`, so the consumer never runs. Empty selections succeed
+and send the two-word terminator `[0,1]`.
+
+## What the 642 calls check
+
+The script runs 321 calls on the reference builds and repeats them on
 the selected builds. Each `trace --wasm` uses the actual file handed to
 the other engines.
 
@@ -142,9 +178,10 @@ the other engines.
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
-  A second Node instance runs each original chain directly. It records
-  the address and count at publication and compares the entire memory
-  page after each return with the staged inputs and observed stores.
+  A second Node instance runs both chains, interleave and merge directly.
+  It records the address and count at publication. The harness compares
+  every memory page after each return with the staged inputs and stores
+  observed by Talos and WABT.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
   Its host reads live memory and returns the requested acknowledgement.
   Charge the explicit [return](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1060-L1064)

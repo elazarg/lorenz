@@ -1,6 +1,6 @@
 """Replay certified single- and multi-reader plugins. Run from the Lorenz root."""
 from base64 import b64decode
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import islice, product
 import json
 from pathlib import Path
@@ -14,11 +14,15 @@ sys.path.insert(0, str(Path("tests").resolve()))
 from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
 import plugin_readers as multi
+import plugin_traversal as traversal
 from plugins import ENTRY, NODE, SWAP, engine, expect, invoke, report, wire
 from wabt import Observation, instrument, replay
 
 PROBE = Path(__file__).with_name("Probe.lean")
 CHAIN = multi.EX / "framed-payout.lor"
+GATHER_FRAME = multi.EX / "gather-frame.lor"
+INTERLEAVE = multi.EX / "interleave.lor"
+MERGE = multi.EX / "merge.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -156,6 +160,71 @@ def chains(replacement):
                    reads=list(range(0, 4*len(xs), 4)), intermediate=words, handoff=[0, len(words)])
     for i, inputs in enumerate([[[7]*513, []], [[0, 1], [8]*513]]):
         yield Case(f"reader {i} over capacity", inputs, [MASK, MASK, 1, 1, 0], 0)
+
+
+def boundaries(row):
+    """Vary one gate or the publication decision on a successful request."""
+    for i, name in enumerate(("short steps", "short cells", "short frames")):
+        args = row.args.copy()
+        args[i] -= 1
+        yield Case(name, row.readers, args, 0)
+    yield replace(row, name="no calls", args=[*row.args[:3], 0], status=2, sent=None)
+    yield replace(row, name="refused", args=[*row.args[:3], 2], status=3)
+
+
+def walks(source):
+    # The tie followed by decreasing tails makes the choice of side
+    # observable in the output, even when the heads have equal values.
+    pairs = [
+        ("mixed", [1, 4], [2, 4, 7]),
+        ("tie", [2, 1], [2, 0]),
+        ("unsigned", [1 << 31, MASK], [1, MASK]),
+        ("left tail", [4, 8, 9, MASK], [0]),
+        ("right tail", [0], [4, 8, 9, MASK]),
+        ("empty left", [], [MASK, 0]),
+        ("empty right", [0, MASK], []),
+        ("both empty", [], []),
+    ]
+    if source == INTERLEAVE:
+        pairs.append(("one pair", [7]*LIMIT, [8]))
+    for name, a, b in pairs:
+        (steps, cells, _), visits, out = traversal.oracle(source.stem, a, b)
+        reads = [4*LIMIT*r + off for r, off in visits]
+        row = Case(name, [a, b], [steps, cells, 1, 1], 4, out, out, reads, stores=len(out))
+        yield row
+        if name == "mixed":
+            yield from boundaries(row)
+    for i, inputs in enumerate([[[7]*(LIMIT+1), []], [[], [8]*(LIMIT+1)]]):
+        yield Case(f"reader {i} over capacity", inputs, [MASK, MASK, 1, 1], 0)
+
+
+def gather_frames(meter):
+    # Producer acceptance depends on the number of misses. A successful
+    # empty gather still reaches the consumer and sends a terminator.
+    for name, table, indexes in [
+            ("stuff zeros", [10, 0, 7], [1, 2, 1]),
+            ("stale suffix", [9], [0, 1, 0]),
+            ("unsigned misses", [0, MASK], [1, 1 << 30, 0, MASK]),
+            ("empty table", [], [0]), ("empty selection", [9], []), ("both empty", [], [])]:
+        n = max(len(table), len(indexes))
+        args = [18*n + 26, len(table) + len(indexes) + 3*n + 2, 1, 1]
+        reads, words = [], []
+        for j, index in enumerate(indexes):
+            reads.append(4*(LIMIT+j))
+            if index < len(table):
+                reads.append(4*index)
+                words.append(table[index])
+        ok = len(words) == len(indexes)
+        if ok:
+            reads.extend(4*(2*LIMIT+j) for j in range(len(words)))
+        out = wire(words) if ok else []
+        tees = [(meter.functions[1].locals-2, index) for index in indexes]
+        row = Case(name, [table, indexes], args, 4 if ok else 1, out if ok else None, out,
+                   reads, stores=len(words) + len(out), tees=tees, intermediate=words,
+                   handoff=[int(ok), len(words)])
+        yield row
+        if name == "stuff zeros":
+            yield from boundaries(row)
 
 
 def indexed(source, cases, meter):
@@ -318,8 +387,8 @@ def check_access(sample, meter, observed):
 
 
 def check_node_memory(file, meter, staged, stores):
-    """Observe all bytes of the chain's page, including stale regions."""
-    assert meter.pages == 1
+    """Observe both readers and all scratch bytes, including stale regions."""
+    assert meter.readers == 2
     program = """
 import {readFileSync} from 'node:fs'
 const [path, stride] = process.argv.slice(1)
@@ -341,7 +410,7 @@ for (const [sources, params, reply] of JSON.parse(readFileSync(0, 'utf8'))) {
     rows = [(mem, s.params, s.ack) for s, mem in staged]
     cmd = [NODE, "--input-type=module", "-e", program, file, str(stride)]
     output = subprocess.check_output(cmd, input=json.dumps(rows), text=True, timeout=30)
-    image = bytearray(65536)
+    image = bytearray(meter.pages * 65536)
     for (s, mem), writes, line in zip(staged, stores, output.splitlines(), strict=True):
         status, calls, page = json.loads(line)
         assert status == s.status
@@ -363,6 +432,7 @@ def check(file, source, extra, bill, meter, samples):
     staged = list(stage(samples, meter.readers))
     matches = zip(staged, native, talos(path, staged, meter), strict=True)
     caps, stores = {}, []
+    snapshot = source in (CHAIN, GATHER_FRAME, INTERLEAVE, MERGE)
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
         spent = int(s.sent is not None)
@@ -370,7 +440,7 @@ def check(file, source, extra, bill, meter, samples):
         assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
         reads = []
         lengths = tuple(map(len, s.readers))
-        if meter.chain and max(lengths) <= meter.input_limit and lengths not in caps:
+        if (snapshot or meter.chain) and max(lengths) <= meter.input_limit and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
         actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads)
@@ -381,7 +451,7 @@ def check(file, source, extra, bill, meter, samples):
         observed = replay(code, mem, s.params, s.ack, meter)
         assert observed == external, key
         check_access(s, meter, observed)
-        if source == CHAIN:
+        if snapshot:
             stores.append(observed.writes)
         if max(lengths) > meter.input_limit:
             assert actual.ops == (6 if meter.readers == 1 else 8 + 6*(meter.readers-1)), key
@@ -392,7 +462,7 @@ def check(file, source, extra, bill, meter, samples):
         if i == 0:
             print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
                   f"certified limit {bill['ops']}")
-    if source == CHAIN:
+    if snapshot:
         check_node_memory(file, meter, staged, stores)
     print(f"{file.stem}: {len(rows)} calls agreed")
 
@@ -418,6 +488,10 @@ def check_builds(folder, baseline):
             samples = frames() if entry == ENTRY else payouts(entry, replacement)
             check(*built, list(samples))
     check_chains(folder, baseline)
+    for entry in (INTERLEAVE, MERGE):
+        check(*build(folder, entry, baseline=baseline), list(walks(entry)))
+    gathered = build(folder, GATHER_FRAME, baseline=baseline)
+    check(*gathered, list(gather_frames(gathered.meter)))
     follow = folder / "follow.lor"
     follow.write_text(lookup.FOLLOW)
     for entry, cases in ((lookup.GATHER, lookup.gather), (follow, lookup.follow)):
