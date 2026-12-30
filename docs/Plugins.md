@@ -604,6 +604,8 @@ The [proof for the exact module](../Proofs/RangesBytes.lean) checks
 the same publication rule for every input and grant. It also proves
 that restricting access to the initialized prefixes and private
 result leaves both the answer and the guest instruction count unchanged.
+The [comparison](../experiments/review/queries/README.md) measures a
+scan, a hand-written binary search and the library on the same data.
 
 The [Wasm compiler](../Lorenz/Plugin/Query.lean) currently accepts
 single-array, read-only functions with assignments, `partition`,

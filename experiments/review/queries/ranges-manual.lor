@@ -1,0 +1,42 @@
+// Thirteen halvings suffice for a 4,096-word reader. The two lower
+// bounds find the first timestamp at least a and the first above b.
+stream countInRanges(mut array dst, array times, array lows, array highs)
+    returns word
+    budget steps 10*len(times) + 623*min(len(lows),len(highs)) + 12
+    width min(len(lows),len(highs)) {
+  let valid = len(lows) == len(highs);
+  let prev = 0;
+  for t in times {
+    if t < prev { set valid = 0; break; }
+    set prev = t;
+  }
+  let count = 0;
+  for a in lows, b in highs {
+    let lo = 0;
+    let hi = len(times);
+    repeat 13 {
+      if lo >= hi { break; }
+      let i = (lo + hi) >> 1;
+      if index t = i in times {
+        if t < a { set lo = i + 1; }
+        else { set hi = i; }
+      }
+    }
+    let first = lo;
+    set lo = 0;
+    set hi = len(times);
+    repeat 13 {
+      if lo >= hi { break; }
+      let i = (lo + hi) >> 1;
+      if index t = i in times {
+        if b >= t { set lo = i + 1; }
+        else { set hi = i; }
+      }
+    }
+    set count = select(a <= b, lo - first, 0);
+    emit dst count;
+  }
+  return valid;
+}
+
+plugin countInRanges upto 4096 publish with quota(Calls);

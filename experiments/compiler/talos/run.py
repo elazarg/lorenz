@@ -35,6 +35,7 @@ GATHER_FRAME = multi.EX / "gather-frame.lor"
 INTERLEAVE = multi.EX / "interleave.lor"
 PAIRS = multi.EX / "interleave-lengths.lor"
 MERGE = multi.EX / "merge.lor"
+RANGES = multi.EX / "ranges.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -530,7 +531,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
     seed = [0xFEEDFACE] * 8 if pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
-    snapshot = pending or meter.chain or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
+    snapshot = pending or meter.chain or source in (INTERLEAVE, PAIRS, MERGE, RANGES, REPEAT, VARINT)
     def address(reader, offset):
         if reader == -1:
             return offset  # pending update
@@ -548,10 +549,12 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         if max(lengths) <= meter.input_limit and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if source in (TOPK_COUNT, WINDOW, CASCADE) and lengths in caps:
-            request = (lengths[0], tuple(s.args[4:]))
+        if source in (TOPK_COUNT, WINDOW, CASCADE, RANGES) and lengths in caps:
+            words = tuple(s.args[4:])
+            request = (lengths, words)
             if request not in quotes:
-                quotes[request] = word_quote(source, file, *request, limit)
+                quotes[request] = (range_quote(file, lengths, limit) if source == RANGES else
+                                   word_quote(source, file, lengths[0], words, limit))
             grant, guest = quotes[request]
             missing = next((k for k, paid in zip(("steps", "cells", "frames"), s.args)
                             if paid < grant[k]), None)
@@ -577,6 +580,10 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
         expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
         expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
+        if source == RANGES and s.sent is not None:
+            # Successful validation spends seven of the ten steps per timestamp.
+            steps, cells = range_price(lengths)
+            expect(f"work={steps-3*lengths[0]} cells={cells} frames=1", text)
         if i == 0:
             print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
                   f"certified limit {bill['ops']}")
@@ -668,6 +675,91 @@ def check_chains(folder, baseline):
 
 def stores_at(base, xs):
     return [(base + 4*j, x) for j, x in enumerate(xs)]
+
+
+def range_price(lengths):
+    t, l, h = lengths
+    pairs = min(l, h)
+    return 10*t + pairs*(8*t.bit_length() + 36) + 16, t + l + h + pairs
+
+
+def range_quote(file, lengths, limit):
+    steps, cells = range_price(lengths)
+    expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1", invoke("price", RANGES, *lengths))
+    raw = ",".join(map(str, lengths))
+    q = json.loads(invoke("certify", RANGES, file, "--lengths", raw, "--quote-json"))
+    assert q["lengths"] == list(lengths)
+    assert q["source"] == dict(steps=steps, cells=cells, frames=1, calls=1)
+    assert max(q["guest"]["denialOps"].values()) <= q["guest"]["ops"] == limit
+    return q["source"], q["guest"]
+
+
+def partition(times, key, reads):
+    """Record the exact probes, including those on a batch that cannot publish."""
+    lo, hi = 0, len(times)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        reads.append(4*mid)
+        if times[mid] < key:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def range_cases(meter):
+    cases = [
+        ("duplicates", [0, 0, 2, 2, 2, 1 << 31, MASK, MASK],
+         [0, 2, 2, 3, 1 << 31, MASK], [0, 2, MASK, 2, MASK, MASK]),
+        ("stale suffix", [0, 1], [2, 0], [2, MASK]),
+        ("more queries", [7], [7, 8, 0, 1], [7, 8, 7, MASK]),
+        ("empty table", [], [0, MASK], [MASK, MASK]),
+        ("empty", [], [], []),
+        ("empty queries", [4, 5], [], []),
+        ("out of order", [0, 7, 1, 8, 9], [7, 2], [7, 9]),
+        ("missing high", [5, 6], [0, 5], [6]),
+        ("missing low", [5, 6], [5], [5, 6]),
+        ("three bits", list(range(7)), [0], [7]),
+        ("four bits", list(range(8)), [0], [7]),
+        ("full table", [i//2 for i in range(LIMIT)], [0], [0]),
+    ]
+    for name, times, lows, highs in cases:
+        inputs = [times, lows, highs]
+        args = [*range_price(list(map(len, inputs))), 1, 1]
+        reads, scratch = [], []
+        valid = len(lows) == len(highs)
+        for i, x in enumerate(times):
+            reads.append(4*i)
+            if i and x < times[i-1]:
+                valid = False
+                break
+        # Only the validation scan breaks. The zipped scan still runs both
+        # searches on every complete pair and leaves its result in scratch.
+        for j, (a, b) in enumerate(zip(lows, highs)):
+            reads.extend([4*(LIMIT+j), 4*(2*LIMIT+j)])
+            left = partition(times, a, reads)
+            right = partition(times, b+1, reads)  # Python successor can reach 2^32
+            scratch.append(right-left if a <= b else 0)
+        sent = [sum(a <= t <= b for t in times) for a, b in zip(lows, highs)] if valid else None
+        row = Case(name, inputs, args, 4 if valid else 1, sent, scratch, reads,
+                   writes=stores_at(meter.scratch, scratch), reaches_cap=name == "empty")
+        yield row
+        if name == "duplicates":
+            yield from boundaries(row)
+    for i in range(3):
+        inputs = [[0], [0], [0]]
+        inputs[i] = [0]*(LIMIT+1)
+        yield Case(f"reader {i} over capacity", inputs, [MASK]*4, 0)
+
+
+def check_ranges(folder, baseline):
+    built = build(folder, RANGES, baseline=baseline)
+    meter = built.meter
+    assert (meter.readers, meter.input_limit, meter.scratch, meter.pages) == (3, LIMIT, 12*LIMIT, 1)
+    caps = check(*built, list(range_cases(meter)))
+    for lengths in ((8, 6, 6), (1, 4, 4), (LIMIT, 1, 1)):
+        check_request_cap(built, lengths, caps[lengths])
+        print(f"ranges: {lengths} ceiling {caps[lengths]}")
 
 
 def histogram_access(xs, base, dest):
@@ -1054,6 +1146,7 @@ def check_builds(folder, baseline):
     check_pipelines(folder, baseline)
     check_words(folder, baseline)
     check_direct_count(folder, baseline)
+    check_ranges(folder, baseline)
     for entry, limit, params in ((DELTA, 5461, [0, 0]), (TOPK, 4096, [1])):
         built = build(folder, entry, baseline=baseline)
         meter = built.meter

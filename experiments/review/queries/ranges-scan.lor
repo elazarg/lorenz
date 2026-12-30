@@ -1,0 +1,24 @@
+// Search afresh for each pair. A valid table has no more matches
+// after the first timestamp above the upper endpoint.
+stream countInRanges(mut array dst, array times, array lows, array highs)
+    returns word
+    budget steps 10*len(times) + min(len(lows),len(highs))*(14*len(times) + 7) + 10
+    width min(len(lows),len(highs)) {
+  let valid = len(lows) == len(highs);
+  let prev = 0;
+  for t in times {
+    if t < prev { set valid = 0; break; }
+    set prev = t;
+  }
+  for a in lows, b in highs {
+    let count = 0;
+    for t in times {
+      if t > b { break; }
+      if t >= a { set count = count + 1; }
+    }
+    emit dst count;
+  }
+  return valid;
+}
+
+plugin countInRanges upto 4096 publish with quota(Calls);

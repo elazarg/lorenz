@@ -266,6 +266,42 @@ pairs with the expected selectors, including misses.
   `[0,4,128,136]` and exits the loop before the third request.
   The other admitted case misses in the inner lookup and sends `[7,42]`.
 
+## Counting timestamps in inclusive intervals
+
+[Ranges](../../../examples/plugins/ranges.lor) checks the order of the
+timestamps, then zips the lower and upper bounds. Each pair calls
+[`closed_interval_count`](../../../lib/search.lorlib), which calls both
+binary searches. The compiler inlines these calls. Both builds emit
+the same single Wasm function with one possible call to the publisher.
+The replay counts matches by direct comparison and independently
+predicts every midpoint read by each binary search.
+
+For `t` timestamps, `l` lower bounds and `h` upper bounds, let
+`q = min(l,h)`. The grant is `10*t + q*(8*bits(t) + 36) + 16` steps,
+`t+l+h+q` cells and one frame. The search cost uses the bit length
+of the timestamp count, even when the query arrays are longer. For
+one interval the grant rises from 146 to 164 steps as the table grows
+from seven to eight words. On a publication attempt, validation uses
+seven of the ten steps reserved per timestamp.
+
+| Lengths (t, l, h) | Steps / cells | Publication | Loads / stores | Guest ops / ceiling |
+| --- | --- | --- | --- | --- |
+| 8, 6, 6 | 504 / 26 | `[2,3,6,0,3,2]` | 57 / 6 | 2,251 / 15,762 |
+| 1, 4, 4 | 202 / 13 | `[1,0,1,1]` | 17 / 4 | 826 / 10,464 |
+| 4,096, 1, 1 | 41,116 / 4,099 | `[2]` | 4,123 / 1 | 83,068 / 84,627 |
+
+Each build gets 20 requests. The first row includes duplicate endpoints
+at zero and 2³²−1 and a reversed interval. The last queries `[0,0]` in
+a full table with two copies of each value. For each row certification
+accepts the exact guest ceiling and rejects one operation less.
+
+An empty table gives zero for each interval. A decreasing timestamp
+stops validation, but the guest still writes one result per complete
+pair. For `[0,7,1,8,9]` the two private results are `[0,2]`. This
+request and both mismatches in endpoint counts leave the credit intact.
+Exceeding any reader limit or falling short on steps, cells or frames
+returns before the first memory access.
+
 ## Zip and merge
 
 [Interleave](../../../examples/plugins/interleave.lor), its
@@ -404,9 +440,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,014 calls check
+## What the 1,054 calls check
 
-The script runs 482 calls on the reference builds and repeats them on
+The script runs 502 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
@@ -418,7 +454,7 @@ cascade requests also use the supplied word arguments for pricing.
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
   A second Node instance runs all chains, both interleave clients, merge,
-  histogram, guarded update, unpack and varint directly. It records
+  ranges, histogram, guarded update, unpack and varint directly. It records
   the address and count at publication. The harness compares every
   memory page after each return with the initial memory, staged inputs
   and stores observed by Talos and WABT.
