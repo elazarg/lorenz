@@ -429,6 +429,9 @@ The funded request offers `[7,13,8,5,0,1]` once. The default build
 executes 1,514 guest instructions. A shortfall of one step denies
 the whole request before the decoder reads anything. If any private
 stage rejects its input, the wrapper stops and retains the credit.
+The [reply proof](../Proofs/ReturnPayout.lean) follows the original
+providers through the submitted bytes. It also proves the same
+source result for all four decoder and payout combinations.
 
 For `k` stages, add the stage prices, including any client tests, and
 `2*k + 2` steps for dispatches, flag tests, one split and one host call.
@@ -459,6 +462,9 @@ bins=examples/plugins/framed-histogram.lor
 
 This wire decodes to `[2,0,2,9]`. The key 9 has no bin. The histogram
 is `[1,0,2,0]` and the only offer is `[1,0,0,2,0,0,0,1]`.
+The [counting proof](../Proofs/FramedHistogram.lean) covers every
+published bin, including a refusal by the host. For malformed frames
+it also identifies the guest charge up to the decoder's early exit.
 
 ## Read a table by index
 

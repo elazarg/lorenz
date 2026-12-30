@@ -7,6 +7,8 @@ import Proofs.HistogramBytes
 import Proofs.DeltaBytes
 import Proofs.TopKBytes
 import Proofs.FramedPayout
+import Proofs.ReturnPayout
+import Proofs.FramedHistogram
 
 /-! Replay actual stream providers through the plugin machine. -/
 open Lorenz Lorenz.Library.Frames Lorenz.Plugin
@@ -216,12 +218,20 @@ private def payout : IO Unit := do
   check (decide (Library.Payout.Natural.expected [3,0xffffffff,3,2] [3,1] 1 = none))
     "payout reference wrapped a natural sum"
 
-private def checkChain {src bytes cap} (r : Chain.Replay src bytes cap) : IO Unit := do
-  let choice ← IO.ofExcept (Pipeline.select r.client.parsed.pipeline {} [] none none [])
-  check (choice.bytes.data == bytes.data) "two-stage solver and verified bytes differ"
-  check (decide (choice.bill = cap)) "two-stage deployment price changed"
+private def checkChoice (c : Pipeline) (bytes : ByteArray) (cap : Wasm.Bill) : IO Unit := do
+  let choice ← IO.ofExcept (Pipeline.select c {} [] none none [])
+  check (choice.bytes.data == bytes.data) "pipeline solver and verified bytes differ"
+  check (decide (choice.bill = cap)) "pipeline deployment price changed"
+
+private def checkChain {src bytes cap} (r : Chain.Replay src bytes cap) : IO Unit :=
+  checkChoice r.client.parsed.pipeline bytes cap
+
+private def checkPipeline {src bytes cap} (r : Pipeline.Replay src bytes cap) : IO Unit :=
+  checkChoice r.client.parsed bytes cap
 
 private def framed : IO Unit := do
+  checkPipeline Library.FramedHistogram.deployed
+  checkPipeline Library.ReturnPayout.deployed
   checkChain Library.GatherFrame.deployed
   checkChain Proofs.Delta.deployed
   checkChain Library.TopK.deployed

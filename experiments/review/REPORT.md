@@ -92,6 +92,15 @@ publication. A compatible price alone does not establish any of those
 data properties. [An echo decoder](pipeline/RESERVATIONS.md) passes the
 price check and changes the reported payments.
 
+Adding a private encoder tests what the host can rely on after a buffer
+has been reused. The [payout proof](../../Proofs/ReturnPayout.lean)
+connects the actual offer to a framed encoding of the grouped payments.
+A second [proof](../../Proofs/FramedHistogram.lean) recovers every
+natural count by decoding the offered frame. Both check the deployed
+bytes under ordinary execution and with each pass restricted to its own
+initialized regions. A host refusal changes the status and still spends
+the credit. A malformed frame never reaches the second pass.
+
 Three decisions follow from exercising the boundary.
 
 * **Keep admission up front.** Pricing the consumer at the producer's

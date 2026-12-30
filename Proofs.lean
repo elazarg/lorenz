@@ -9,6 +9,8 @@ import Proofs.SearchPrice
 import Proofs.Receive
 import Proofs.GatherFrame
 import Proofs.FramedPayout
+import Proofs.ReturnPayout
+import Proofs.FramedHistogram
 import Proofs.Merge
 import Proofs.MergePlugin
 import Proofs.UnpackBytes
