@@ -106,6 +106,13 @@ def file_input(tmp):
         path.write_bytes(data)
         (xs, args, _), reply = request(data)
         check_sent(invoke("run", SOURCE, "--bytes", path, *args), reply)
+        if len(data) in (4097, 8191, 8192):
+            wire = ",".join(map(str, xs))
+            if len(data) == 8192:
+                expect("CSV exceeds 8191 words", invoke("run", SOURCE, wire, *args, reject=True))
+            else:
+                check_sent(invoke("run", SOURCE, wire, *args), reply)
+                check_sent(invoke("trace", SOURCE, wire, *args), reply)
         if len(data) <= 4096:
             csv_input = ",".join(map(str, xs)) or "-"
             for caps in [args, [0, *args[1:]], [args[0], 0, *args[2:]],

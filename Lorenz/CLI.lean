@@ -15,12 +15,14 @@ def parseWord (text : String) : Except String (BitVec 32) := do
   if n ≥ 2^32 then throw "word must fit in 32 bits"
   return BitVec.ofNat 32 n
 
-def parseArray (text : String) : Except String Buffer := do
+def parseArrayUpTo (limit : Nat) (text : String) : Except String Buffer := do
   if text == "-" then return .empty
-  if text.utf8ByteSize > 11 * 4096 then throw "CSV exceeds the input size limit"
+  if text.utf8ByteSize > 11 * limit then throw "CSV exceeds the input size limit"
   let parts := text.splitOn ","
-  if parts.length > 4096 then throw "CSV exceeds 4096 words"
+  if parts.length > limit then throw s!"CSV exceeds {limit} words"
   return .ofList (← parts.mapM parseWord)
+
+def parseArray := parseArrayUpTo 4096
 
 def words (b : Buffer) : String :=
   "[" ++ String.intercalate "," (b.data.map (fun x => toString x.toNat)) ++ "]"

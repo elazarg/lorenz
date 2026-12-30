@@ -224,7 +224,9 @@ def source (root : Modules.Project) (mode : String) (args : List String)
   if mode == "run" || mode == "trace" then
     let csv :: rest := args | throw "expected INPUT_CSV or --bytes FILE"
     let (raw,q) ← inputs e csv "--reader" rest caps
-    let rs ← raw.mapM fun item => return (← CLI.parseArray item).data
+    -- Preserve short over-limit examples for tracing denial. A larger
+    -- deployment can exercise its entire input range from the CLI.
+    let rs ← raw.mapM fun item => return (← CLI.parseArrayUpTo (max 4096 e.limit) item).data
     return ← simulate e (← tracePlan client (mode == "trace") input) rs q
   authorize caps 1
   if mode == "price" then
