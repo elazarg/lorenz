@@ -44,6 +44,15 @@ roots = ["Lorenz.Examples"]
 needs = ["directLog", "bufferedLog", "ingestExample"]
 
 [[input_file]]
+name = "ingestClient"
+path = "examples/ingest.lor"
+
+[[lean_lib]]
+name = "IngestProof"
+roots = ["Proofs.IngestFunding"]
+needs = ["ingestClient"]
+
+[[input_file]]
 name = "appendControl"
 path = "examples/lib/append-only.lorlib"
 
