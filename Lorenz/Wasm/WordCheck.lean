@@ -39,12 +39,8 @@ def spec (h : Helper) : Spec := fun m env w =>
   m.arity = h.params.length ∧ m.image = .empty ∧
   ∀ xs, env = Scalar.values xs → (h.run xs).1 = w
 
-private def unknown : Domain := fun _ => .any
-
-private theorem allInputs (env : Env) : unknown.Models env := fun _ => Range.any_ok _
-
 private def bound (m : Module) : Cost :=
-  match m.body.analyze unknown m.arity with
+  match m.body.analyze Domain.full m.arity with
   | some q => q.cost
   | none => m.body.cost
 
@@ -52,7 +48,7 @@ private theorem covers (m : Module) (env : Env) : (m.body.spent env m.arity).Le 
   unfold bound
   split
   · rename_i _ eq
-    obtain ⟨_,_,_,cost⟩ := Body.analyze_sound eq (allInputs env)
+    obtain ⟨_,_,_,cost⟩ := Body.analyze_sound eq (Domain.full_models env)
     exact cost
   · exact Body.spent_le ..
 
@@ -87,12 +83,12 @@ abbrev Bound (h : Helper) := {n : Nat // ∀ xs, (h.run xs).1.toNat ≤ n}
 /-- Feed an inferred machine range back to Lorenz. If range analysis has no
 answer the original published bound remains available. -/
 def feedback (c : Certificate (spec h) bytes) : Bound h :=
-  match analyzed : c.target.body.analyze unknown c.target.arity with
+  match analyzed : c.target.body.analyze Domain.full c.target.arity with
   | none => ⟨h.upper,h.bounded⟩
   | some q => ⟨min h.upper q.range.hi,by
     intro xs
     obtain ⟨w,eval,_,_,_,sameValue⟩ := c.sound (Scalar.values xs)
-    obtain ⟨v,run,range,_⟩ := Body.analyze_sound analyzed (allInputs (Scalar.values xs))
+    obtain ⟨v,run,range,_⟩ := Body.analyze_sound analyzed (Domain.full_models (Scalar.values xs))
     have eq : w = v := Option.some.inj (eval.symm.trans run)
     refine Nat.le_min.mpr ⟨h.bounded xs,?_⟩
     rw [sameValue xs rfl,eq]

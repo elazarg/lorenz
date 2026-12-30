@@ -35,8 +35,8 @@ The same target caps allow one page, 151,599 operations and one host call.
 On `42,0,0,7,0,1` both send `[42,0,7]`. The original executes 226 operations
 and the replacement executes 234, even though its certified maximum falls
 from 151,599 to 143,407 for the reference builds. The selected builds
-use 202 and 214 operations on this input, with maxima of 135,215 and
-127,023. Both selected modules occupy 312 bytes.
+use 203 and 215 operations on this input, with maxima of 135,215 and
+127,023. Both selected modules occupy 307 bytes.
 
 Each build gets 16 calls. These cover every status, zero, one and multiple
 credits, short budgets, unsigned words and an empty publication distinct

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from plugin_meter import Module
 from plugin_readers import LENGTHS, SWAP as PAYOUT_SWAP, request_ops
-from plugins import ENTRY, EX, NODE, SWAP, WABT, engine, expect, invoke, report
+from plugins import ENTRY, EX, NODE, ROOT, SWAP, WABT, engine, expect, invoke, report
 
 
 def choices():
@@ -41,6 +41,73 @@ def compare(folder):
     assert reduced > 0
 
 
+def tradeoff(folder):
+    """A single operation objective would lose a useful implementation."""
+    src = ROOT / "experiments/review/choose.lor"
+    short, fast = folder / "short.wasm", folder / "fast.wasm"
+    shapes = ("--lengths", 5)
+    small_text = invoke("compile", src, short, "--min", "bytes", *shapes)
+    fast_text = invoke("compile", src, fast, "--min", "ops", *shapes)
+    small, few = report(small_text), report(fast_text)
+    assert small["bytes"] < few["bytes"] and small["ops"] > few["ops"]
+    assert small["stack"] > few["stack"] and small["control"] < few["control"]
+    small_cap, fast_cap = (request_ops(src, file, [5]) for file in (short, fast))
+    assert fast_cap < small_cap
+    assert invoke("target", src, "--control", small["control"], *shapes) == small_text
+    assert invoke("target", src, "--min", "bytes", "--stack", few["stack"], *shapes) == fast_text
+    assert invoke("target", src, "--min", "bytes", "--request-ops", fast_cap, *shapes) == fast_text
+    assert invoke("target", src, "--candidate", short, "--min", "ops", *shapes) == fast_text
+    invoke("certify", src, short, "--request-ops", fast_cap, *shapes, reject=True)
+    no_fit = invoke("target", src, "--bytes", small["bytes"], "--ops", few["ops"], reject=True)
+    for k in [small["ops"], few["ops"]]:
+        expect(f"ops={k} ", no_fit)
+    xs = [0, 1, 9, 0x80000000, 0xffffffff]
+    for f, cap in [(short, small_cap), (fast, fast_cap)]:
+        meter = Module(f.read_bytes()) if WABT else None
+        rows, results = [], []
+        for cutoff in [0, 1, 9, 10, 0xffffffff]:
+            args = [72, 10, 1, 1, cutoff]
+            payload = [(((x+5)*9+6) if x < cutoff else (x*3+2)*5) & 0xffffffff for x in xs]
+            rows.append([xs, args, True])
+            results.append(dict(status=4, sent=payload, spent=1, remaining=0))
+            text = invoke("trace", src, "--wasm", f, ",".join(map(str, xs)), *args)
+            expect("status=4 sent=[" + ",".join(map(str, payload)) + "]", text)
+            if meter:
+                r = meter.run(xs, [len(xs), *args], limit=cap)
+                assert r.sent == payload
+                expect(f"ops={r.ops} stack={r.stack} control={r.control}", text)
+        if NODE:
+            assert engine(f, rows) == results
+    print("Checked byte, control, stack, operation and request tradeoffs", few, small)
+
+
+def feedback(folder):
+    # A range inferred from the target op proves this test can never
+    # succeed, even though it still mentions the unknown input.
+    source = folder / "mask.lor"
+    source.write_text("""stream mask(mut array dst, array xs) returns word steps infer {
+  for x in xs {
+    if (x & 255) > 255 { emit dst x; }
+    else { emit dst 9; }
+  }
+  return 1;
+}
+plugin mask upto 512 publish with quota(Calls);
+""")
+    old = report(invoke("target", source, "--baseline"))
+    file = folder / "mask.wasm"
+    selected = report(invoke("compile", source, file))
+    assert selected["control"] < old["control"] and selected["ops"] < old["ops"]
+    assert report(invoke("certify", source, file)) == selected
+    if WABT:
+        assert "i32.and" not in {name for name, _ in Module(file.read_bytes()).code}
+    args = [0xffffffff, 8, 1, 1]
+    xs = [0, 255, 256, 0xffffffff]
+    expect("sent=[9,9,9,9]", invoke("trace", source, "--wasm", file, ",".join(map(str, xs)), *args))
+    if NODE:
+        assert engine(file, [[xs, args, True]])[0]["sent"] == [9]*len(xs)
+
+
 def frames(folder):
     raw = folder / "request"
     raw.write_bytes(bytes([42, 0, 0, 7, 0, 1]))
@@ -72,6 +139,14 @@ def frames(folder):
             assert engine(f, [[list(raw.read_bytes()), args, True]]) == [
                 dict(status=4, sent=[42, 0, 7], spent=1, remaining=0)]
     assert prices[1] < prices[0]
+    slim = folder / "three-slots.wasm"
+    middle = report(invoke("compile", ENTRY, slim, "--stack", 3))
+    small = report(invoke("target", ENTRY))
+    assert (middle["stack"], small["stack"]) == (3, 4)
+    assert middle["ops"] == small["ops"] and middle["bytes"] > small["bytes"]
+    assert middle == report(invoke("certify", ENTRY, slim, "--stack", 3))
+    invoke("certify", ENTRY, folder / "new.wasm", "--stack", 3, reject=True)
+    expect("ops=202 ", invoke("trace", ENTRY, "--wasm", slim, "--bytes", raw, *args))
     failure = invoke("target", ENTRY, "--lengths", 6, "--request-ops", 0, reject=True)
     expect(f"ceiling of {prices[1]} guest operations", failure)
     limits = ["--lengths", 6, "--request-ops", prices[1]]
@@ -89,3 +164,5 @@ if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         compare(Path(tmp))
         frames(Path(tmp))
+        tradeoff(Path(tmp))
+        feedback(Path(tmp))

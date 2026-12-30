@@ -161,7 +161,11 @@ a nested scan. This bound excludes the host representation overhead.
 
 [`Code.optimize_correct`](../Lorenz/Plugin/Optimize.lean) preserves
 evaluation on arbitrary reader lists and initial states, including
-partial expression evaluation and early exits. A [prepared plan](../Lorenz/Plugin/Prepare.lean)
+partial expression evaluation and early exits. `Code.predicate_correct`
+proves that an eager selection can replace a branch with matching writes
+when the newly evaluated expressions cannot trap. The [word checker](../Lorenz/Wasm/Analyze.lean)
+provides this evidence and recovers singleton results over arbitrary
+32-bit inputs. A [prepared plan](../Lorenz/Plugin/Prepare.lean)
 carries that equality to the lowering proof. Each plan rechecks local
 access, layout and gates. The [selector](../Lorenz/Plugin/Search.lean)
 checks the emitted bytes, ranks the resulting bills, and returns proofs

@@ -13,6 +13,11 @@ abbrev Domain := Nat → Range
 
 def Domain.Models (ρ : Domain) (env : Env) := ∀ i, (ρ i).Contains (env i)
 
+/-- No prior information about arguments or locals. -/
+def Domain.full : Domain := fun _ => .any
+
+theorem Domain.full_models (env : Env) : Domain.full.Models env := fun _ => Range.any_ok _
+
 def Domain.put (ρ : Domain) (i : Nat) (x : Range) : Domain :=
   fun j => if j = i then x else ρ j
 

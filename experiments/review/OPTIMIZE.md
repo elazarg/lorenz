@@ -29,8 +29,8 @@ The public source grants and the import are identical in each pair.
 | payout | 14,716,499 | 14,715,985 | 579 | 571 |
 | payout replacement | 15,765,071 | 14,715,981 | 593 | 579 |
 | readings | 135,215 | 135,215 | 265 | 265 |
-| receive | 151,599 | 135,215 | 321 | 312 |
-| receive replacement | 143,407 | 127,023 | 321 | 312 |
+| receive | 151,599 | 135,215 | 321 | 307 |
+| receive replacement | 143,407 | 127,023 | 321 | 307 |
 | unpack | 393,171 | 386,618 | 467 | 462 |
 
 The scalar pass folds constants, removes identities and changes which
@@ -40,6 +40,42 @@ between a skipped arm of an `if` and an evaluated operand of `select`.
 [Search](../../Lorenz/Plugin/Search.lean) uses the bill for each candidate
 after checking the bytes. These measurements cover this set of examples.
 They give no guarantee that any pass will improve every program.
+
+## Where the target changes the decision
+
+A [small client](choose.lor) emits one of two expressions for each
+input word. The compiler can branch or evaluate both and select the
+result. The [range checker](../../Lorenz/Wasm/Analyze.lean) proves that
+evaluating the extra expression is safe. Each build still reserves
+`13*n + 7` source steps and `2*n` cells.
+
+```sh
+l=.lake/build/bin/lorenz
+f=experiments/review/choose.lor
+"$l" target "$f" --min ops --lengths 5
+"$l" target "$f" --min bytes --lengths 5
+"$l" target "$f" --min bytes --lengths 5 --request-ops 208
+```
+
+| Implementation | Bytes | Guest ops at 5 | Guest ops through 4,096 | Stack | Control |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Branch | 277 | 208 | 135,211 | 3 | 3 |
+| Select | 257 | 243 | 163,883 | 5 | 2 |
+
+The third command chooses the larger binary to meet the instruction
+limit. With `--control 2` only the eager build fits. No checked build
+fits both `--bytes 257` and `--ops 135211`. That leaves open the possibility
+of another implementation outside the search.
+
+For `receive` both simplified builds have the same operation ceiling.
+The 307-byte build wins the tie. Capping the operand stack at three slots
+selects the 312-byte version. On the six-word sample, that version
+executes 202 guest instructions, one fewer than the smaller build.
+
+The test also varies an unknown input `x` in `(x & 255) > 255`. The
+range of the masked word proves the test false. The selected module
+contains neither the mask nor that conditional. On code that might trap,
+the checker keeps the conditional unless its safety has been proved.
 
 ## A provider decision reverses
 

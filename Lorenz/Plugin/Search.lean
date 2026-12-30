@@ -46,7 +46,7 @@ private def choices (e : Entry) (baseline : Bool) (input : Option ByteArray)
     let c ← (validate e candidate.bytes).mapError (fun msg => s!"{candidate.label} rejected: {msg}")
     images := (⟨candidate.bytes,c⟩ : Image e) :: images
   let mut reason := "no checked plugin implementation"
-  for plan in (if baseline then [prepare] else [prepare,prepareOptimized]) do
+  for plan in implementations baseline do
     match (plan e).bind generate with
     | .ok a => images := a :: images
     | .error msg => reason := msg

@@ -133,15 +133,14 @@ def certify {e : Entry} (c : Prepared e) (bytes : ByteArray) :
   | .error msg => .error msg
   | .ok () => .ok ⟨c,ok⟩
 
-/-- Discover the implementation from the submitted bytes. A failure
-against the reference plan is harmless only if the entire second plan
-checks. Preserve the first diagnostic if both fail. -/
-def validate (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes) :=
-  match (prepare e).bind (certify · bytes) with
-  | .ok c => .ok c
-  | .error msg =>
-    match (prepareOptimized e).bind (certify · bytes) with
-    | .ok c => .ok c
-    | .error _ => .error msg
+/-- Discover the implementation from the submitted bytes. Accept only
+a complete match and preserve the first diagnostic if all plans fail. -/
+def validate (e : Entry) (bytes : ByteArray) : Except String (Certificate e bytes) := do
+  let mut failure := none
+  for plan in implementations false do
+    match (plan e).bind (certify · bytes) with
+    | .ok c => return c
+    | .error msg => if failure.isNone then failure := some msg
+  throw (failure.getD "no plugin implementation")
 
 end Lorenz.Plugin

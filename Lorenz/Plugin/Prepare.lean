@@ -88,4 +88,12 @@ def prepare (e : Entry) : Except String (Prepared e) :=
 def prepareOptimized (e : Entry) : Except String (Prepared e) :=
   prepareWith e Code.optimize Code.optimize_correct
 
+def preparePredicated (e : Entry) : Except String (Prepared e) :=
+  prepareWith e (fun p => p.optimize.predicate) fun p rs s =>
+    (p.optimize.predicate_correct rs s).trans (p.optimize_correct rs s)
+
+/-- Generation and independent replay admit the same implementations. -/
+def implementations (baseline : Bool) : List ((e : Entry) → Except String (Prepared e)) :=
+  if baseline then [prepare] else [prepare,prepareOptimized,preparePredicated]
+
 end Lorenz.Plugin

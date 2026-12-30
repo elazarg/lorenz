@@ -370,15 +370,17 @@ charges and the modeled target work on one input.
 
 Here the source uses 46 steps, nine cells and one frame. The complete
 pass needs a grant of 59 steps and 12 cells under this policy. The
-selected binary executes 202 instructions. Denial still executes the gate
+selected binary executes 203 instructions. Denial still executes the gate
 instructions even though it has zero source charge.
 
 ## Select and trace a build
 
-`compile` and `target` try the reference plan and a plan with checked
-scalar and branch simplifications. They rank fitting modules by the
-chosen cost (`--min ops` by default). Use `--baseline` to reproduce
-the reference bytes. The source gates are identical. Both modules must
+`compile` and `target` try the reference plan, checked scalar and
+branch simplifications, and a plan that combines matching writes using
+`select`. They rank fitting modules by the chosen cost (`--min ops` by
+default) and break ties by the remaining costs, starting with operations
+and bytes. Use `--baseline` to reproduce the reference bytes. The source
+gates are identical. Every generated module must
 pass the independent instruction reader. If none fit, the search
 has only ruled out the plans it tried.
 
@@ -388,10 +390,17 @@ has only ruled out the plans it tried.
 "$l" trace "$src" --wasm "$dir/read.wasm" 42,0,0,7,0,1 59 12 1 1
 ```
 
-The reference uses 226 operations here. The selected version takes 202.
+The reference uses 226 operations here. The selected version takes 203.
 Both send `[42,0,7]`. `trace --wasm` first checks that the supplied module
 implements this source. With no module, `trace` follows the default build.
 For a different provider, pass the same `--replace` to each command.
+
+A smaller module can need more stack. The selected decoder uses four
+operand slots and 307 bytes. Add `--stack 3` and the compiler keeps
+a branch, yielding 312 bytes. The two modules have the same operation
+ceiling. The [comparison](../experiments/review/OPTIMIZE.md) includes a
+case where `--min bytes` and `--min ops` choose different instructions for
+the same conditional.
 
 ## Change the provider without editing the client
 
@@ -414,8 +423,8 @@ results for these two bodies, including invalid inputs.
 
 | Decoder | Bytes | Worst ops up to 4,096 words | Ops on the six-word sample | Peak control depth |
 | --- | ---: | ---: | ---: | ---: |
-| Original | 312 | 135,215 | 202 | 6 |
-| Replacement | 312 | 127,023 | 214 | 5 |
+| Original | 307 | 135,215 | 203 | 5 |
+| Replacement | 307 | 127,023 | 215 | 5 |
 
 The second decoder tests for an escape first. It saves a comparison
 on the longest path and adds one on ordinary nonzero words. Recheck

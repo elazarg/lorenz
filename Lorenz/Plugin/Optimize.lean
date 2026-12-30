@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Code
+import Lorenz.Wasm.Analyze
 
 /-!
 # Local reductions on the open plugin pass
@@ -9,7 +10,7 @@ come from the source language. A conditional evaluates one arm, whereas
 a select evaluates both. No transformation duplicates a subtree.
 -/
 namespace Lorenz.Plugin
-open Wasm (Bin Env Expr Word truth)
+open Wasm (Bin Domain Env Expr Word truth)
 
 namespace Optimize
 
@@ -136,48 +137,51 @@ private theorem select_ok (w : Env) (x y c : Expr) :
   unfold select
   split <;> rfl
 
-private def scalar : Expr → Expr
+private def simplify : Expr → Expr
   | .const k => .const k
   | .get i => .get i
-  | .eqz x => eqz (scalar x)
-  | .bin op x y => binary op (scalar x) (scalar y)
-  | .select x y c => select (scalar x) (scalar y) (scalar c)
-  | .branch t y n => choose .branch (scalar t) (scalar y) (scalar n)
+  | .eqz x => eqz (simplify x)
+  | .bin op x y => binary op (simplify x) (simplify y)
+  | .select x y c => select (simplify x) (simplify y) (simplify c)
+  | .branch t y n => choose .branch (simplify t) (simplify y) (simplify n)
 
-private theorem scalar_ok (w : Env) (x : Expr) : (scalar x).eval w = x.eval w := by
+private theorem simplify_ok (w : Env) (x : Expr) : (simplify x).eval w = x.eval w := by
   induction x with
   | branch t y n it iy ineg =>
-    rw [scalar, choose_ok w (Expr.eval w) Expr.branch (fun _ _ _ => rfl), it, iy, ineg]
+    rw [simplify, choose_ok w (Expr.eval w) Expr.branch (fun _ _ _ => rfl), it, iy, ineg]
     rfl
-  | _ => simp_all only [scalar, eqz_ok, binary_ok, select_ok, Expr.eval]
+  | _ => simp_all only [simplify, eqz_ok, binary_ok, select_ok, Expr.eval]
 
-/-- An empty conditional can still trap. A conservative syntactic test
-is enough to erase it when its condition uses only total operations. -/
-private def total : Expr → Bool
-  | .const _ | .get _ => true
-  | .eqz x => total x
-  | .bin op x y => op != .div && op != .rem && total x && total y
-  | .branch x y z | .select x y z => total x && total y && total z
+/-- Ask the word checker for a range after local simplification. A
+singleton proves a value even when an input is still mentioned, e.g.
+`(x & 255) > 255`. Failed analysis leaves the expression intact. -/
+private def scalar (x : Expr) : Expr :=
+  let e := simplify x
+  match (e.analyze Domain.full).bind (·.range.single) with
+  | some v => .const v
+  | none => e
+
+private theorem scalar_ok (w : Env) (x : Expr) : (scalar x).eval w = x.eval w := by
+  refine Eq.trans ?_ (simplify_ok w x)
+  unfold scalar
+  dsimp only
+  split
+  · rename_i h
+    obtain ⟨_,analysis,single⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨v,eq,within,_⟩ := Expr.analyze_sound analysis (Domain.full_models w)
+    rw [eq, Wasm.Range.single_ok within single]
+    rfl
+  · rfl
+
+/-- Discarding a test or evaluating both arms requires ruling out a
+trap on every input. The same interval proof works for both uses. -/
+private def total (e : Expr) : Bool := (e.analyze Domain.full).isSome
 
 private theorem total_ok (w : Env) (e : Expr) (ok : total e = true) :
     ∃ v, e.eval w = some v := by
-  induction e with
-  | const | get => exact ⟨_, rfl⟩
-  | eqz x ih =>
-    obtain ⟨_, hx⟩ := ih ok
-    rw [Expr.eval, hx]
-    exact ⟨_, rfl⟩
-  | bin op x y ix iy =>
-    simp [total] at ok
-    obtain ⟨_, hx⟩ := ix ok.1.2
-    obtain ⟨_, hy⟩ := iy ok.2
-    cases op <;> simp_all [Expr.eval, Bin.apply]
-  | branch x y z ix iy iz | select x y z ix iy iz =>
-    simp [total] at ok
-    obtain ⟨_, hx⟩ := ix ok.1.1
-    obtain ⟨_, hy⟩ := iy ok.1.2
-    obtain ⟨_, hz⟩ := iz ok.2
-    simp [Expr.eval, hx, hy, hz] <;> split <;> exact ⟨_, rfl⟩
+  obtain ⟨_,analysis⟩ := Option.isSome_iff_exists.mp ok
+  obtain ⟨v,eq,_⟩ := Expr.analyze_sound analysis (Domain.full_models w)
+  exact ⟨v,eq⟩
 
 private def branch (t : Expr) : Code → Code → Code
   | .skip, .skip => if total t then .skip else .branch t .skip .skip
@@ -239,5 +243,85 @@ theorem Code.optimize_correct (p : Code) (rs : Stream.Readers) (s : State) :
     rfl
   | scan r i b ih => rw [optimize, eval, eval, funext ih]
   | _ => simp_all only [optimize, seq_ok, eval, scalar_ok]
+
+namespace Optimize
+
+/-- One common effect can follow the selection. Only the values
+speculated from the two arms must be total. The test may still trap. -/
+private def fuse (t : Expr) (y n : Code) : Code :=
+  let keep := Code.branch t y n
+  match y, n with
+  | .set i a, .set j b =>
+    if i = j ∧ total a ∧ total b then .set i (.select a b t) else keep
+  | .emit a, .emit b => if total a ∧ total b then .emit (.select a b t) else keep
+  | .finish a, .finish b => if total a ∧ total b then .finish (.select a b t) else keep
+  | _, _ => keep
+
+private theorem fuse_ok (rs : Stream.Readers) (s : State) (t : Expr) (y n : Code) :
+    (fuse t y n).eval rs s = (Code.branch t y n).eval rs s := by
+  unfold fuse
+  dsimp only
+  split <;> try rfl
+  all_goals
+    split
+    · rename_i h
+      try obtain ⟨rfl, h⟩ := h
+      obtain ⟨_, ha⟩ := total_ok s.env _ h.1
+      obtain ⟨_, hb⟩ := total_ok s.env _ h.2
+      cases ht : t.eval s.env <;> simp [Code.eval, Expr.eval, ha, hb, ht] <;> split <;> rfl
+    · rfl
+
+/-- Source blocks begin with a skip. Moving that stop check ahead of
+the test is safe only if suppressing the test cannot hide a trap. -/
+private def predicateBranch (t : Expr) : Code → Code → Code
+  | .seq .skip y, .seq .skip n =>
+    let keep := Code.branch t (.seq .skip y) (.seq .skip n)
+    match fuse t y n with
+    | .branch .. => keep
+    | effect => if total t then .seq .skip effect else keep
+  | y, n => fuse t y n
+
+private theorem predicateBranch_ok (rs : Stream.Readers) (s : State) (t : Expr) (y n : Code) :
+    (predicateBranch t y n).eval rs s = (Code.branch t y n).eval rs s := by
+  unfold predicateBranch
+  split
+  · dsimp only
+    split
+    · rfl
+    split
+    · rename_i h
+      obtain ⟨_, ht⟩ := total_ok s.env t h
+      cases stop : s.stopped <;> simp [Code.eval, fuse_ok, ht, stop]
+    · rfl
+  · apply fuse_ok
+
+/-- Fusing nested conditionals can expose adjacent stop checks. -/
+private def chain : Code → Code → Code
+  | .skip, .seq .skip b => .seq .skip b
+  | a, b => .seq a b
+
+private theorem chain_ok (rs : Stream.Readers) (s : State) (a b : Code) :
+    (chain a b).eval rs s = (Code.seq a b).eval rs s := by
+  unfold chain
+  split
+  · cases stop : s.stopped <;> simp [Code.eval, stop]
+  · rfl
+
+end Optimize
+
+/-- Trade additional operand evaluations for fewer branch labels
+and a single copy of the write, emission or checkpoint instruction. -/
+def Code.predicate : Code → Code
+  | .seq a b => chain a.predicate b.predicate
+  | .branch t y n => predicateBranch t y.predicate n.predicate
+  | .probe r i x y n => .probe r i x y.predicate n.predicate
+  | .scan r i b => .scan r i b.predicate
+  | p => p
+
+theorem Code.predicate_correct (p : Code) (rs : Stream.Readers) (s : State) :
+    p.predicate.eval rs s = p.eval rs s := by
+  induction p generalizing s with
+  | scan r i b ih => rw [predicate, eval, eval, funext ih]
+  | _ => simp_all only [predicate, predicateBranch_ok, chain_ok, eval]
 
 end Lorenz.Plugin

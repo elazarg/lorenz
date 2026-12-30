@@ -1,0 +1,8 @@
+stream choose(mut array dst, array xs, word cutoff) returns word steps infer {
+  for x in xs {
+    if x < cutoff { emit dst (x + 5) * 9 + 6; }
+    else { emit dst (x * 3 + 2) * 5; }
+  }
+  return 1;
+}
+plugin choose upto 4096 publish with quota(Calls);

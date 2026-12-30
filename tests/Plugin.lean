@@ -178,6 +178,10 @@ private def reductions : IO Unit := do
   let empty : Code := .branch bad .skip .skip
   check (((guarded.optimize.eval [] initial).map State.output) == some [7]) "forced inactive arm"
   check ((eager.optimize.eval [] initial).isNone) "dropped eager select operand"
+  let conditional : Code := .branch (.get 0) (.emit bad) (.emit (.const 1))
+  check ((conditional.predicate.eval [] initial).isSome) "speculated a trapping expression"
+  let test : Code := .branch bad (.seq .skip (.emit (.const 1))) (.seq .skip (.emit (.const 2)))
+  check ((test.predicate.eval [] { initial with stopped := true }).isNone) "suppressed a trapping test"
   check ((empty.optimize.eval [] initial).isNone) "dropped trapping test"
   let stopped : Code := .seq .skip (.emit bad)
   check ((stopped.optimize.eval [] { initial with stopped := true }).isSome)
