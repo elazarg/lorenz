@@ -29,11 +29,40 @@ private theorem scanRates_ok (len : Nat → Nat) (zip : ZipPrice) (s : Scan) :
     Rates.eval_lit, Nat.le_refl]
   cases zip <;> simp [Rates.eval_pair, Rates.eval_reader, Nat.min_le_left, Nat.min_le_right]
 
+/-- An explicit polynomial contract can charge a bit length or a
+capped length to its reader. Uniform inference keeps both in full. -/
+private def loanRates (i : Nat) : Loan.Bound → Rates
+  | .lit n => Rates.lit n
+  | .size | .depth | .capped _ => Rates.reader i
+  | .add a b => Rates.plus (loanRates i a) (loanRates i b)
+  | .mul a b => Rates.times (loanRates i a) (loanRates i b)
+  | .join a b => Rates.join (loanRates i a) (loanRates i b)
+
+private theorem loanRates_ok (len : Nat → Nat) (i : Nat) (b : Loan.Bound) :
+    b.eval (len i) ≤ Rates.eval len (loanRates i b) := by
+  induction b with
+  | lit | size => simp [loanRates, Loan.Bound.eval, Rates.eval_lit, Rates.eval_reader]
+  | capped => rw [loanRates, Rates.eval_reader]; exact Nat.min_le_left ..
+  | depth =>
+    rw [loanRates, Rates.eval_reader, Loan.Bound.eval, Loan.bits]
+    split
+    · exact Nat.zero_le _
+    · rename_i h
+      exact (Nat.log2_lt h).mpr Nat.lt_two_pow_self
+  | add _ _ h k => rw [loanRates, Rates.eval_plus]; exact Nat.add_le_add h k
+  | mul _ _ h k => rw [loanRates, Rates.eval_times]; exact Nat.mul_le_mul h k
+  | join _ _ h k =>
+    rw [loanRates]
+    exact Nat.le_trans (Nat.max_le.mpr
+      ⟨Nat.le_trans h (Nat.le_max_left ..), Nat.le_trans k (Nat.le_max_right ..)⟩)
+      (Rates.eval_join ..)
+
 /-- A branch takes the larger coefficient at every product of lengths.
 This can overestimate the maximum when different arms use different readers. -/
 def Block.rates (work : Bool) (b : Block) (zip : ZipPrice := .shorter) : Rates :=
   match b with
   | .skip => Rates.lit 0
+  | .call c => if work then loanRates c.reader c.bill else Rates.lit 0
   | .step a => Rates.lit (if work then a.cost else a.count)
   | .seq a b => Rates.plus (rates work a zip) (rates work b zip)
   | .branch g yes no => Rates.plus (Rates.lit (if work then g.cost else 0))
@@ -46,6 +75,10 @@ theorem Block.rates_ok (b : Block) (work : Bool) (len : Nat → Nat) (zip : ZipP
     b.priceAt work (Scan.allowance len) ≤ Rates.eval len (b.rates work zip) := by
   induction b with
   | skip | step => simp only [priceAt, rates, Rates.eval_lit, Nat.le_refl]
+  | call c =>
+    cases work
+    · simp [priceAt, rates, Rates.eval_lit]
+    · exact loanRates_ok len c.reader c.bill
   | seq _ _ ha hb =>
     rw [priceAt, rates, Rates.eval_plus]
     exact Nat.add_le_add ha hb
@@ -76,22 +109,30 @@ theorem Block.rates_uniform (b : Block) (work : Bool) (n : Nat) :
   rw [Formula.bound_eval, bound_priceAt, Rates.uniform_eval]
   exact b.rates_ok work _
 
+-- Bound the unmerged terms, including surrounding reader factors.
+private def loanSlots (depth : Nat) : Loan.Bound → Nat
+  | .lit _ => depth + 1
+  | .size | .depth | .capped _ => depth + 2
+  | .add a b | .join a b => loanSlots depth a + loanSlots depth b
+  | .mul a b => loanSlots depth a * loanSlots 0 b
+
 /-- Bound the size before combining like terms or dropping zeros.
 Each literal at depth d costs one coefficient and d length factors.
 A merge can double all terms in its body, including the cost of advancing. -/
-private def slots (depth : Nat) : Block → Nat
+private def slots (work : Bool) (depth : Nat) : Block → Nat
   | .skip => 0
   | .step _ => depth + 1
-  | .seq a b => slots depth a + slots depth b
-  | .branch _ a b => depth + 1 + slots depth a + slots depth b
-  | .scan (.times _) body => depth + 1 + (depth + 1 + slots depth body)
-  | .scan s body => depth + 1 + s.factor * (depth + 2 + slots (depth + 1) body)
+  | .call c => if work then loanSlots depth c.bill else 0
+  | .seq a b => slots work depth a + slots work depth b
+  | .branch _ a b => depth + 1 + slots work depth a + slots work depth b
+  | .scan (.times _) body => depth + 1 + (depth + 1 + slots work depth body)
+  | .scan s body => depth + 1 + s.factor * (depth + 2 + slots work (depth + 1) body)
 
 /-- First bound the traversal as for the optional width analyses. Check
 the quadratic comparison budget before materializing any products. -/
 def Block.rates? (work : Bool) (b : Block) : Option Rates :=
   if (b.spend 512).isNone then none else
-  let k := slots 0 b
+  let k := slots work 0 b
   if k * (k + 1) ≤ Polynomial.workLimit then some (b.rates work) else none
 
 theorem Block.rates_eq {work b p} (h : Block.rates? work b = some p) :

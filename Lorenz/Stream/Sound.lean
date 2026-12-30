@@ -107,6 +107,7 @@ theorem Block.running_of_no_exit (b : Block) (rs : Readers) (f : Frame) (k : Nat
     ((b.code rs).run sem f k).1.stopped = false := by
   induction b generalizing f k with
   | skip => exact running
+  | call => exact running
   | step a =>
     cases a with
     | stop | countDown => contradiction
@@ -154,6 +155,8 @@ theorem Block.validFor (b : Block) (rs : Readers) (len : Nat → Nat)
   induction b with
   | skip => exact fun _ _ => ⟨.refl _, Nat.le_refl _⟩
   | step a => exact Valid.step a
+  | call c =>
+    exact fun _ _ => ⟨Usage.tick_mono (c.bill.mono (h c.reader)),Nat.le_refl _⟩
   | seq a _ ih ik => exact ih.seq (ik.guarded a.exits)
   | branch g _ _ ih ik => exact Valid.branch rs g ih ik
   | scan s body ih =>

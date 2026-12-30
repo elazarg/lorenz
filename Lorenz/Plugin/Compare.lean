@@ -38,6 +38,7 @@ private def size (b : Stream.Block) : Check Unit := do
   visit
   match b with
   | .skip => pure ()
+  | .call c => arguments c.args
   | .step a =>
     match a with
     | .emit e | .finish e | .assign _ e => expression e

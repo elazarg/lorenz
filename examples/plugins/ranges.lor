@@ -1,0 +1,20 @@
+use "../../lib/search.lorlib";
+
+// Count timestamps in each inclusive interval. Reversed endpoints give zero.
+// Reject the whole batch if the timestamps decrease or a bound is missing.
+stream countInRanges(mut array dst, array times, array lows, array highs) returns word steps infer {
+  let valid = len(lows) == len(highs);
+  let prev = 0;
+  for t in times {
+    if t < prev { set valid = 0; break; }
+    set prev = t;
+  }
+  let count = 0;
+  for a in lows, b in highs {
+    call closed_interval_count(times, a, b) into count;
+    emit dst count;
+  }
+  return valid;
+}
+
+plugin countInRanges upto 4096 publish with quota(Calls);

@@ -13,7 +13,7 @@ namespace Lorenz.Stream
 a nested scan or a branch that a particular input might skip. -/
 def Block.appends : Block → Bool
   | .step (.finish _) => false
-  | .step _ | .skip => true
+  | .step _ | .skip | .call _ => true
   | .seq a b | .branch _ a b => a.appends && b.appends
   | .scan _ body => body.appends
 
@@ -57,7 +57,7 @@ private theorem advance (scan : Scan) : Preserves (.prim (.step (.advance scan))
 private theorem keeps {b : Block} (ok : b.appends = true) (rs : Readers) :
     Preserves (b.code rs) := by
   induction b with
-  | skip => exact fun _ _ _ h => h
+  | skip | call => exact fun _ _ _ h => h
   | step a =>
     cases a with
     | finish => contradiction

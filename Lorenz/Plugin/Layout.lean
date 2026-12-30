@@ -19,6 +19,7 @@ private def scanNames : Stream.Scan → List String → List String
 
 -- Accumulate in source order without copying the prefix at each sequence.
 private def bindings : Stream.Block → List String → List String
+  | .call c, rest => c.dest :: rest
   | .step (.assign x _), rest | .step (.countDown x), rest => x :: rest
   | .step (.update _ old _ hit), rest => old :: hit :: rest
   | .step (.advance scan), rest => scanNames scan rest
@@ -120,6 +121,12 @@ private theorem arguments_get (ns : List Nat) (args : List Wasm.Word)
   cases ns with
   | nil => simp at positive
   | cons k ks => cases i <;> simp [arguments,lenSlot,Nat.add_comm 5]
+
+theorem readers_fit (f : Stream.Func)
+    (distinct : (f.readers.map lengthToken ++ f.params).Nodup) :
+    f.readers.length + 4 ≤ (names f).length + 4 := by
+  simp only [names,List.eraseDups_append,keep distinct,List.length_append,List.length_map]
+  omega
 
 theorem initial_ok (f : Stream.Func) (rs : Stream.Readers) (args : List Wasm.Word)
     (steps cells frames calls : Wasm.Word)

@@ -25,18 +25,29 @@ def Code.scoped (readers slots : Nat) : Code → Bool
       a.scoped readers slots && b.scoped readers slots
   | .loop t b => t.scoped readers slots && b.scoped readers slots
 
+/-- A lowered loan allocates temporaries above all named slots. Reuse
+them across call sites. The final scope check verifies every local read
+and write, including after optimization. -/
+private def Code.extent : Code → Nat
+  | .set i _ => i+1
+  | .probe _ i _ a b => max (i+1) (max a.extent b.extent)
+  | .seq a b | .branch _ a b => max a.extent b.extent
+  | .loop _ body => body.extent
+  | _ => 0
+
 structure Prepared (e : Entry) where
   plan : Plan
   dense : plan.placement = .dense
   readers : plan.readers = e.provider.readers.length
   arity : plan.arity = 4 + e.provider.readers.length + e.provider.params.length
   limit : plan.limit = e.limit
-  slots : plan.slots = (names e.provider).length + 4
+  slots : (names e.provider).length + 4 ≤ plan.slots
   regs : plan.arity ≤ plan.slots ∧ plan.locals ≤ Wasm.maxLocals
   result : slot (names e.provider) "$result" = some plan.result
   safe : plan.body.scoped plan.readers plan.slots = true
   closed : plan.body.exits = false
-  code : ∃ base, lower (slot (names e.provider)) e.provider.body = .ok base ∧
+  code : ∃ base, lower (slot (names e.provider)) ((names e.provider).length + 4)
+    e.provider.readers.length e.provider.body = .ok base ∧
     ∀ rs s, plan.body.eval rs s = base.eval rs s
   distinct : (e.provider.readers.map lengthToken ++ e.provider.params).Nodup
   time : workPrice plan e = some plan.steps
@@ -45,6 +56,12 @@ structure Prepared (e : Entry) where
   address : plan.scratch < 2^30
   memory : 0 < plan.pages ∧ plan.pages ≤ 65536 ∧
     plan.scratch + e.provider.width e.limit ≤ plan.pages * 16384
+
+theorem Prepared.limit_fits {e : Entry} (a : Prepared e) : e.limit < 2^32 := by
+  have bound := a.plan.reader_end (r := 0) (by rw [a.readers]; exact e.positive) a.dense
+  rw [a.limit] at bound
+  have := a.address
+  omega
 
 private def requireProof (p : Prop) [Decidable p] (msg : String) : Except String (PLift p) :=
   if h : p then .ok ⟨h⟩ else .error msg
@@ -70,11 +87,12 @@ private def prepareWith (e : Entry) (transform : Code → Code)
   let ⟨space⟩ ← requireProof (0 < pages ∧ pages ≤ 65536 ∧ total ≤ pages * 16384)
     "input and scratch exceed the 32-bit address space"
   let ⟨result,found⟩ ← requireValue (slot keys "$result") "missing plugin result"
-  let body ← match ok : lower (slot keys) f.body with
+  let body ← match ok : lower (slot keys) (keys.length + 4) f.readers.length f.body with
     | .error msg => throw msg
-    | .ok p => pure (⟨p,ok⟩ : {p // lower (slot keys) f.body = .ok p})
+    | .ok p => pure (⟨p,ok⟩ : {p // lower (slot keys) (keys.length + 4) f.readers.length f.body = .ok p})
   let layout : Plan :=
-    ⟨f.readers.length,4+f.readers.length+f.params.length,keys.length+4,result,e.limit,pages,
+    ⟨f.readers.length,4+f.readers.length+f.params.length,max (keys.length+4) body.val.extent,
+     result,e.limit,pages,
      .const 0,.const 0,transform body.val,.dense⟩
   let ⟨steps,ts⟩ ← requireValue (workPrice layout e)
     "plugin step gate exceeds the expression size or depth limit"
@@ -85,7 +103,7 @@ private def prepareWith (e : Entry) (transform : Code → Code)
     s!"plugin requires {p.locals} locals (maximum {Wasm.maxLocals})"
   let ⟨safe⟩ ← requireProof (p.body.scoped p.readers p.slots = true) "invalid plugin local access"
   let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
-  return ⟨p,rfl,rfl,rfl,rfl,rfl,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
+  return ⟨p,rfl,rfl,rfl,rfl,Nat.le_max_left ..,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
     valid,ts,cs,clock,length,space⟩
 
 def prepare (e : Entry) : Except String (Prepared e) :=

@@ -168,7 +168,7 @@ private def check (keys : Keys) : Block → Option Estimate
 private theorem sound {b : Block} {e : Estimate} (ok : check keys b = some e) :
     Covers keys b e := by
   induction b generalizing keys e with
-  | skip | scan => exact atomic_ok ok
+  | skip | call | scan => exact atomic_ok ok
   | step a =>
     cases a with
     | assign x term =>

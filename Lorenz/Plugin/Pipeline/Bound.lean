@@ -141,14 +141,16 @@ private theorem lengths (h : Inputs limit stride prior xs rs n) (i : Nat) :
     simp only [Stream.readAt,sizes,List.getElem?_cons_succ,List.getElem?_map]
     cases rs[i]? <;> exact Nat.le_refl _
 
+private theorem actual (h : Inputs limit stride prior xs rs n) :
+    span (sizes (xs :: rs)) ≤ limit :=
+  Nat.max_le.mpr ⟨Nat.le_trans h.size (Nat.max_le.mp h.valid).1,(Nat.max_le.mp h.valid).2⟩
+
 private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code)
     (args : List Word) (steps cells frames calls : Word) {count : Nat}
     (known : (xs :: rs).length = count) :
     (p.spent (xs :: rs) (initial (xs :: rs) args steps cells frames calls)).Le
       (bodyCeiling p limit stride prior (some (n :: sizes rs)) count) := by
-  have actual : span (sizes (xs :: rs)) ≤ limit :=
-    Nat.max_le.mpr ⟨Nat.le_trans h.size (Nat.max_le.mp h.valid).1,(Nat.max_le.mp h.valid).2⟩
-  have base := p.spent_le_inputCeiling (xs :: rs) args steps cells frames calls (Nat.le_of_eq known.symm) actual
+  have base := p.spent_le_inputCeiling (xs :: rs) args steps cells frames calls (Nat.le_of_eq known.symm) h.actual
   apply p.spent_le_withInputs _ _ _ _ _ _ _ (Nat.le_of_eq known.symm) h.lengths
   cases prior with
   | none => exact base
@@ -233,6 +235,7 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
     split
     · exact rest.ret_le ..
     obtain ⟨r,ran,out,_⟩ := a.pass _ _ steps cells frames calls countIn arityIn
+      (Nat.lt_of_le_of_lt (fit.take k).actual a.limit_fits)
     have result : (atCall a s b g.pages).plan.body.eval (xs :: rs.take k)
         (initial (xs :: rs.take k) (args.take e.provider.params.length) steps cells frames calls)
         = some r := ran

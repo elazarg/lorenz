@@ -8,6 +8,7 @@ open Scalar Scalar.Parse
 
 private structure Scope where
   helpers : List Helper
+  loans : List Loan.Func
   target : String
   readers : List String
   names : List String
@@ -52,6 +53,29 @@ private def Scope.update (s : Scope) : Parser Act := do
   let hit ← s.writable
   expect ";"
   return .update index old value hit
+
+/-- A stream may borrow any immutable reader for a checked scalar
+result. Reader arguments never alias the growing output. -/
+private def Scope.call (s : Scope) : Parser ReadCall := do
+  let fn ← name
+  let some f := s.loans.find? (·.name == fn) | throw s!"unknown stream loan '{fn}'"
+  if ro : f.readOnly = true then
+    if one : f.readers = [] then
+      if result : f.returnsWord = true then
+        expect "("
+        let (reader,_) ← s.reader
+        let mut args := []
+        for _ in f.params do
+          expect ","
+          args := (← s.expr) :: args
+        expect ")"
+        expect "into"
+        let dest ← s.writable
+        expect ";"
+        return ⟨reader, f, Args.ofList args.reverse, dest, ro, one, result⟩
+      throw s!"stream loan '{fn}' must return a word"
+    throw s!"stream loan '{fn}' must take exactly one array"
+  throw s!"stream loan '{fn}' requires a read-only array"
 
 private def Scope.declare (s : Scope) (key : String) : Parser (Block × Scope) := do
   s.fresh key
@@ -153,6 +177,7 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
         let (fields,inner) ← scope.fields
         scope := inner
         body := .seq body fields
+      | "call" => body := .seq body (.call (← scope.call))
       | "set" =>
         let key ← scope.writable
         expect "="
@@ -205,7 +230,7 @@ private def signature (target : String) : Parser (List String × List String) :=
     | _ => throw "expected array or word stream parameter"
   throw "more than 64 stream parameters"
 
-def parseFunc (helpers : List Helper) : Parser Func := do
+def parseFunc (helpers : List Helper) (loans : List Loan.Func := []) : Parser Func := do
   let fn ← name
   expect "("
   expect "mut"
@@ -220,7 +245,7 @@ def parseFunc (helpers : List Helper) : Parser Func := do
     pure (some (← Budget.ceiling readers))
   else pure none
   let sizes := readers.map fun r => "len(" ++ r ++ ")"
-  let body ← block 16 { helpers, target, readers, names := params ++ sizes } returnsWord .braced
+  let body ← block 16 { helpers, loans, target, readers, names := params ++ sizes } returnsWord .braced
   let ⟨work,bySteps⟩ ← Budget.steps fn readers params body policy
   let ⟨output,byWidth⟩ ← Budget.width fn readers params body width
   return ⟨fn,target,readers,params,returnsWord,body,work,output,bySteps,byWidth⟩

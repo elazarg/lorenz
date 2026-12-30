@@ -74,7 +74,7 @@ private def declaration (site : Site) (lib : Library) (head : String) (tail : Li
   if names.contains key then throw s!"duplicate function '{key}'"
   if names.length ≥ maxNames then throw s!"more than {maxNames} visible functions"
   if head == "stream" then
-    let (f, rest) ← (Stream.parseFunc lib.words).run tail locate
+    let (f, rest) ← (Stream.parseFunc lib.words lib.loans).run tail locate
     return ({ lib with streams := lib.streams ++ [f] }, rest)
   if tail[1]? == some "(" && (tail[2]? == some "mut" || tail[2]? == some "array") then
     let (f, rest) ← (Loan.Elab.function lib.words lib.loans).run tail locate

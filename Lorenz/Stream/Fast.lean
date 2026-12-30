@@ -7,7 +7,7 @@ import Lorenz.Stream.Index
 Compile each block once before the first visit. A scan closes over its
 visit count and its body, so a nested scan need not recompute reader
 lengths. A break bypasses both the next advance and the remaining visits.
-All indexed probes share one lazy lookup table for the pass.
+Indexed probes and read-only calls share one lazy table for the pass.
 
 Every stream instruction charges only steps. Accumulate their sum and
 construct the full usage once, at the end of the pass.
@@ -22,6 +22,11 @@ private abbrev Exec := Frame → Nat → Frame × Nat
 @[macro_inline] private def step (a : Act) : Exec :=
   let cost := a.cost
   fun f n => (a.apply f, n + cost)
+
+@[macro_inline] private def call {rs : Readers} (cache : Index rs) (c : ReadCall) : Exec :=
+  let cost := c.cost rs
+  let invoke := cache.call c
+  fun f n => (invoke.get.apply f, n + cost)
 
 private def follow (x y : Exec) : Exec := fun f n =>
   let r := x f n
@@ -47,6 +52,7 @@ private def loop (exits : Bool) (visit : Exec) : Nat → Exec
 /-- Compute the need for a guard while traversing the block once. -/
 private def compile (rs : Readers) (cache : Index rs) : Block → Bool × Exec
   | .skip => (false, fun f n => (f, n))
+  | .call c => (false, call cache c)
   | .step a => ((Block.step a).exits, step a)
   | .seq a b =>
     let x := compile rs cache a
@@ -125,6 +131,9 @@ private theorem compile_ok (rs : Readers) (b : Block) :
     (compile rs (cached rs) b).1 = b.exits ∧ Correct (compile rs (cached rs) b).2 (b.code rs) := by
   induction b with
   | skip => exact ⟨rfl, fun _ _ _ => ⟨0, rfl, rfl⟩⟩
+  | call c =>
+    refine ⟨rfl, fun f _ _ => ⟨c.cost rs, ?_, rfl⟩⟩
+    simp only [Block.code, Prog.run, sem, compile, call, Index.call_eq]
   | step a => exact ⟨rfl, step_ok a⟩
   | seq a b x y =>
     cases h : a.exits <;> simp only [compile, Block.exits, Block.code, x.1, y.1, h,

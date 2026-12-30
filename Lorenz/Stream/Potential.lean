@@ -469,6 +469,7 @@ theorem sound (b : Block) (rs : Readers) (t : Table) :
   | skip =>
     intro f k i h
     exact ⟨i, h, Nat.le_max_left .., by simp [Block.code, Prog.run, pay, Demand.ofGate, scans]⟩
+  | call => exact c.unavailable _ _ _
   | step a =>
     simp only [scans, Nat.zero_mul]
     exact c.step_sound _ _ _

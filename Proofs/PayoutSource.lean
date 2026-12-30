@@ -27,7 +27,7 @@ theorem once_ok : parsed onceSource = some once := by kernel_rfl
 
 /-- Every foreach over a particular input and binder, including nested scans. -/
 def bodies (i : Nat) (key : String) : Block → List Block
-  | .skip | .step _ => []
+  | .skip | .step _ | .call _ => []
   | .seq a b | .branch _ a b => bodies i key a ++ bodies i key b
   | .scan (.each j x) b =>
     if j = i ∧ key = x then b :: bodies i key b else bodies i key b

@@ -125,7 +125,7 @@ private theorem plain_ok {b : Block} (h : plain b = true) (n : Nat) :
     obtain ⟨x, y⟩ := Bool.and_eq_true_iff.mp h
     simp [Block.exits, Block.bound, Formula.eval, Formula.lit,
       (ha x).1, (hb y).1, (ha x).2, (hb y).2]
-  | scan => contradiction
+  | call | scan => contradiction
 
 private def simulate : Block → State → State
   | .step (.assign k e), s => s.write k (s.value e)
@@ -191,7 +191,7 @@ private theorem simulate_ok {b : Block} (flat : plain b = true) (rs : Readers)
         · exact State.join_ok (.inl left)
         · exact State.join_ok (.inr right)
     | _ => contradiction
-  | scan => contradiction
+  | call | scan => contradiction
 
 /-- A separate state for each short input, followed by one upper bound
 for all longer inputs. The linear tail counts only visits after the prefix. -/
@@ -332,6 +332,7 @@ private theorem prepare_ok {p r : Phase} (eq : prepare b p = some r)
     rename_i flat
     cases eq
     exact ⟨rfl, scan_ok flat hr _ _ 4 h k⟩
+  | call => contradiction
   | skip | step _ | branch _ _ _ =>
     simp only [prepare] at eq
     split at eq <;> try contradiction

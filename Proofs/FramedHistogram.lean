@@ -171,7 +171,7 @@ theorem reject_cost (wire : List Word) (steps cells frames calls : Word)
   rw [show sizes [wire] = [wire.length] from rfl,(admitted _ [] _).mpr paid] at entered
   obtain ⟨s,ran,_,status,_⟩ := decoderPlan.pass [wire] [] steps cells frames calls
     (show [wire].length = decoder.provider.readers.length from first.symm)
-    (show ([] : List Word).length = decoder.provider.params.length from arity.symm)
+    (show ([] : List Word).length = decoder.provider.params.length from arity.symm) len
   rw [decode,(malformed wire).mpr bad] at status
   change (Memory.gateMeter deployed.plan.gate (initial [wire] [] steps cells frames calls).env
     deployed.plan.saves).1 = some true at entered

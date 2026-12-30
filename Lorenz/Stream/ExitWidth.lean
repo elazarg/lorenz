@@ -23,7 +23,7 @@ private def writes : Block → Option Bool
   | .step .stop => none
   | .step (.emit _) => some true
   | .scan _ b => some (b.priceAt false (fun _ => 1) != 0)
-  | .skip | .step _ => some false
+  | .skip | .step _ | .call _ => some false
   | .seq a b => (writes a).bind fun x => (writes b).map (x || ·)
   | .branch _ a b => Option.merge (· || ·) (writes a) (writes b)
 
@@ -49,7 +49,7 @@ private theorem writes_ok (rs : Readers) (b : Block) (f : Frame) (k : Nat)
     (live : b.exits = true → ((b.code rs).run sem f k).1.stopped = false) :
     Continues (writes b) f.sink.high ((b.code rs).run sem f k).1.sink.high := by
   induction b generalizing f k with
-  | skip => exact ⟨false,rfl,fun _ => Nat.le_refl _⟩
+  | skip | call => exact ⟨false,rfl,fun _ => Nat.le_refl _⟩
   | step a =>
     have peak := (Valid.step a f k).2
     cases a
@@ -128,6 +128,7 @@ theorem Block.validWidthShape (b : Block) (rs : Readers) (len : Nat → Nat)
   induction b with
   | skip => exact fun _ _ => ⟨.refl _, Nat.le_refl _⟩
   | step a => exact Valid.step a
+  | call c => exact (Block.call c).validFor rs len h
   | seq a _ ha hb => exact ha.seq (hb.guarded a.exits)
   | branch g _ _ ha hb => exact Valid.branch rs g ha hb
   | scan s b ih =>
@@ -221,7 +222,8 @@ theorem Block.counted_eq (key : String) (e : Scalar.Expr) (body : Block)
   · exact counted_run ..
   · rename_i init n b
     have eq := funext fun t => funext (counted_run b rs n t)
-    simp only [code.eq_3, Prog.run, Prog.thenRun, guardRunning_run, eq]
+    rw [code, code]
+    simp only [Prog.run, Prog.thenRun, guardRunning_run, eq]
   · rfl
 
 end Lorenz.Stream

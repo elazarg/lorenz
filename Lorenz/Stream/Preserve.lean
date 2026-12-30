@@ -28,6 +28,7 @@ private def testKeeps (key : String) : Test → Bool
 /-- Exclude all bindings of `key`, even the temporary names in a merge test. -/
 def Block.preserves (key : String) : Block → Bool
   | .skip => true
+  | .call c => decide (key ≠ c.dest)
   | .step a => actionKeeps key a
   | .seq a b => a.preserves key && b.preserves key
   | .branch g a b => testKeeps key g && (a.preserves key && b.preserves key)
@@ -91,6 +92,9 @@ private theorem stable (key : String) (b : Block) (rs : Readers) (h : b.preserve
     Stable key (b.code rs) := by
   induction b with
   | skip => exact fun _ _ => rfl
+  | call c =>
+    have ne : key ≠ c.dest := of_decide_eq_true h
+    exact fun f _ => (Frame.env_write f _ _ _).trans (ite_eq_right ne)
   | step a => exact fun f _ => act_eq key a f h
   | seq a b ha hb =>
     obtain ⟨x,y⟩ := Bool.and_eq_true_iff.mp h

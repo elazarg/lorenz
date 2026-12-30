@@ -1,4 +1,5 @@
 import Lorenz.Stream.Formula
+import Lorenz.Loan.Program
 import Lorenz.Stream.Rates
 import Lorenz.Stream.Sink
 import Lorenz.Scalar
@@ -196,16 +197,48 @@ def Test.cost : Test → Nat
   | .cond e => WordCode.guardCost e e.cost
   | .probe _ e _ => e.cost + 2
 
+/-- A resolved loan runs on one immutable reader in a fresh lexical
+scope. Only its word result comes back. Use the published price for the
+whole call, including any calls the provider makes internally. -/
+structure ReadCall where
+  reader : Nat
+  func : Loan.Func
+  args : Args
+  dest : String
+  immutable : func.readOnly = true
+  single : func.readers = []
+  word : func.returnsWord = true
+
+def ReadCall.bill (c : ReadCall) : Loan.Bound :=
+  (.lit (c.args.cost + 1) : Loan.Bound).plus c.func.quote.bill
+
+def ReadCall.cost (c : ReadCall) (rs : Readers) : Nat :=
+  c.bill.eval (readAt rs c.reader).length
+
+def ReadCall.apply (c : ReadCall) (rs : Readers) (f : Frame) : Frame :=
+  f.write c.dest (c.func.run (readAt rs c.reader) [] (c.args.run f.env).1).2
+
+/-- The reservation pays for evaluation of all arguments, dispatch,
+and the execution certified by the linked provider. -/
+theorem ReadCall.covered (c : ReadCall) (rs : Readers) (f : Frame) :
+    ((Usage.tick (c.args.cost + 1)).seq
+      (c.func.execute (readAt rs c.reader) [] (c.args.run f.env).1).2).Le (.tick (c.cost rs)) := by
+  rw [cost, bill, Loan.Bound.eval_plus, ← Usage.tick_seq (Loan.Bound.eval _ (.lit _))]
+  exact Usage.seq_mono (.refl _) (c.func.sound (readAt rs c.reader) [] (c.args.run f.env).1)
+
 inductive Op : Type → Type → Type where
+  | call (rs : Readers) (c : ReadCall) : Op Frame Frame
   | step (a : Act) : Op Frame Frame
   | test (rs : Readers) (g : Test) : Op Frame (Sum Frame Frame)
 
 def sem : Sem Op
+  | _, _, .call rs c, f, _ => (c.apply rs f, .tick (c.cost rs))
   | _, _, .step a, f, _ => (a.apply f, .tick a.cost)
   | _, _, .test rs g, f, _ => (g.choose rs f, .tick g.cost)
 
 inductive Block where
   | skip
+  | call (c : ReadCall)
   | step (a : Act)
   | seq (a b : Block)
   | branch (g : Test) (yes no : Block)
@@ -237,7 +270,7 @@ scan needs a guard on the continuation of this block. -/
 def Block.exits : Block → Bool
   | .step .stop | .step (.countDown _) => true
   | .seq a b | .branch _ a b => a.exits || b.exits
-  | .skip | .step _ | .scan .. => false
+  | .skip | .call _ | .step _ | .scan .. => false
 
 /-- Keep the original program when the preceding block cannot break. -/
 def guardRunning (exits : Bool) (p : Prog Op Frame Frame) : Prog Op Frame Frame :=
@@ -263,6 +296,7 @@ theorem iter_stopped {exits : Bool} {f : Frame} (enabled : exits = true)
 
 def Block.code (rs : Readers) : Block → Prog Op Frame Frame
   | .skip => .skip
+  | .call c => .prim (.call rs c)
   | .step a => .prim (.step a)
   | .seq a b => .seq (code rs a) (guardRunning a.exits (code rs b))
   | .branch g yes no => .seq (.prim (.test rs g)) (.branch (code rs yes) (code rs no))
@@ -274,6 +308,7 @@ def Block.code (rs : Readers) : Block → Prog Op Frame Frame
 
 def Block.bound (work : Bool) : Block → Formula
   | .skip => .lit 0
+  | .call c => if work then .loan c.bill else .lit 0
   | .step a => .lit (if work then a.cost else a.count)
   | .seq a b => .add (bound work a) (bound work b)
   | .branch g yes no => .add (.lit (if work then g.cost else 0))
@@ -285,6 +320,7 @@ def Block.bound (work : Bool) : Block → Formula
 the cost rules handles both concrete reader lengths and a uniform ceiling. -/
 def Block.priceAt (work : Bool) (counts : Scan → Nat) : Block → Nat
   | .skip => 0
+  | .call c => if work then c.bill.eval (counts (.each c.reader "")) else 0
   | .step a => if work then a.cost else a.count
   | .seq a b => priceAt work counts a + priceAt work counts b
   | .branch g yes no => (if work then g.cost else 0) +
@@ -295,6 +331,7 @@ def Block.priceAt (work : Bool) (counts : Scan → Nat) : Block → Nat
 theorem Block.bound_priceAt (b : Block) (work : Bool) (n : Nat) :
     (b.bound work).eval n = b.priceAt work (Scan.allowance (fun _ => n)) := by
   induction b <;> simp_all [bound, priceAt, Formula.lit, Formula.eval, Scan.bound_eval, Scan.allowance_const]
+  cases work <;> simp [Formula.eval, Scan.limit, Scan.factor]
 
 def Frame.start (readers params : List String) (rs : Readers) (args : List Word) : Frame :=
   let sizes := (readers.zip rs).map fun (key,xs) => ("len(" ++ key ++ ")", BitVec.ofNat 32 xs.length)

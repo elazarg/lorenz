@@ -55,10 +55,24 @@ private theorem visits_eval (s : Scan) (n : Nat) :
     (visits pins s).eval n = s.allowance (fun i => (lengths pins n)[i]?.getD 0) := by
   cases s <;> simp [visits, Scan.allowance, factor_eval, Factor.eval, Bound.eval]
 
+private def bill (work : Bool) (c : ReadCall) : Bound :=
+  if work then
+    match pin pins c.reader with
+    | some n => .lit (c.bill.eval n)
+    | none => c.bill
+  else .lit 0
+
+private theorem bill_eval (work : Bool) (c : ReadCall) (n : Nat) :
+    (bill pins work c).eval n =
+      if work then c.bill.eval ((lengths pins n)[c.reader]?.getD 0) else 0 := by
+  rw [← pin_eval]
+  cases work <;> cases h : pin pins c.reader <;> simp [bill,h,Bound.eval]
+
 /-- Specialize the structural price directly so a branch scanning
 different readers in its two arms still pays for only the larger arm. -/
 def expanded (work : Bool) : Block → Bound
   | .skip => .lit 0
+  | .call c => bill pins work c
   | .step a => .lit (if work then a.cost else a.count)
   | .seq a b => (expanded work a).plus (expanded work b)
   | .branch g a b => (Bound.lit (if work then g.cost else 0)).plus
@@ -71,7 +85,8 @@ theorem expanded_eval (work : Bool) (b : Block) (n : Nat) :
     (expanded pins work b).eval n =
       b.priceAt work (Scan.allowance fun i => (lengths pins n)[i]?.getD 0) := by
   induction b <;> simp_all only [expanded, Block.priceAt, Bound.eval_plus, Bound.eval_choice,
-    Bound.eval, product_eval, visits_eval, Nat.mul_comm, Nat.add_comm]
+    Bound.eval, product_eval, visits_eval, bill_eval, Nat.mul_comm, Nat.add_comm]
+  rfl
 
 /-- Absorb fixed factors into the coefficient regardless of reader order. -/
 private def term : List Factor → Nat → Bound

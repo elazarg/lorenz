@@ -6,6 +6,7 @@ namespace Lorenz.Stream
 open Scalar
 
 private def rate : ProgramMeter.Rate Op
+  | _, _, .call rs c => c.cost rs
   | _, _, .step a => a.cost
   | _, _, .test _ g => g.cost
 
@@ -41,11 +42,23 @@ private def test {rs : Readers} (cache : Index rs) (g : Test) :
     rw [Index.choose_eq]
     rfl
 
+/-- Price a call once per site, then check the full published charge
+before preparing the provider or evaluating any of its arguments. -/
+private def call {rs : Readers} (cache : Index rs) (c : ReadCall) :
+    Checked (.prim (.call rs c)) :=
+  let cost := c.cost rs
+  let invoke := cache.call c
+  ⟨fun f _ fuel => if cost ≤ fuel then some (invoke.get.apply f, Usage.tick cost) else none, by
+    intro f _ fuel
+    rw [Index.call_eq]
+    rfl⟩
+
 /-- Install the early exit at the source scan, where we know which
 breaks it handles. The ordinary primitive meter checks each expression
 before evaluating it. -/
 private def compile (rs : Readers) (cache : Index rs) : (b : Block) → Checked (b.code rs)
   | .skip => .standard rate_exact .skip
+  | .call c => call cache c
   | .step a => .standard rate_exact (.prim (.step a))
   | .seq a b => (compile rs cache a).seq (guarded a.exits (compile rs cache b))
   | .branch g y n =>

@@ -5,6 +5,7 @@ namespace Lorenz.Stream
 
 /-- One symbolic expression serves both numerical evaluation and printing. -/
 inductive Formula where
+  | loan (bill : Loan.Bound)
   | affine (slope base : Nat)
   | add (a b : Formula)
   | worst (a b : Formula)
@@ -14,6 +15,7 @@ inductive Formula where
 def Formula.lit (k : Nat) : Formula := .affine 0 k
 
 def Formula.eval (n : Nat) : Formula → Nat
+  | .loan b => b.eval n
   | .affine k c => k * n + c
   | .add a b => eval n a + eval n b
   | .worst a b => max (eval n a) (eval n b)
@@ -22,6 +24,7 @@ def Formula.eval (n : Nat) : Formula → Nat
 
 theorem Formula.mono (f : Formula) {n m : Nat} (h : n ≤ m) : f.eval n ≤ f.eval m := by
   induction f with
+  | loan b => exact b.mono h
   | affine k c => exact Nat.add_le_add_right (Nat.mul_le_mul_left k h) c
   | add _ _ ih ik => exact Nat.add_le_add ih ik
   | worst _ _ ih ik => simp only [eval]; omega
@@ -33,6 +36,7 @@ namespace Formula
 /-- Keep common linear bounds readable without changing the expression evaluated
 by the checker. Nested scans and data-dependent branches may need products and max. -/
 def simplify : Formula → Formula
+  | .loan b => .loan b
   | .affine m c => .affine m c
   | .add a b =>
     match simplify a, simplify b with
@@ -57,7 +61,7 @@ def simplify : Formula → Formula
 
 theorem simplify_eval (f : Formula) (n : Nat) : f.simplify.eval n = f.eval n := by
   induction f with
-  | affine _ _ => rfl
+  | loan | affine => rfl
   | add a b ha hb =>
     simp only [simplify, eval, ← ha, ← hb]
     clear ha hb; split <;> simp_all [eval, Nat.add_mul] <;> omega
@@ -82,6 +86,7 @@ private theorem multiple_eval (k n : Nat) : (multiple k).eval n = k * n := by
   split <;> simp [Loan.Bound.eval]
 
 private def translate : Formula → Loan.Bound
+  | .loan b => b
   | .affine k c => (multiple k).plus (.lit c)
   | .add a b => (translate a).plus (translate b)
   | .worst a b => .join (translate a) (translate b)

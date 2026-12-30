@@ -1167,8 +1167,7 @@ theorem routed_sound {e : Entry} (c : Prepared e)
     c.safe positive len (count.trans c.readers.symm) params (layout.mono high) space.1 loaded
     logical room
   have valid : c.plan.result < c.plan.slots := by
-    rw [c.slots]
-    exact slot_lt _ _ _ c.result
+    exact Nat.lt_of_lt_of_le (slot_lt _ _ _ c.result) c.slots
   refine ⟨out,run,ok,ok.result valid,?_,ok.payload address⟩
   rw [ok.header 4 (by change 4 < 4 + c.plan.readers; omega)]
   simp only [start,initial_env]

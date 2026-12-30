@@ -95,17 +95,26 @@ theorem gates (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.rea
   · simp [Plan.gates,quote.size,c.limit,Nat.lt_of_not_ge le,Entry.admitted,le]
 
 theorem pass (count : rs.length = e.provider.readers.length)
-    (arity : args.length = e.provider.params.length) :
+    (arity : args.length = e.provider.params.length) (len : span (sizes rs) < 2^32) :
     ∃ r, c.plan.body.eval rs (initial rs args steps cells frames calls) = some r ∧
       r.output.reverse = (e.provider.run rs args).1 ∧
       r.env c.plan.result = (e.provider.run rs args).2 ∧
       r.sink = (e.provider.pass rs args).1.sink ∧
       r.sink.high ≤ e.provider.width (span (sizes rs)) := by
+  have lengths : ∀ i, i < e.provider.readers.length →
+      ((initial rs args steps cells frames calls).env (lenSlot i)).toNat =
+        (Stream.readAt rs i).length := by
+    intro i hi
+    have hit : i < (sizes rs).length := by simpa [count] using hi
+    have ok := Nat.lt_of_le_of_lt (span_mem (List.getElem_mem hit)) len
+    rw [initial_env,lengthArgument _ _ _ _ _ _ i hit,BitVec.toNat_ofNat,Nat.mod_eq_of_lt ok]
+    simp [sizes,Stream.readAt,List.getElem?_eq_getElem (show i < rs.length by omega)]
   obtain ⟨_,lowered,sound⟩ := c.code
   rw [sound]
   obtain ⟨r,hr,⟨out,vars,_⟩,_⟩ := lower_sound lowered (slot_inj _) rs _
     (e.provider.start rs args)
     ⟨rfl,initial_ok _ rs args steps cells frames calls count arity c.distinct e.positive,rfl⟩ 0 rfl
+    (slot_lt _) (readers_fit _ c.distinct) lengths
   refine ⟨r,hr,congrArg (fun s : Stream.Sink => s.data.reverse) out,vars _ _ c.result,out,?_⟩
   rw [out]
   exact (e.pass_bounded rs args).2
@@ -117,7 +126,7 @@ theorem correct (host : List Word → Bool) (len : span (sizes rs) < 2^32)
   simp only [Plan.execute, c.gates rs args steps cells frames calls len count,
     bind, Option.bind_some, Entry.run]
   split
-  · obtain ⟨r,hr,out,flag,_⟩ := c.pass rs args steps cells frames calls count arity
+  · obtain ⟨r,hr,out,flag,_⟩ := c.pass rs args steps cells frames calls count arity len
     simp only [hr,Option.bind_some,pure,Plan.finish,out,flag,settle_eq]
     by_cases empty : calls.toNat = 0
     · simp [empty]

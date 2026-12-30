@@ -553,6 +553,50 @@ request list is valid and can publish `[]`.
 [Measurements](../experiments/review/lookup/README.md) compare this
 with a scan that breaks at the requested position.
 
+## Call a read-only array function
+
+The [interval counter](../examples/plugins/ranges.lor) uses the
+[search library](../lib/search.lorlib) for every pair of endpoints.
+The first reader holds unsigned timestamps in ascending order.
+The next two hold lower and upper bounds in query order.
+
+```lorenz
+let count = 0;
+for a in lows, b in highs {
+  call closed_interval_count(times, a, b) into count;
+  emit dst count;
+}
+```
+
+```sh
+ranges=examples/plugins/ranges.lor
+"$l" compile "$ranges" "$dir/ranges.wasm" --pages 1
+"$l" price "$ranges" 4096 4096 4096
+node tools/plugin.mjs "$dir/ranges.wasm" 0,1,2,2,2,9 --reader 2,0,5 --reader 3,0,4 436 18 1 1
+```
+
+This sends `[3,1,0]` in one call. The first interval includes all
+three copies of 2. The second counts the timestamp 0. The third has
+reversed endpoints. The client checks ordering once. A decrease or
+unequal endpoint counts invalidates the whole batch, even if the scan
+has written private results. No invalid batch can spend a credit.
+
+Declare a writable word before `call`. The first argument must be an
+immutable stream reader. The remaining arguments are word expressions
+evaluated in the caller's scope before writing the result. Each call
+pays for argument evaluation, one dispatch step and the callee's
+published step price at the reader's length. Here the two argument
+reads and the [search](../Proofs/SearchPrice.lean) together with
+dispatch cost exactly `8*bits(len(times)) + 32` steps. The host pays
+for one publication regardless of the number of queries.
+
+The [Wasm compiler](../Lorenz/Plugin/Query.lean) currently accepts
+single-array, read-only functions with assignments, `partition`,
+full-array calls of the same form and a final word return. It inlines
+them with private locals. The [search proof](../Lorenz/Plugin/Seek.lean)
+covers arbitrary input order. Sortedness is needed for the answer
+to count timestamps, so the client checks it before publication.
+
 ## Update pending output
 
 The [histogram](../examples/plugins/histogram.lor) emits one zero

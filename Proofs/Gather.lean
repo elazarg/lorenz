@@ -187,7 +187,7 @@ theorem scratch (table keys : List Word) (steps cells frames calls : Word) (mem 
     rw [show r.plan.placement = .dense from r.certificate.dense, show r.plan.readers = 2 from r.certificate.readers.trans d.readers,
       show r.plan.limit = 4096 from r.certificate.limit.trans d.size]
   obtain ⟨state, src, output, _, buffer, width⟩ := r.certificate.pass
-    [table,keys] [] steps cells frames calls readers params
+    [table,keys] [] steps cells frames calls readers params len
   obtain ⟨out, exec, ok, _⟩ := Memory.prepared_sound r.certificate.toPrepared
     [table,keys] [] steps cells frames calls mem len readers params fit
     (r.staged_pair d.readers d.size ht hk) src width

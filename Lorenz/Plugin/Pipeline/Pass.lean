@@ -38,13 +38,9 @@ theorem pass {e : Entry} (a : Plugin.Prepared e) (place : Placement) (pages : Na
     (loaded : Memory.Staged (a.plan.atSite place pages) mem rs)
     (layout : Memory.Separate (a.plan.atSite place pages) rs (e.provider.width e.limit)) :
     ∃ r out, Passed e (a.plan.atSite place pages) rs args steps cells frames calls mem r out := by
-  have limit : e.limit < 2^32 := by
-    have bound := a.plan.reader_end (r := 0) (by rw [a.readers]; exact e.positive)
-      a.dense
-    rw [a.limit] at bound
-    have := a.address
-    omega
+  have limit := a.limit_fits
   obtain ⟨r,src,words,status,buffer,width⟩ := a.pass rs args steps cells frames calls count arity
+    (Nat.lt_of_le_of_lt size limit)
   obtain ⟨out,_,ok,flag,quota,payload⟩ := Memory.routed_sound a place pages address space
     rs args steps cells frames calls mem (Nat.lt_of_le_of_lt size limit) count arity
     size loaded layout src width
