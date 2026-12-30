@@ -27,33 +27,39 @@ pay for a refusal with five steps returned. At 13 cells, success needs
 query and attempted publication. The open question is how much of the
 whole service a client can certify from interfaces alone.
 
-The [compiled worker](../experiments/review/batch/README.md) reproduces
-the boundary. A conventional model predicts the same outcomes in 173
-tests. [The delivery theorem](../Proofs/Batch.lean) joins the three
-emitted modules under a modeled host. The JavaScript schedule is tested
-separately, including [42 cross-engine requests](../experiments/compiler/talos/README.md).
-The [length forecast](../Proofs/BatchForecast.lean) lets the host reserve
-before it reads the payload. The remaining composition question is how
-much can be recovered from a provider's interface alone.
+## What works now
+
+| Question | Evidence | Boundary |
+| --- | --- | --- |
+| Can it handle real binary data? | The [codec proof](../Proofs/VarintRoundTrip.lean) covers round trips through emitted modules. A [second program](PluginRows.md) turns RGB triples into RGBA pixels up to the last byte of a Wasm page. | One page per module in these deployments. |
+| Do calls compose? | The [compiled worker](../experiments/review/batch/README.md) matches a conventional model in 173 cases for each of three policies. [Another engine](../experiments/compiler/talos/README.md) replays 42 requests per policy. | The host stages messages, owns the snapshot, accepts private transfers and implements the sink. |
+| Can a replacement silently corrupt an append? | The [interface](../lib/append.lorlib) requires the old prefix followed by the source in order. A provider copying zeros fails the contract. | This covers the specified append. An arbitrary price-compatible stream can still compute a different function. |
+| Can the host decide before reading the payload? | [The account](../Proofs/BatchAccount.lean) bounds the request, including failed queries, and proves when a funded request publishes. The [planner](../Proofs/BatchChoices.lean) minimizes the guest operation ceiling under installation and request limits. | Three checked policies. Their [functional contract](../Proofs/AllowanceContract.lean) is a Lean proof separate from the ordinary replacement check. |
 
 [A metered C implementation](../experiments/review/policy-control/README.md)
-matches both policy providers on 148 requests. Its mutable table uses
-fewer Wasm instructions on all four measured workloads. It can also
-reserve enough visits before any import. In all three guests an external
-instruction cutoff can trap after publication. The test for Lorenz is
-whether the compiler can check that advance reservation again after an
-implementation changes, including a change to the grouping algorithm.
+matches all three policies on 150 requests. Its mutable table uses
+fewer Wasm instructions on all six measured workloads. It can also
+reserve enough visits before any import. In all four guests an external
+instruction cutoff can trap after publication. The useful distinction
+to test is whether a caller can rely on the same advance decision after
+an algorithm changes, and what work it takes to establish that guarantee.
 
-## Work in order
+## Next decisions
 
-| Milestone | Evidence needed to move on |
-| --- | --- |
-| 1. Binary data | Check a canonical variable-length integer codec against the emitted Wasm. Prove round trips for all fitting batches. Reject truncated, redundant and overflowing input before publication. Locate the last byte that fits one page. |
-| 2. A working reference | Run the worker and a conventional implementation on identical batches. Vary one grant at a time. Compare outputs, snapshot reads, calls, denials and recovery. Account for every handoff the host implements. |
-| 3. Public data contracts | Require a successful append to preserve the old prefix and copy the source exactly. Require rollback on refusal. Reject a provider copying zeros even when its resource bill fits. Check both providers and a caller of the procedure. |
-| 4. Reusable record processing | Replace parity counters and numeric field offsets with checked record views. Price complete visits. Reject a partial final record before querying. Keep the feature if it reduces errors, code or reservations in two independent programs. |
-| 5. One checked request | Compose grants, retained storage and delegated credits through validation, lookup, append and publication. Prove a condition for delivery as well as an upper bound. Check the guest limits independently against each module. Move host sequencing into checked code or state exactly what the host must do. |
-| 6. Independent reproduction | Give a fresh author a pinned download, a contract and a short task guide. Freeze unseen inputs and scoring first. Record first-attempt predictions, time to a working change, failures and counterexamples. Repeat with a second workload. |
+1. **Can someone else use the contract?** Freeze inputs and scoring
+   first. Give a fresh author a pinned download, a short guide and a
+   change to make. Record initial predictions, time to a working change,
+   failures and counterexamples. Repeat with a second workload.
+2. **Can the checker do more of the host's work?** Remove handwritten
+   copies of the pricing rules from admission. Make the connection
+   between a certified policy image, its guarantees and the chosen
+   request budget independently checkable. Test a cheaper candidate
+   with incorrect behavior.
+3. **Which language feature earns its cost?** Compare record scans with
+   the mutable table on repeated, grouped and distinct keys. Count
+   source complexity, proof obligations, memory, reserved work and
+   measured operations. Add a general building block only if it helps
+   a second application and preserves predictable failure.
 
 ## What counts as evidence
 

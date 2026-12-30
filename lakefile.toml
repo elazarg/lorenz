@@ -362,6 +362,19 @@ roots = ["Proofs.AllowanceFastSource"]
 needs = ["fastAllowanceStream"]
 
 [[input_file]]
+name = "rowAllowanceStream"
+path = "examples/plugins/allowance-rows.lorlib"
+
+[[input_file]]
+name = "rowAllowanceClient"
+path = "examples/plugins/allowance-rows.lor"
+
+[[lean_lib]]
+name = "RowAllowanceSources"
+roots = ["Proofs.AllowanceRowsSource", "Proofs.AllowanceRowsBytes"]
+needs = ["rowAllowanceStream", "rowAllowanceClient"]
+
+[[input_file]]
 name = "rgbPlugin"
 path = "examples/plugins/rgba.lor"
 

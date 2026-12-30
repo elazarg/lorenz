@@ -13,7 +13,6 @@ const root = fileURLToPath(new URL('../../../', import.meta.url))
 const cli = process.env.LORENZ ||= join(root, '.lake/build/bin/lorenz')
 const plugins = join(root, 'examples/plugins')
 const src = join(plugins, 'allowance.lor')
-const replace = ['--replace', join(plugins, 'allowance.lorlib'), join(plugins, 'allowance-fast.lorlib')]
 const MAX = 0xffffffff, WATCH = 0, UPFRONT = 1, BEFORE_IMPORTS = 2
 
 function build(flags) {
@@ -107,14 +106,26 @@ function policy(flags) {
   }
 }
 
+function replacement(kind) {
+  return policy(['--replace', join(plugins,'allowance.lorlib'), join(plugins,`allowance-${kind}.lorlib`)])
+}
+
 const bytes = build(), c = raw(bytes, true), count = raw(metered(bytes), true)
-const original = policy([]), fast = policy(replace)
-console.log('Bytes before instrumentation (C, Lorenz, replacement)', bytes.length, original.bytes, fast.bytes)
+const original = policy([]), replacements = {fast:replacement('fast'), rows:replacement('rows')}
+const guests = {original, ...replacements}
+const providers = Object.values(guests)
+const order = ['C', ...Object.keys(guests)].join(', ')
+console.log(`Bytes before instrumentation (${order})`, bytes.length, ...providers.map(g => g.bytes))
 const limits = new Map(Array.from({length:256}, (_, i) => [i,1000]))
 limits.set(501,3500).set(733,1200).set(900,0).set(MAX,MAX)
 const request = (batch, control, calls = 257, accept = true) => ({batch, control, calls, limits, accept})
 const sample = request([501,2500,733,1200,501,700], 4400, 3)
 const full = k => request(Array.from({length:256}, (_, i) => [i % k,1]).flat(), 256)
+// Same subtotals and first-seen order. Each of 127 later payments to
+// ID 1 now passes 127 more nonmatching payments before the first match.
+const alternating = full(2)
+const grouped = request(Array.from({length:256}, (_, i) => [i < 128 ? 0 : 1,1]).flat(), 256)
+assert.deepEqual(original.run(alternating), original.run(grouped))
 
 // At payment i (zero based), examine at most i earlier groups. A failed
 // credit test counts once even when it prevents the next callback.
@@ -140,7 +151,7 @@ function predict(r, receipt) {
 let checked = 0
 function compare(r) {
   const want = original.run(r)
-  assert.deepEqual(fast.run(r), want)
+  for (const guest of Object.values(replacements)) assert.deepEqual(guest.run(r), want)
   for (const mode of [WATCH, UPFRONT, BEFORE_IMPORTS]) {
     const {receipt, visits} = c(r, [bound(r), mode])
     assert.deepEqual(receipt, want)
@@ -154,7 +165,7 @@ for (const r of [sample, request([],0), request([],0,0), request([0,1],1),
     request([MAX,MAX],MAX), request([1,MAX,1,1],0), request([1,1,2],1),
     request([1,1,1,0],1), request(sample.batch,4401), request(sample.batch,4400,3,false),
     request([900,1,733,2],3), request([900,1,100000,1],2), request([501,1,100000,1,0,1],3),
-    full(1), full(16), full(256)]) compare(r)
+    full(1), alternating, grouped, full(16), full(256)]) compare(r)
 for (let calls=0; calls<=3; ++calls) compare({...sample,calls})
 let seed = 74601
 function random(max) {
@@ -191,18 +202,22 @@ for (let m=0; m<=256; ++m) {
 }
 console.log('Tight upfront bound on distinct keys at every size from 0 through 256 pairs')
 
-for (const r of [sample, full(1), full(16), full(256)]) {
+for (const [name,r] of Object.entries({sample, single:full(1), alternating, grouped,
+    cyclic:full(16), distinct:full(256)})) {
   const want = original.run(r)
   const a = c(r, [bound(r),UPFRONT])
-  const results = [count(r, [bound(r),UPFRONT]), original.measure(r), fast.measure(r)]
+  const results = [count(r, [bound(r),UPFRONT]), ...providers.map(g => g.measure(r))]
   for (const result of results) assert.deepEqual(result.receipt, want)
-  console.log('pairs, payees, visits, bound, ops (C, Lorenz, replacement)',
+  console.log(name, `pairs, payees, visits, bound, ops (${order})`,
     r.batch.length/2, want.queries.length, a.visits, bound(r), ...results.map(x => x.ops))
 }
 
-for (const [name,policy] of [['original',original],['replacement',fast]]) {
-  const {source,guest} = policy.quote(sample.batch.length)
-  console.log(name, 'sample steps',source.steps,'guest ceiling',guest.ops)
+for (const [name,guest] of Object.entries(guests)) {
+  for (const n of [sample.batch.length,512]) {
+    const q = guest.quote(n)
+    console.log(name, 'words, steps, cells, calls, guest ceiling',
+      n, q.source.steps, q.source.cells, q.source.calls, q.guest.ops)
+  }
 }
 const expected = original.run(sample)
 assert.deepEqual(expected.sent, [501,3200,300,733,1200,0])
@@ -219,7 +234,7 @@ for (const [mode, budget, status, spent] of [
   const label = ['watch','upfront','before imports'][mode]
   console.log(label, 'grant, used, status, credits', budget,visits,r.status,r.spent)
 }
-for (const guest of [original,fast]) {
+for (const guest of providers) {
   const denial = guest.run(sample,1)
   assert.deepEqual([denial.status,denial.spent], [0,0])
 }
@@ -227,9 +242,9 @@ for (const guest of [original,fast]) {
 // A per-instruction cutoff can arrive *after* publication. Re-run each
 // instrumented image at its measured count and with one fewer tick.
 for (const run of [fuel => count(sample,[10,UPFRONT],fuel),
-                   fuel => original.measure(sample,fuel), fuel => fast.measure(sample,fuel)]) {
+                   ...providers.map(g => fuel => g.measure(sample,fuel))]) {
   const ops = run(MAX).ops
   assert.deepEqual(run(ops).receipt, expected)
   assert.deepEqual(run(ops-1).receipt, {...expected,status:'trap'})
 }
-console.log('All three one-tick-short traps occurred after the publication callback.')
+console.log('All four one-tick-short traps occurred after the publication callback.')

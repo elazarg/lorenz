@@ -87,11 +87,17 @@ growth. This message uses five calls and appends `[501,3200,300,733,1200,0]`.
 Try [changing the grant by one cell](experiments/review/batch/README.md#predict-the-next-call)
 to see how a paid refusal becomes a denial and then a successful write.
 
-[Replace the grouping algorithm](experiments/review/batch/README.md#replace-the-policy-under-a-target-limit)
-and the same message length needs 3,262 transport steps. The replacement
-uses 13 more bytes of code and one more level of control nesting.
-The [proof](Proofs/BatchSwap.lean) covers every batch funded for both
-versions, including the order of lookups and the report on refusal.
+[Try three grouping algorithms](experiments/review/batch/README.md#replace-the-policy-under-a-target-limit)
+with the same client. An early exit lowers the reserve to 3,262 steps.
+[Named records](docs/PluginRows.md) bring it to 2,434 steps and 48 cells
+but need deeper control flow. The [planner](Proofs/BatchChoices.lean)
+finds the lowest certified operation ceiling that fits both the host
+and the request. [A separate proof](Proofs/BatchPolicy.lean) checks
+the same queries, reports and refusals whenever the policy gates agree.
+
+```sh
+LORENZ="$lorenz" node experiments/review/batch/providers.mjs
+```
 
 ## When more memory costs more steps
 

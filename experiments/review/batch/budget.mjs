@@ -1,6 +1,6 @@
 // Reserve for a complete request before touching the bytes or taking the
 // policy snapshot. The ordinary driver also supports smaller, staged grants.
-import {openBatch} from './driver.mjs'
+import {openBatch, policies, fittingPolicies} from './driver.mjs'
 
 function natural(n) {
   if (!Number.isSafeInteger(n) || n < 0) throw RangeError('expected a nonnegative integer')
@@ -10,8 +10,8 @@ function natural(n) {
 // See Proofs/BatchBudget.lean. The policy step reserve uses the published
 // handoff width. Actual calls and the final append use complete pairs.
 export function quoteBatch(bytes, audit = 0, provider = 'original') {
-  if (!['original','fast'].includes(provider)) throw RangeError('unknown policy provider')
-  const fast = provider === 'fast'
+  if (!policies.includes(provider)) throw RangeError('unknown policy provider')
+  const fast = provider === 'fast', rows = provider === 'rows'
   if (natural(bytes) > 13104 || natural(audit) > 4096) throw RangeError('batch size outside deployment')
   // Even a five-byte encoding of every allowed word ends by byte
   // 2,560. A longer message can reach only the decoder.
@@ -21,10 +21,11 @@ export function quoteBatch(bytes, audit = 0, provider = 'original') {
     calls:1, guestOps:58*bytes+49
   }
   const n = Math.min(512, bytes), keys = Math.floor(n/2), report = 3*keys
-  const policy = n*((fast ? 13 : 21)*n+48) + 41 + 4*Math.min(256, Math.floor(2*n/3))
+  const policy = rows ? (32*keys + 84)*keys + 37
+                      : n*((fast ? 13 : 21)*n+48) + 41 + 4*Math.min(256, Math.floor(2*n/3))
   const source = {
     steps:42*bytes + 13 + policy + 3*report + 170,
-    cells:Math.max(2*bytes, 5*n, 2*report+8),
+    cells:Math.max(2*bytes, rows ? n+6*keys : 5*n, 2*report+8),
     frames:1
   }
   // A report too long for the audit never reaches the owning procedure.
@@ -33,7 +34,8 @@ export function quoteBatch(bytes, audit = 0, provider = 'original') {
   const owner = {steps:t === 0 ? d+12 : 2*d+8*t+12, cells:d+t+2+grow, frames:2}
   // The deployment can append 4,096 words, but the grouped report
   // has at most 768. Use the reachable lengths for all three ceilings.
-  const policyOps = (fast ? 30 : 34)*n*n + 123*n + 148 + 31*Math.min(256, Math.floor(2*n/3))
+  const policyOps = rows ? 51*keys*keys + 212*keys + 172
+                         : (fast ? 30 : 34)*n*n + 123*n + 148 + 31*Math.min(256, Math.floor(2*n/3))
   const guestOps = 58*bytes+49 + policyOps + 23*report+362
   return {source, owner, calls:keys+3, guestOps}
 }
@@ -48,6 +50,20 @@ function shortfall(grant, quote) {
   }
   for (const key of ['calls','guestOps']) if (natural(grant[key]) < quote[key]) return key
   return null
+}
+
+// First certify each binary against the deployment limits. Among
+// affordable requests choose the smallest guest ceiling, breaking
+// ties in the same order as selectPolicy. No payload is needed.
+export function planBatch(bytes, audit, grant, target = {}) {
+  let best = null
+  for (const provider of fittingPolicies(target)) {
+    const quote = quoteBatch(bytes, audit, provider)
+    if (shortfall(grant, quote) === null && (!best || quote.guestOps < best.quote.guestOps)) {
+      best = {provider, quote}
+    }
+  }
+  return best
 }
 
 // Charge a stage's full quote when attempted. An unvisited stage costs

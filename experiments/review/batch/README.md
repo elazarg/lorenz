@@ -110,31 +110,43 @@ three-cell payload is released.
 ## Replace the policy under a target limit
 
 Run `node experiments/review/batch/providers.mjs` with the same
-`LORENZ`. The driver certifies the two policy images against the
-specified physical limits before accepting a batch. It prefers the
-lower source price if both fit. The decoder, owner, client and host
-callbacks are identical in both deployments.
+`LORENZ`. The host keeps the client, decoder, owner and callbacks fixed.
+`selectPolicy` asks the compiler to certify each policy binary against
+the host's installation limits in order of increasing worst-case work.
 
-| Policy constraint | Choice | Module bytes | Maximum operations | Control depth |
+| Installation limit | Choice | Module bytes | Maximum operations | Control depth |
 | --- | --- | ---: | ---: | ---: |
-| Depth at most 7 | Original | 881 | 8,983,956 | 7 |
-| Operations at most 8 million | Replacement | 894 | 7,935,380 | 8 |
-| Both constraints | Neither image fits | | | |
+| Depth 7 | [Original](../../../examples/plugins/allowance.lorlib) | 881 | 8,983,956 | 7 |
+| Depth 8 and 8 million operations | [Fast](../../../examples/plugins/allowance-fast.lorlib) | 894 | 7,935,380 | 8 |
+| 3.4 million operations | [Rows](../../../examples/plugins/allowance-rows.lorlib) | 1,043 | 3,396,780 | 11 |
+| Depth 7 and 8 million operations | No candidate fits | | | |
 
-This search is limited to the two checked images. Each has its own
-upper bound. For the twelve-byte example the length reserve changes from
-4,414 to 3,262 source steps and from 8,289 to 7,713 guest operations.
-Both versions spend five credits and leave the same audit. Charging
-the actual six decoded words reduces the policy grant from 1,101 to
-813 source steps. Paying 813 to the original denies the request after
-the decoder has spent one credit.
+`planBatch(bytes, audit, grant, target)` also checks the caller's grant.
+It selects the lowest guest operation ceiling for that length among
+candidates that fit both constraints. For the twelve-byte example with
+three audit words, all three spend five credits and leave the same audit.
 
-[The swap proof](../../../Proofs/BatchSwap.lean) covers every input,
-stale memory and synchronous reply when both policy grants suffice.
-It proves equal worker receipts, including refusals and credit histories.
-[The budget proof](../../../Proofs/BatchSwapBudget.lean) gives sufficient
-grants from the wire length alone. The host's debug traces also include
-private prices and meter readings, which may differ.
+| Policy | Steps reserved | Peak cells | Guest operations reserved | Steps for policy on six decoded words |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 4,414 | 60 | 8,289 | 1,101 |
+| Fast | 3,262 | 60 | 7,713 | 813 |
+| Rows | 2,434 | 48 | 4,801 | 577 |
+
+[Record views](../../../docs/PluginRows.md) let the third provider
+work in complete pairs. On an empty message with an empty audit it
+needs 220 steps and 583 guest operations. Fast needs 224 steps and
+559 operations. A grant of 220 steps and 559 operations admits none.
+[The selection theorem](../../../Proofs/BatchChoices.lean) checks both
+optimality and refusal within these three candidates. The objective is
+a certified ceiling. The fastest execution can depend on [input order](../policy-control/README.md).
+
+The compiler checks the interface and resource limits on `--replace`.
+[An additional proof](../../../Proofs/AllowanceContract.lean) requires
+the same ordered queries, reports and refusal behavior whenever the
+policy is funded. [The worker](../../../Proofs/BatchPolicy.lean)
+then preserves the receipt for every input and prior memory whenever
+the policy gates agree. Paying 813 steps on the six-word batch admits
+Fast and denies Original after the decoder spends one credit.
 
 ## What the check covers
 
@@ -149,7 +161,7 @@ against its certificate. It does not predict instruction counts.
 
 [Replay the same binaries](../../compiler/talos/README.md) over 42
 fixed requests per provider in Node, Talos and WABT. This part runs
-in a checkout and checks 182 actual guest calls. The maximum-size case and JavaScript
+in a checkout and checks 273 actual guest calls. The maximum-size case and JavaScript
 exceptions stay in the Node run.
 
 ## What is proved
@@ -173,6 +185,11 @@ quotes and credits on all paths. [`BatchMeter.checked`](../../../Proofs/BatchMet
 relates guest instructions, memory watches and receipts to the modeled
 schedule. [`Example.frontier`](../../../Proofs/BatchExample.lean) proves
 the four decisions in the table for any previous memory contents.
+
+[The combined account](../../../Proofs/BatchAccount.lean) covers every
+path for each provider. For messages up to 13,104 bytes, funding each
+reached stage and reserving the forecast owner grant and calls reduces
+delivery to the format, policy, audit space and sink conditions above.
 
 The JavaScript driver is tested against that schedule. Each module has
 its own one-page memory. A stage gets a fresh source grant and the

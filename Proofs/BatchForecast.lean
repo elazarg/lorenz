@@ -16,6 +16,10 @@ open Scalar BatchOperations
 open Batch (maxDecoded maxReport)
 
 /-- Reserve before inspecting the input or learning any intermediate lengths. -/
+private theorem withOps {need limit : Wasm.Bill} {n : Nat}
+    (fit : need.Fits limit) (fresh : need.ops ≤ n) : need.Fits {limit with ops := n} :=
+  ⟨fresh,fit.2⟩
+
 private def total (rate : Nat → Nat) (b : Nat) :=
   decode b + rate (maxDecoded b) + audit (maxReport b)
 
@@ -148,13 +152,15 @@ private theorem quote_using {c : Plugin.Pipeline} {bs : ByteArray}
 theorem quote_eq (r : Batch.Request) (m : Batch.MemoryState) :
     (BatchMeter.measure r m).quote = quote r (Batch.run r m) := by
   rw [← (BatchMeter.checked r m).receipt]
-  exact quote_using Allowance.certificate Allowance.bill policy policy_eq
+  exact quote_using Allowance.policy.checked Allowance.policy.bill policy
+    (by intro n h w; simp only [Allowance.policy]; exact policy_eq n h w)
     (fun h => policy_mono h) r m r.input.policy.steps
 
 theorem Fast.quote_eq (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) :
     (BatchMeter.Fast.measure r m fuel).quote = Fast.quote r (Batch.Swap.run r m fuel) := by
   rw [← (BatchMeter.Fast.checked r m fuel).receipt]
-  exact quote_using Allowance.Fast.certificate Allowance.Fast.bill fastPolicy fastPolicy_eq
+  exact quote_using Allowance.Fast.policy.checked Allowance.Fast.policy.bill fastPolicy
+    (by intro n h w; simp only [Allowance.Fast.policy]; exact fastPolicy_eq n h w)
     (fun h => fastPolicy_mono h) r m fuel
 
 /-- Every grant, memory and host response is allowed. Even a failed
@@ -255,7 +261,7 @@ theorem bounded (r : Batch.Request) (m : Batch.MemoryState) :
   have plan := reserve r m (Nat.le_refl _)
   have peak := ops_mono (Nat.min_le_right r.input.wire.length 2560)
   rw [at_policy_limit] at peak
-  exact ⟨Nat.le_trans ok.charged (Nat.le_trans plan peak),ok.fits.2⟩
+  exact withOps ok.fits (Nat.le_trans ok.charged (Nat.le_trans plan peak))
 
 namespace Fast
 
@@ -327,8 +333,65 @@ theorem bounded (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) :
   have plan := reserve r m fuel (Nat.le_refl _)
   have peak := ops_mono (Nat.min_le_right r.input.wire.length 2560)
   rw [at_policy_limit] at peak
-  exact ⟨Nat.le_trans ok.charged (Nat.le_trans plan peak),ok.fits.2⟩
+  exact withOps ok.fits (Nat.le_trans ok.charged (Nat.le_trans plan peak))
 
 end Fast
+
+/-- Per-length certification for any policy satisfying the public
+behavior contract. The Wasm charge can be different even at identical
+source prices. -/
+structure Meter (p : Allowance.Policy) where
+  ops : Nat → Nat
+  mono : ∀ {a b : Nat}, a ≤ b → ops a ≤ ops b
+  actual : ∀ n, n ≤ 512 → ∀ w, (BatchMeter.policyBoundFor p.checked n w).ops = ops n
+  within : ops 512 ≤ p.cap.ops
+
+namespace Meter
+variable {p : Allowance.Policy} (u : Meter p)
+
+def ceiling (b : Nat) := total u.ops b
+
+def atLength (b : Nat) := estimate u.ceiling b
+
+theorem observed (r : Batch.Request) (m : Batch.MemoryState) :
+    let t := BatchMeter.WithPolicy.measure p r m
+    t.bill.ops ≤ t.quote ∧ t.quote ≤ u.atLength r.input.wire.length := by
+  have ok := BatchMeter.WithPolicy.checked p r m
+  refine ⟨ok.charged,?_⟩
+  unfold atLength estimate
+  split
+  · have eq : (BatchMeter.WithPolicy.measure p r m).quote =
+        priced u.ops r (BatchMeter.WithPolicy.measure p r m).receipt :=
+      quote_using p.checked p.bill u.ops u.actual (fun h => Nat.le_trans (u.mono h) u.within)
+        r m r.input.policy.steps
+    rw [eq,ok.receipt,Batch.WithPolicy.same_receipt]
+    exact price_le u.ops (fun h => u.mono h) (Batch.WithPolicy.reference p r m) m
+      (Nat.le_refl _)
+  · next h =>
+    obtain ⟨absent,missing,_⟩ := Batch.tooLong (Batch.WithPolicy.reference p r m) m (by
+      change 2560 < r.input.wire.length
+      omega)
+    rw [← Batch.WithPolicy.same_receipt] at absent missing
+    obtain ⟨_,_,charge⟩ := skipped ok absent missing
+    rw [charge]
+    exact Nat.le_of_eq (decoder_quote ..)
+
+/-- A uniform limit also has to cover the largest decoder-only call. -/
+theorem reserve (big : decode 13104 ≤ u.ceiling 2560) (b : Nat) :
+    u.atLength b ≤ u.ceiling 2560 := by
+  have mono : ∀ {a b}, a ≤ b → u.ceiling a ≤ u.ceiling b :=
+    fun h => total_mono u.ops (fun x => u.mono x) h
+  exact Nat.le_trans (estimate_le u.ceiling mono big (Nat.le_refl b))
+    (mono (Nat.min_le_right b 2560))
+
+theorem bounded (big : decode 13104 ≤ u.ceiling 2560) (r : Batch.Request) (m : Batch.MemoryState) :
+    (BatchMeter.WithPolicy.measure p r m).bill.Fits
+      {BatchMeter.WithPolicy.cap p with ops := u.ceiling 2560} := by
+  have ok := BatchMeter.WithPolicy.checked p r m
+  have bounds := u.observed r m
+  have bound := Nat.le_trans bounds.1 (Nat.le_trans bounds.2 (u.reserve big _))
+  exact withOps ok.fits bound
+
+end Meter
 
 end Lorenz.Library.BatchForecast

@@ -19,7 +19,8 @@ def main():
         return
     env = dict(os.environ, LORENZ=str(ROOT / ".lake/build/bin/lorenz"))
     check = Path(__file__).with_name("check.mjs")
-    for proof, flags in (("AllowanceBytes", []), ("AllowanceFastBytes", ["--fast"])):
+    for proof, flags in (("AllowanceBytes", []), ("AllowanceFastBytes", ["--fast"]),
+                         ("AllowanceRowsBytes", ["--rows"])):
         replay = json.loads(subprocess.check_output(
             [node, check, "--replay", *flags], env=env, cwd=ROOT, timeout=120))
         expected = {"decode": image("VarintBytes", "decoderBytes"),

@@ -8,7 +8,8 @@ const max = 0xffffffff
 // The external interpreters take synchronous replies and have a step cap.
 // In replay mode emit one JSON stream with the fixed cases they can run.
 const replay = process.argv.includes('--replay') ? {sessions:[]} : null
-const provider = process.argv.includes('--fast') ? 'fast' : 'original'
+const provider = process.argv.includes('--rows') ? 'rows' :
+                 process.argv.includes('--fast') ? 'fast' : 'original'
 const defaultGrant = [100000,16384,2]
 function encode(words) {
   const bytes = []
@@ -39,10 +40,16 @@ function decode(bytes) {
   return words
 }
 
-// The first pass can reserve up to 2n words. Each query needs a whole triple.
+// The row traversal emits at most one triple per input pair. The
+// word traversals reserve 2n words. Each query needs a whole triple.
 function price(name, n) {
   const reads = Math.min(256, Math.floor(2*n / 3))
   if (name === 'decode') return {steps:42*n + 13, cells:2*n, frames:1, calls:1}
+  if (name === 'allowance' && provider === 'rows') {
+    const r = Math.floor(n/2)
+    return {steps:32*r*r + 80*r + 37 + 4*Math.min(256, r),
+      cells:n + 6*r, frames:1, calls:Math.min(256, r) + 1}
+  }
   if (name === 'allowance') return {
     steps:(provider === 'fast' ? 13 : 21)*n*n + 48*n + 41 + 4*reads, cells:5*n, frames:1, calls:reads + 1
   }

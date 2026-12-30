@@ -44,7 +44,7 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B experiments/compil
 ```
 
 The runner starts [the Node comparison](../../review/batch/check.mjs)
-with `--replay` and repeats it with `--replay --fast`. Its ordinary
+with `--replay` and repeats it with `--replay --fast` and `--replay --rows`. Its ordinary
 JavaScript model predicts charges, queries,
 packets, external offers and the retained audit. The optional second
 argument to `openBatch`, a capture object initialized to `{}`,
@@ -69,7 +69,8 @@ produce the report `[624485,256,4,31,3,17]`.
 | --- | ---: | ---: | ---: |
 | Byte decoder | 11 | 1 | 642 / 687 |
 | Original allowance | 6 | 3 | 1,209 / 2,234 |
-| Replacement allowance | 6 | 3 | 1,013 / 2,090 |
+| Fast allowance | 6 | 3 | 1,013 / 2,090 |
+| Record allowance | 6 | 3 | 994 / 1,267 |
 | Fresh `appendAll` up to 4,096 words | 6 | 1 | 500 / 500 |
 
 One refusal writes a nine-word candidate ending in 99. The right arm
@@ -869,11 +870,11 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 2,558 calls check
+## What the 2,649 calls check
 
 The script runs 1,163 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops and
-182 replay the worker with its two policy images.
+273 replay the worker with its three policy images.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
 certified for those reader lengths. The counted top-k, window, cascade,

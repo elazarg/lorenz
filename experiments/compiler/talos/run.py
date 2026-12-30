@@ -752,8 +752,8 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
                 if meter.lookup:
                     assert q["lookup"] == meter.lookup and q.get("words", []) == list(words)
                     if source == ALLOWANCE or source.name == "priced-window.lor":
-                        fast = any(Path(x).name == "allowance-fast.lorlib" for x in extra)
-                        assert q["source"] == lookup_price(source, lengths[0], words, fast)
+                        names = {Path(x).name for x in extra}
+                        assert q["source"] == lookup_price(source, lengths[0], words, names)
                     assert q["guest"]["ops"] <= limit
                 else:
                     assert q["guest"]["ops"] == limit and q["source"]["calls"] == len(meter.ports)
@@ -2092,10 +2092,14 @@ LIMITS = dict(name="limits", stride=3, key=0, slot=2, limit=256)
 PRICES = dict(name="prices", stride=2, key=1, slot=0, limit=2)
 
 
-def lookup_price(source, n, words, fast=False):
+def lookup_price(source, n, words, libraries=()):
     # Credits and source steps both follow the number of complete
     # records in the handoff. The window has a second delivery port.
-    if source == ALLOWANCE:
+    if source == ALLOWANCE and "allowance-rows.lorlib" in libraries:
+        r = n // 2
+        steps, cells, rows, ports = 32*r*r + 80*r + 36, n + 6*r, min(256, r), 1
+    elif source == ALLOWANCE:
+        fast = "allowance-fast.lorlib" in libraries
         steps, cells, rows, ports = (13 if fast else 21)*n*n + 48*n + 40, 5*n, min(256, 2*n//3), 1
     else:
         steps, cells, m = handoff_price(WINDOW, n, words[1])
@@ -2334,10 +2338,10 @@ def batch_audit(session):
         assert len(audit) == receipt["compactedCapacity"]
 
 
-def check_batch(folder, fast=False):
+def check_batch(folder, provider="original"):
     """Run one worker corpus in stage order, batching the interpreter starts."""
     script = driver.ROOT / "experiments/review/batch/check.mjs"
-    options = ["--fast"] if fast else []
+    options = [] if provider == "original" else ["--" + provider]
     capture = json.loads(subprocess.check_output([NODE, script, "--replay", *options], timeout=60,
                          env=dict(os.environ, LORENZ=str(driver.CLI))))
     active, rows = [], []
@@ -2384,7 +2388,7 @@ def check_batch(folder, fast=False):
         active = onward
     for session in capture["sessions"]:
         batch_audit(session)
-    name = "batch-fast" if fast else "batch"
+    name = "batch" if provider == "original" else "batch-" + provider
     print(f"{name}: first request ops / ceiling", ", ".join(
         f"{s['name']} {v.result.ops}/{s['reservedOps']}"
         for v, s in zip(rows[0]["visits"], rows[0]["receipt"]["stages"], strict=True)))
@@ -2452,7 +2456,8 @@ if __name__ == "__main__":
     if full or args.batch_only:
         with TemporaryDirectory() as folder:
             check_batch(Path(folder))
-            check_batch(Path(folder), fast=True)
+            check_batch(Path(folder), "fast")
+            check_batch(Path(folder), "rows")
     if full or args.owners_only:
         print("compiled owners, baseline and selected")
         with TemporaryDirectory() as folder:

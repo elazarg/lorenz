@@ -16,8 +16,7 @@ const specs = {
 }
 const axes = ['steps','cells','frames']
 const compiled = new Map()
-const replacement = ['--replace','examples/plugins/allowance.lorlib',
-  'examples/plugins/allowance-fast.lorlib']
+export const policies = Object.freeze(['rows','fast','original'])
 const fromRoot = path => fileURLToPath(new URL('../../../' + path, import.meta.url))
 
 function compile(provider) {
@@ -25,7 +24,10 @@ function compile(provider) {
   try {
     return Object.fromEntries(Object.entries(specs).map(([name, [file, ...options]]) => {
       const src = fromRoot(file)
-      if (name === 'allowance' && provider === 'fast') options.push(...replacement)
+      if (name === 'allowance' && provider !== 'original') {
+        options.push('--replace','examples/plugins/allowance.lorlib',
+          'examples/plugins/allowance-' + provider + '.lorlib')
+      }
       const flags = options.map(x => x.endsWith('.lorlib') ? fromRoot(x) : x)
       const wasm = join(dir, name + '.wasm')
       execFileSync(process.env.LORENZ || 'lorenz', ['compile', src, wasm, ...flags])
@@ -39,31 +41,37 @@ function compile(provider) {
 // Reuse the compiled bytes across sessions. Each session keeps at most
 // eight certified instances per stage, keyed by exact input length.
 function imagesFor(provider) {
-  if (!['original','fast'].includes(provider)) throw RangeError('unknown policy provider')
+  if (!policies.includes(provider)) throw RangeError('unknown policy provider')
   if (!compiled.has(provider)) compiled.set(provider, compile(provider))
   return compiled.get(provider)
 }
 
-// Choose among the two deployed policy images. A shorter source bill
-// wins ties. Let the checker decide whether these exact bytes fit.
-export function selectPolicy(limits = {}) {
+// Check candidate bytes in order of increasing worst-case work. The
+// roomier implementations can fail a code-size or control-depth limit.
+export function* fittingPolicies(limits = {}) {
   const args = []
   for (const [key, value] of Object.entries(limits)) {
     if (!['ops','control','stack','bytes','locals','pages'].includes(key) ||
         !Number.isSafeInteger(value) || value < 0) throw RangeError('invalid policy limit')
     args.push('--' + key, String(value))
   }
-  for (const provider of ['fast','original']) {
+  for (const provider of policies) {
     const {src,bytes,flags} = imagesFor(provider).allowance
     const check = spawnSync(process.env.LORENZ || 'lorenz',
       ['certify', src, '-', ...flags, ...args], {input:bytes, encoding:'utf8'})
     if (check.error) throw check.error
-    if (check.status === 0) return provider
+    if (check.status === 0) {
+      yield provider
+      continue
+    }
     if (check.status !== 1 || !check.stderr.includes('plugin exceeds target limits')) {
       throw Error(check.stderr.trim() || 'policy certification failed')
     }
   }
-  return null
+}
+
+export function selectPolicy(limits = {}) {
+  return fittingPolicies(limits).next().value ?? null
 }
 
 function bind(images, name) {

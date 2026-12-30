@@ -1,6 +1,5 @@
-import Proofs.AllowanceBytes
+import Proofs.AllowanceContract
 import Proofs.AllowanceGroup
-import Proofs.AllowanceReport
 import Lorenz.Plugin.Lookup.Usage
 
 /-!
@@ -12,37 +11,6 @@ the credits left after all the lookups.
 -/
 namespace Lorenz.Library.Allowance
 open Plugin Scalar
-
-/-- The admitted transaction, including the exact request log. -/
-def model (batch : List Word) (control : Word) (calls : Nat)
-    (lookup : Lookup.Host) (host : Delivery.Host) : Lookup.Receipt :=
-  match group batch control with
-  | none => Lookup.stopped .malformed
-  | some xs =>
-    let r := Lookup.fill spec lookup xs calls
-    match r.result with
-    | .stop why => Lookup.stopped why r.queries
-    | .done ys =>
-      ⟨r.queries, Delivery.finish {} (((report ys).map Publication.offer).getD .invalid)
-        (r.remaining calls) host⟩
-
-theorem action_of_group (e : Entry) (batch : List Word) (control : Word) (calls : Nat)
-    (lookup : Lookup.Host) (host : Delivery.Host)
-    (reads : e.provider.readers.length = 1) (params : e.provider.params.length = 1)
-    (offer : e.offer [batch] [control] = group batch control) :
-    Lookup.action spec {} (.more e (.last last)) [batch] [control] calls lookup host =
-      model batch control calls lookup host := by
-  obtain ⟨_,last_provider,_⟩ := signature
-  have send (ys : List Word) :
-      Lookup.send (.last last) [] [] ys = ((report ys).map Publication.offer).getD .invalid := by
-    rw [Lookup.send,Pipeline.offer,report_offer last last_provider]
-  simp only [Lookup.action,reads,params,List.take_succ_cons,
-    List.take_zero,List.drop_succ_cons,List.drop_zero,offer,model]
-  cases group batch control with
-  | none => rfl
-  | some rows =>
-    simp only [Lookup.after,send]
-    cases (Lookup.fill spec lookup rows calls).result <;> rfl
 
 theorem action (batch : List Word) (control : Word) (calls : Nat)
     (lookup : Lookup.Host) (host : Delivery.Host) :
@@ -87,11 +55,15 @@ theorem price (n : Nat) (control : Word) :
   obtain ⟨_,_,reads,_,_,_,_,_,front,_⟩ := signature
   exact price_of_rate pricedFirst 21 (by decide) reads front (fun _ => rfl) n control (prices n).1
 
+def policy : Policy := by
+  have layout := signature.2.2.2.2
+  exact ⟨pipeline,bytes,certificate,cap,bill,layout.2.2.1,layout.2.2.2.1,layout.1,layout.2.1,
+    fun n => ⟨n * (21*n + 48) + 41 + 4 * min 256 (2*n / 3),5*n,1⟩,price,
+    fun xs _ => action xs⟩
+
 theorem admitted (n : Nat) (control : Word) (b : Budget) :
-    pipeline.admitted [n] [control] b = true ↔ Funded n b := by
-  obtain ⟨_,_,_,_,limit,caps,_⟩ := signature
-  rw [Pipeline.admitted_iff,price,limit,caps]
-  simp [Within,span,Funded]
+    pipeline.admitted [n] [control] b = true ↔ Funded n b :=
+  policy.admitted n control b
 
 def decision (batch : List Word) (control : Word) (b : Budget) (calls : Nat)
     (lookup : Lookup.Host) (host : Delivery.Host) : Lookup.Receipt :=
@@ -100,8 +72,8 @@ def decision (batch : List Word) (control : Word) (b : Budget) (calls : Nat)
 theorem outcome (batch : List Word) (control : Word) (b : Budget) (calls : Nat)
     (lookup : Lookup.Host) (host : Delivery.Host) :
     Lookup.run spec {} pipeline [batch] [control] b calls lookup host =
-      decision batch control b calls lookup host := by
-  simp only [Lookup.run,sizes,List.map_cons,List.map_nil,admitted,action,decision]
+      decision batch control b calls lookup host :=
+  policy.outcome batch control b calls lookup host
 
 /-- The bill covers the chosen lookup path and any host reply.
 Borrowed cells and the frame are available again at settlement. -/
@@ -119,16 +91,6 @@ theorem usage (batch : List Word) (control : Word) (b : Budget) (calls : Nat)
   exact ⟨h.2,h.1.1.1,h.1.2.1.1,h.1.2.2.1,
     (Lookup.usage_balance spec {} pipeline [batch] [control] b calls lookup host).2⟩
 
-theorem staged {c bs ports q} (a : Pipeline.Certificate c bs ports q)
-    (xs : List Word) (mem : Memory.Words) (count : c.readers = 1) (ok : Memory.Contains mem 0 xs) :
-    Memory.Staged a.image.gate mem [xs] := by
-  intro i hi
-  change i < c.readers at hi
-  rw [count] at hi
-  have zero : i = 0 := by omega
-  subst i
-  simpa [Pipeline.Prepared.image,Pipeline.Prepared.gate,Plan.base,Stream.readAt] using ok
-
 section
 variable (batch : List Word) (control steps cells frames calls : Word)
     (mem : Memory.Words) (lookup : Lookup.Host) (host : Delivery.Host)
@@ -139,31 +101,14 @@ include len loaded
 /-- The validated guest, with either unrestricted or watched memory,
 returns the exact transaction receipt. A denied call need not have
 initialized the input. All queries and publication share one balance. -/
-theorem execute :
-    let r := decision batch control (allowance steps cells frames) calls.toNat lookup host
-    let fee := Lookup.complete (Lookup.tally spec lookup plan [batch] [control]
-      steps cells frames calls) r
-    let go := fun w => Lookup.invoke spec {} plan bytes mem [BitVec.ofNat 32 batch.length]
-      steps cells frames calls [control] lookup host w
-    let guard := Lookup.watch spec lookup calls pipeline plan [batch] [control]
-    go [] = (some r,fee) ∧ go guard = (some r,fee) ∧ fee.Le cap.toCost ∧
-      r.spent ≤ calls.toNat ∧ r.spent ≤ 257 := by
-  obtain ⟨_,_,_,_,_,_,count,arity,_⟩ := signature
-  have h := Lookup.deployed certificate [batch] [control] steps cells frames calls
-    (by simpa [span,sizes]) count.symm arity.symm mem lookup host
-    (fun gate => staged certificate batch mem count (loaded ((admitted ..).mp gate)))
-    [control] (Or.inr rfl)
-  simp only [sizes,List.map_cons,List.map_nil,outcome,bill] at h
-  obtain ⟨plain,watched,fee,ceiling,quota,limit⟩ := h
-  exact ⟨plain,watched,fee.trans ceiling,quota,limit⟩
+abbrev execute := policy.execute
 
-def invoke := (Lookup.invoke spec {} plan bytes mem [BitVec.ofNat 32 batch.length]
-  steps cells frames calls [control] lookup host).1
+abbrev invoke := policy.invoke
 
 theorem receipt :
     invoke batch control steps cells frames calls mem lookup host =
       some (decision batch control (allowance steps cells frames) calls.toNat lookup host) :=
-  congrArg Prod.fst (execute batch control steps cells frames calls mem lookup host len loaded).1
+  policy.receipt batch control steps cells frames calls mem lookup host len loaded
 
 /-- A complete report requires one credit beyond the filled records.
 The final host may still decline or interrupt after receiving it. -/
