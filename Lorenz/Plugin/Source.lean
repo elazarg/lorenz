@@ -64,31 +64,50 @@ private def contract (f : Stream.Func) (names : List String) : Parser Stream.Fun
     else throw s!"cannot prove '{f.name}' width estimate {f.output.bill} ≤ {diagonal v}"
   else throw s!"cannot prove '{f.name}' pass step estimate {f.work.bill} ≤ {diagonal u}"
 
-private def source (lib : Modules.Library) : Parser Entry := do
-  expect "plugin"
+namespace Syntax
+
+def header (lib : Modules.Library) : Parser (Stream.Func × List String) := do
   let key ← name
   let some f := lib.streams.find? (·.name == key) | throw s!"unknown stream '{key}'"
-  let readers ← aliases f
+  return (f, ← aliases f)
+
+/-- The stage's limit comes from the client, independently of its prices. -/
+def stage (f : Stream.Func) (readers : List String) (limit : Nat) :
+    Parser {e : Entry // e.limit = limit} := do
+  let provider ← contract f readers
+  if positive : 0 < provider.readers.length then
+    if flag : provider.returnsWord = true then
+      return ⟨⟨provider,limit,positive,flag⟩,rfl⟩
+    else throw s!"'{f.name}' must return a validity word"
+  else throw s!"'{f.name}' must have at least one input array"
+
+private def source (lib : Modules.Library) (next : Entry → Parser α) : Parser α := do
+  expect "plugin"
+  let (f,readers) ← header lib
   expect "upto"
   let raw ← pop
   let some bound := Scalar.word? raw | throw "expected a 32-bit input word count"
-  let provider ← contract f readers
+  let first ← stage f readers bound.toNat
+  let client ← next first.val
   expect "publish"
   expect "with"
   expect "quota"
   let token ← Named.quotaLabel
   unless token == "Calls" do throw "publish consumes quota(Calls)"
   expect ";"
-  if positive : 0 < provider.readers.length then
-    if flag : provider.returnsWord = true then
-      return ⟨provider,bound.toNat,positive,flag⟩
-    else throw s!"'{key}' must return a validity word"
-  else throw s!"'{key}' must have at least one input array"
+  return client
 
-def parse (root : Modules.Project) : Except String Entry := do
-  let (e,rest) ← (source root.lib).run root.tail root.site.report
+def read (root : Modules.Project) (next : Entry → Parser α) : Except String α := do
+  let (e,rest) ← (source root.lib next).run root.tail root.site.report
   unless rest.isEmpty do throw (root.site.report rest "unexpected tokens after plugin entry")
   return e
+
+end Syntax
+
+def parse (root : Modules.Project) : Except String Entry :=
+  Syntax.read root fun e => do
+    if (← get).head? == some "then" then throw "expected a single stream plugin, found a chain"
+    return e
 
 /-- Check the entry itself after rebuilding its import graph. The
 second test covers the effective client prices as well as the stream
