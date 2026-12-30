@@ -10,14 +10,29 @@ scope, while its actual arguments are compared in the caller's scope.
 namespace Lorenz.Loan.Alpha
 open Scalar
 
-private abbrev Names := List (String × String)
+abbrev Names := List (String × String)
 
-private inductive Ref : Names → String → String → Prop where
+inductive Ref : Names → String → String → Prop where
   | free : Ref [] x x
   | here : Ref ((x,y)::ns) x y
   | tail : x ≠ a → y ≠ b → Ref ns x y → Ref ((a,b)::ns) x y
 
-private def Matches (ns : Names) (l r : Env) := ∀ x y, Ref ns x y → l x = r y
+/-- Related names alias on one side exactly when they alias on the other.
+This holds even when the proposed list repeats or shadows a binding. -/
+theorem Ref.alias {ns : Names} {x y a b : String} (h : Ref ns x y) (k : Ref ns a b) :
+    x = a ↔ y = b := by
+  induction h generalizing a b with
+  | free => cases k; rfl
+  | here =>
+    cases k with
+    | here => exact iff_of_true rfl rfl
+    | tail l r _ => exact iff_of_false (Ne.symm l) (Ne.symm r)
+  | tail l r _ ih =>
+    cases k with
+    | here => exact iff_of_false l r
+    | tail _ _ k => exact ih k
+
+def Matches (ns : Names) (l r : Env) := ∀ x y, Ref ns x y → l x = r y
 
 private theorem empty (l : Env) : Matches [] l l := by
   intro _ _ h
@@ -33,7 +48,7 @@ private theorem bind {ns : Names} {l r : Env} (h : Matches ns l r)
   | tail ha hb prev => simp [put,ha,hb,h _ _ prev]
 
 /-- Charge the search through old bindings as well as the AST walk. -/
-private def lookup (x y : String) : (ns : Names) → Check (PLift (Ref ns x y))
+def lookup (x y : String) : (ns : Names) → Check (PLift (Ref ns x y))
   | [] => if h : x = y then return ⟨by rw [h]; exact .free⟩ else failure
   | (a,b)::ns => do
     visit
@@ -229,23 +244,29 @@ private def blocks (ns : Names) : (x y : Block) → Check {out : Names // Sim ns
     return ⟨_,nested setup inner⟩
   | _, _ => failure
 
-/-- Compare two calls with their actual arguments. Equality includes
-unsorted inputs and arbitrarily long arrays. The caller checks prices
-and privileges independently. -/
-def same (f g : Func) (as bs : Args) :
-    Check (PLift (∀ (xs : List Word) (env : Env),
-      (f.run xs [] (as.run env).1).2 = (g.run xs [] (bs.run env).1).2)) := do
-  let ⟨ns,setup⟩ ← enter [] f.target g.target f.params g.params as bs
+/-- Compare arguments under the caller's pairing, then use fresh local
+scopes for the callees. Equality includes unsorted inputs and arbitrarily
+long arrays. The caller checks prices and privileges independently. -/
+def sameUnder (caller : Names) (f g : Func) (as bs : Args) :
+    Check (PLift (∀ (xs : List Word) (u v : Env), Matches caller u v →
+      (f.run xs [] (as.run u).1).2 = (g.run xs [] (bs.run v).1).2)) := do
+  let ⟨ns,setup⟩ ← enter caller f.target g.target f.params g.params as bs
   let ⟨_,exec⟩ ← blocks ns f.body g.body
   return ⟨by
-    intro xs env
-    let l := f.initial xs [] (as.run env).1
-    let r := g.initial xs [] (bs.run env).1
+    intro xs u v h
+    let l := f.initial xs [] (as.run u).1
+    let r := g.initial xs [] (bs.run v).1
     have init : Agrees ns l r := by
       simp only [l,r,Func.initial,List.map_nil,List.zip_nil_right]
-      exact ⟨rfl,rfl,rfl,fun _ => setup _ _ (empty env) _⟩
+      exact ⟨rfl,rfl,rfl,fun _ => setup _ _ h _⟩
     have eq := (exec l r 0 0 rfl init).flow
     simp only [Func.run,(f.execute_refines xs [] _).1,(g.execute_refines xs [] _).1]
     exact congrArg (fun flow => match flow with | Flow.done x => x | _ => 0) eq⟩
+
+def same (f g : Func) (as bs : Args) :
+    Check (PLift (∀ (xs : List Word) (env : Env),
+      (f.run xs [] (as.run env).1).2 = (g.run xs [] (bs.run env).1).2)) := do
+  let ⟨law⟩ ← sameUnder [] f g as bs
+  return ⟨fun xs env => law xs env env (empty env)⟩
 
 end Lorenz.Loan.Alpha

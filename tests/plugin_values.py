@@ -134,10 +134,7 @@ def substitutions(tmp):
     src.write_text(text.replace("publish with", "publish to check else store with"))
     alias = tmp / "renamed.lorlib"
     alias.write_text(body.replace("rows", "records").replace("batch", "payments"))
-    swap = ("--replace", provider, alias)
-    invoke("check", src, *swap)
-    alias.write_text(body.replace("dst", "resultArray"))
-    flags = (*swap, "--same")
+    flags = ("--replace", provider, alias, "--same")
     binary = tmp / "route.wasm"
     invoke("compile", src, binary, *flags)
     expect("Calls<=6", invoke("price", src, 6, *flags))

@@ -1,181 +1,334 @@
-import Lorenz.Stream.Model
-import Lorenz.Loan.Alpha
+import Lorenz.Stream.SlotPairs
 
 /-!
-# Reusing an unchanged stage
+# Reusing a stage up to slot renaming
 
-Relinking rebuilds all the visible definitions. A stage with a complicated
-body may be identical in both builds. Compare the primitive operations
-directly. Compare resolved read-only calls up to renaming within their
-private scopes. A helper name alone cannot witness equal behavior.
+All nested visits use the same relation on the caller's frame. A resolved
+query gets a fresh private scope. The check compares its linked definition
+and actual arguments. Execution costs are allowed to differ.
 -/
 namespace Lorenz.Stream.Identity
-open Scalar
+open Scalar Loan.Alpha
 
-private abbrev Match {α : Type} (x y : α) := Option (PLift (x = y))
+private def atom {α : Type} [DecidableEq α] (x y : α) : Check (PLift (x = y)) :=
+  if h : x = y then return ⟨h⟩ else failure
 
-private def atom {α : Type} [DecidableEq α] (x y : α) : Match x y :=
-  if h : x = y then some ⟨h⟩ else none
-
-private def expr : (a b : Expr) → Match a b
+-- The preflight bounds the plain syntax. Charge the relation searches and
+-- linked formulas to the same budget used for nested read-only queries.
+mutual
+private def expr (ns : Names) : (a b : Expr) →
+    Check (PLift (∀ l r, Matches ns l r → a.eval l = b.eval r))
   | .lit x, .lit y => do
     let ⟨h⟩ ← atom x y
-    return ⟨by rw [h]⟩
+    return ⟨fun _ _ _ => h⟩
   | .var x, .var y => do
-    let ⟨h⟩ ← atom x y
-    return ⟨by rw [h]⟩
+    let ⟨k⟩ ← lookup x y ns
+    return ⟨fun _ _ h => h _ _ k⟩
   | .unary u x, .unary v y => do
     let ⟨op⟩ ← atom u v
-    let ⟨t⟩ ← expr x y
-    return ⟨by rw [op,t]⟩
+    let ⟨t⟩ ← expr ns x y
+    return ⟨by subst v; exact fun _ _ h => congrArg u.eval (t _ _ h)⟩
   | .bin u x s, .bin v y t => do
     let ⟨op⟩ ← atom u v
-    let ⟨left⟩ ← expr x y
-    let ⟨right⟩ ← expr s t
-    return ⟨by rw [op,left,right]⟩
+    let ⟨left⟩ ← expr ns x y
+    let ⟨right⟩ ← expr ns s t
+    return ⟨by
+      subst v
+      intro l r h
+      change u.eval (x.eval l) (s.eval l) = _
+      rw [left l r h,right l r h]
+      rfl⟩
   | .select i x s, .select j y t => do
-    let ⟨test⟩ ← expr i j
-    let ⟨left⟩ ← expr x y
-    let ⟨right⟩ ← expr s t
-    return ⟨by rw [test,left,right]⟩
-  | _, _ => none
+    let ⟨test⟩ ← expr ns i j
+    let ⟨left⟩ ← expr ns x y
+    let ⟨right⟩ ← expr ns s t
+    return ⟨by
+      intro l r h
+      change (if i.eval l != 0 then x.eval l else s.eval l) = _
+      rw [test l r h,left l r h,right l r h]
+      rfl⟩
+  | .call f xs, .call g ys => do
+    let ⟨x,hx⟩ ← f.formula .linked
+    x.check .linked
+    let ⟨y,hy⟩ ← g.formula .linked
+    y.check .linked
+    let ⟨same⟩ ← atom x y
+    let ⟨args⟩ ← arguments ns xs ys
+    return ⟨by
+      intro l r h
+      change (f.run (xs.run l).1).1 = (g.run (ys.run r).1).1
+      rw [hx,hy,same,args l r h]⟩
+  | _, _ => failure
 
-private def scan : (a b : Scan) → Match a b
+private def arguments (ns : Names) : (a b : Args) →
+    Check (PLift (∀ l r, Matches ns l r → (a.run l).1 = (b.run r).1))
+  | .nil, .nil => return ⟨fun _ _ _ => rfl⟩
+  | .cons x xs, .cons y ys => do
+    let ⟨head⟩ ← expr ns x y
+    let ⟨tail⟩ ← arguments ns xs ys
+    return ⟨by
+      intro l r h
+      change x.eval l :: (xs.run l).1 = _
+      rw [head l r h,tail l r h]
+      rfl⟩
+  | _, _ => failure
+end
+
+private structure Walk (ns : Names) (a b : Scan) : Prop where
+  inputs : ∀ rs, a.inputs rs = b.inputs rs
+  visits : ∀ rs, a.visits rs = b.visits rs
+  advance : ∀ f g, Related ns f g → Related ns (a.advance f) (b.advance g)
+
+private def scan (ns : Names) : (a b : Scan) → Check (PLift (Walk ns a b))
   | .each i x, .each j y => do
     let ⟨r⟩ ← atom i j
-    let ⟨k⟩ ← atom x y
-    return ⟨by rw [r,k]⟩
+    let ⟨k⟩ ← lookup x y ns
+    return ⟨by
+      subst j
+      refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
+      intro f g h
+      cases c : f.cursors with
+      | nil => simpa [Scan.advance,← h.cursors,c] using h
+      | cons pair rest =>
+        simp [Scan.advance,← h.cursors,c]
+        exact (h.move _).write k rfl⟩
   | .times n, .times m => do
-    let ⟨h⟩ ← atom n m
-    return ⟨by rw [h]⟩
+    let ⟨eq⟩ ← atom n m
+    return ⟨by
+      subst n
+      refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
+      intro f g h
+      cases c : f.cursors <;> simpa [Scan.advance,← h.cursors,c] using h⟩
   | .zip i j x y, .zip k l a b => do
-    let ⟨h⟩ ← atom (i,j,x,y) (k,l,a,b)
-    return ⟨by simp at h; obtain ⟨rfl,rfl,rfl,rfl⟩ := h; rfl⟩
+    let ⟨left⟩ ← atom i k
+    let ⟨right⟩ ← atom j l
+    let ⟨u⟩ ← lookup x a ns
+    let ⟨v⟩ ← lookup y b ns
+    return ⟨by
+      subst k l
+      refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
+      intro f g h
+      cases c : f.cursors with
+      | nil => simpa [Scan.advance,← h.cursors,c] using h
+      | cons pair rest =>
+        simp [Scan.advance,← h.cursors,c]
+        exact ((h.move _).write u rfl).write v rfl⟩
   | .merge i j x y p s, .merge k l a b q t => do
-    let ⟨h⟩ ← atom (i,j,x,y,s) (k,l,a,b,t)
-    let ⟨e⟩ ← expr p q
-    return ⟨by simp at h; obtain ⟨rfl,rfl,rfl,rfl,rfl⟩ := h; rw [e]⟩
-  | _, _ => none
+    let ⟨left⟩ ← atom i k
+    let ⟨right⟩ ← atom j l
+    let ⟨u⟩ ← lookup x a ns
+    let ⟨v⟩ ← lookup y b ns
+    let ⟨item⟩ ← lookup s t ns
+    let ⟨prefer⟩ ← expr ns p q
+    return ⟨by
+      subst k l
+      refine ⟨fun _ => rfl,fun _ => rfl,?_⟩
+      intro f g h
+      cases c : f.cursors with
+      | nil => simpa [Scan.advance,← h.cursors,c] using h
+      | cons pair rest =>
+        have heads := (h.write u (rfl : pair.1.head?.getD 0#32 = _)).write v
+          (rfl : pair.2.head?.getD 0#32 = _)
+        simp [Scan.advance,← h.cursors,c,prefer _ _ heads.env]
+        split <;> exact (h.move _).write item rfl⟩
+  | _, _ => failure
 
-private def action : (a b : Act) → Match a b
+private theorem setSink {ns : Names} {f g : Frame} (h : Related ns f g) {s t : Sink} (eq : s = t) :
+    Related ns {f with sink := s} {g with sink := t} :=
+  ⟨h.env,eq,h.cursors,h.stopped⟩
+
+private theorem leave {ns : Names} {f g : Frame} (h : Related ns f g) :
+    Related ns (Act.leave.apply f) (Act.leave.apply g) :=
+  ⟨h.env,h.sink,congrArg List.tail h.cursors,rfl⟩
+
+private def action (ns : Names) : (a b : Act) → Check (PLift
+    ((Block.step a).exits = (Block.step b).exits ∧
+      ∀ f g, Related ns f g → Related ns (a.apply f) (b.apply g)))
   | .assign x a, .assign y b => do
-    let ⟨h⟩ ← atom x y
-    let ⟨e⟩ ← expr a b
-    return ⟨by rw [h,e]⟩
+    let ⟨k⟩ ← lookup x y ns
+    let ⟨e⟩ ← expr ns a b
+    return ⟨rfl,fun _ _ h => h.write k (e _ _ h.env)⟩
   | .emit a, .emit b => do
-    let ⟨e⟩ ← expr a b
-    return ⟨by rw [e]⟩
+    let ⟨e⟩ ← expr ns a b
+    return ⟨rfl,fun _ _ h => setSink h (by rw [h.sink,e _ _ h.env])⟩
   | .finish a, .finish b => do
-    let ⟨e⟩ ← expr a b
-    return ⟨by rw [e]⟩
-  | .countDown a, .countDown b => do
-    let ⟨h⟩ ← atom a b
-    return ⟨by rw [h]⟩
+    let ⟨e⟩ ← expr ns a b
+    return ⟨rfl,fun _ _ h => setSink h (by rw [h.sink,e _ _ h.env])⟩
+  | .countDown x, .countDown y => do
+    let ⟨k⟩ ← lookup x y ns
+    return ⟨rfl,by
+      intro f g h
+      rw [Act.apply,Act.apply,h.env _ _ k]
+      split
+      · exact ⟨h.env,h.sink,h.cursors,rfl⟩
+      · exact h.write k rfl⟩
   | .update i x a p, .update j y b q => do
-    let ⟨h⟩ ← atom x y
-    let ⟨k⟩ ← atom p q
-    let ⟨index⟩ ← expr i j
-    let ⟨w⟩ ← expr a b
-    return ⟨by rw [h,k,index,w]⟩
-  | .stop, .stop => some ⟨rfl⟩
-  | _, _ => none
+    let ⟨old⟩ ← lookup x y ns
+    let ⟨hit⟩ ← lookup p q ns
+    let ⟨index⟩ ← expr ns i j
+    let ⟨value⟩ ← expr ns a b
+    return ⟨rfl,by
+      intro f g h
+      simp only [Act.apply,index _ _ h.env,h.sink]
+      split
+      · exact h.write hit rfl
+      · rename_i w _
+        have prev := h.write old (rfl : w = _)
+        exact (setSink prev (by rw [value _ _ prev.env])).write hit rfl⟩
+  | .advance a, .advance b => do
+    let ⟨walk⟩ ← scan ns a b
+    return ⟨rfl,walk.advance⟩
+  | .leave, .leave => return ⟨rfl,fun _ _ h => leave h⟩
+  | .stop, .stop => return ⟨rfl,fun _ _ h => ⟨h.env,h.sink,h.cursors,rfl⟩⟩
+  | _, _ => failure
 
-private def test : (a b : Test) → Match a b
+private def Choice (ns : Names) : Sum Frame Frame → Sum Frame Frame → Prop
+  | .inl f, .inl g | .inr f, .inr g => Related ns f g
+  | _, _ => False
+
+private def test (ns : Names) : (a b : Test) → Check (PLift
+    (∀ rs f g, Related ns f g → Choice ns (a.choose rs f) (b.choose rs g)))
   | .cond a, .cond b => do
-    let ⟨e⟩ ← expr a b
-    return ⟨by rw [e]⟩
+    let ⟨e⟩ ← expr ns a b
+    return ⟨by
+      intro rs f g h
+      rw [Test.choose,Test.choose,e _ _ h.env]
+      split <;> exact h⟩
   | .probe i a x, .probe j b y => do
-    let ⟨r⟩ ← atom i j
-    let ⟨k⟩ ← atom x y
-    let ⟨e⟩ ← expr a b
-    return ⟨by rw [r,k,e]⟩
-  | _, _ => none
+    let ⟨reader⟩ ← atom i j
+    let ⟨k⟩ ← lookup x y ns
+    let ⟨e⟩ ← expr ns a b
+    return ⟨by
+      intro rs f g h
+      rw [Test.choose,Test.choose,reader,e _ _ h.env]
+      split
+      · exact h.write k rfl
+      · exact h⟩
+  | .running, .running => return ⟨by
+      intro rs f g h
+      rw [Test.choose,Test.choose,h.stopped]
+      split <;> exact h⟩
+  | _, _ => failure
 
-/-- A replacement can have a different internal cost. The frame is
-independent of the two store allowances left by earlier instructions. -/
-private def Same {α β : Type} (p q : Prog Op α β) : Prop :=
-  ∀ s k j, (p.run sem s k).1 = (q.run sem s j).1
+private def Same (ns : Names) (p q : Prog Op Frame Frame) : Prop :=
+  ∀ f g k j, Related ns f g → Related ns (p.run sem f k).1 (q.run sem g j).1
 
-private theorem Same.seq {α β γ} {p q : Prog Op α β} {x y : Prog Op β γ}
-    (h : Same p q) (g : Same x y) : Same (.seq p x) (.seq q y) := by
-  intro f k j
+variable {ns : Names} {p q x y : Prog Op Frame Frame}
+
+private theorem Same.seq (h : Same ns p q) (g : Same ns x y) :
+    Same ns (.seq p x) (.seq q y) := by
+  intro f t k j prev
   simp only [Prog.run,Prog.thenRun]
-  rw [h f k j]
-  exact g _ _ _
+  exact g _ _ _ _ (h f t k j prev)
 
-private theorem Same.guard {p q : Prog Op Frame Frame} (h : Same p q) (flag : Bool) :
-    Same (guardRunning flag p) (guardRunning flag q) := by
-  intro f k j
-  rw [guardRunning_run,guardRunning_run]
+private theorem Same.guard (h : Same ns p q) (flag : Bool) :
+    Same ns (guardRunning flag p) (guardRunning flag q) := by
+  intro f g k j prev
+  rw [guardRunning_run,guardRunning_run,prev.stopped]
   split
-  · rfl
-  · exact h _ _ _
+  · exact prev
+  · exact h _ _ _ _ prev
 
-private theorem Same.loop {p q : Prog Op Frame Frame} (h : Same p q) (n : Nat) :
-    Same (.loop n p) (.loop n q) := by
-  intro f k j
-  simp only [Prog.run]
-  induction n generalizing f k j with
-  | zero => rfl
-  | succ n ih =>
-    simp only [Prog.iter,Prog.thenRun]
-    rw [h f k j]
-    exact ih _ _ _
+private theorem Same.loop (h : Same ns p q) (n : Nat) :
+    Same ns (.loop n p) (.loop n q) := by
+  induction n with
+  | zero => exact fun _ _ _ _ prev => prev
+  | succ n ih => exact h.seq ih
 
-private def Equal (a b : Block) :=
-  a.exits = b.exits ∧ ∀ rs, Same (a.code rs) (b.code rs)
+private theorem branch {a b : Test} (rs : Readers)
+    (pick : ∀ f g, Related ns f g → Choice ns (a.choose rs f) (b.choose rs g))
+    (l : Same ns p q) (r : Same ns x y) :
+    Same ns (.seq (.prim (.test rs a)) (.branch p x))
+      (.seq (.prim (.test rs b)) (.branch q y)) := by
+  intro f g k j prev
+  have hit := pick f g prev
+  simp only [Prog.run,Prog.thenRun,sem]
+  cases h : a.choose rs f <;> cases i : b.choose rs g <;>
+    rw [h,i] at hit <;> first | contradiction | exact l _ _ _ _ hit | exact r _ _ _ _ hit
 
-/-- Share one budget across every query, including all nested calls and
-the scalar expressions they use. The ordinary stream walk is unchanged. -/
-private def same : (a b : Block) → Check (PLift (Equal a b))
-  | .skip, .skip => return ⟨rfl,fun _ _ _ _ => rfl⟩
+private def Equal (ns : Names) (a b : Block) :=
+  a.exits = b.exits ∧ ∀ rs, Same ns (a.code rs) (b.code rs)
+
+/-- The stream retains its slot correspondence across every loop iteration.
+Only actual arguments and the destination use it inside a query call. -/
+private def same (ns : Names) : (a b : Block) → Check (PLift (Equal ns a b))
+  | .skip, .skip => return ⟨rfl,fun _ _ _ _ _ h => h⟩
   | .step x, .step y => do
-    let some ⟨h⟩ := action x y | failure
-    return ⟨by subst y; exact ⟨rfl,fun _ _ _ _ => rfl⟩⟩
+    let ⟨exit,act⟩ ← action ns x y
+    return ⟨exit,fun _ f g _ _ => act f g⟩
   | .call c, .call d => do
-    if h : c.reader = d.reader ∧ c.dest = d.dest then
-      let ⟨law⟩ ← Loan.Alpha.same c.func d.func c.args d.args
-      return ⟨rfl,by
-        intro rs f k j
-        change c.apply rs f = d.apply rs f
-        rw [ReadCall.apply,ReadCall.apply,h.1,h.2,law]⟩
-    else failure
+    let ⟨reader⟩ ← atom c.reader d.reader
+    let ⟨dest⟩ ← lookup c.dest d.dest ns
+    let ⟨law⟩ ← sameUnder ns c.func d.func c.args d.args
+    return ⟨rfl,by
+      intro rs f g k j h
+      change Related ns (c.apply rs f) (d.apply rs g)
+      rw [ReadCall.apply,ReadCall.apply,reader]
+      exact h.write dest (law _ _ _ h.env)⟩
   | .seq x y, .seq a b => do
-    let ⟨l⟩ ← same x a
-    let ⟨r⟩ ← same y b
+    let ⟨l⟩ ← same ns x a
+    let ⟨r⟩ ← same ns y b
     return ⟨by simp [Block.exits,l.1,r.1],by
       intro rs
       rw [Block.code,Block.code,l.1]
       exact (l.2 rs).seq ((r.2 rs).guard _)⟩
   | .branch p x y, .branch q a b => do
-    let some ⟨h⟩ := test p q | failure
-    let ⟨l⟩ ← same x a
-    let ⟨r⟩ ← same y b
+    let ⟨pick⟩ ← test ns p q
+    let ⟨l⟩ ← same ns x a
+    let ⟨r⟩ ← same ns y b
     return ⟨by simp [Block.exits,l.1,r.1],by
       intro rs
-      rw [Block.code,Block.code,h]
-      apply Same.seq (fun _ _ _ => rfl)
-      rintro (f | f) k j
-      · exact l.2 rs f k j
-      · exact r.2 rs f k j⟩
+      rw [Block.code,Block.code]
+      exact branch rs (pick rs) (l.2 rs) (r.2 rs)⟩
   | .scan p x, .scan q y => do
-    let some ⟨h⟩ := scan p q | failure
-    let ⟨r⟩ ← same x y
+    let ⟨walk⟩ ← scan ns p q
+    let ⟨r⟩ ← same ns x y
     return ⟨rfl,by
       intro rs
-      rw [Block.code,Block.code,h,r.1]
-      apply Same.seq (fun _ _ _ => rfl)
-      apply Same.seq _ (fun _ _ _ => rfl)
-      exact ((Same.seq (fun _ _ _ => rfl) (r.2 rs)).guard _).loop _⟩
+      rw [Block.code,Block.code,walk.visits,walk.inputs,r.1]
+      apply Same.seq
+      · intro f g _ _ h
+        simp only [Prog.run,sem,Act.apply]
+        rw [h.cursors]
+        exact h.move _
+      apply Same.seq
+      · apply Same.loop
+        apply Same.guard
+        apply Same.seq
+        · exact fun f g _ _ => walk.advance f g
+        · exact r.2 rs
+      · exact fun _ _ _ _ h => leave h⟩
   | _, _ => failure
 
+private def verify (ns : Names) (a b : Func) : Check (PLift
+    (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
+      ∀ rs args, a.run rs args = b.run rs args)) := do
+  let ⟨count,arity,init⟩ ← start ns a b
+  let ⟨result⟩ ← lookup "$result" "$result" ns
+  let ⟨_,law⟩ ← same ns a.body b.body
+  return ⟨count,arity,by
+    intro rs args
+    have done := law rs _ _ 0 0 (init rs args)
+    exact Prod.ext (congrArg (fun sink : Sink => sink.data.reverse) done.sink)
+      (done.env _ _ result)⟩
+
+/-- A syntax limit failure rules out even the ordinary transducer fallback.
+An inconclusive comparison still permits that separate proof. -/
+def compare (a b : Func) : Except Unit (Option (PLift
+    (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
+      ∀ rs args, a.run rs args = b.run rs args))) := do
+  let some xs := bindings? a.body | throw ()
+  let some ys := bindings? b.body | throw ()
+  unless a.readers.length + a.params.length ≤ limit &&
+      b.readers.length + b.params.length ≤ limit do throw ()
+  let law := do verify (← propose a b xs ys) a b
+  return (law.run limit).map Prod.fst
+
+/-- Callers requiring literal equality of both headers keep that stronger result. -/
 def check? (a b : Func) : Option (PLift (a.readers = b.readers ∧ a.params = b.params ∧
     ∀ rs args, a.run rs args = b.run rs args)) := do
-  let ⟨rd⟩ ← atom a.readers b.readers
-  let ⟨words⟩ ← atom a.params b.params
-  let (⟨h⟩,_) ← (same a.body b.body).run 32768
-  return ⟨rd,words,by
-    intro rs args
-    simp only [Func.run,Func.pass,Func.start,rd,words,h.2 rs _ 0 0]⟩
+  let ⟨_,_,run⟩ ← (compare a b).toOption.join
+  if h : a.readers = b.readers ∧ a.params = b.params then return ⟨h.1,h.2,run⟩
+  else none
 
 end Lorenz.Stream.Identity

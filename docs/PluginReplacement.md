@@ -119,11 +119,14 @@ Corresponding registers follow the parameter and initialization order.
 Temporaries must be assigned before use on all paths. The initial
 comparison allows 32,768 block and expression nodes per side. The
 symbolic check tracks up to 64 carried words including the reader length.
-An unchanged stage with nested loops, indexed reads or several readers
-can also pass by [direct comparison](../Lorenz/Stream/Identity.lean)
-of the resolved code. This shortcut requires primitive scalar expressions.
-Two calls to a private helper with the same name can compute different
-results.
+A stage with nested loops, indexed reads, multiple emissions or several
+readers can also pass by [direct comparison](../Lorenz/Stream/Identity.lean).
+The checker pairs corresponding names, including reader lengths, parameters
+and loop variables, then compares their uses throughout the stage.
+[These tests](../tests/plugin_rename.py) exchange the names of two readers,
+preserving each use. Changing which reader supplies a length fails.
+Each name must have a consistent partner throughout the stage. Reusing
+a name for unrelated bindings in sibling scopes can stop the proof.
 
 For [read-only array calls](PluginQueries.md#call-a-read-only-array-function), the
 [comparison](../Lorenz/Loan/Alpha.lean) follows the resolved functions

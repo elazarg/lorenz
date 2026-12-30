@@ -167,8 +167,8 @@ def framing(tmp):
                          "--certify", client, *SWAP, "--same")
             assert reply["status"] == status
             assert reply["sent"] == ([7, 13, 8, 5] if status == 4 else None)
-    # A simple self-swap needs no loop comparison, even with two
-    # emissions. Changing that loop exceeds the one-word proof.
+    # The direct comparison handles two emissions and a renamed binder.
+    # Changing just the second value must still block strict replacement.
     double = provider(tmp, "double", """export two;
 stream two(mut array d, array a) steps infer {
   for x in a { emit d x; emit d x; }
@@ -178,9 +178,11 @@ stream two(mut array d, array a) steps infer {
     client.write_text('use "double.lorlib"; plugin two upto 32 accept 1 publish with quota(Calls);')
     expect(AGREES, invoke("relink", client, double, double, "--same"))
     renamed = provider(tmp, "two", double.read_text().replace(" x", " y"))
-    invoke("relink", client, double, renamed)
+    expect(AGREES, invoke("relink", client, double, renamed, "--same"))
+    changed = provider(tmp, "second", renamed.read_text().replace("emit d y; }", "emit d 1; }"))
+    invoke("relink", client, double, changed)
     expect("cannot prove matching offers",
-           invoke("relink", client, double, renamed, "--same", reject=True))
+           invoke("relink", client, double, changed, "--same", reject=True))
 
     # A private helper with the same name can implement a different
     # function. Comparing only the call site would accept the change.

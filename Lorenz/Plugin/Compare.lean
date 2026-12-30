@@ -1,4 +1,3 @@
-import Lorenz.ScalarSize
 import Lorenz.Plugin.Agreement
 import Lorenz.Plugin.Relink
 import Lorenz.Stream.Correspondence
@@ -9,40 +8,7 @@ relinker remains available when new behavior is intended. -/
 namespace Lorenz.Plugin
 open Stream.Transducer
 
-/- Bound the initial walks over the resolved trees too. A short Lean
-value can represent a very large tree by sharing both arms of a node.
-The separate symbolic budget covers the results of substitution. -/
-namespace Compare
-
-open Scalar
-
-private def scan : Stream.Scan → Check Unit
-  | .merge _ _ _ _ p _ => Expr.visitTree p
-  | _ => pure ()
-
-private def size (b : Stream.Block) : Check Unit := do
-  visit
-  match b with
-  | .skip => pure ()
-  | .call c => Args.visitTrees c.args
-  | .step a =>
-    match a with
-    | .emit e | .finish e | .assign _ e => Expr.visitTree e
-    | .update i _ e _ => Expr.visitTree i; Expr.visitTree e
-    | .advance s => scan s
-    | _ => pure ()
-  | .seq x y => size x; size y
-  | .branch c x y =>
-    match c with
-    | .cond e | .probe _ e _ => Expr.visitTree e
-    | .running => pure ()
-    size x
-    size y
-  | .scan s x => scan s; size x
-
-def fits (b : Stream.Block) : Bool := ((size b).run 32768).isSome
-
-end Compare
+def Compare.fits (b : Stream.Block) : Bool := (Stream.Identity.bindings? b).isSome
 
 private def recognize (e : Entry) : Except String (Scan e.provider) := do
   let some q := read? e.provider
@@ -51,11 +17,10 @@ private def recognize (e : Entry) : Except String (Scan e.provider) := do
 
 /-- The two signatures may rename every slot, including the binder. -/
 def Entry.compare (a b : Entry) : Except String (PLift (a.service.Same b.service)) := do
-  unless Compare.fits a.provider.body && Compare.fits b.provider.body do
-    throw "cannot prove matching offers within the stream comparison limit"
-  if let some ⟨rd,words,run⟩ := Stream.Identity.check? a.provider b.provider then
-    return ⟨⟨congrArg List.length rd,congrArg List.length words,
-      fun rs args _ _ => by simp only [service,offer,run]⟩⟩
+  let .ok law := Stream.Identity.compare a.provider b.provider
+    | throw "cannot prove matching offers within the stream comparison limit"
+  if let some ⟨rd,words,run⟩ := law then
+    return ⟨⟨rd,words,fun rs args _ _ => by simp only [service,offer,run]⟩⟩
   let x ← recognize a
   let y ← recognize b
   if p : a.provider.params.length = b.provider.params.length then
