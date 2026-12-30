@@ -28,18 +28,27 @@ def instrument(wat):
     # Plugins are i32-only. i64 markers cannot collide with a guest constant.
     assert "i64.const" not in wat
     lines, depth = [], 0
+    function = pending = 0
     for line in wat.strip()[:-1].splitlines():
         if line.strip().startswith("(import "):
             line = '(import "host" "print" (func (param i32 i32)))'
+        elif line.startswith("  (func "):
+            function += 1
+            if function > 1:
+                pending = line.partition("(param ")[2].partition(")")[0].count("i32")
         elif line.startswith("    ") and not line.strip().startswith("("):
+            # Expose the helper's actual arguments in the trace before its
+            # first marker. Reading a local and dropping the test is neutral.
+            for i in range(pending):
+                lines.append(f"local.get {i} i32.eqz drop")
+            pending = 0
             op = line.split()[0].rstrip(")")
             if op == "end":
                 depth -= 1
             elif op != "else":
                 depth += op in ("block", "loop", "if")
                 lines.append(f"i64.const {depth} drop")
-            if op == "call":
-                assert line.strip() == "call 0"
+            if op == "call" and line.strip() == "call 0":
                 line = "call $publish"
         lines.append(line)
     assert depth == 0
@@ -51,7 +60,8 @@ class Observation(NamedTuple):
     reads: list[int]
     writes: list[tuple[int, int]]
     tees: list[tuple[int, int]]
-    slots: list[int]
+    slots: list[list[int]]  # entry, then each private activation in order
+    handoff: list[int]  # returned validity flag and retained length, if reached
 
 
 def replay(code, sources, params, ack, meter):
@@ -74,23 +84,50 @@ def replay(code, sources, params, ack, meter):
         assert logs[0] == (str(meter.scratch), str(len(logs) - 1))
         assert all(int(i) == j for j, (i, _) in enumerate(logs[1:]))
         sent = [int(x) for _, x in logs[1:]]
-    # Use only the exported function's frame. V before the first marker is its local slot count.
-    visits = re.findall(r"^#0\.\s+\d+: V:(\d+)\s*\| i64\.const (\d+)$", trace, re.M)
-    assert int(visits[0][0]) == meter.locals
-    stack = max(int(h) for h, _ in visits) - meter.locals
-    control = max(int(marker) for _, marker in visits)
-    reads = re.findall(r"^#0\..*?\| i32\.load \$0:(\d+)\+\$(\d+)$", trace, re.M)
-    writes = re.findall(r"^#0\..*?\| i32\.store \$0:(\d+)\+\$(\d+), (\d+)$", trace, re.M)
-    # WABT prints a stack-relative local index, measured before the pop.
-    slots = params + [0] * (meter.locals - len(params))
-    tees = []
-    changes = re.findall(r"^#0\.\s+\d+: V:(\d+)\s*\| local\.(set|tee) \$(\d+), (\d+)$", trace, re.M)
-    for height, op, index, value in changes:
-        slot = int(height) - int(index)
-        assert 0 <= slot < len(slots)
-        slots[slot] = int(value)
-        if op == "tee":
-            tees.append((slot, int(value)))
-    result = Result(int(reply[4:]), sent, len(visits), stack, control, len(reads), len(writes))
+    # A private call suspends the wrapper and enters WABT frame #1.
+    # Split on actual call sites. The reporting host is never a guest frame.
+    frames, handoff = [(trace, params)], []
+    if meter.chain:
+        parts = re.split(r"^#0\..*?\| call \$([23])$", trace, flags=re.M)
+        for index, body in zip(parts[1::2], parts[2::2], strict=True):
+            assert int(index) == len(frames) + 1
+            probe = body.partition("| i64.const ")[0]
+            args = re.findall(r"^#1\..*?\| i32\.eqz (\d+)$", probe, re.M)
+            frames.append((body, list(map(int, args))))
+            if index == "2":
+                # The wrapper consumes the returned length first, then
+                # tests the flag. Both instructions print their operands.
+                saved = re.findall(r"^#0\..*?\| local\.set \$\d+, (\d+)$", body, re.M)
+                flags = re.findall(r"^#0\..*?\| i32\.eqz (\d+)$", body, re.M)
+                assert len(saved) == len(flags) == 1
+                handoff = [int(flags[0]), int(saved[0])]
+
+    ops = stack = control = 0
+    reads, writes, tees, slots = [], [], [], []
+    for i, (body, args) in enumerate(frames):
+        fn = meter.functions[i]
+        assert len(args) == fn.arity
+        # WABT reports a shared value stack, including the suspended
+        # caller's slots. The wrapper has no memory accesses or tees.
+        base = meter.functions[0].locals if i else 0
+        tag = rf"^#{int(i > 0)}\."
+        visits = re.findall(tag + r"\s+\d+: V:(\d+)\s*\| i64\.const (\d+)$", body, re.M)
+        assert int(visits[0][0]) == base + fn.locals
+        ops += len(visits)
+        stack = max(stack, max(int(h) for h, _ in visits) - base - fn.locals)
+        control = max(control, max(int(marker) for _, marker in visits))
+        reads.extend(re.findall(tag + r".*?\| i32\.load \$0:(\d+)\+\$(\d+)$", body, re.M))
+        writes.extend(re.findall(tag + r".*?\| i32\.store \$0:(\d+)\+\$(\d+), (\d+)$", body, re.M))
+        # WABT prints a stack-relative local index, measured before the pop.
+        frame = args + [0] * (fn.locals - fn.arity)
+        changes = re.findall(tag + r"\s+\d+: V:(\d+)\s*\| local\.(set|tee) \$(\d+), (\d+)$", body, re.M)
+        for height, op, index, value in changes:
+            slot = int(height) - int(index) - base
+            assert 0 <= slot < len(frame)
+            frame[slot] = int(value)
+            if op == "tee":
+                tees.append((slot, int(value)))
+        slots.append(frame)
+    result = Result(int(reply[4:]), sent, ops, stack, control, len(reads), len(writes))
     return Observation(result, [int(a) + int(b) for a, b in reads],
-                       [(int(a) + int(b), int(v)) for a, b, v in writes], tees, slots)
+                       [(int(a) + int(b), int(v)) for a, b, v in writes], tees, slots, handoff)

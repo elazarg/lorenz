@@ -1,4 +1,4 @@
-# Replay single-reader and multi-reader plugins in Talos and WABT
+# Replay single-pass and chained plugins in Talos and WABT
 
 From the Lorenz root, use the repository's Lean toolchain, Python 3.10+,
 Node and WABT. This run used Lean 4.37.1, Node 22.22.1 and WABT 1.0.36.
@@ -21,10 +21,12 @@ No Talos source or dependency enters the Lorenz build.
 
 Upstream pins Lean and Mathlib 4.36.0. The executable subset uses only
 Lean Init. In `Semantics.lean` the script omits the big-step evaluator
-and general initializers. These modules have no globals, tables, data or
-start function. In `SmallStep.lean` it retains the executable transitions,
-initialization and bounded runner verbatim, omitting the relational proof
-development. This experiment does not check the upstream proofs.
+and general initializers. The original binaries use no tables, data or start
+function. A chain exports one immutable i32 global initialized by a literal,
+which Talos loads through `Module.initialStore`. In `SmallStep.lean` the
+script retains the executable transitions, initialization and bounded
+runner verbatim, omitting the relational proof development. This experiment
+does not check the upstream proofs.
 
 ## Frame decoding
 
@@ -74,6 +76,41 @@ It performs 25 loads instead of 32. Both perform four stores.
 | Uniform | 1,083 | 895 |
 | Length-specific | 1,091 | 903 |
 
+## A decoder feeding a payout
+
+[The chained client](../../../examples/plugins/framed-payout.lor) uses
+a wrapper and two private functions. The wrapper takes two external
+lengths and admits the entire request before either helper runs.
+For a wire of length `n` and a policy of length `p`, all four combinations
+of decoder and payout providers require `21*n*n + 10*n*p + 45*n + 40`
+steps, `3*n+p` cells and one source frame. The two helpers run in sequence
+with the wrapper suspended, for a peak of two guest activations. The fourth
+build uses two independent `--replace` options.
+
+The first case has lengths (8,4), a grant of 2,064 steps and 28 cells,
+and control total 4,400. The wire begins at byte 0 and policy at 2,048.
+The decoder writes six words at 4,096 and returns the pair `(1,6)`.
+The payout receives length 6, reads the decoded batch and policy,
+then attempts publication of `[501,3200,733,1200]` at byte 6,144.
+All builds perform ten stores. The selected ceiling below applies to
+this pair of input lengths before the wire has been decoded.
+
+| Decoder | Payout | Loads | Reference ops | Selected ops | Selected ceiling |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original | Original | 40 | 1,382 | 1,343 | 3,842 |
+| Original | Replacement | 33 | 1,194 | 1,136 | 3,838 |
+| Replacement | Original | 40 | 1,406 | 1,369 | 3,826 |
+| Replacement | Replacement | 33 | 1,218 | 1,162 | 3,822 |
+
+Each build gets 27 requests. They include the same 16 payout batches,
+a one-unit shortfall at each budget gate, no credit, a refusal, four
+malformed wires and both reader limits exceeded separately.
+An invalid policy reaches the second helper. A truncated `[8,0]`
+returns `(0,1)` from the first helper, so only one private call executes
+and the policy stays unread. A length or budget denial executes no
+private calls. Every in-range request checks the length-specific
+operation ceiling for the exact submitted bytes.
+
 ## Indexed reads
 
 The 15 [gather](../../../examples/plugins/gather.lor) requests and four
@@ -95,9 +132,9 @@ pairs with the expected selectors, including misses.
   `[0,4,128,136]` and exits the loop before the third request.
   The other admitted case misses in the inner lookup and sends `[7,42]`.
 
-## What the 342 calls check
+## What the 558 calls check
 
-The script runs 171 calls on the reference builds and repeats them on
+The script runs 279 calls on the reference builds and repeats them on
 the selected builds. Each `trace --wasm` uses the actual file handed to
 the other engines.
 
@@ -105,16 +142,25 @@ the other engines.
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
+  A second Node instance runs each original chain directly. It records
+  the address and count at publication and compares the entire memory
+  page after each return with the staged inputs and observed stores.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
   Its host reads live memory and returns the requested acknowledgement.
   Charge the explicit [return](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1060-L1064)
   and [host call](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1199-L1218)
-  once each. Exclude only `exitControl` transitions.
+  once each. Talos executes both [private calls](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1266-L1289)
+  itself, including the multi-result [return to the wrapper](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L250-L266).
+  The probe charges one operation for each direct call. Label exits
+  and implicit function ends are free.
 - WABT `wasm-interp` runs a temporary copy with input data, a reporting
   host and neutral `i64.const`/`drop` markers before original opcodes. Count
   marker visits because WABT lowers branches to internal jumps. Read operand
-  height before each marker, subtracting local slots. Markers encode the
-  active label depth. Back edges resume inside loops. Delimiters are free.
+  height before each marker, subtracting local slots in all active frames.
+  Markers encode the active label depth. Back edges resume inside loops.
+  Before the first marker in each helper, `local.get`, `i32.eqz` and `drop`
+  expose argument values in the trace without changing the guest stack.
+  The wrapper's own `local.set` and `i32.eqz` expose both returned words.
 
 Node reuses one instance per binary. Talos and WABT stage the same
 reader prefixes and stale suffixes for admitted calls. Denied calls
@@ -122,12 +168,15 @@ receive their declared lengths with no staged data in these two engines.
 
 Talos, WABT and the Python meter must agree on status, attempted payload,
 operations, operand and control peaks, ordered load addresses and store
-counts. Talos and WABT also compare every store address and value, and
-all final parameter and local slots. For multiple readers the
+counts. Talos and WABT also compare every store address and value, both
+words returned by the producer and the final parameter and local slots
+of each executed function. For multiple readers the
 last temporary must hold the maximum length even on denial. Each read
-must fall inside an initialized prefix. Each store must extend scratch
-by one word or overwrite an existing word. Talos checks the inputs and
-scratch again at return and stops after 310,000 transitions per call.
+must fall inside an initialized prefix. The second helper can read only
+the retained prefix of the intermediate and its own external readers.
+Each store must extend its own scratch prefix by one word or overwrite
+an existing word. Talos checks the inputs and both scratch regions
+again at return and stops after 310,000 transitions per call.
 The two external replays share WABT's disassembly step. Counts exclude
 input staging and host work.
 
@@ -137,3 +186,5 @@ the four grants before any word parameters. The harness selects `run`
 or `runN` and stages the vectors at the compiled stride. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
 addresses, store count, final scratch contents and selector slots and values.
+For chains, `intermediate` specifies the words left by the first helper
+and `handoff` specifies its validity flag and retained length.

@@ -621,7 +621,8 @@ Wasm implementation is tested separately. Run
 `python3 -B tests/plugins.py` and `python3 -B tests/plugin_readers.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
-checks 171 requests across eight binaries, including both decoders,
-two clients with replaceable payout providers and nested indexed reads.
+checks 279 requests in each of two build modes, including both decoders,
+all four framed payout combinations and nested indexed reads.
 The external interpreters agree on final locals, ordered memory accesses
-and path costs for these requests.
+and path costs. They share WABT's disassembly step. Node runs the original
+binaries and also checks the entire memory page after each framed payout.

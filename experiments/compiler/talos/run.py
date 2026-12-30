@@ -1,8 +1,10 @@
 """Replay certified single- and multi-reader plugins. Run from the Lorenz root."""
+from base64 import b64decode
 from dataclasses import dataclass
-from itertools import islice
+from itertools import islice, product
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,10 +14,11 @@ sys.path.insert(0, str(Path("tests").resolve()))
 from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
 import plugin_readers as multi
-from plugins import ENTRY, SWAP, engine, expect, invoke, report, wire
+from plugins import ENTRY, NODE, SWAP, engine, expect, invoke, report, wire
 from wabt import Observation, instrument, replay
 
 PROBE = Path(__file__).with_name("Probe.lean")
+CHAIN = multi.EX / "framed-payout.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -31,6 +34,8 @@ class Case:
     reads: list[int] | None = None
     stores: int | None = None
     tees: list[tuple[int, int]] | None = None
+    intermediate: list[int] | None = None
+    handoff: list[int] | None = None
 
     @property
     def params(self):
@@ -87,19 +92,21 @@ def frames():
     yield case("over capacity", [7]*(LIMIT-1) + [0, 1], 0)
 
 
+def first_batch_reads(replacement, base=0):
+    # 501, 733, then 501 again. On the repeated ID the replacement
+    # visits only the first batch word and skips the policy scan.
+    b = list(range(base, base + 24, 4))
+    p = list(range(2048, 2064, 4))
+    last = b[:1] if replacement else b + p[:2]
+    return [b[0], *b, *p[:2], b[1], b[2], *b, *p, b[3], b[4], *last, b[5]]
+
+
 def payouts(source, replacement):
     for i, (batch, policy, total) in enumerate(islice(multi.batches(), 16)):
         inputs = [batch, policy]
         work, room = multi.payout_price(source, len(batch), len(policy))
         payload = multi.payout(batch, policy, total)
-        reads = None
-        if i == 0:
-            # 501, 733, then 501 again. On the repeated ID the replacement
-            # visits only the first batch word and skips the policy scan.
-            b = list(range(0, 24, 4))
-            p = list(range(2048, 2064, 4))
-            last = [0] if replacement else b + p[:2]
-            reads = [0, *b, *p[:2], 4, 8, *b, *p, 12, 16, *last, 20]
+        reads = first_batch_reads(replacement) if i == 0 else None
         yield Case(f"batch {i}", inputs, [work, room, 1, 1, total],
                    1 if payload is None else 4, payload, payload, reads)
         if i in (0, 2):  # First the batch is longer, then the policy is longer.
@@ -117,6 +124,37 @@ def payouts(source, replacement):
     for i in range(2):
         inputs = [[], []]
         inputs[i] = [7] * 513
+        yield Case(f"reader {i} over capacity", inputs, [MASK, MASK, 1, 1, 0], 0)
+
+
+def chains(replacement):
+    # The public budget substitutes the wire length for the decoder's
+    # worst-case output. The consumer receives the actual retained length.
+    for i, (batch, policy, total) in enumerate(islice(multi.batches(), 16)):
+        inputs = [wire(batch), policy]
+        n, p = map(len, inputs)
+        work, room = 21*n*n + 10*n*p + 45*n + 40, 3*n+p
+        payload = multi.payout(batch, policy, total)
+        reads = list(range(0, 4*n, 4)) + first_batch_reads(replacement, 4096) if i == 0 else None
+        args = [work, room, 1, 1, total]
+        pair = [1, len(batch)]
+        yield Case(f"framed batch {i}", inputs, args, 1 if payload is None else 4,
+                   payload, payload, reads, intermediate=batch, handoff=pair)
+        if i == 0:
+            for k, name in enumerate(("short steps", "short cells", "short frames")):
+                short = args.copy()
+                short[k] -= 1
+                yield Case(name, inputs, short, 0)
+            for name, calls, status in [("no calls", 0, 2), ("refused", 2, 3)]:
+                yield Case(name, inputs, [work, room, 1, calls, total], status,
+                           payload if calls else None, payload, reads, intermediate=batch, handoff=pair)
+    for name, xs, words in [
+            ("empty input", [], []), ("truncated", [8, 0], [8]),
+            ("trailing word", [7, 2, 0, 1, 8], [7, 2]),
+            ("at capacity", [9, 0, 3] + [7]*509, [9])]:
+        yield Case(name, [xs, [7, 2]], [MASK, MASK, 1, 1, 2], 1, scratch=[],
+                   reads=list(range(0, 4*len(xs), 4)), intermediate=words, handoff=[0, len(words)])
+    for i, inputs in enumerate([[[7]*513, []], [[0, 1], [8]*513]]):
         yield Case(f"reader {i} over capacity", inputs, [MASK, MASK, 1, 1, 0], 0)
 
 
@@ -160,7 +198,7 @@ def talos(path, staged, meter):
     cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), str(meter.input_limit)]
     output = subprocess.check_output(cmd, text=True, timeout=120)
     for line in output.splitlines():
-        status, ops, stack, control, pages, reads, writes, tees, slots, log = line.split()
+        status, ops, stack, control, pages, reads, writes, tees, frames, pair, log = line.split()
         assert int(pages) == meter.pages
         sent = None
         if log != "-":
@@ -169,7 +207,8 @@ def talos(path, staged, meter):
             sent = numbers(data)
         loads, stores = numbers(reads), pairs(writes)
         result = Result(int(status), sent, int(ops), int(stack), int(control), len(loads), len(stores))
-        yield Observation(result, loads, stores, pairs(tees), numbers(slots))
+        slots = [numbers(frame) for frame in frames.split(";")]
+        yield Observation(result, loads, stores, pairs(tees), slots, numbers(pair))
 
 
 class Build(NamedTuple):
@@ -181,7 +220,10 @@ class Build(NamedTuple):
 
 
 def build(root, source, extra=(), baseline=False):
-    file = root / (source.stem + ("-replacement" if extra else "") + ".wasm")
+    suffix = "-replacement" if extra else ""
+    if source == CHAIN:
+        suffix = "".join("-" + Path(provider).stem for provider in extra[2::3])
+    file = root / (source.stem + suffix + ".wasm")
     caps = CAPS if source == ENTRY else ()
     text = invoke("compile", source, file, *extra, *caps, *(["--baseline"] if baseline else []))
     assert text == invoke("certify", source, file, *extra, *caps)
@@ -189,7 +231,10 @@ def build(root, source, extra=(), baseline=False):
         expect(f"input<={LIMIT} words=0 steps<=8*n + 11 cells<=n + n frames<=1 Calls<=1", text)
     meter = Module(file.read_bytes())
     expect(f"input<={meter.input_limit} words={meter.arity - meter.readers - 4}", text)
-    expect(f"input_offset=0 scratch_offset={meter.scratch} import=lorenz.publish", text)
+    layout = f"input_offset=0 scratch_offset={meter.scratch}"
+    if meter.chain:
+        layout += f" intermediate_offset={4 * meter.readers * meter.input_limit} guest_frames=2"
+    expect(layout + " import=lorenz.publish", text)
     bill = report(text)
     assert (file.stat().st_size, meter.locals, meter.pages) == (bill["bytes"], bill["locals"], bill["pages"])
     return Build(file, source, extra, bill, meter)
@@ -208,12 +253,39 @@ def trace(file, source, extra, sample):
 
 
 def check_access(sample, meter, observed):
+    entry, *helpers = observed.slots
+    lengths = list(map(len, sample.readers))
+    stride = 4 * meter.input_limit
+    middle = meter.readers * stride
+    reserved = meter.readers + 4
+    assert entry[:reserved] == sample.params[:reserved]
+    assert [len(frame) for frame in observed.slots] == [
+        fn.locals for fn in meter.functions[:len(observed.slots)]]
+    if meter.readers > 1:
+        assert entry[-1] == max(lengths)
     if not sample.status:
         assert not observed.reads and not observed.writes
         # Only the reader maximum may have been initialized by the gates.
-        stop = meter.locals - int(meter.readers > 1)
-        assert observed.slots[:meter.arity] == sample.params
-        assert not any(observed.slots[meter.arity:stop])
+        stop = len(entry) - int(meter.readers > 1)
+        assert entry[:meter.arity] == sample.params
+        assert not any(entry[meter.arity:stop])
+    if meter.chain and sample.status:
+        flag, count = observed.handoff
+        assert len(helpers) == 1 + int(bool(flag))
+        assert entry[meter.arity] == count
+        cut = meter.cut
+        assert helpers[0][:4+cut] == sample.params[:4+cut]
+        if cut > 1:
+            assert helpers[0][-1] == max(lengths[:cut])
+        if flag:
+            expected = [count, *sample.args[:4], *lengths[cut:]]
+            assert helpers[1][:len(expected)] == expected
+            if cut < meter.readers:
+                assert helpers[1][-1] == max(count, *lengths[cut:])
+    else:
+        assert not helpers and not observed.handoff
+    if sample.handoff is not None:
+        assert observed.handoff == sample.handoff
     if sample.reads is not None:
         assert observed.reads == sample.reads
     if sample.stores is not None:
@@ -221,22 +293,64 @@ def check_access(sample, meter, observed):
     if sample.tees is not None:
         assert observed.tees == sample.tees
     for addr in observed.reads:
-        i, offset = divmod(addr, 4 * meter.input_limit)
-        assert i < meter.readers and offset % 4 == 0 and offset < 4 * len(sample.readers[i])
-    scratch = []
+        if addr < middle:
+            i, offset = divmod(addr, stride)
+            assert offset % 4 == 0 and offset < 4 * lengths[i]
+        else:
+            assert observed.handoff and observed.handoff[0]
+            assert addr % 4 == 0 and addr < middle + 4 * observed.handoff[1]
+    scratch, intermediate = [], []
     for addr, word in observed.writes:
-        i, remainder = divmod(addr - meter.scratch, 4)
-        assert not remainder and 0 <= i <= len(scratch) and addr + 4 <= meter.pages * 65536
-        scratch[i:i+1] = [word]  # overwriting a rolled-back word is legal
+        if addr < meter.scratch:
+            buf, base = intermediate, middle
+            assert meter.chain and not scratch
+        else:
+            buf, base = scratch, meter.scratch
+        i, remainder = divmod(addr - base, 4)
+        assert not remainder and 0 <= i <= len(buf) and addr + 4 <= meter.pages * 65536
+        buf[i:i+1] = [word]  # overwriting a rolled-back word is legal
+    if sample.intermediate is not None:
+        assert intermediate == sample.intermediate
     if sample.scratch is not None:
         assert scratch == sample.scratch
     if sample.sent is not None:
         assert scratch[:len(sample.sent)] == sample.sent
-    reserved = meter.readers + 4
-    assert len(observed.slots) == meter.locals
-    assert observed.slots[:reserved] == sample.params[:reserved]
-    if meter.readers > 1:
-        assert observed.slots[-1] == max(map(len, sample.readers))
+
+
+def check_node_memory(file, meter, staged, stores):
+    """Observe all bytes of the chain's page, including stale regions."""
+    assert meter.pages == 1
+    program = """
+import {readFileSync} from 'node:fs'
+const [path, stride] = process.argv.slice(1)
+const module = new WebAssembly.Module(readFileSync(path))
+let calls, ack
+const {memory, run2} = new WebAssembly.Instance(module, {lorenz: {
+  publish(off, n) { calls.push([off >>> 0, n >>> 0]); return Number(ack) }
+}}).exports
+const view = new DataView(memory.buffer)
+for (const [sources, params, reply] of JSON.parse(readFileSync(0, 'utf8'))) {
+  sources.forEach((xs, i) => xs.forEach((x, j) => view.setUint32(i*stride + 4*j, x, true)))
+  calls = []
+  ack = reply
+  const status = run2(...params)
+  console.log(JSON.stringify([status, calls, Buffer.from(memory.buffer).toString('base64')]))
+}
+"""
+    stride = 4 * meter.input_limit
+    rows = [(mem, s.params, s.ack) for s, mem in staged]
+    cmd = [NODE, "--input-type=module", "-e", program, file, str(stride)]
+    output = subprocess.check_output(cmd, input=json.dumps(rows), text=True, timeout=30)
+    image = bytearray(65536)
+    for (s, mem), writes, line in zip(staged, stores, output.splitlines(), strict=True):
+        status, calls, page = json.loads(line)
+        assert status == s.status
+        assert calls == ([] if s.sent is None else [[meter.scratch, len(s.sent)]])
+        for i, words in enumerate(mem):
+            struct.pack_into(f"<{len(words)}I", image, i*stride, *words)
+        for address, value in writes:
+            struct.pack_into("<I", image, address, value)
+        assert image == b64decode(page), (file.stem, s.name)
 
 
 def check(file, source, extra, bill, meter, samples):
@@ -248,13 +362,18 @@ def check(file, source, extra, bill, meter, samples):
     native = engine(file, rows)
     staged = list(stage(samples, meter.readers))
     matches = zip(staged, native, talos(path, staged, meter), strict=True)
+    caps, stores = {}, []
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
         spent = int(s.sent is not None)
         remaining = s.args[3] - spent
         assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
         reads = []
-        actual = meter.run(host_input(mem), s.params, s.ack, limit=bill["ops"], reads=reads)
+        lengths = tuple(map(len, s.readers))
+        if meter.chain and max(lengths) <= meter.input_limit and lengths not in caps:
+            caps[lengths] = multi.request_ops(source, file, lengths, extra)
+        limit = caps.get(lengths, bill["ops"])
+        actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads)
         assert external.reads == [4*r*meter.input_limit + offset for r, offset in reads], key
         assert (actual.status, actual.sent) == (s.status, s.sent), key
         assert actual.stack <= bill["stack"] and actual.control <= bill["control"], key
@@ -262,7 +381,9 @@ def check(file, source, extra, bill, meter, samples):
         observed = replay(code, mem, s.params, s.ack, meter)
         assert observed == external, key
         check_access(s, meter, observed)
-        if max(map(len, s.readers)) > meter.input_limit:
+        if source == CHAIN:
+            stores.append(observed.writes)
+        if max(lengths) > meter.input_limit:
             assert actual.ops == (6 if meter.readers == 1 else 8 + 6*(meter.readers-1)), key
         text = trace(file, source, extra, s)
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
@@ -271,7 +392,21 @@ def check(file, source, extra, bill, meter, samples):
         if i == 0:
             print(f"{file.stem}: {actual.ops} ops, {actual.loads} loads, {actual.stores} stores, "
                   f"certified limit {bill['ops']}")
+    if source == CHAIN:
+        check_node_memory(file, meter, staged, stores)
     print(f"{file.stem}: {len(rows)} calls agreed")
+
+
+def check_chains(folder, baseline):
+    builds = []
+    for first, last in product(((), SWAP), ((), multi.SWAP)):
+        built = build(folder, CHAIN, first + last, baseline)
+        meter = built.meter
+        assert (meter.chain, meter.readers, meter.cut, meter.input_limit, meter.scratch) == (True, 2, 1, 512, 6144)
+        builds.append((built, bool(last)))
+    assert len({b.file.read_bytes() for b, _ in builds}) == 4
+    for built, replacement in builds:
+        check(*built, list(chains(replacement)))
 
 
 def check_builds(folder, baseline):
@@ -282,6 +417,7 @@ def check_builds(folder, baseline):
         for replacement, built in enumerate(builds):
             samples = frames() if entry == ENTRY else payouts(entry, replacement)
             check(*built, list(samples))
+    check_chains(folder, baseline)
     follow = folder / "follow.lor"
     follow.write_text(lookup.FOLLOW)
     for entry, cases in ((lookup.GATHER, lookup.gather), (follow, lookup.follow)):
