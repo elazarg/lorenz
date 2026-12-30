@@ -1,17 +1,17 @@
 # No certified entries on ten outside functions
 
 **Stop work on a general Wasm admission tool.** All ten selected
-functions built, validated and ran. The frozen checker produced **zero**
-automatic bounds at 4,096 bytes. The minimum to continue was six.
-A host using just fuel completed 128 requests while withholding every
-incomplete result. Both [stopping conditions](DESIGN.md#decision) hold.
+functions built, validated and ran. The reader refused eight, so at
+most two could have passed. The search proved neither at 4,096 bytes.
+This misses the [minimum of six](DESIGN.md#decision) on coverage alone.
 
 ## Where the checker stopped
 
 We used six existing projects, a single compiler configuration and
 [small adapters](adapter.c). Two separate checks matter. The Lean reader
 has to accept the entry. The search has to find a decreasing balance
-that Lean can verify. The two can reject for different reasons.
+that Lean can verify. We ran the search on all ten entries, including
+ones the reader had refused. The two can reject for different reasons.
 
 | Entry | Lean reader | First obstacle reported by search |
 | --- | --- | --- |
@@ -27,6 +27,13 @@ qualified for the second pass at smaller lengths. A refusal says that this check
 could not establish the bound. It says nothing about whether the
 operation is bounded. Adding one missing instruction would give no
 assurance of success on the rest of that function.
+
+The [earlier compiler setup](../suppliers/c.mjs) disabled loop
+unrolling and jump tables and used no standard library. This
+[build](build.py) allowed all three. Both the programs and the
+compilation conditions changed. None of these ten functions was
+written in Lorenz. The trial tests coverage of the frozen tool under
+these conditions. It provides no direct comparison of languages.
 
 ## What ran on one balance
 
@@ -45,9 +52,13 @@ The estimate returned four more results than plain fuel in this order
 and discarded over three times as much work. These are counts of
 different calls, with no weights for their value. The
 [queue record](queue.json) reports no common certified subset.
-**Coverage alone explains the proof policy's loss.** The trial cannot
-tell us how tight a successful proof would have been or compare
-throughput on certified code.
+**The fuel stopping condition followed automatically.** With no
+certificates, the proof policy completes zero calls and leaves the
+entire balance idle. Any fuel policy within budget must complete at
+least zero calls and cannot discard more than that balance. This adds
+no independent evidence against proofs. The trial cannot tell us how
+tight a successful proof would have been or compare throughput on
+certified code.
 
 ## Checks and limits
 

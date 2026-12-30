@@ -136,17 +136,18 @@ Without it, a cheaper plugin can pass the price check and give a wrong
 answer. [`--fit`](docs/Fit.md) can prove the original budget against
 a new body even when its published price is higher. You can combine both.
 
-The behavior check has a narrow reach. In a [trial of eight payment
-suppliers](experiments/review/suppliers/RESULTS.md), all eight proved
-the client's prices. Only two proved the same behavior. Both compiled
-to the reference bytes.
+In a [trial of eight payment suppliers](experiments/review/suppliers/RESULTS.md),
+three first drafts met the client's budget. All eight final submissions
+did. Only two finals proved matching behavior. Both compiled to the
+reference bytes.
 
 The download checks Lorenz programs. A separate [source-tree
 experiment](experiments/compiler/ceilings/README.md) proved instruction
 ceilings on ten known Wasm binaries compiled from C. In a [frozen test
 on ten outside library functions](experiments/review/outside/RESULTS.md)
-all ten ran and the checker certified none. We stopped pursuing a
-general Wasm deployment tool.
+all ten ran. The reader refused eight, so only two could have passed.
+The search found a proof for neither. We stopped pursuing a general
+Wasm deployment tool.
 
 <details>
 <summary>A larger example with host lookups and a retained audit</summary>

@@ -4,7 +4,7 @@
 language. Maintain the proofs, compiler, examples and downloads. Freeze
 language expansion and stop developing the separate Wasm instruction
 checker into a general deployment tool. The [outside test](../experiments/review/outside/RESULTS.md)
-met both stopping conditions. We found no reason to rewrite the core.
+fell short on coverage. We found no reason to rewrite the core.
 
 The strongest result is an exact answer to a question about refusal.
 **If a larger memory grant lets a program start more work, which grants
@@ -84,13 +84,14 @@ budget without changing the source language.
 | [Lean proofs on known bytes](../experiments/compiler/ceilings/README.md) | After seeing the programs we proved ceilings for all ten distinct binaries. [WABT replay](../experiments/compiler/ceilings/WABT.md) covered 44 loop back edges. [Wanalyze](../experiments/compiler/ceilings/Wanalyze.md) recovered symbolic costs on all ten, leaving iteration counts to supply. |
 | [Three length formulas](../experiments/compiler/ceilings/Prices.md) | Three hand-derived formulas checked in Lean reduced total reservations by 20.9–25.6% against coarse size classes on the test mixes. This measures reserved capacity. Throughput was unmeasured. |
 | [Shopify runner fixtures](../experiments/compiler/ceilings/Host.md) | All 18 validated, none matched the reader. The target entry and charging rules differ. These are compatibility fixtures from one project. |
-| [Ten outside functions](../experiments/review/outside/RESULTS.md) | With one development round on separate examples, **0/10** received an automatic proof. On 280 test calls the proof policy skipped all, plain fuel completed 128 and a measured estimate completed 132. |
+| [Ten outside functions](../experiments/review/outside/RESULTS.md) | The reader refused eight. At most two could pass, and the search proved neither. On 280 test calls the proof policy skipped all, plain fuel completed 128 and a measured estimate completed 132. |
 
 The proof bounds guest work even on a prefix ending in a trap. It
 cannot promise useful completion. The queue kept output private until
-normal return. With no certified subset the comparison tells us about
-coverage alone. We still lack a case in which an advance proof changes
-a real host's publication decision.
+normal return. With no certified entries the fuel stopping rule held
+automatically. The test establishes a coverage limit under ordinary
+compiler settings. It cannot tell us whether restricting the source
+language would be worthwhile.
 
 ## What survives a provider change?
 
@@ -105,10 +106,11 @@ the download with `python3 -B experiments/review/booking/fit.py ./lorenz`.
 
 In a [frozen supplier trial](../experiments/review/suppliers/RESULTS.md)
 eight AI sessions each wrote the same policy in Lorenz and C. Every
-final implementation passed the example oracle. All eight Lorenz
-providers fit the client's budget, but only two installed with
-`--fit --same`. Both produced the reference bytes. The checker could
-not prove equivalent offers for the six other implementations.
+final implementation passed the example oracle. Three of eight Lorenz
+first drafts fit the client's budget. All eight finals fit, but only
+two installed with `--fit --same`. Both produced the reference bytes.
+The checker could not prove equivalent offers for the six other
+implementations.
 
 C used fewer guest instructions on all 48 paired workloads. In 23 of
 48 Lorenz runs the ceiling exceeded ten times the actual work. A

@@ -8,8 +8,9 @@ prefix that ends in a trap.
 
 **Scope.** Ten distinct binaries have proofs developed after seeing
 the programs. In the [outside trial](../../review/outside/RESULTS.md)
-the frozen search and checker certified zero of ten existing library
-functions. We retain the proofs and replay tools as a research result.
+the frozen reader refused eight of ten existing library functions.
+Only two could have passed, and search found a proof for neither.
+We retain the proofs and replay tools as a research result.
 The downloadable `lorenz` executable checks programs in its own language.
 
 See [reserving by length](Prices.md), [comparison with Wanalyze](Wanalyze.md)
