@@ -49,7 +49,7 @@ def mutations(path, stride):
     # original stride. All mutations preserve the WebAssembly stack type.
     if stride == 3:
         old = "41 03"
-        replacements = ["41 00", "41 7f", "20 00"]  # zero, -1, reader length
+        replacements = ["41 00", "41 7f", "20 00", "41 02"]  # zero, -1, reader length, another legal stride
     elif stride == 2**30:
         old = "41 80 80 80 80 04"
         replacements = ["41 81 80 80 80 04"]
@@ -108,9 +108,38 @@ def exercise(tmp, stride, limit, sizes, *options):
                        input=json.dumps(dict(rows=rows, malformed=bad)), text=True, timeout=10)
 
 
+def wide_repeat(tmp):
+    # The stage can use the full u32 range for rows, even though the
+    # lookup between stages must use the stride of the actual records.
+    src = tmp / "wide.lor"
+    src.write_text("""stream take(mut array out, array xs) returns word steps infer {
+  emit out 1; emit out 2; emit out 3;
+  repeat len(xs) / 4294967295 { emit out 0; }
+  return 1;
+}
+stream copy(mut array out, array xs) returns word steps infer {
+  for x in xs { emit out x; }
+  return 1;
+}
+plugin take upto 16 lookup prices stride 3 key 0 into 0 upto 2
+  then copy publish with quota(Calls);
+""")
+    xs, args, sent = list(range(7)), [32, 13, 1, 2], [101, 2, 3]
+    for mode in ([], ["--baseline"]):
+        wasm = tmp / ("wide-baseline.wasm" if mode else "wide.wasm")
+        invoke("compile", src, wasm, *mode)
+        if WABT:
+            result = Module(wasm.read_bytes()).run(xs, [len(xs), *args], lookup=lambda k: k+100)
+            assert (result.status, result.sent) == (4, sent)
+        if NODE:
+            subprocess.run([NODE, "--input-type=module", "-e", HOST, wasm], cwd=ROOT, check=True,
+                           input=json.dumps(dict(rows=[[xs, args, sent]], malformed=[])), text=True, timeout=10)
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         root = Path(folder)
+        wide_repeat(root)
         exercise(root, 3, 2, [(9, w) for w in (0, 2, 3, 5, 6, 7, 9)] + [(3, 12)])
         exercise(root, 3, 2, [(6, 5), (6, 6)], "--baseline")
         exercise(root, 3, 0, [(0, 0), (3, 3)])

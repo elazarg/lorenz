@@ -289,7 +289,7 @@ def _price(gate, start, stop, slots):
             elif op in ("i32.add", "i32.mul", "i32.lt_u", "i32.div_u") and len(stack) >= 2:
                 if op == "i32.div_u":
                     prev, divisor = gate.code[pc-1]
-                    if prev != "i32.const" or not 0 < divisor <= 2**30:
+                    if prev != "i32.const" or not divisor or not -(2**31) <= divisor < 2**31:
                         raise ValueError("invalid admission price divisor")
                 stack.append(1 + max(stack.pop(), stack.pop()))
             elif op == "if" and arg and stack and pc in gate.alts and gate.ends[pc] < end:
@@ -307,7 +307,7 @@ def _price(gate, start, stop, slots):
     depth(start, stop, 0)
 
 
-def _chain_prices(gate, readers, pc, stop):
+def _chain_prices(gate, readers, pc, stop, lookup):
     # One handoff local plus the reader maximum when needed. Shared
     # prices occupy consecutive slots from arity before any helper runs.
     slots = gate.locals - (1 if readers == 1 else 2)
@@ -335,6 +335,13 @@ def _chain_prices(gate, readers, pc, stop):
         if code[pc] != ("local.get", grant) or code[end:end+5] != [("i32.lt_u", 0), *deny]:
             raise ValueError("invalid chain budget guard")
         _price(gate, pc+1, end, written)
+        if grant == 1 and lookup and lookup["limit"] and lookup["stride"] > 1:
+            # The first transfer is priced after the remaining pipeline.
+            last = next((i for i in range(end-1, pc, -1) if code[i][0] == "i32.div_u"), None)
+            # Independently written fixtures can charge a constant.
+            constant = end == pc + 2 and code[pc+1][0] == "i32.const"
+            if not constant and (last is None or code[last-1] != ("i32.const", lookup["stride"])):
+                raise ValueError("lookup price divisor differs from record stride")
         pc = end + 5
     if written != slots:
         raise ValueError("missing admission assignment")
@@ -418,7 +425,7 @@ def _chain_cuts(gate, helpers, readers, prices, ports, lookup, base):
         cuts.append(length - 4)
     if start < 0 or length != words or word != gate.arity or gate.code[start:] != expected:
         raise ValueError("invalid chain forwarding")
-    _chain_prices(gate, readers, prices, start)
+    _chain_prices(gate, readers, prices, start, spec)
     return tuple(cuts), spec
 
 

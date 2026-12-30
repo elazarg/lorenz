@@ -91,7 +91,9 @@ function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names
   // A saved price and the comparison can both start with local.get.
   // Walk to the first local.set or the unsigned test followed by a void
   // if. For the latter, the first operand must still be the grant itself.
+  let workDivisor, constantWork
   function assignment(slots, grant) {
+    if (grant === 1) workDivisor = undefined
     const depths = []
     let nodes = 0, branches = 0, firstGet, literal
     while (pos < end) {
@@ -127,6 +129,7 @@ function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names
           // literal as a positive stride, including those above 2^31-1.
           const divide = op === 0x6e && divisor >= -(2 ** 31) && divisor < 2 ** 31 && divisor !== 0
           require((op === 0x49 || op === 0x6a || op === 0x6c || divide) && depths.length >= 2)
+          if (divide && grant === 1) workDivisor = divisor >>> 0
           depths.push(1 + Math.max(depths.pop(), depths.pop()))
         }
       }
@@ -136,6 +139,7 @@ function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names
     require(!branches && depths.length === (save ? 1 : 2))
     if (save) require(nodes <= 32768)
     else require(firstGet === grant && depths[0] === 1)
+    if (grant === 1 && !save) constantWork = nodes === 2 && literal !== undefined
     return save
   }
 
@@ -345,6 +349,10 @@ function preflight(bytes, readers, arity, output, inputBytes, outputBytes, names
     expect(0x0b, 0x0b)
     const spec = {name: names.at(-1), stride, key, slot, limit}
     require(validLookup(spec, ports))
+    // The pipeline appends the first handoff's fee after all other
+    // stage work. A positive cap and nonunit stride leave the
+    // corresponding division last in the steps expression.
+    if (limit && stride > 1 && !constantWork) require(workDivisor === stride)
     return spec
   }
 
