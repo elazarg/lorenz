@@ -18,6 +18,10 @@ can be fixed across replacement, even when the client releases each
 array before starting the next call. The linked check can also inspect
 the entire release history.
 
+The [application roadmap](Roadmap.md) puts these questions together in
+a worker that must validate a binary batch, query a snapshot and either
+append a report or account for a refusal.
+
 ## Five commitments for 0.1
 
 1. **One language.** Use the [same rules](Prices.md) to price words,
