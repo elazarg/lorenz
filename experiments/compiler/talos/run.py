@@ -1,4 +1,5 @@
 """Replay certified single- and multi-reader plugins. Run from the Lorenz root."""
+import argparse
 from base64 import b64decode
 from dataclasses import dataclass, replace
 from itertools import islice, product
@@ -20,12 +21,15 @@ import plugin_traversal as traversal
 import plugin_update as update
 from plugin_width import unpack
 from plugins import ENTRY, NODE, SWAP, engine, expect, invoke, report, wire
+import source as driver
 from wabt import Observation, instrument, replay
 
 PROBE = Path(__file__).with_name("Probe.lean")
 CHAIN = multi.EX / "framed-payout.lor"
 DELTA = multi.EX / "delta-roundtrip.lor"
 TOPK = multi.EX / "topk.lor"
+TOPK_COUNT = multi.EX / "topk-count.lor"
+WINDOW = multi.EX / "window.lor"
 GATHER_FRAME = multi.EX / "gather-frame.lor"
 INTERLEAVE = multi.EX / "interleave.lor"
 PAIRS = multi.EX / "interleave-lengths.lor"
@@ -491,7 +495,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
     staged = list(stage(samples, meter.readers))
     seed = [0xFEEDFACE] * 8 if pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
-    caps, stores = {}, []
+    caps, stores, quotes = {}, [], {}
     snapshot = pending or meter.chain or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
     def address(reader, offset):
         if reader == -1:
@@ -510,6 +514,15 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         if snapshot and max(lengths) <= meter.input_limit and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
+        if source in (TOPK_COUNT, WINDOW):
+            request = (lengths[0], tuple(s.args[4:]))
+            if request not in quotes:
+                quotes[request] = word_quote(source, file, *request, limit)
+            grant, guest = quotes[request]
+            missing = next((k for k, paid in zip(("steps", "cells", "frames"), s.args)
+                            if paid < grant[k]), None)
+            assert bool(missing) == (s.status == 0), key
+            limit = guest["denialOps"][missing] if missing else guest["ops"]
         actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads,
                            writes=writes, pending=pending)
         assert external.reads == [address(r, off) for r, off in reads], key
@@ -578,8 +591,8 @@ def counted(source, meter, fused=False):
     yield Case("over capacity", [[1]*(meter.input_limit+1)], [MASK, MASK, 1, 1], 0)
 
 
-def check_request_cap(built, lengths, cap):
-    options = ["--lengths", ",".join(map(str, lengths)), "--request-ops"]
+def check_request_cap(built, lengths, cap, extra=()):
+    options = ["--lengths", ",".join(map(str, lengths)), *extra, "--request-ops"]
     invoke("certify", built.source, built.file, *options, cap)
     expect("--request-ops allows", invoke("certify", built.source, built.file,
                                          *options, cap-1, reject=True))
@@ -777,15 +790,72 @@ def deltas():
             yield from boundaries(row)
 
 
-def topk(meter, baseline):
-    for xs, request in [([8, 3, 9, 4], 3), ([MASK, 0, 1 << 31, MASK, 1 << 31], 4),
-                        ([0, 0, 3], 512), ([], 1), ([8], 0), ([7], 513), ([1], MASK)]:
+def handoff_price(source, n, count):
+    # Keep the producer's full work even when a bad interval or count
+    # returns no words. The original top-k client prices every count alike.
+    m = min(n, 512) if source == TOPK else min(n, 512, count)
+    steps = 6184 + m*(10*m + 14) if source == WINDOW else 240*n + m*(11*m + 16) + 2668
+    return steps, n + 2*m, m
+
+
+def word_quote(source, file, n, words, uniform):
+    steps, cells, m = handoff_price(source, n, words[-1])
+    raw = ",".join(map(str, words))
+    expect(f"n={n} words=[{raw}] steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={m}",
+           invoke("price", source, n, "--words", raw))
+    quote = json.loads(invoke("certify", source, file, "--lengths", n, "--words", raw, "--quote-json"))
+    assert quote["schema"] == "lorenz.plugin.v2" and quote["lengths"] == [n]
+    assert quote["words"] == list(words)
+    assert quote["source"] == dict(steps=steps, cells=cells, frames=1, calls=1)
+    assert max(quote["guest"]["denialOps"].values()) <= quote["guest"]["ops"] <= uniform
+    if m < min(n, 512):
+        assert quote["guest"]["ops"] < uniform
+    return quote["source"], quote["guest"]
+
+
+def word_boundaries(row):
+    yield from boundaries(row)
+    # Increase just the count. The old grant must now deny before either call.
+    args = [*row.args[:-1], row.args[-1]+1]
+    yield Case("changed count at old grant", row.readers, args, 0)
+
+
+def windows(meter):
+    data = [4, 2, 1, 2, 5]
+    base = 4*meter.input_limit
+    for xs, start, count in [(data, 1, 3), (data, 1, 4), (data, 3, 1), (data, 3, 3),
+                             (data, 5, 0), (data, MASK, 0), ([MASK, 0], 0, MASK), ([], 0, 0)]:
         n = len(xs)
-        m = min(n, 512)
-        steps = (240*n + 2655) + (m*(11*m + 16) + 7) + 6
-        cells = n + 2*m
-        expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={m}",
-               invoke("price", TOPK, n))
+        steps, cells, _ = handoff_price(WINDOW, n, count)
+        args = [steps, cells, 1, 1, start, count]
+        valid = count <= 512 and start + count <= n
+        part = xs[start:start+count] if valid else []
+        out = list(dict.fromkeys(part))
+        reads = [4*(start+i) for i in range(len(part))]
+        for j, x in enumerate(part):
+            reads.append(base + 4*j)
+            reads.extend(base + 4*i for i in range(part.index(x)+1))
+        row = Case(f"window {start},{count}", [xs], args, 4 if valid else 1,
+                   out if valid else None, out, reads, intermediate=part,
+                   writes=stores_at(base, part) + stores_at(meter.scratch, out),
+                   handoff=[int(valid), len(part)], helper_words=[[start, count]] + ([[]] if valid else []))
+        yield row
+        if (start, count) == (1, 3):
+            yield from word_boundaries(row)
+
+
+def topk(meter, baseline, source=TOPK):
+    data = [8, 3, 9, 4]
+    inputs = [(data, 3), ([MASK, 0, 1 << 31, MASK, 1 << 31], 4),
+              ([0, 0, 3], 512), ([], 1), ([8], 0), ([7], 513), ([1], MASK)]
+    if source == TOPK_COUNT:
+        inputs = [(data, 3), (data, 4), (data, 0), ([MASK, 0, 1 << 31], 512), ([7], MASK)]
+    for xs, request in inputs:
+        n = len(xs)
+        steps, cells, m = handoff_price(source, n, request)
+        if source == TOPK:
+            expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={m}",
+                   invoke("price", TOPK, n))
         valid = request <= 512
         out = sorted(xs, reverse=True)[:request] if valid else []
         k = len(out)
@@ -819,7 +889,24 @@ def topk(meter, baseline):
                    handoff=[int(valid), k], helper_words=[[request], []] if valid else [[request]])
         yield row
         if request == 3:
-            yield from boundaries(row)
+            yield from word_boundaries(row) if source == TOPK_COUNT else boundaries(row)
+
+
+def check_words(folder, baseline):
+    for entry in (TOPK_COUNT, WINDOW):
+        built = build(folder, entry, baseline=baseline)
+        assert (built.meter.input_limit, built.meter.scratch) == (LIMIT, 8*LIMIT)
+        rows = list(topk(built.meter, baseline, entry) if entry == TOPK_COUNT else windows(built.meter))
+        caps = check(*built, rows, pending=entry == TOPK_COUNT)
+        n = len(rows[0].readers[0])
+        words = rows[0].args[4:]
+        raw = ",".join(map(str, words))
+        cap = multi.request_ops(entry, built.file, [n], ("--words", raw))
+        check_request_cap(built, [n], cap, ("--words", raw))
+        changed = ",".join(map(str, [*words[:-1], words[-1]+1]))
+        expect("--request-ops allows", invoke("certify", entry, built.file, "--lengths", n,
+                                             "--words", changed, "--request-ops", cap, reject=True))
+        print(f"{entry.stem}: n={n} words=[{raw}] ceiling {cap}, any words {caps[(n,)]}")
 
 
 def check_builds(folder, baseline):
@@ -832,6 +919,7 @@ def check_builds(folder, baseline):
             check(*built, list(samples))
     check_chains(folder, baseline)
     check_pipelines(folder, baseline)
+    check_words(folder, baseline)
     for entry, limit, params in ((DELTA, 5461, [0, 0]), (TOPK, 4096, [1])):
         built = build(folder, entry, baseline=baseline)
         meter = built.meter
@@ -859,6 +947,9 @@ def check_builds(folder, baseline):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("enable Python assertions to check observations")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lorenz", type=Path, default=driver.ROOT / ".lake/build/bin/lorenz")
+    driver.CLI = parser.parse_args().lorenz.resolve()
     for baseline in (True, False):
         print("baseline" if baseline else "selected")
         with TemporaryDirectory() as folder:

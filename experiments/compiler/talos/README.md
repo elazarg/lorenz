@@ -9,7 +9,7 @@ lake build lorenz
 experiment=experiments/compiler/talos
 scratch=$(mktemp -d)
 python3 -B "$experiment/runtime.py" "$scratch/runtime"
-LEAN_PATH="$scratch/runtime" python3 -B "$experiment/run.py"
+LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.py" --lorenz .lake/build/bin/lorenz
 ```
 
 Only the last command is needed for another replay. The setup script
@@ -150,6 +150,32 @@ input, a request for 512 and invalid requests of 513 and 2³²−1. Invalid
 requests return `(0,0)` without loading memory or calling the consumer.
 Both pipelines check all three budget denials, the length gate, exhausted
 credit and publication refusal.
+
+## Pricing a handoff by a word argument
+
+[Top k by count](../../../examples/plugins/topk-count.lor) takes a count.
+[Window](../../../examples/plugins/window.lor) takes a start and a count.
+For both clients, the replay computes the intermediate bound as
+`min(n,512,count)` and checks `price --words` and `certify --quote-json`
+against the same request. These measurements use the selected builds.
+
+| Input | Word arguments | Steps / cells | Publication | Guest ops | Ceiling with these words | Ceiling for any words |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| Top k `[8,3,9,4]` | `3` | 3,775 / 10 | `[9,8,4]` | 4,254 | 13,547 | 13,765 |
+| Window `[4,2,1,2,5]` | `1,3` | 6,316 / 11 | `[2,1]` | 414 | 16,873 | 17,307 |
+
+Changing just the count to four on the same module denies both requests
+before any helper call or memory access. At 3,868 steps and 12 cells
+top k sends `[9,8,4,3]`. At 6,400 steps and 13 cells window sends
+`[2,1,5]`. Swapping the original window arguments to `3,1` sends `[2]`.
+For each row, certification accepts the exact guest ceiling and rejects
+both one operation less and the original ceiling with the larger count.
+
+Each build gets 11 top-k calls and 14 window calls. These include
+one-unit shortfalls in steps, cells and frames, exhausted credit and
+refusal. The replay checks each denial against its gate's operation
+bound. A valid empty window publishes `[]`. An out-of-range window
+returns `(0,0)` from the producer and skips the consumer.
 
 ## Indexed reads
 
@@ -310,9 +336,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 898 calls check
+## What the 948 calls check
 
-The script runs 424 calls on the reference builds and repeats them on
+The script runs 449 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 
