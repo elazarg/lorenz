@@ -63,28 +63,9 @@ jobs:
       - name: Build the checker and its proofs
         run: lake build
       - name: Bundle the checker with its libraries, examples and guides
-        run: |
-          mkdir -p "$BUNDLE/tools" "$BUNDLE/licenses"
-          cp .lake/build/bin/lorenz "$BUNDLE/"
-          cp -R lib examples docs README.md LICENSE "$BUNDLE/"
-          cp tools/run.mjs tools/plugin.mjs "$BUNDLE/tools/"
-          # The executable statically links the Lean runtime.
-          cp "$(lean --print-prefix)"/LICENSE* "$BUNDLE/licenses/"
-          git rev-parse HEAD > "$BUNDLE/COMMIT"
-          tar czf "$BUNDLE.tar.gz" "$BUNDLE"
-      - name: Run the README example from the archive without Lean
-        run: |
-          dir=$(mktemp -d)
-          tar xzf "$BUNDLE.tar.gz" -C "$dir"
-          cd "$dir/$BUNDLE"
-          run() { env -i PATH=/usr/bin:/bin ./lorenz "$@"; }
-          run explore examples/ingest.lor 7 | tee out.txt
-          grep -q '^cells=9..10 draw=56 ' out.txt
-          run check examples/telemetry.lor
-          run compile examples/ingest.lor ingest.wasm
-          node tools/run.mjs ingest.wasm 56 9 2
-          run compile examples/plugins/receive.lor receive.wasm
-          node tools/plugin.mjs receive.wasm 42,0,0,7,0,1 59 12 1 1 | grep -F '"sent":[42,0,7]'
+        run: bash tools/bundle.sh "$BUNDLE.tar.gz"
+      - name: Run pool, plugin and owner examples from the archive without Lean
+        run: bash tests/archive.sh "$BUNDLE.tar.gz" "$GITHUB_SHA"
       - name: Upload the archive and its checksum
         env:
           GH_TOKEN: ${{ github.token }}

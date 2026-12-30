@@ -28,6 +28,11 @@ jobs:
           lake build
           git rev-parse HEAD
           sha256sum .lake/build/bin/lorenz
+      - name: Check the downloadable examples and hosts without Lean
+        run: |
+          archive="$RUNNER_TEMP/lorenz-check.tar.gz"
+          bash tools/bundle.sh "$archive"
+          bash tests/archive.sh "$archive" "$GITHUB_SHA"
       - name: Check proofs, examples, libraries and provider substitutions
         run: lake test
       - name: Execute compiled pools on WebAssembly across storage boundaries

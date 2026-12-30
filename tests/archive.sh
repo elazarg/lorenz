@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Exercise the archive in isolation. No source checkout, Lean or npm required.
+set -euo pipefail
+archive=${1:?expected a Lorenz archive}
+bundle=$(basename "$archive" .tar.gz)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+node=$(command -v node)
+tar xzf "$archive" -C "$scratch"
+cd "$scratch/$bundle"
+if [[ -n ${2:-} ]]; then [[ $(cat COMMIT) == "$2" ]]; fi
+echo "Testing $bundle from $(cat COMMIT)"
+run_bundled() { env -i PATH=/usr/bin:/bin LORENZ=./lorenz "$@"; }
+
+run_bundled ./lorenz explore examples/ingest.lor 7 > result.txt
+grep -q '^cells=9\.\.10 draw=56 ' result.txt
+run_bundled ./lorenz check examples/telemetry.lor
+run_bundled ./lorenz compile examples/ingest.lor ingest.wasm
+run_bundled "$node" tools/run.mjs ingest.wasm 56 9 2
+
+src=examples/plugins/receive.lor
+run_bundled ./lorenz compile "$src" receive.wasm --pages 1
+run_bundled ./lorenz certify "$src" receive.wasm --pages 1
+run_bundled "$node" tools/plugin.mjs receive.wasm 42,0,0,7,0,1 59 12 1 1 |
+  grep -Fx '{"status":4,"sent":[42,0,7],"spent":1,"remaining":0}'
+run_bundled "$node" tools/plugin.mjs receive.wasm 42,0,0,7,0,1 58 12 1 1 |
+  grep -Fx '{"status":0,"sent":null,"spent":0,"remaining":1}'
+run_bundled ./lorenz check experiments/review/request/packet.lor
+run_bundled ./lorenz target experiments/review/owners/cases.lorlib --owner insort_right --upto 4096
+
+run_bundled ./lorenz compile examples/owners/frame.lorlib frame.wasm --owner frame --upto 4096 \
+  --replace lib/framing.lorlib examples/owners/framing-fast.lorlib
+run_bundled "$node" --input-type=module - <<'JS'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {dense, loadOwner} from './tools/owner.mjs'
+const run = loadOwner(readFileSync('frame.wasm'), 'examples/owners/frame.lorlib', {
+  name: 'frame', upto: 4096, length: 3,
+  replace: [['lib/framing.lorlib', 'examples/owners/framing-fast.lorlib']]
+})
+const r = run(dense([42, 0, 7]), [93, 11, 2])
+assert.equal(r.offer.tag, 'left')
+assert.deepEqual(r.owner.read(), [42, 0, 0, 7, 0, 1])
+assert.equal(r.spent, 1)
+JS
