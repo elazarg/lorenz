@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from plugin_chain import compare
 from plugin_meter import MASK, Module
-from plugins import EX, NODE, WABT, engine, expect, invoke, report, wire
+from plugins import EX, NODE, ROOT, WABT, engine, expect, invoke, report, wire
 
 FRAME = EX / "gather-frame.lor"
 PUBLISH = " publish with quota(Calls);"
@@ -60,6 +60,53 @@ def gathered(tmp):
     if NODE:
         assert engine(wasm, rows) == replies
     print(f"Checked {len(rows)} gather and frame requests")
+
+
+def request_bounds(tmp):
+    # The published first width is max(lengths). Only the index scan can
+    # emit. Reusing that fact after each handoff saves a great deal of work
+    # when a short selection from a long table is passed to a formatter.
+    for name in ("gather", "framing", "histogram"):
+        lib = f"{name}.lorlib"
+        (tmp / lib).write_bytes((ROOT / "lib" / lib).read_bytes())
+    triple = tmp / "gather-count.lor"
+    triple.write_text('''use "gather.lorlib";
+use "histogram.lorlib";
+use "framing.lorlib";
+plugin gather upto 4096 accept result == 0
+  then histogram accept 1
+  then stuffFrame accept 1
+  publish with quota(Calls);
+''')
+    for src, small, large, steps in ((FRAME, 217, 290962, 73754),
+                                     (triple, 318, 536763, 127010)):
+        wasm = tmp / (src.stem + "-request.wasm")
+        text = invoke("compile", src, wasm)
+        original = wasm.read_bytes()
+        bill = report(text)
+        assert bill["ops"] == large
+        for lens, cap in (("4096,1", small), ("1,4096", large)):
+            opts = ("--lengths", lens, "--request-ops")
+            receipt = invoke("certify", src, wasm, *opts, cap)
+            expect(f"guest_ops<={cap}", receipt)
+            expect(f"steps<={steps} cells<=16387 frames<=1 Calls<=1 intermediate<=4096", receipt)
+            expect("--request-ops allows", invoke("certify", src, wasm, *opts, cap-1, reject=True))
+        tight = wasm.with_suffix(".tight.wasm")
+        invoke("compile", src, tight, "--lengths", "4096,1", "--request-ops", small)
+        assert tight.read_bytes() == original
+        meter = Module(original) if WABT else None
+        rows, replies = [], []
+        for table, indexes in (([0]*4096, [0]), ([0]*4096, [4096]), ([0], [0]*4096)):
+            many = len(indexes) > 1
+            payload = None if indexes[0] else wire(
+                ([len(indexes)] + [0]*(len(indexes)-1)) if src == triple else [0]*len(indexes))
+            middle = "4096,4096" if src == triple else 4096
+            for r, _ in compare(src, wasm, (), meter, bill, rows, replies, [table, indexes],
+                                [], (steps, 16387, middle), payload, full=False, pending=src == triple):
+                if src == FRAME and payload is not None:
+                    assert r.ops == (large if many else small)
+        if NODE:
+            assert engine(wasm, rows) == replies
 
 
 def wordless(tmp):
@@ -143,6 +190,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         tmp = Path(folder)
         gathered(tmp)
+        request_bounds(tmp)
         wordless(tmp)
         scope(tmp)
         contracts(tmp)

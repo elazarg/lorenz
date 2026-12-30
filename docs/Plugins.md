@@ -703,6 +703,24 @@ four visits. The [bound](../Lorenz/Plugin/Pipeline/Ceiling.lean) uses
 the producer's promised width even when the memory layout reserves a
 larger stride. The [test](../tests/plugin_chain.py) checks both directions.
 
+With `--lengths` the checker can also prove that a particular producer
+writes less than it promises. The [gather client](../examples/plugins/gather-frame.lor)
+allows a write for every word of the longer reader. Its implementation
+only emits while visiting indexes. With one index the formatter therefore
+receives at most one word, even for a full table.
+
+```sh
+select=examples/plugins/gather-frame.lor
+"$l" compile "$select" "$dir/select.wasm"
+"$l" certify "$select" "$dir/select.wasm" --lengths 4096,1 --request-ops 217
+"$l" certify "$select" "$dir/select.wasm" --lengths 1,4096 --request-ops 290962
+```
+
+Both requests have the same source gate. The first can require all 217
+instructions. The second can require all 290,962. The [handoff proof](../Lorenz/Plugin/Pipeline/Bound.lean)
+bounds the retained output by both the published width and the writes
+possible in the linked body, including any later discarded writes.
+
 The sample host can bind the certificate to a private copy of the module
 and the actual lengths before instantiation. Pass `--certify` and the
 trusted source after the usual arguments. Put all compiler caps and

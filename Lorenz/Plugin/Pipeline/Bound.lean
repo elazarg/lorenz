@@ -5,9 +5,9 @@ import Lorenz.Plugin.Pipeline.Mono
 /-!
 # The pipeline meter respects both ceilings
 
-An admitted request enters with exact reader lengths. At each call the
-published width replaces the actual length of the first reader in the
-next quote. Subsequent readers still have their exact external lengths.
+An admitted request enters with exact reader lengths. At each call both
+the published width and the linked body's emission bound cover the first
+reader of the next call. Subsequent readers retain their exact lengths.
 The deployment ceiling retains only the preceding width and the stride.
 -/
 namespace Lorenz.Plugin.Pipeline
@@ -119,6 +119,14 @@ private theorem take (h : Inputs limit stride prior xs rs n) (k : Nat) :
   obtain ⟨head,tail⟩ := Nat.max_le.mp h.valid
   exact ⟨h.size,Nat.max_le.mpr ⟨head,Nat.le_trans sub tail⟩,h.head,Nat.le_trans sub h.tail⟩
 
+private theorem lengths (h : Inputs limit stride prior xs rs n) (i : Nat) :
+    (Stream.readAt (xs :: rs) i).length ≤ (n :: sizes rs)[i]?.getD 0 := by
+  cases i with
+  | zero => exact h.size
+  | succ i =>
+    simp only [Stream.readAt,sizes,List.getElem?_cons_succ,List.getElem?_map]
+    cases rs[i]? <;> exact Nat.le_refl _
+
 private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code) (s : State) :
     (p.spent (xs :: rs) s).Le
       (bodyCeiling p limit stride prior (some (n :: sizes rs))) := by
@@ -133,26 +141,32 @@ private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code) (s : St
       cases i with
       | zero => exact Nat.le_trans h.size h.head
       | succ i => exact Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) h.tail
-  intro i
-  cases i with
-  | zero => exact h.size
-  | succ i =>
-    simp only [Stream.readAt,sizes,List.getElem?_cons_succ,List.getElem?_map]
-    cases rs[i]? <;> exact Nat.le_refl _
+  exact h.lengths
+
+/-- The retained prefix fits both scratch estimates, even when a
+checkpoint discarded earlier writes. The structural estimate uses
+the same upper bounds on reader lengths as the instruction meter. -/
+private theorem retained (h : Inputs limit stride prior xs rs n) (e : Entry) (args : List Word) :
+    (e.provider.run (xs :: rs) args).1.length ≤ requestWidth e (n :: sizes rs) := by
+  dsimp only [Stream.Func.run,Stream.Frame.output]
+  rw [List.length_reverse,Stream.Sink.length_eq]
+  refine Nat.le_trans (Stream.Sink.bounded _) (Nat.le_min.mpr ⟨?_,?_⟩)
+  · exact Nat.le_trans (e.pass_priced (xs :: rs) args).2
+      (e.provider.widthAt_cons_mono (sizes rs) h.size)
+  · have peak := (e.provider.body.validFor (xs :: rs) _ h.lengths
+      (e.provider.start (xs :: rs) args) 0).2
+    rw [show (e.provider.start (xs :: rs) args).sink.high = 0 from rfl, Nat.zero_add] at peak
+    exact peak
 
 private theorem next {e : Entry} {t : Pipeline} (h : Inputs e.limit stride prior xs rs n)
     (sized : (more e t).Sized) {k : Nat} (cut : e.provider.readers.length = k + 1)
     (args : List Word) :
     Inputs t.limit stride (some (e.provider.width e.limit))
       (e.provider.run (xs :: rs.take k) args).1 (rs.drop k)
-      (e.provider.widthAt (n :: sizes (rs.take k))) := by
-  have width := e.provider.widthAt_le _ (span_le.mp (h.take k).valid)
-  refine ⟨?_,?_,width,?_⟩
-  · have hi := (e.pass_priced (xs :: rs.take k) args).2
-    dsimp only [Stream.Func.run,Stream.Frame.output]
-    rw [List.length_reverse,Stream.Sink.length_eq]
-    exact Nat.le_trans (Nat.le_trans (Stream.Sink.bounded _) hi)
-      (e.provider.widthAt_cons_mono (sizes (rs.take k)) h.size)
+      (requestWidth e (n :: sizes (rs.take k))) := by
+  have width : requestWidth e (n :: sizes (rs.take k)) ≤ e.provider.width e.limit :=
+    Nat.le_trans (Nat.min_le_left ..) (e.provider.widthAt_le _ (span_le.mp (h.take k).valid))
+  refine ⟨(h.take k).retained e args,?_,width,?_⟩
   · have valid := next_le sized h.valid width
     simpa only [cut,List.drop_succ_cons,sizes,List.map_drop] using valid
   · rw [sizes,List.map_drop]

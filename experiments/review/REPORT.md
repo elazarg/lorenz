@@ -224,6 +224,32 @@ The [control](../topk/README.md#pricing-only-real-samples) pins the
 old budget and recovers the old bytes. A full-size request pays 16
 more guest instructions to compute the new gate.
 
+## Which width should the next helper use?
+
+The source gate charges a portable width. For a submitted module the
+checker also knows the body that produced the intermediate array.
+[Use the smaller bound](../../Lorenz/Plugin/Pipeline/Bound.lean)
+to price the next guest call. The retained output cannot exceed
+either bound, including after a partial write is discarded.
+
+With a zero table of length 4,096 and one index, the [lookup](../../examples/plugins/gather-frame.lor)
+scans just the index and reads one table element. The formatter receives
+at most one result. Adding a histogram before the formatter tests
+propagation through both handoffs. Relative to `68334ae` the deployed
+bytes, source gate and deployment ceiling are identical.
+
+| Request | Prior guest ceiling | Refined ceiling | Executed |
+| --- | ---: | ---: | ---: |
+| Gather and frame | 155,827 | 217 | 217 |
+| Gather, count and frame | 401,628 | 318 | 309 |
+| Gather and frame, lengths reversed | 290,962 | 290,962 | 290,962 |
+| Gather, count and frame, lengths reversed | 536,763 | 536,763 | 536,754 |
+
+The [controls](../../tests/plugin_accept.py) check both length orders,
+one operation short and an out-of-range index. Taking the shorter of the
+reader lengths would underprice both reversed requests. Using the
+published maximum alone obscured what the linked binary could do.
+
 ## Is a compatible replacement interchangeable?
 
 Take the [delta round trip](../../examples/plugins/delta-roundtrip.lor)
