@@ -1,0 +1,49 @@
+stream groupPayments(mut array dst {payee, total, limit},
+                     array batch {payee, amount}, word control)
+    returns word
+    budget steps (32*rows(n,2) + 47)*rows(n,2) + 18 width 3*rows(n,2) {
+  let left = control;
+  let grouped = 0;
+  for p at i in batch {
+    // A positive payment that fits strictly decreases the unsigned balance.
+    if left - p.amount < left { set left = left - p.amount; }
+    else { set left = 1; break; }
+
+    // The high bit tracks i. The other bits track the next 31 positions.
+    if grouped < 2147483648 {
+      let prefix = i;
+      let mask = 2147483648;
+      let sum = 0;
+      for q in batch {
+        if prefix == 0 {
+          if p.payee == q.payee {
+            set sum = sum + q.amount;
+            set grouped = grouped | mask;
+          }
+          set mask = mask >> 1;
+        } else {
+          // A match outside the window was already emitted.
+          if p.payee == q.payee { break; }
+          set prefix = prefix - 1;
+        }
+      }
+      if sum != 0 { emit dst {payee = p.payee, total = sum, limit = 0}; }
+    }
+    set grouped = grouped << 1;
+  }
+  return left == 0;
+}
+
+stream reportAllowance(mut array dst {payee, total, remaining},
+                       array rows {payee, total, limit})
+    returns word steps infer {
+  let ok = 1;
+  for r in rows {
+    if r.total > r.limit {
+      set ok = 0;
+      break;
+    }
+    emit dst {payee = r.payee, total = r.total, remaining = r.limit - r.total};
+  }
+  return ok;
+}

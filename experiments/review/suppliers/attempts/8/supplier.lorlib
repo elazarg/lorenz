@@ -1,0 +1,50 @@
+stream groupPayments(mut array dst {payee,total,limit},
+                     array batch {payee,amount}, word control)
+    returns word
+    budget steps (32*rows(n,2) + 47)*rows(n,2) + 18 width 3*rows(n,2) {
+  let remaining = control;
+  let first = 0;
+  let hit = 0;
+  for p at i in batch {
+    // Zero minus one is the largest word, so this rejects zero too.
+    if (p.amount - 1) >= remaining {
+      set remaining = 1;
+      break;
+    }
+    set remaining = remaining - p.amount;
+
+    if i == 0 {
+      set first = p.payee;
+      emit dst {payee = first, total = p.amount, limit = 0};
+    } else if p.payee == first {
+      update dst[0].total as old = old + p.amount into hit;
+    } else {
+      // An earlier match stops the scan with total still zero.
+      let total = 0;
+      for q at j in batch {
+        if q.payee == p.payee {
+          if j < i { break; }
+          set total = total + q.amount;
+        }
+      }
+      if total {
+        emit dst {payee = p.payee, total = total, limit = 0};
+      }
+    }
+  }
+  return remaining == 0;
+}
+
+stream reportAllowance(mut array dst {payee,total,remaining},
+                       array rows {payee,total,limit})
+    returns word
+    budget steps 33*rows(n,3) + 12 width 3*rows(n,3) {
+  let ok = 1;
+  for r in rows {
+    if r.total > r.limit { set ok = 0; break; }
+    else {
+      emit dst {payee = r.payee, total = r.total, remaining = r.limit - r.total};
+    }
+  }
+  return ok;
+}

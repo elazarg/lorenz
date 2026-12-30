@@ -1,0 +1,41 @@
+stream groupPayments(mut array dst {payee, total, limit},
+                     array batch {payee, amount}, word control)
+    returns word steps infer {
+  let left = control;
+  let valid = 1;
+  for p in batch {
+    if (p.amount == 0) | (p.amount > left) {
+      set valid = 0;
+      break;
+    }
+    set left = left - p.amount;
+
+    let matched = 0;
+    for unused at i in batch {
+      if index key = i in dst.payee {
+        if key == p.payee {
+          update dst[i].total as old = old + p.amount into matched;
+          break;
+        }
+      } else { break; }
+    }
+    if matched == 0 {
+      emit dst {payee = p.payee, total = p.amount, limit = 0};
+    }
+  }
+  return valid & (left == 0);
+}
+
+stream reportAllowance(mut array dst {payee, total, remaining},
+                       array rows {payee, total, limit})
+    returns word steps infer {
+  let valid = 1;
+  for row in rows {
+    if row.total > row.limit {
+      set valid = 0;
+      break;
+    }
+    emit dst {payee = row.payee, total = row.total, remaining = row.limit - row.total};
+  }
+  return valid;
+}

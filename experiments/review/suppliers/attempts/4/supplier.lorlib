@@ -1,0 +1,54 @@
+stream groupPayments(mut array dst {payee, total, limit},
+                     array batch {payee, amount}, word control)
+    returns word
+    budget steps (32*rows(n,2) + 47)*rows(n,2) + 18 width 3*rows(n,2) {
+  let remaining = control;
+  let ok = 1;
+  for p in batch {
+    if p.amount == 0 {
+      set ok = 0;
+      break;
+    } else if p.amount > remaining {
+      set ok = 0;
+      break;
+    } else {
+      set remaining = remaining - p.amount;
+    }
+
+    // Earlier payments produced at most one row each. Stop at the first miss.
+    let hit = 0;
+    let j = 0;
+    repeat len(batch) / 2 {
+      if index key = j in dst.payee {
+        if key == p.payee {
+          set hit = 1;
+          break;
+        } else {
+          set j = j + 1;
+        }
+      } else {
+        break;
+      }
+    }
+    if hit == 0 {
+      emit dst {payee = p.payee, total = p.amount, limit = 0};
+    } else {
+      update dst[j].total as old = old + p.amount into hit;
+    }
+  }
+  return ok & (remaining == 0);
+}
+
+stream reportAllowance(mut array dst {payee, total, remaining},
+                       array rows {payee, total, limit})
+    returns word steps infer {
+  let ok = 1;
+  for r in rows {
+    if r.total > r.limit {
+      set ok = 0;
+      break;
+    }
+    emit dst {payee = r.payee, total = r.total, remaining = r.limit - r.total};
+  }
+  return ok;
+}

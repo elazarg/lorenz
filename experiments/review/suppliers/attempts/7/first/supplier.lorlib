@@ -1,0 +1,43 @@
+stream groupPayments(mut array dst {payee, total, limit},
+                     array batch {payee, amount}, word control) returns word steps infer {
+  let left = control;
+  let first = 0;
+  for p at i in batch {
+    if (p.amount - 1) >= left {
+      set left = 1;
+      break;
+    }
+    set left = left - p.amount;
+    if i == 0 {
+      set first = p.payee;
+      emit dst {payee = first, total = p.amount, limit = 0};
+    } else if p.payee == first {
+      let hit = 0;
+      update dst[0].total as old = old + p.amount into hit;
+    } else {
+      let sum = 0;
+      for q at j in batch {
+        if q.payee == p.payee {
+          if j < i { break; }
+          set sum = sum + q.amount;
+        }
+      }
+      if sum { emit dst {payee = p.payee, total = sum, limit = 0}; }
+    }
+  }
+  return left == 0;
+}
+
+stream reportAllowance(mut array dst {payee, total, remaining},
+                       array rows {payee, total, limit}) returns word steps infer {
+  let ok = 1;
+  for r in rows {
+    if r.total > r.limit {
+      set ok = 0;
+      break;
+    } else {
+      emit dst {payee = r.payee, total = r.total, remaining = r.limit - r.total};
+    }
+  }
+  return ok;
+}

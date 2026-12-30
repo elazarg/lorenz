@@ -1,0 +1,5 @@
+Both suppliers cache the first payee and update its total directly. C holds that total locally and scans later output rows. Lorenz updates row zero and scans the batch for each other payee. An earlier match stops the scan before any addition, so only first occurrences emit. Both subtract positive amounts from the unspent control and require zero left. This bounds every accepted total even when the Lorenz scan looks ahead.
+
+I tested both one-page Wasm guests against an independent model on 19,293 cases, including every input length, short exhaustive batches, random batches, wrapped sums, maximum words, missing and insufficient limits, credit exhaustion, refusal and interruption. The example also passed in the Lorenz runner.
+
+The Lorenz checker accepted both booked prices and widths. Certification passed the instruction ceiling for all 513 lengths. In this C build I counted 131, 168 and 18 static instructions at loop depths zero, one and two in run. Each loop visits at most m records per entry, giving a conservative bound of 131 + 168*m + 18*m*m. This C estimate is specific to the tested build.

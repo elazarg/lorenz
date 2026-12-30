@@ -1,0 +1,57 @@
+stream groupPayments(mut array dst {payee, total, limit},
+                     array batch {payee, amount}, word control) returns word
+  budget steps (32*rows(n,2) + 47)*rows(n,2) + 18 width 3*rows(n,2) {
+  let remaining = control;
+  let grouped = 0;
+  let firstOffset = 0;
+  for p in batch {
+    // Zero wraps to the largest word and fails this test for every control.
+    if (p.amount - 1) < remaining {
+      set remaining = remaining - p.amount;
+      // Bit 1 identifies the current position. Advance the window once per p.
+      if grouped & 2 {
+        set grouped = grouped >> 1;
+      } else {
+        let total = 0;
+        // At outer position i and inner position j, offset is j - i.
+        let offset = firstOffset;
+        for q in batch {
+          if q.payee == p.payee {
+            if offset == 0 {
+              set grouped = grouped >> 1;
+              // An earlier match can be outside the window. In a valid
+              // batch a positive prefix sum identifies it unambiguously.
+              if total {
+                set total = 0;
+                break;
+              } else {
+                set total = p.amount;
+              }
+            } else {
+              set total = total + q.amount;
+              // Shifts by 32 or more give zero, including wrapped negatives.
+              set grouped = grouped | (1 << offset);
+            }
+          }
+          set offset = offset + 1;
+        }
+        if total { emit dst {payee = p.payee, total = total, limit = 0}; }
+      }
+      set firstOffset = firstOffset - 1;
+    } else {
+      set remaining = 1;
+      break;
+    }
+  }
+  return remaining == 0;
+}
+
+stream reportAllowance(mut array dst {payee, total, remaining},
+                       array rows {payee, total, limit}) returns word steps infer {
+  let ok = 1;
+  for r in rows {
+    if r.total > r.limit { set ok = 0; break; }
+    emit dst {payee = r.payee, total = r.total, remaining = r.limit - r.total};
+  }
+  return ok;
+}

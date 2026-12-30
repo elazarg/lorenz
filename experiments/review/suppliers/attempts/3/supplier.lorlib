@@ -1,0 +1,54 @@
+stream groupPayments(mut array dst {payee, total, limit},
+                     array batch {payee, amount}, word control)
+    returns word
+    budget steps (32*rows(n,2) + 47)*rows(n,2) + 18 width 3*rows(n,2) {
+  let left = control;
+  let valid = 1;
+  for p in batch {
+    if p.amount == 0 {
+      set valid = 0;
+      break;
+    } else if p.amount > left {
+      set valid = 0;
+      break;
+    } else {
+      set left = left - p.amount;
+    }
+
+    // The first missing payee ends the contiguous prefix of emitted rows.
+    let i = 0;
+    let matched = 0;
+    repeat len(batch) / 2 {
+      if index key = i in dst.payee {
+        if key == p.payee {
+          set matched = 1;
+          break;
+        } else {
+          set i = i + 1;
+        }
+      } else { break; }
+    }
+    if matched == 1 {
+      update dst[i].total as old = old + p.amount into matched;
+    } else {
+      emit dst {payee = p.payee, total = p.amount, limit = 0};
+    }
+  }
+  return valid & (left == 0);
+}
+
+stream reportAllowance(mut array dst {payee, total, remaining},
+                       array rows {payee, total, limit})
+    returns word
+    budget steps 33*rows(n,3) + 12 width 3*rows(n,3) {
+  let valid = 1;
+  for row in rows {
+    if row.total > row.limit {
+      set valid = 0;
+      break;
+    } else {
+      emit dst {payee = row.payee, total = row.total, remaining = row.limit - row.total};
+    }
+  }
+  return valid;
+}
