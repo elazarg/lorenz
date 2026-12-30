@@ -5,12 +5,13 @@ and a host policy. The [control](framed.lor) concatenates them and takes
 the split as a trusted word. Both process sparse IDs, combine amounts,
 honor the first matching cap and publish in first-appearance order.
 A [replacement](../../../examples/plugins/summarize-once.lorlib) stops
-a duplicate search at the first earlier match. It publishes the same
-price as the [original](../../../examples/plugins/summarize.lorlib).
+a duplicate search at the first earlier match. Its public work price saves `2*b*p + 4` steps against the
+[original](../../../examples/plugins/summarize.lorlib).
 
 We tested two clients with each separate-reader provider. The first sets
 a price in the maximum length `n`. The [second](../../../examples/plugins/payout-lengths.lor)
-inherits the provider's price in batch words `b` and policy words `p`.
+fixes the original provider's price in batch words `b` and policy words `p`.
+Both clients keep identical gates across this swap.
 
 | Client | Steps reserved | Cells reserved |
 | --- | --- | --- |

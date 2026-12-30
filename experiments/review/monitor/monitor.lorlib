@@ -1,0 +1,23 @@
+export monitor;
+
+// The host places the same nonempty input in exactly one of two readers.
+// A nonempty detail reader requests the timeline.
+stream monitor(mut array out, array detail, array summary, word threshold) returns word
+    budget steps 12*len(detail) + 5*len(summary) + 33 width len(detail) + 2 {
+  let peak = 0;
+  if len(detail) != 0 {
+    emit out 1;
+    for x in detail {
+      set peak = max(peak, x);
+      emit out select(x >= threshold, x, 0);
+    }
+  } else {
+    emit out 0;
+    for x in summary {
+      set peak = max(peak, x);
+    }
+  }
+  emit out select(peak >= threshold, peak, 0);
+  return ((len(detail) == 0) != (len(summary) == 0)) &
+    (threshold != 0) & (threshold <= 65535) & (peak <= 65535);
+}

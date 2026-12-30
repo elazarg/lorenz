@@ -1,4 +1,6 @@
 use "summarize.lorlib";
 
-// Inherit the provider's separate prices for the batch and policy.
-plugin payout upto 512 publish with quota(Calls);
+// Bind reader names by position so cheaper providers keep the same gate.
+plugin payout(batch, policy) upto 512
+  budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27
+  width len(batch) publish with quota(Calls);

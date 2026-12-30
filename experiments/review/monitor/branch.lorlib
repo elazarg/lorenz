@@ -1,0 +1,23 @@
+export monitor;
+
+// The host places the same nonempty input in exactly one of two readers.
+// The provider names its readers differently from the client.
+stream monitor(mut array out, array history, array alarms, word threshold) returns word
+    budget steps 11*len(history) + 5*len(alarms) + 33 width len(history) + 2 {
+  let peak = 0;
+  if len(history) != 0 {
+    emit out 1;
+    for x in history {
+      set peak = max(peak, x);
+      if x >= threshold { emit out x; } else { emit out 0; }
+    }
+  } else {
+    emit out 0;
+    for x in alarms {
+      set peak = max(peak, x);
+    }
+  }
+  emit out select(peak >= threshold, peak, 0);
+  return ((len(history) == 0) != (len(alarms) == 0)) &
+    (threshold != 0) & (threshold <= 65535) & (peak <= 65535);
+}

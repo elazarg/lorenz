@@ -12,30 +12,68 @@ provider. It can only increase the allowance relative to that provider.
 namespace Lorenz.Plugin
 open Scalar.Parse
 
-private def contract (f : Stream.Func) : Parser Stream.Func := do
+/-- Client names denote positions. They remain bound to the same arguments
+when the provider renames its formal readers. -/
+private def aliases (f : Stream.Func) : Parser (List String) := do
+  unless ← accept "(" do return []
+  let mut names := []
+  for _ in f.readers do
+    if !names.isEmpty then expect ","
+    let key ← name
+    if names.contains key then throw s!"duplicate plugin reader '{key}'"
+    names := key :: names
+  expect ")"
+  return names.reverse
+
+open Stream.Budget (Ceiling)
+
+private def diagonal : Ceiling → Loan.Bound
+  | .common b => b
+  | .readers p => Stream.Rates.uniform p
+
+/-- Carry the provider's evidence up to the client's larger reservation.
+Comparing the uniform ceilings alone would lose the input order. -/
+private def pin {b work arity bill} (key metric : String) (names : List String)
+    (provider : Option (Stream.RateQuote b work arity bill)) :
+    (target : Ceiling) → Except String (Option (Stream.RateQuote b work arity (diagonal target)))
+  | .common _ => .ok none
+  | .readers p => do
+    let some q := provider
+      | throw s!"'{key}' needs a published {metric} price in reader lengths"
+    if scope : Stream.Rates.scoped arity p = true then
+      if fits : Stream.Rates.fits q.rates p = true then
+        return some ⟨p, scope, rfl, fun len =>
+          Nat.le_trans (q.covers len) (Stream.Rates.fits_sound fits len)⟩
+      let showPrice := Stream.Rates.render names
+      throw s!"cannot prove '{key}' {metric} estimate {showPrice q.rates} ≤ {showPrice p}"
+    throw "reader index outside plugin signature"
+
+private def contract (f : Stream.Func) (names : List String) : Parser Stream.Func := do
   unless ← accept "budget" do return f
   expect "steps"
-  let u ← Loan.Elab.ceiling
+  let u ← Stream.Budget.ceiling names
   expect "width"
-  let v ← Loan.Elab.ceiling
-  if work : f.work.bill.fits u = true then
-    if room : f.output.bill.fits v = true then
+  let v ← Stream.Budget.ceiling names
+  let bySteps ← pin f.name "pass step" names f.bySteps u
+  let byWidth ← pin f.name "width" names f.byWidth v
+  if work : f.work.bill.fits (diagonal u) = true then
+    if room : f.output.bill.fits (diagonal v) = true then
       return { f with
-        work := f.work.publish u work
-        output := f.output.publish v room
-        bySteps := none
-        byWidth := none }
-    else throw s!"cannot prove '{f.name}' width estimate {f.output.bill} ≤ {v}"
-  else throw s!"cannot prove '{f.name}' pass step estimate {f.work.bill} ≤ {u}"
+        work := f.work.publish (diagonal u) work
+        output := f.output.publish (diagonal v) room
+        bySteps, byWidth }
+    else throw s!"cannot prove '{f.name}' width estimate {f.output.bill} ≤ {diagonal v}"
+  else throw s!"cannot prove '{f.name}' pass step estimate {f.work.bill} ≤ {diagonal u}"
 
 private def source (lib : Modules.Library) : Parser Entry := do
   expect "plugin"
   let key ← name
   let some f := lib.streams.find? (·.name == key) | throw s!"unknown stream '{key}'"
+  let readers ← aliases f
   expect "upto"
   let raw ← pop
   let some bound := Scalar.word? raw | throw "expected a 32-bit input word count"
-  let provider ← contract f
+  let provider ← contract f readers
   expect "publish"
   expect "with"
   expect "quota"

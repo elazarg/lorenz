@@ -3,7 +3,9 @@ export payout;
 // Combine (payee, amount) pairs in first-appearance order. The host
 // supplies a separate list of (payee, cap) pairs and the expected total.
 // The first matching cap applies. A missing or zero cap denies the batch.
-stream payout(mut array dst, array batch, array policy, word control) returns word budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27 width len(batch) {
+stream payout(mut array dst, array batch, array policy, word control) returns word
+    budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27
+    width len(batch) {
   let valid = ((len(batch) & 1) == 0) & ((len(policy) & 1) == 0);
   let position = 0;
   let total = 0;

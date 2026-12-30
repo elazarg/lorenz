@@ -1,0 +1,4 @@
+use "monitor.lorlib";
+plugin monitor(detail, summary) upto 10080
+  budget steps 12*len(detail) + 5*len(summary) + 33 width len(detail) + 2
+  publish with quota(Calls);

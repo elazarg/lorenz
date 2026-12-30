@@ -132,7 +132,9 @@ coefficient, including the constant. Two prices can agree at every
 common size and still disagree when one reader is empty. Replacing
 a uniform price with an indexed one only needs the common-size check
 because each length is at most `n`. The reverse requires evidence
-for unequal lengths.
+for unequal lengths. A [plugin client](Plugins.md#set-a-portable-price)
+can fix either form of price across a swap.
+
 Procedures publish a [complete resource budget](Pool.md) with growth,
 cells and frames. The [worksheet](Portable.md) explains the accounting
 when combining procedure budgets in a pool.

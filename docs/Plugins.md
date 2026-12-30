@@ -204,7 +204,7 @@ providers have identical gates. Result agreement is tested on the
 [comparison inputs](../experiments/review/readers/README.md).
 
 The [second client](../examples/plugins/payout-lengths.lor) uses the
-same stream but inherits a price in the two **actual** lengths. For
+same stream but fixes a price in the two **actual** lengths. For
 `b` batch words and `p` policy words, it reserves
 `21*b*b + 10*b*p + 37*b + 31` steps and `2*b + p` cells. Only a batch
 word starts a policy scan. A long policy alone cannot make that scan
@@ -269,6 +269,23 @@ Omitting it uses the provider's published amounts, including any
   split attempt and the invocation,
 - the **sum** of actual reader lengths in cells plus the width ceiling for scratch,
 - one frame.
+
+To fix the gate in individual lengths, name the readers after the
+stream name in the client. Bind each array reader in argument order.
+The destination and word arguments are omitted.
+
+```text
+plugin payout(batch, policy) upto 512
+  budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27
+  width len(batch) publish with quota(Calls);
+```
+
+These names belong to the client. A replacement can rename the
+stream's readers. For a price involving `len` the provider must publish
+that metric in reader lengths and each of its coefficients must fit.
+A uniform client budget can still cover a price in reader lengths.
+The [queue monitor](../experiments/review/monitor/README.md) demonstrates
+why this matters when a caller tries a cheaper report on denial.
 
 Zero credits still permit a funded pass. The [source model](../Lorenz/Plugin/Entry.lean)
 splits one unit from the host's `Calls` quota only on a valid result.

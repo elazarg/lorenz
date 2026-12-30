@@ -2,7 +2,9 @@ export payout;
 
 // Only the first occurrence of each payee needs a complete sum and
 // a policy lookup. Later occurrences stop at their first earlier match.
-stream payout(mut array dst, array batch, array policy, word control) returns word budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy) + 37*len(batch) + 27 width len(batch) {
+stream payout(mut array dst, array batch, array policy, word control) returns word
+    budget steps 21*len(batch)*len(batch) + 8*len(batch)*len(policy) + 37*len(batch) + 23
+    width len(batch) {
   let valid = ((len(batch) | len(policy)) & 1) == 0;
   let position = 0;
   let left = control;

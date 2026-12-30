@@ -247,7 +247,38 @@ stream pairs(mut array dst, array keys, array values) returns word
             (named + "+4294967295", width, "step budget exceeds")]:
         lib.write_text(provider % (work, space))
         expect(message, invoke("target", src, reject=True))
-    print("Checked four reader price combinations, replacement and rejected bounds")
+    # A client can pay for a larger quote without losing the dependence
+    # on each length. A swap may rename both readers and lower its price.
+    base = provider % (named + "+2", width + "+1")
+    lib.write_text(base)
+    alt.write_text((provider % (named, width)).replace("keys", "ids").replace("values", "data"))
+    expect("admission preserved", invoke("relink", src, lib, alt))
+    expect("steps<=33 cells<=13", invoke("price", src, 2, 3, "--replace", lib, alt))
+    fixed = ('use "pairs.lorlib"; plugin pairs(a, b) upto 64 '
+             'budget steps len(a)*(4+3*len(b))+5 width len(a)+len(a)*len(b)+1 '
+             'publish with quota(Calls);')
+    src.write_text(fixed)
+    expect("identical admission gates", invoke("relink", src, lib, alt))
+    for extra in ((), ("--replace", lib, alt)):
+        expect("steps<=35 cells<=14", invoke("price", src, 2, 3, *extra))
+        binary = tmp / ("fixed-alt.wasm" if extra else "fixed.wasm")
+        compile_checked(src, binary, 2, extra, 64)
+        if NODE:
+            args = [[35, 14], [34, 14], [35, 13]]
+            results = engine(binary, [[readers, [s, c, 1, 1], True] for s, c in args])
+            assert [r["status"] for r in results] == [4, 0, 0]
+    for old, new, message in [
+            ("(a, b)", "(a, a)", "duplicate plugin reader"),
+            ("(a, b)", "(b, a)", "pass step estimate"),
+            ("(a, b)", "(a)", "expected"),
+            ("(a, b)", "(a, b, c)", "expected"),
+            ("len(b)", "len(c)", "expected a reader"),
+            ("len(a)+len(a)", "len(b)+len(a)", "width estimate"),
+            ("+5 width", "+4 width", "pass step estimate"),
+            ("+1 publish", " publish", "width estimate")]:
+        src.write_text(fixed.replace(old, new))
+        expect(message, invoke("check", src, reject=True))
+    print("Checked four reader price combinations, pinned gates, replacement and rejected bounds")
 
 
 def host_guards(wasm):
