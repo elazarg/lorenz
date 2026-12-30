@@ -1,9 +1,12 @@
 """Prepare the pinned Talos execution slice in a fresh external directory."""
 import argparse
 from hashlib import sha256
+from http.client import IncompleteRead
 import os
 from pathlib import Path
 import subprocess
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 REV = "33d92eb2ce0c90786dfc58ee9e590e3c74079024"
@@ -23,13 +26,25 @@ FILES = {
 }
 
 
+def fetch(path):
+    for attempt in range(3):
+        try:
+            with urlopen(f"{URL}/{path.as_posix()}", timeout=30) as response:
+                return response.read()
+        except (URLError, IncompleteRead, TimeoutError, ConnectionError) as error:
+            if isinstance(error, HTTPError) and error.code < 500 and error.code not in (408, 429):
+                raise
+            if attempt == 2:
+                raise
+            time.sleep(2**attempt)
+
+
 def extract(name, source):
     path = Path("Interpreter/Wasm", name + ".lean")
     if source:
         data = (source / path).read_bytes()
     else:
-        with urlopen(f"{URL}/{path.as_posix()}", timeout=30) as response:
-            data = response.read()
+        data = fetch(path)
     if sha256(data).hexdigest() != FILES[name]:
         raise ValueError(f"unexpected Talos source for {path}")
     lines = data.splitlines(keepends=True)

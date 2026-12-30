@@ -2,7 +2,10 @@
 
 From the Lorenz root, use the repository's Lean toolchain, Python 3.10+,
 Node and WABT. This run used Lean 4.37.1, Node 22.22.1 and WABT 1.0.36.
-The WABT trace reader depends on that version's flat listing and trace format.
+The WABT trace reader depends on the flat listing and trace format.
+The [CI check](../../../.github/workflows/check.yml) runs the short
+warehouse comparison on Ubuntu 24.04. That subset also works with
+WABT 1.0.34.
 
 ```sh
 lake build lorenz
