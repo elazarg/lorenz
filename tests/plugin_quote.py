@@ -19,6 +19,7 @@ def check(tmp, name, src, inputs, params, depth, options=()):
     text = invoke(*args)
     q = json.loads(invoke(*args, "--quote-json"))
     assert q["schema"] == "lorenz.plugin.v1" and q["lengths"] == lengths
+    assert isinstance(q["wordCount"], int) and q["wordCount"] >= 0
     costs = report(text)
     for field in ("stack", "control", "locals", "pages", "bytes"):
         assert q["guest"][field] == costs[field]

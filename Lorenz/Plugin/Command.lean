@@ -391,7 +391,7 @@ private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
   let header := match values with
     | none => "\"schema\":\"lorenz.plugin.v1\""
     | some ws => "\"schema\":\"lorenz.plugin.v2\",\"words\":[" ++ csv (ws.map BitVec.toNat) ++ "]"
-  "{" ++ header ++ ",\"lengths\":[" ++
+  "{" ++ header ++ ",\"wordCount\":" ++ toString (host client).params ++ ",\"lengths\":[" ++
     csv ns ++ "],\"source\":{" ++ source ++
     "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
 

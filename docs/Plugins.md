@@ -1059,9 +1059,10 @@ Other hosts can read the same record from standard output.
 "$l" certify "$client" "$dir/by-length.wasm" --lengths 6,4 --quote-json
 ```
 
-The `lorenz.plugin.v1` record includes the ordered `lengths` and two
-sets of bounds. For these lengths `source` reserves 1,249 steps, 16 cells,
-one frame and at most one call. `guest.ops` is the instruction ceiling
+The `lorenz.plugin.v1` record includes the ordered `lengths`, the number
+of scalar parameters (`wordCount`) and two sets of bounds. For these
+lengths `source` reserves 1,249 steps, 16 cells, one frame and at most
+one call. `guest.ops` is the instruction ceiling
 for **this request shape**. The remaining guest fields give the program's
 `bytes`, fixed `pages`, `locals`, `stack`, `control` and live guest `frames`.
 
@@ -1096,6 +1097,52 @@ call credits is handled after validation and needs the ordinary
 instruction reservation. See the [queue test](../tests/plugin_quote.mjs)
 for a worked example. The separate host preflight, staging and callback
 costs remain outside these figures.
+
+### Choose an algorithm under both grants
+
+A host can offer interchangeable algorithms with different resource
+needs. The [frequency study](../experiments/review/FREQUENCIES.md)
+compares building a histogram with scanning the events once per query.
+At 64 events and two queries the histogram has the lower source price.
+Only the rescan fits a ceiling of 3,000 guest operations.
+
+```sh
+for name in frequencies frequencies-scan
+do
+  "$l" compile "examples/plugins/$name.lor" "$dir/$name.wasm" --pages 1
+done
+LORENZ="$l" node --input-type=module - "$dir" <<'JS'
+import {readFileSync} from 'node:fs'
+import {selectCertified} from './tools/plugin.mjs'
+const choices = ['frequencies', 'frequencies-scan'].map(name => ({
+  source: 'examples/plugins/' + name + '.lor',
+  bytes: readFileSync(process.argv[2] + '/' + name + '.wasm')
+}))
+const plan = selectCertified(choices, [64, 2], [1185, 132, 1, 1], {ops: 3000, pages: 1})
+if (!plan) throw Error('no algorithm fits')
+const events = Array.from({length: 64}, (_, i) => i % 3)
+console.log(plan.index, plan.quote.guest.ops, plan.run([events, [0, 2]]))
+JS
+```
+
+This selects index 1 with a ceiling of 2,965 and sends `[22,21]`.
+`selectCertified` takes candidates, reader lengths, the four grants
+followed by any scalar words, and optional guest limits. Limits can
+name `ops`, `pages`, `bytes`, `locals`, `stack`, `control` and guest
+`frames`. Each candidate may include an `options` array of checker
+arguments. The host supplies trusted sources and options. It must also
+establish that these algorithms are interchangeable for its application.
+Matching signatures alone cannot establish that property.
+
+The host certifies every candidate against its source. An invalid
+certificate or incompatible signature throws. For these lengths and
+words it filters by steps, cells, source frames and the guest limits,
+then picks the first remaining candidate with the smallest guest
+operation ceiling. An empty selection returns `null` before instantiation.
+Otherwise only the winner gets guest memory. Each `plan.run(input, publish)`
+uses a fresh copy of the original grant. Zero credits still permit
+validation. No guest reply or callback exception triggers another attempt.
+Certification, selection and host callbacks are outside the guest meter.
 
 ## Set a portable price
 

@@ -366,6 +366,8 @@ function sameVector(actual, expected) {
     expected.every((n, i) => n === actual[i])
 }
 
+const guestFields = ['ops', 'frames', 'pages', 'bytes', 'locals', 'stack', 'control']
+
 // The checker emits only fixed keys and natural numbers. Fail closed if
 // an older checker is selected or JS cannot represent a bound exactly.
 function certify(binary, check, required) {
@@ -388,7 +390,7 @@ function certify(binary, check, required) {
   if (quote?.schema !== schema || !sameVector(quote.lengths, required) ||
       (words === null ? quote.words !== undefined : !sameVector(quote.words, words)) ||
       !fields(quote.source, [...limits, 'calls']) || quote.source.calls !== 1 ||
-      !fields(quote.guest, ['ops', 'frames', 'pages', 'bytes', 'locals', 'stack', 'control']) ||
+      !fields(quote.guest, guestFields) ||
       quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
@@ -402,12 +404,16 @@ function certify(binary, check, required) {
 
 // Bind the certificate to a private copy, before the engine sees any
 // module code. The same copy is used for instantiation and preflight.
-function instantiate(bytes, check) {
+function prepare(bytes, check) {
   const view = ArrayBuffer.isView(bytes)
     ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) : new Uint8Array(bytes)
   const binary = check ? new Uint8Array(view) : view
   const required = check && Array.from(check.lengths, word)
   const quote = check && certify(binary, check, required)
+  return { binary, required, quote }
+}
+
+function instantiate({ binary, required, quote }) {
   const module = new WebAssembly.Module(binary)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
   const match = names.length === 1 && /^run([1-9][0-9]*)?$/.exec(names[0].name)
@@ -442,7 +448,9 @@ function instantiate(bytes, check) {
   })
   const { memory, [match[0]]: run } = instance.exports
   if (readers + 4 > run.length) throw Error('plugin has too few parameters for its readers')
-  if (quote?.words && quote.words.length !== run.length - readers - 4) {
+  const params = run.length - readers - 4
+  if ((quote?.wordCount !== undefined && quote.wordCount !== params) ||
+      (quote?.words && quote.words.length !== params)) {
     throw Error('certified word count differs from the plugin signature')
   }
   const { offsets, scratch, admitted } = preflight(binary, readers, run.length, instance.exports.scratch)
@@ -505,7 +513,7 @@ function runner({ readers, invoke, quote }) {
 }
 
 export function load(bytes) {
-  return runner(instantiate(bytes))
+  return runner(instantiate(prepare(bytes)))
 }
 
 // Certify once and reuse the instance for arbitrary inputs of the same
@@ -513,7 +521,68 @@ export function load(bytes) {
 // in order. Omit --words for universal pricing where the checker permits it.
 // Supply trusted source and compiler options from the host.
 export function loadCertified(bytes, source, lengths, options = []) {
-  return runner(instantiate(bytes, { source, lengths, options }))
+  return runner(instantiate(prepare(bytes, { source, lengths, options })))
+}
+
+function guestLimits(limits) {
+  if (!limits || ![null, Object.prototype].includes(Object.getPrototypeOf(limits))) {
+    throw TypeError('expected an object of guest limits')
+  }
+  return Reflect.ownKeys(limits).map(name => {
+    const value = limits[name]
+    if (!guestFields.includes(name) || !Number.isSafeInteger(value) || value < 0) {
+      throw Error('invalid guest limit: ' + String(name))
+    }
+    return [name, value]
+  })
+}
+
+function candidate({ bytes, source, options = [] }, lengths, words) {
+  if (typeof source !== 'string' || !source ||
+      !(ArrayBuffer.isView(bytes) || bytes instanceof ArrayBuffer)) {
+    throw TypeError('expected plugin bytes and a source path')
+  }
+  if (!Array.isArray(options)) throw TypeError('expected an array of compiler options')
+  const flags = Array.from(options)
+  if (flags.some(x => typeof x !== 'string')) throw TypeError('expected string compiler options')
+  const explicit = requestedWords(flags)
+  if (explicit && !sameVector(explicit, words)) throw Error('conflicting candidate --words')
+  if (!explicit && words.length) flags.push('--words', words.join(','))
+  const prepared = prepare(bytes, { source, lengths, options: flags })
+  if (prepared.quote.wordCount !== words.length) {
+    throw Error('candidate signature differs from the requested arguments')
+  }
+  return prepared
+}
+
+// The host supplies interchangeable programs and trusted checker options.
+// Among candidates that fit, take the first with the lowest certified
+// guest operation bound. Return null when none fit. Each run gets a fresh
+// grant and the selected guest handles validation and quota, even at zero calls.
+export function selectCertified(candidates, lengths, args, limits = {}) {
+  if (!Array.isArray(candidates)) throw TypeError('expected an array of candidates')
+  const sizes = Array.from(lengths, word)
+  const grant = Array.from(args, word)
+  if (!sizes.length || grant.length < 4) throw Error('expected reader lengths and four grants')
+  const words = grant.slice(4)
+  const caps = guestLimits(limits)
+  let best = null, index
+  for (const [i, item] of Array.from(candidates).entries()) {
+    const prepared = candidate(item, sizes, words)
+    const { source, guest } = prepared.quote
+    if (source.steps > grant[0] || source.cells > grant[1] || source.frames > grant[2] ||
+        caps.some(([name, value]) => guest[name] > value)) continue
+    if (!best || guest.ops < best.quote.guest.ops) {
+      best = prepared
+      index = i
+    }
+  }
+  if (!best) return null
+  const execute = runner(instantiate(best))
+  return Object.freeze({
+    index, quote: best.quote,
+    run(input, publish) { return execute(input, grant, publish) }
+  })
 }
 
 function parse(s) {
@@ -553,9 +622,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     const sources = files ? inputs.map((path, i) => ({ path, width: widths[i] }))
       : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))
-    const { invoke } = instantiate(readFileSync(path), check && {
+    const { invoke } = instantiate(prepare(readFileSync(path), check && {
       source: check[0], lengths: sources.map(s => files ? fileLength(s) : s.length), options: check.slice(1)
-    })
+    }))
     console.log(JSON.stringify(invoke(sources, args.map(parse), publish, files)))
   } catch (error) {
     console.error(error.message)
