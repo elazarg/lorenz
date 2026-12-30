@@ -1,8 +1,12 @@
 # Documentation
 
+For the research program, read the [goal](Goal.md), the
+[roadmap](Roadmap.md) and the [model](Model.md). For a worked example
+of how one function pays for the next, see [What does a caller buy?](Purchase.md).
+
 Start with the [frame decoder](../README.md#decode-a-frame-on-a-budget),
 [write a plugin](Plugins.md) and [reserve a budget](PluginHost.md#serve-a-queue)
-for each request. The [roadmap](Roadmap.md) gives the current limits.
+for each request.
 The download includes
 the checker, Node.js hosts, libraries and examples. Use a source checkout
 for proof files, experiments, trials, tests and optional LLVM and GPU tools.
@@ -61,10 +65,9 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 | [Verification](Verification.md) | The theorem and premises behind each command |
 | [Lean](Lean.md) | Proving laws about Lorenz libraries in Lean |
 | [Refinement](Refinement.md) | From a Lorenz source file to an exact functional proof |
-| [Goal](Goal.md) | The research question and the commitments for 0.1 |
-| [Roadmap](Roadmap.md) | What the trials settled and what would justify further development |
+| [Goal](Goal.md) | What information should a caller receive from a function? |
+| [Roadmap](Roadmap.md) | Current experiments, language design and the path to assembly |
 | [Refusal profiles](../experiments/review/partition/README.md) | A real library algorithm, different memory grants and the cost of knowing the payload |
-| [Wasm admission trial](../experiments/review/outside/RESULTS.md) | Ten outside functions compared under proof, fuel and measured estimates |
 | [Rattle](Rattle.md) | Comparison with Anthropic's Rattle |
 | [Research](Research.md) | Related work, evidence about AI authors and real failures, with how each was checked |
 | [Blood](../experiments/compiler/BLOOD.md) | How to check replacement implementations and backend decisions |

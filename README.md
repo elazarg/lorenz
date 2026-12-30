@@ -4,20 +4,24 @@
 [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
 [![Dependencies: none](https://img.shields.io/badge/Lean_dependencies-none-brightgreen)](lake-manifest.json)
 
-**Lorenz is a research language for programs that can be refused
-resources.** A successful allocation can start work the caller cannot
-afford. For [closed programs](#when-more-memory-costs-more-steps)
-Lorenz can find every memory interval that pays for a required result.
+**Lorenz is a research language for composing programs under resource
+constraints.** What does a call need, what does it deliver, and what
+can the caller afford afterwards?
 
-For **Lorenz plugins compiled to WebAssembly**, the host can reserve
-memory, guest instructions and call credits from the input lengths.
-Given too few steps, cells or frames, the guest returns before loading
-data or calling the host. A shortage of call credits can surface later.
+A worker can spend 21 steps delivering a message or spend seven on a
+refusal. If the caller needs 14 steps for a backup only on refusal,
+21 steps cover the whole choice. [The contract](docs/Purchase.md)
+keeps the outcome and its charge together.
 
-Try the memory example below, then replace a frame decoder on a
-single Wasm page. A lower worst-case price can cost more on one input.
-See the [roadmap](docs/Roadmap.md) for what the experiments settled and
-why we have paused feature development.
+Start with the [research goal](docs/Goal.md) and [roadmap](docs/Roadmap.md).
+The current focus is the information a function must pass to its caller.
+The longer-term goal is to carry that information through optimization
+to assembly and use target feedback to improve decisions.
+
+The prototype checks [closed programs](#when-more-memory-costs-more-steps)
+across memory sizes and compiles [plugins](docs/Plugins.md) that process
+runtime input. Try an allocation retry, then replace a frame decoder
+without changing its client.
 
 ## Try it
 
@@ -142,14 +146,6 @@ In a [trial of eight payment suppliers](experiments/review/suppliers/RESULTS.md)
 three first drafts met the client's budget. All eight final submissions
 did. Only two finals proved matching behavior. Both compiled to the
 reference bytes.
-
-The download checks Lorenz programs. A separate [source-tree
-experiment](experiments/compiler/ceilings/README.md) proved instruction
-ceilings on ten known Wasm binaries compiled from C. In a [frozen test
-on ten outside library functions](experiments/review/outside/RESULTS.md)
-all ten ran. The reader refused eight, so only two could have passed.
-The search found a proof for neither. We stopped pursuing a general
-Wasm deployment tool.
 
 <details>
 <summary>A larger example with host lookups and a retained audit</summary>
@@ -299,10 +295,11 @@ models and [audits the axioms](tests/Audit.lean). Only Lean's standard
 
 ## Why it exists
 
-Lorenz is a research project about code written by AI and reviewed by people. The
-question is whether an author who sees only a library's public contract can
-[predict a budget](docs/Goal.md), and whether a reviewer can check that promise
-without reading the implementation.
+We want resource guarantees to survive composition and implementation
+changes. An author can use AI to write detailed annotations and proofs.
+A reviewer should be able to inspect the public contract and independently
+check what it guarantees. [The model](docs/Model.md) explains the laws
+we use today.
 
 The evidence is early. In [one exercise](trials/03-sampler/runs/opus-5.6/RESULTS.md),
 ten fresh sessions of an AI model saw only a library's interface and the guides.

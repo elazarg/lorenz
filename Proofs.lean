@@ -35,9 +35,6 @@ import Proofs.BookingGate
 import Proofs.BatchSlots
 import Proofs.BatchSwapBudget
 import Proofs.ReceiveInstructions
-import Proofs.CeilingReader
-import Proofs.CeilingExamples
-import Proofs.CeilingPrices
 import Proofs.GatherFrame
 import Proofs.FrequenciesBytes
 import Proofs.FrameLowering

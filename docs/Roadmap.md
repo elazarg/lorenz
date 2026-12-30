@@ -1,148 +1,103 @@
-# What does a budget buy?
+# Research roadmap
 
-**Decision, 30 December 2026.** Keep Lorenz as a working research
-language. Maintain the proofs, compiler, examples and downloads. Freeze
-language expansion and stop developing the separate Wasm instruction
-checker into a general deployment tool. The [outside test](../experiments/review/outside/RESULTS.md)
-fell short on coverage. We found no reason to rewrite the core.
+[The goal](Goal.md) is a compositional language for resource use.
+Work from semantics to contracts to language design, then carry those
+contracts through compilation to assembly. Use programs to challenge
+each step. A failed prediction is a reason to revisit the model.
 
-The strongest result is [exact funding under refusal](Funding.md).
-**If a larger memory grant lets a program start more work, which grants
-still pay for the result I need?** The answer can be several disjoint
-intervals. The practical value depends on who controls the grant and
-what the caller knows.
+## 1. Now — what must a function tell its caller?
 
-## What would change the decision?
+Start with [the worker and its backup](Purchase.md). At the same
+21-step grant, growing a full 12-word log can spend all 21 steps.
+A refused resize requires 19 to be available but spends only seven.
+A caller that needs 14 steps **only on refusal** can afford either
+outcome. Adding the delivery cost to the fallback price would ask
+for 35.
 
-Start with one existing caller, its current implementation and a
-decision it needs to make. Answer these questions before changing
-the language or checker.
+The [existing algebra](../Lorenz/Residual.lean) solves this for a
+fixed path. The [step checker](../Lorenz/StepPricing.lean) already
+uses outcome-specific debit clauses. Determine exactly what information
+these clauses must preserve.
 
-1. **What is known before the call?** Record public lengths, retained
-   state, the possible grants and who chooses them. Prefer a case in
-   which the caller must accept a range of grants and retained data
-   changes what the next call can afford.
-2. **What must survive a refusal?** Specify the output or reply, which
-   effects are already permanent and what the next call inherits. A
-   bound can hold even for a provider that always refuses.
-3. **What does the simplest implementation achieve?** Try a fixed
-   grant, a table, or fuel with deferred publication under the same
-   conditions. Count useful results, discarded work, idle capacity,
-   callbacks and host costs. Include the work of obtaining input facts.
-   Stop if the simpler implementation meets the requirement as well.
+1. Fix the observations. First let the caller see a result and choose
+   a reserve for each result. Hold the possible paths fixed.
+2. Derive the least initial balance that works for every path. Compare
+   providers by whether every funded continuation stays funded.
+3. Remove one field at a time. Prove it redundant or give a distinguishing
+   continuation. Include refunds, repeated results and unreachable results.
+4. Change the assumptions. Let the available storage select a path,
+   then let the returned owner change the next call's storage. Find the
+   smallest case that breaks the preceding rule.
 
-Reopen **language design** when an outside author needs a guarantee the
-simpler approach cannot supply and can use it across a provider change.
-Reopen **Wasm tooling** when an actual host's meter matches the proof
-and a proof changes admission because aborting or deferring effects
-is unacceptable. Until then, defer GPU work, new owner forms, further
-payment variants and new AI author trials. We have no adoption study
-or outside deployment.
+The first deliverable is a Lean statement of the replacement criterion
+with examples showing its limits. Keep [funding a refusal and
+guaranteeing delivery](Funding.md) separate throughout.
 
-## The result worth keeping
+## 2. Next — compose the contracts
 
-For a closed program with a completed profile, [`funding_iff`](../Lorenz/Profile.lean)
-gives necessary and sufficient funding conditions over **every** pool
-at or above a floor. [`least_storage`](../Lorenz/Require.lean) also
-checks goals such as the data delivered and quotas spent. It can rule
-out every possible floor. Try the example in the download.
+Use the same model for a sequence, a choice, a loop and a provider swap.
+For each, predict the result, entry requirement and residual resources
+from interfaces alone. Compare with a linked execution and identify
+each gap. Measure both unnecessary reservation and missing guarantees.
 
-```sh
-./lorenz explore examples/ingest.lor 7
-```
-
-At 50 steps, 7–8 cells work, 9–10 fail, and 11 or more work again.
-The retry succeeds at nine cells and costs extra steps. This is a
-source-level result. [A step](Prices.md) has no fixed duration.
-
-An [experiment with libstdc++](../experiments/review/partition/README.md)
-found an interior peak in move counts on 874 of 1,077 inputs. A Python
-translation of the algorithm supplied each branch price. Lorenz computed
-the intervals. The link to the real C++ implementation is empirical.
-Three things limit the practical claim.
-
-- A host that can withhold scratch can always repeat its old choice.
-  The cheaper endpoint matched the best grant on all 54 larger test
-  inputs. A deliberately constructed [exception](../experiments/review/partition/README.md#after-seeing-the-results-can-the-host-just-pick-an-endpoint)
-  shows why this shortcut sometimes fails.
-- The model knows all the readiness bits. With [only the length](../experiments/review/partition/README.md#can-the-caller-decide-from-length-alone),
-  two different 4,096-record batches rule out every fixed grant under
-  the example's 10,500-move allowance.
-- Scratch is released after each call. For sequential calls with the
-  same capacity a table and addition suffice.
-
-## Why stop the Wasm effort?
-
-The downloadable compiler checks Lorenz programs. The following
-[source-tree experiment](../experiments/compiler/ceilings/README.md)
-asks whether ordinary C compiled to Wasm can get a guest instruction
-budget without changing the source language.
-
-| Evidence | What we learned |
+| Stress case | Question |
 | --- | --- |
-| [First comparison](../experiments/review/ceilings/RESULTS.md) | Two experimental analyses priced all eight C payment policies below Lorenz at all 513 lengths. Both priced only two of four new submissions. A later repair reached four. The primary result missed its threshold. |
-| [Lean proofs on known bytes](../experiments/compiler/ceilings/README.md) | After seeing the programs we proved ceilings for all ten distinct binaries. [WABT replay](../experiments/compiler/ceilings/WABT.md) covered 44 loop back edges. [Wanalyze](../experiments/compiler/ceilings/Wanalyze.md) recovered symbolic costs on all ten, leaving iteration counts to supply. |
-| [Three length formulas](../experiments/compiler/ceilings/Prices.md) | Three hand-derived formulas checked in Lean reduced total reservations by 20.9–25.6% against coarse size classes on the test mixes. This measures reserved capacity. Throughput was unmeasured. |
-| [Shopify runner fixtures](../experiments/compiler/ceilings/Host.md) | All 18 validated, none matched the reader. The target entry and charging rules differ. These are compatibility fixtures from one project. |
-| [Ten outside functions](../experiments/review/outside/RESULTS.md) | The reader refused eight. At most two could pass, and the search proved neither. On 280 test calls the proof policy skipped all, plain fuel completed 128 and a measured estimate completed 132. |
+| [Payment and failover](Purchase.md) | Can the backup spend the refund while the primary keeps its log? |
+| [Repeated appends](OwnerAppend.md) | Does the next call see the right capacity, spare space and retained ownership? |
+| [Closed pools](Funding.md) | Can the contract predict every change of outcome across grants? |
+| [Stable partition](../experiments/review/partition/README.md) | Which promises survive when the caller knows only the length, or can choose less scratch? |
+| [A compiled worker](../experiments/review/batch/README.md) | What survives a policy change when lookups, publication and the retained audit all matter? |
 
-The proof bounds guest work even on a prefix ending in a trap. It
-cannot promise useful completion. The queue kept output private until
-normal return. With no certified entries the fuel stopping rule held
-automatically. The test establishes a coverage limit under ordinary
-compiler settings. It cannot tell us whether restricting the source
-language would be worthwhile.
+Use a simpler calculation as a control. In the partition experiment,
+choosing the cheaper endpoint was optimal on all 54 larger test inputs.
+In a constructed case only an intermediate grant fit. Both results
+matter when deciding which distinctions to keep.
 
-## What survives a provider change?
+## 3. Express the laws in the language
 
-The [warehouse pilot](../experiments/review/booking/RESULTS.md) gave
-eight successful handoffs with little algorithmic variation. After
-seeing the programs we tested all 64 pairings. Comparing published
-prices admitted 12. Checking [the provider's body](Fit.md) admitted
-61, all of which also passed [behavioral matching](PluginReplacement.md#require-identical-behavior-on-every-input).
-The [remaining three](../Proofs/BookingRefusals.lean) really exceed
-the clients' budgets at 24 low-stock bins. Replay the comparison in
-the download with `python3 -B experiments/review/booking/fit.py ./lorenz`.
+Look for a common interface across the cases above. Try to express it
+in [Lean](Lean.md) first. Use generated annotations and proofs freely.
+Keep the client-visible specification short enough to review. Add or
+change syntax when a recurring law needs a direct expression. Replace
+an existing construct if a simpler rule covers its useful cases.
 
-In a [frozen supplier trial](../experiments/review/suppliers/RESULTS.md)
-eight AI sessions each wrote the same policy in Lorenz and C. Every
-final implementation passed the example oracle. Three of eight Lorenz
-first drafts fit the client's budget. All eight finals fit, but only
-two installed with `--fit --same`. Both produced the reference bytes.
-The checker could not prove equivalent offers for the six other
-implementations.
+Test with two implementations that use different algorithms, a caller
+that sees only the public promise and a deliberately faulty supplier.
+In the [previous trial](../experiments/review/suppliers/RESULTS.md),
+three of eight first drafts and all eight finals fit the budget. Only
+two finals proved matching behavior. Both produced the reference bytes.
+A useful improvement would cover genuinely different implementations
+while still rejecting a cheap provider that returns the wrong result.
 
-C used fewer guest instructions on all 48 paired workloads. In 23 of
-48 Lorenz runs the ceiling exceeded ten times the actual work. A
-single input length can describe one payee or 256. There is no
-evidence here that humans can review suppliers faster.
+## 4. Carry information to concrete targets
 
-## Run the retained storage example
+For each lowering step, write down the input facts, their representation
+in the output, the proof that connects them and the optimization they
+enable. Preserve ownership, liveness, loop bounds, result ranges and
+conditions for effects when relevant. Document any weakening.
 
-```sh
-LORENZ=./lorenz node experiments/review/batch/window.mjs
-```
+- **Source to intermediate representation.** Keep the relation between
+  input, path, charge and output available to later passes.
+- **Optimization.** Let a compiler or solver propose an implementation
+  under a target budget. Check the proposal against the source contract.
+  [LLVM](LLVM.md) and [target selection](Compiler.md) are working examples.
+- **Assembly.** Connect physical storage, register use, instruction
+  counts and other target quantities to the carried facts. State the
+  hardware assumptions. The [GPU work](Gpu.md) is an early experiment.
+- **Feedback.** Return a proved source fact or a target-specific
+  constraint to the caller. Preserve its scope. Never use a proposed
+  guarantee as a premise of its own proof.
 
-A [synthetic payment worker](../experiments/review/batch/README.md)
-checks a snapshot and appends a report to a retained audit. With four
-fresh bytes there can be up to two payees. Give the owner 47 steps,
-20 cells and two frames. With two payees it starts a write it cannot
-finish. The [compiled planner](../examples/compiler/batch-window.lorlib)
-offers 19 cells and guarantees a reply before seeing the payload. One
-payee fits. Two get a storage refusal with nine steps returned. With
-66 steps both writes fit. The [composition proof](../Proofs/BatchRespond.lean)
-covers every report size up to the bound.
+The acceptance test is a source program whose propagated information
+changes a concrete target decision. Show the resulting cost, the
+correctness argument and a nearby budget that fails. Continue checking
+the emitted artifacts against source and executing them on independent
+engines. [Verification](Verification.md) records the current boundaries.
 
-The [account](../Proofs/BatchAccount.lean) includes failed queries.
-[Provider selection](../Proofs/BatchChoices.lean) optimizes the certified
-target price within a fixed set. [A metered C worker](../experiments/review/policy-control/README.md)
-matches all four policies on 150 requests. Its table wins on three of
-six workloads. The two-slot Lorenz policy wins on the other three.
+## How to run each investigation
 
-The host still stages messages, answers lookups and implements the
-sink. [Instruction proofs](../Lorenz/Plugin/DirectDispatch.lean) cover
-complete direct word guests with the default publication port. The
-pipeline has [admission proofs](../Lorenz/Plugin/Pipeline/Admission.lean)
-and [lookup checks](../Proofs/AllowanceRowsQueries.lean), with helpers
-still modeled at a higher level. See the [engine comparisons](../experiments/compiler/talos/README.md),
-[verification boundaries](Verification.md) and [prior work](Research.md).
+Write the claim and a way it could fail before tuning the implementation.
+Use a minimal counterexample and a realistic program. Keep the initial
+result, separate later repairs and replay both successes and refusals.
+Distinguish a limitation of the theory from a limitation of the proof
+search or compiler. Update this roadmap when the evidence changes.

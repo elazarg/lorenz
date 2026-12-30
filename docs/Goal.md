@@ -1,81 +1,80 @@
-# What would make Lorenz useful?
+# A compositional language for resource use
 
-Can an unfamiliar author predict a budget from public contracts, then
-keep the same client when a provider changes? A reviewer should be able
-to check the calculation by hand and reproduce a failure. We study AI
-authors. The [observatory pilot](../trials/01-observatory/REPORT.md) and
-[label press pilot](../trials/02-handoff/REPORT.md) each cover one
-first attempt. The second includes cancellation, refusal and a
-[hand calculation](Portable.md) from the generated public interface.
+**A caller should be able to establish what it can accomplish with a
+budget from the contracts of the functions it calls.** It should be able
+to use the result and the remaining resources in the next call, even
+when an allocation or a request was refused.
 
-The [mathematical model](Model.md) connects ownership, peak requirements,
-per-name conservation and the quantifiers in a delivery claim.
-Start with the [sample log](Log.md). Check the cost of admission, then
-ask whether **every** sufficiently large pool delivers the requested
-records. A provider that always refuses can meet an upper bound. Exact
-delivery needs an explicit goal. The [public results](Quotas.md#which-drops-count)
-can be fixed across replacement, even when the client releases each
-array before starting the next call. The linked check can also inspect
-the entire release history.
+Lorenz is a research project in general-purpose programming language
+design. The [roadmap](Roadmap.md) orders the work. The [model](Model.md)
+records what we can already explain.
 
-The [worker example](../experiments/review/batch/README.md) validates a
-binary batch, queries a snapshot and either appends a report or accounts
-for a refusal. The [roadmap](Roadmap.md) records the decision to pause
-feature development. The following commitments describe the prototype.
-We have yet to show that an outside caller would adopt it.
+## What should cross a function boundary?
 
-## Five commitments for 0.1
+Consider a worker with a log and a call credit. It can deliver a message
+or return the unchanged worker. The caller will try a backup only on
+refusal. A single worst-case price may charge for both the expensive
+delivery and the backup, even though they cannot happen together.
 
-1. **One language.** Use the [same rules](Prices.md) to price words,
-   arrays, loans and linear owners. Include the cost of failure, cleanup
-   and the [next call on a suspended owner](Resumption.md).
-2. **Replace providers.** Fix the interface first. Check both providers
-   against it, reject weakened promises, and distinguish [portable
-   admission](Modules.md#portable-admission) from the data each delivers.
-3. **Explain failures.** Identify a failing promise, budget or storage
-   interval and give a reproducible case. Distinguish a charged refusal,
-   insufficient funding and an inconclusive checker run.
-4. **Test the public workflow.** Freeze the tools and guides. Separate
-   design, authorship and scoring. Keep the first prediction and program,
-   then check data, charges and cleanup with a faulty provider as a control.
-5. **Keep evidence replayable.** Pin the toolchain, test against
-   independent models and [audit the proof dependencies](Verification.md).
-   State exactly what is trusted between source text and checked terms.
+A useful contract relates four things.
 
-The current target is checked library code. A Lorenz step carries no claim
-about elapsed time on a machine. The `pre-greenfield` snapshot preserves
-the original trials, pipes, terminals, task slots and hardware studies.
-See the [migration notes](Tour.md#earlier-programs) for the comparison.
+- **Entry.** What must be available to start and finish the call?
+- **Outcome.** What result, effect or refusal can the caller observe?
+- **Transfer.** Which owners, permissions and balances come back in
+  each outcome? What remains live or committed elsewhere?
+- **Continuation.** What can the caller fund next, given what it learned?
 
-## Can a caller delegate a bound?
+The [worker](Purchase.md) and [two-owner append](OwnerAppend.md) are
+running examples. The language should let us state the same law once
+when two examples have the same resource behavior.
 
-The [quota study](../experiments/quotas/REPORT.md) tests a third question.
-Can a client limit a replaceable provider to two calls and recover
-anything left? The [language survey](../experiments/quotas/SURVEY.md)
-compares agent programming, languages for agent authors and resource
-typing. The [guide](Quotas.md) shows the resulting ownership rules.
-These experiments and proofs test the design. The effect on first-time
-authors remains an open empirical question. The
-[two-channel sampler](../trials/03-sampler/README.md) supplies a
-separate public packet, reference solution and scoring procedure
-for that test. One AI model [passed it in ten of ten fresh runs](../trials/03-sampler/runs/opus-5.6/RESULTS.md).
-That is too easy to show where authors go wrong. A [wider study](../trials/04-difficulty/RESULTS.md)
-of 86 tasks and three models does show it for the weakest model. No person has tried either.
+## What does “best possible” mean?
 
-## From a public bill to an executable
+Fix the public inputs, the observations allowed by the interface and
+the class of callers. Compare two descriptions by the questions those
+callers can answer. If dropping a fact changes an answer, exhibit a
+caller that distinguishes the descriptions. If every caller gets the
+same answer, try to prove that the smaller description suffices.
 
-[Comparing Lorenz with Anthropic’s Rattle](Rattle.md) separates the space
-needed for a result from the resources needed to run the program. It
-proposes a compilation experiment using Lorenz’s ingest client.
+For one fixed execution, [peak demand and signed net debit](Model.md#what-must-the-caller-have-available)
+already characterize funding against every future demand. When the
+result determines the next operation, the caller needs to know which
+debit goes with which result. When storage affects control flow, the
+set of possible results may itself depend on the grant. Generalizing
+the fixed-execution result is the central research question.
 
-The [owning frame experiment](../experiments/review/owners/README.md)
-checks a different client from the exported procedure through the
-compiled implementation. It separates the grant for delivery, the cost
-of the implementation, and the host's decision to accept the result.
-[Automatic compilation](Owners.md) now derives the translation from the
-typed procedure for a dense array, including an insertion that grows
-the array and rewrites old words. The same length can give different
-admission decisions. [The frame encoder](Owners.md#retry-a-frame-reservation)
-also compiles directly. One measured pass covers retries without
-changing their source charges. The [comparison](../experiments/review/owners/compare.py)
-checks the result and measures what each implementation does on the same grants.
+Keep three claims distinct. An **exact** contract answers both ways.
+A **safe bound** may turn away work that would fit. An **inconclusive
+check** establishes neither affordability nor impossibility. Record
+where information was lost and why. A provider's promise should state
+whether the guarantee covers every implementation satisfying the
+interface or only the [linked program](Modules.md#portable-admission).
+
+## Who does the proof work?
+
+Assume language models can supply extensive annotations, invariants,
+proofs and candidate optimizations. Let that assumption widen the space
+of designs we try. People still need to understand the public promise,
+including what counts as success. Keep proofs independently checkable,
+measure verification cost and test whether an incorrect implementation
+could still satisfy the specification.
+
+The [author trials](../trials/05-plugins/RESULTS.md) test one way of
+writing programs. The [supplier study](../experiments/review/suppliers/RESULTS.md)
+shows why passing a price check alone leaves the result in doubt.
+Neither sets the limits of the language.
+
+## Where should the information go?
+
+Carry the source contract and its evidence through lowering. At each
+representation, record which quantities remain exact, which have bounds
+and which are still unknown. A target can use those facts to choose an
+implementation and justify tighter claims. A validated fact about the
+source can flow back to callers. A machine-specific cost stays attached
+to its target and assumptions.
+
+The long-term goal extends through assembly. The [LLVM example](LLVM.md)
+already demonstrates one part of the loop. A compiler proposes a
+simplification, the checker proves it implements the original helper,
+and the caller can use a stronger result bound. A source step, a
+machine instruction and elapsed time remain different quantities.

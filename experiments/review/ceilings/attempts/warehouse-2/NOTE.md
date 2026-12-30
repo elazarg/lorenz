@@ -1,3 +1,0 @@
-The function validates the level and every hold, then validates each bin before filtering it. Each shortfall triggers a linear search of the holds. Each order uses two words from the space freed by reading a three-word bin, so forward writes preserve unread bins. A late invalid row can leave partial output in the buffer, which the wrapper discards.
-
-The worst case is 409,600 hold comparisons with constant extra storage. The supplied build passed 17,377 local Node.js checks against a reference using a set of held SKUs. They covered boundary values, duplicate keys, maximum lengths, late invalid fields, malformed lengths, credit and grant handling, publication refusal and 5,000 seeded random cases.

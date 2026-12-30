@@ -10,7 +10,9 @@ part, so say "we did not find this combination", never "first".
 ## Where the evidence led
 
 Update, 30 December 2026. The suggestions below record the original
-review. See the [roadmap](Roadmap.md) for current priorities.
+review. The [goal](Goal.md) and [roadmap](Roadmap.md) set the current
+priorities. Start with composition and preserve the information it
+needs through compilation.
 
 - The [memory example](../README.md#when-more-memory-costs-more-steps)
   now links to the gas comparison. A [library algorithm](../experiments/review/partition/README.md)
@@ -21,13 +23,6 @@ review. See the [roadmap](Roadmap.md) for current priorities.
   and [replayed compiled plugins in Talos](../experiments/compiler/talos/README.md).
   The [supplier trial](../experiments/review/suppliers/RESULTS.md) separated
   price compatibility from behavioral matching.
-- We [ran Wanalyze](../experiments/compiler/ceilings/Wanalyze.md) on
-  the original ten distinct C binaries. After seeing them we proved
-  [fixed bounds](../experiments/compiler/ceilings/README.md) and three
-  [length formulas](../experiments/compiler/ceilings/Prices.md). The
-  [host check](../experiments/compiler/ceilings/Host.md) and [fresh
-  function trial](../experiments/review/outside/RESULTS.md) ended the
-  case for developing a general Wasm admission tool on this evidence.
 
 ## How far to trust this
 
@@ -196,25 +191,6 @@ Chu, Jaffar and Maghareh (LCTES 2016) unroll bounded loops symbolically and hand
 **Suggested action.** Read in full before making any claim about exact peak memory.
 
 I read the abstract and introduction and searched the rest. [Source](https://www.comp.nus.edu.sg/~joxan/papers/LCTES16.pdf)
-
-### Wanalyze already bounds WebAssembly instruction counts
-
-It calls itself the first published tool to bound the worst-case cost of WebAssembly functions. Bounds are conservative, cover one function at a time and are not formally proved. Mechanized proof is listed as future work.
-
-**Suggested action.** Do not claim to be first at static WebAssembly bounds. Compare on proof and on whole programs.
-
-**Project follow-up, 30 December.** We [tested two analyses of our own](../experiments/review/ceilings/RESULTS.md)
-on clang output. The [prefix theorem](../Lorenz/Wasm/Ceiling/Certificate.lean)
-addresses one invocation with arbitrary import results. The
-[worker proof](../Proofs/BatchAccount.lean) separately covers several
-Lorenz modules and a modeled host. We then [ran the public Wanalyze
-executable](../experiments/compiler/ceilings/Wanalyze.md) on the same
-ten distinct binaries. All ten yielded expressions containing symbolic
-loop counts. The build reproduced the upstream bubble-sort expression.
-The remaining comparison is what it takes to turn these expressions
-into trustworthy decisions under [a real host's meter](../experiments/compiler/ceilings/Host.md).
-
-I confirmed the first-tool, upper-bound and future-work statements; one agent read the rest. [Source](https://systemf.epfl.ch/etc/vstte2025/preprints/Bounding%20the%20Execution%20Cost%20of%20WebAssembly%20Functions.pdf)
 
 ### Scheduling theory has the same surprise
 

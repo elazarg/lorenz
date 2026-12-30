@@ -33,11 +33,9 @@ jobs:
           archive="$RUNNER_TEMP/lorenz-check.tar.gz"
           bash tools/bundle.sh "$archive"
           bash tests/archive.sh "$archive" "$GITHUB_SHA"
-      - name: Replay scratch profiles and check Wasm instruction certificates
+      - name: Replay refusal profiles and storage thresholds
         timeout-minutes: 5
-        run: |
-          python3 -B experiments/review/partition/test_profile.py -v
-          python3 -B experiments/compiler/ceilings/test_check.py -v
+        run: python3 -B experiments/review/partition/test_profile.py -v
       - name: Replay warehouse instructions with Talos and WABT
         timeout-minutes: 10
         run: |
