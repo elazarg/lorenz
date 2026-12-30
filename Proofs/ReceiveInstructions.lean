@@ -11,12 +11,6 @@ can use each published ceiling without inspecting the wire contents.
 namespace Lorenz.Library.Receive
 open Plugin Wasm
 
-set_option maxRecDepth 16384 in
-theorem supported : DirectBody.supported original.plan.body = true := by decide +kernel
-
-set_option maxRecDepth 16384 in
-theorem fast_supported : DirectBody.supported replacement.plan.body = true := by decide +kernel
-
 def Executes (bytes : ByteArray) (cap : Bill) (wire : List Word)
     (steps cells frames calls : Word) (mem : Memory.Words) (host : Direct.Host)
     (bill : Bill) : Prop :=
@@ -26,7 +20,6 @@ def Executes (bytes : ByteArray) (cap : Bill) (wire : List Word)
     some (DirectFinish.returned expected,bill.toCost) ∧ bill.Fits cap
 
 theorem Decoder.execute {src bytes cap} {r : Replay src bytes cap} (d : Decoder r)
-    (good : DirectBody.supported r.plan.body = true)
     (wire : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : Direct.Host)
     (len : wire.length < 2^32)
@@ -36,7 +29,7 @@ theorem Decoder.execute {src bytes cap} {r : Replay src bytes cap} (d : Decoder 
   have bound := r.bounded [wire] [] steps cells frames calls d.readers.symm
   have name : r.plan.exportName = "run" := by
     simp [Plan.exportName,r.certificate.readers,d.readers]
-  have both := DirectPlan.execute r.certificate good [wire] [] steps cells frames calls mem host
+  have both := DirectPlan.execute r.certificate [wire] [] steps cells frames calls mem host
     (by simpa [span,sizes] using len) d.readers.symm (by rw [d.params]; rfl) (by
       intro gate i hi
       rw [r.certificate.readers,d.readers] at hi
@@ -59,8 +52,8 @@ theorem both (wire : List Word) (steps cells frames calls : Word)
       (original.bill [wire] [] steps cells frames calls) ∧
     Executes fastBytes fastCap wire steps cells frames calls right host
       (replacement.bill [wire] [] steps cells frames calls) :=
-  ⟨original_ok.execute supported wire steps cells frames calls left host len (fun h => (staged h).1),
-   replacement_ok.execute fast_supported wire steps cells frames calls right host len
+  ⟨original_ok.execute wire steps cells frames calls left host len (fun h => (staged h).1),
+   replacement_ok.execute wire steps cells frames calls right host len
     (fun h => (staged h).2)⟩
 
 end Lorenz.Library.Receive

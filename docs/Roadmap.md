@@ -122,9 +122,11 @@ changes, and what work it takes to establish that guarantee.
    [check direct admission](../Lorenz/Plugin/Prefix.lean) and
    [pipeline admission](../Lorenz/Plugin/Pipeline/Admission.lean).
    A short grant returns before any load, store or import.
-   [Lookup guards](../Proofs/AllowanceRowsQueries.lean) cover individual
-   sites in the payment guest. Connect complete instruction paths to
-   the source and cost proofs. Stop feature work on any mismatch with
+   [Whole functions](../Lorenz/Plugin/DirectDispatch.lean) now have
+   instruction proofs for direct word guests with the default publication
+   port. [Lookup guards](../Proofs/AllowanceRowsQueries.lean) cover individual
+   sites in the payment guest. Its pipeline helpers still use a structured
+   model. Stop feature work on any mismatch with
    the [independent engines](../experiments/compiler/talos/README.md).
 3. **Find a host that needs completion before it starts.** A simpler host
    can read a private snapshot and defer durable effects until the guest

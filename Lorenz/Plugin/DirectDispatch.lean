@@ -2,6 +2,7 @@ import Lorenz.Plugin.DirectFinish
 import Lorenz.Plugin.Prefix
 import Lorenz.Wasm.DirectInvoke
 import Lorenz.Plugin.DirectBody
+import Lorenz.Plugin.DirectSupported
 
 /-!
 # Compose the gate, statement and settlement instruction proofs
@@ -36,7 +37,7 @@ private theorem staged_pass {e : Entry} (c : Prepared e)
   have := r.sink.bounded
   omega
 
-private theorem dispatch {e : Entry} (c : Prepared e) (good : DirectBody.supported c.plan.body = true)
+private theorem dispatch {e : Entry} (c : Prepared e)
     (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : Host)
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
@@ -62,7 +63,7 @@ private theorem dispatch {e : Entry} (c : Prepared e) (good : DirectBody.support
     rw [yes] at valid
     simp only [Memory.dispatch,valid,spent,Prod.mk.injEq,Option.some.injEq] at measured
     obtain ⟨rfl,rfl⟩ := measured
-    have pass := DirectBody.body_run host good rfl spent
+    have pass := DirectBody.body_run host (DirectBody.supported_prepared c) rfl spent
     exact ((lift_run c.plan.pages host first mem).seq pass).seq
       (DirectFinish.code_run c.plan last host fits)
   · rw [ite_eq_right yes] at first
@@ -75,7 +76,6 @@ private theorem dispatch {e : Entry} (c : Prepared e) (good : DirectBody.support
 and a host function. Any recursion fuel at least the measured number of
 instructions suffices, including the per-request or deployment ceiling. -/
 theorem execute {e : Entry} {bytes : ByteArray} (c : Certificate e bytes)
-    (good : DirectBody.supported c.plan.body = true)
     (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : Host)
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
@@ -96,10 +96,10 @@ theorem execute {e : Entry} {bytes : ByteArray} (c : Certificate e bytes)
     omega
   obtain ⟨measured,_⟩ := c.deployed_meter rs args steps cells frames calls mem host len count arity loaded
   simp only [Memory.invokeMeter,c.decoded,Memory.fromWords_start] at measured
-  have same := readPorts_direct c.parsedPorts good
-  have runs := dispatch c.toPrepared good rs args steps cells frames calls mem host
+  have same := readPorts_direct c.parsedPorts
+  have runs := dispatch c.toPrepared rs args steps cells frames calls mem host
     len count arity loaded measured
   rw [Memory.start,initial_env] at runs
-  exact of_runs same.2 n runs enough
+  exact of_runs same n runs enough
 
 end Lorenz.Plugin.DirectPlan

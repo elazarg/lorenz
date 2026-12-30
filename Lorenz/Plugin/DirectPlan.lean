@@ -5,10 +5,8 @@ import Lorenz.Wasm.DirectDecode
 /-!
 # Match the entire executable function
 
-The statement fragment and the byte check are independent conditions.
-The former excludes unsupported operations even when they are unreachable.
-The latter includes the import, signatures, memory, export, all locals
-and instructions through the function's final delimiter.
+The comparison includes the import, signatures, memory, export, all
+locals and instructions through the function's final delimiter.
 -/
 namespace Lorenz.Plugin
 open Wasm Wasm.Direct
@@ -37,19 +35,10 @@ def expected (p : Plan) : Direct.Function :=
     DirectBody.code p p.body p.first ++ DirectFinish.code p⟩
 
 def Matches (p : Plan) (bytes : ByteArray) : Prop :=
-  DirectBody.supported p.body = true ∧
-  (Direct.decode bytes (Packing.words.exportName p)).toOption = some (expected p)
+  (Direct.decode bytes p.exportName).toOption = some (expected p)
 
 instance (p : Plan) (bytes : ByteArray) : Decidable (Matches p bytes) :=
-  inferInstanceAs (Decidable (_ ∧ _))
-
-/-- Every direct word plugin with the standard publication import and
-a supported statement tree undergoes the additional full comparison. -/
-def required (ports : Ports) (k : Packing) (p : Plan) : Prop :=
-  ports = {} ∧ k = .words ∧ DirectBody.supported p.body = true
-
-instance (ports : Ports) (k : Packing) (p : Plan) : Decidable (required ports k p) :=
-  inferInstanceAs (Decidable (_ ∧ _))
+  inferInstanceAs (Decidable (_ = _))
 
 end DirectPlan
 end Lorenz.Plugin

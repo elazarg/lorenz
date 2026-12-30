@@ -16,6 +16,7 @@ inductive Op where
   | const (value : Word)
   | get (i : Nat)
   | set (i : Nat)
+  | tee (i : Nat)
   | eqz
   | bin (op : Bin)
   | select

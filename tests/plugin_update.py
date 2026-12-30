@@ -8,7 +8,7 @@ from plugin_chain import compare, compile_checked as compile_chain
 from plugin_meter import MASK, Module
 from plugin_meter_test import reject
 from plugin_readers import compile_checked, request_ops
-from plugins import EX, NODE, WABT, engine, expect, invoke, report
+from plugins import EX, NODE, WABT, check_instructions, engine, expect, invoke, report
 
 
 HIST = EX / "histogram.lor"
@@ -100,6 +100,7 @@ def guard(tmp):
             assert seen == [(-1, 20)] * hit and r.stores == 5 + hit
     if NODE:
         assert engine(wasm, rows) == replies
+    check_instructions(wasm, bill, rows, replies, meter, pending=True)
     check_bytes(src, wasm)
     print(f"Checked {len(rows)} guarded requests")
 
@@ -139,6 +140,8 @@ plugin sample upto 5 publish with quota(Calls);
                     hits = int(i < 2) + int(i < 3)
                     assert r.sent == result and r.loads == hits and r.stores == 6 + legacy*hits
                     expect(f"ops={r.ops} stack={r.stack} control={r.control}", text)
+            if not flags:
+                check_instructions(wasm, report(built), rows, replies, meter, pending=True)
             if NODE:
                 assert engine(wasm, rows) == replies
     # A load, old-word binding and a forged miss still type-check as Wasm.

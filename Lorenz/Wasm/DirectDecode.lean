@@ -67,6 +67,10 @@ private def body (locals : Nat) : Parser (List Op) := do
     | 0x10 =>
       need ((← unsigned) == 0) "expected the sole publication import"
       code := .call 0 :: code
+    | 0x22 =>
+      let i ← unsigned
+      need (i < locals) "local index outside function"
+      code := .tee i :: code
     | 0x28 | 0x36 =>
       need ((← unsigned) == 2) "expected natural i32 alignment"
       let offset ← unsigned

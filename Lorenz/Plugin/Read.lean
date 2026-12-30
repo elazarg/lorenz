@@ -436,8 +436,8 @@ def checkModule (p : Plan) (entry : Parser Unit) (helpers : List Definition)
 end Binary
 
 /-- Check the entire binary against an independently supplied plan.
-Then independently decode the admission prefix and, in the supported
-word fragment, the whole instruction tree.
+Then independently decode the admission prefix and, for the default
+word ABI, the whole instruction tree.
 Plan well-formedness is a separate obligation of the caller. -/
 def readPorts (ports : Ports) (k : Packing) (p : Plan) (bytes : ByteArray) : Except String Unit :=
   let entry := Binary.gates p *> Binary.runBodyWith k p *> Binary.settlePorts ports k p
@@ -445,7 +445,7 @@ def readPorts (ports : Ports) (k : Packing) (p : Plan) (bytes : ByteArray) : Exc
   | .error err => .error err
   | .ok () =>
     if GateCode.checked p bytes k ports then
-      if DirectPlan.required ports k p → DirectPlan.Matches p bytes then .ok ()
+      if ports = {} ∧ k = .words → DirectPlan.Matches p bytes then .ok ()
       else .error "decoded WebAssembly instructions disagree with the full word plan"
     else .error "decoded WebAssembly instructions disagree with the admission plan"
 
@@ -458,7 +458,7 @@ theorem readPorts_gate {ports : Ports} {k : Packing} {p : Plan} {bytes : ByteArr
   · split at ok <;> first | assumption | contradiction
 
 theorem readPorts_direct {p : Plan} {bytes : ByteArray}
-    (ok : readPorts {} .words p bytes = .ok ()) (good : DirectBody.supported p.body = true) :
+    (ok : readPorts {} .words p bytes = .ok ()) :
     DirectPlan.Matches p bytes := by
   unfold readPorts at ok
   dsimp only at ok
@@ -467,7 +467,7 @@ theorem readPorts_direct {p : Plan} {bytes : ByteArray}
   · split at ok
     · split at ok
       · rename_i checked
-        exact checked ⟨rfl,rfl,good⟩
+        exact checked ⟨rfl,rfl⟩
       · contradiction
     · contradiction
 

@@ -78,15 +78,36 @@ def samples():
             yield (xs, [paid, room, frame, calls], ack), (status, result if status >= 3 else None)
 
 
-def instruction_traces(file, bill, data):
-    requests = "".join(" ".join(map(str, [int(ack), *args, *xs])) + "\n"
-                       for (xs, args, ack), _ in data)
-    p = subprocess.run(["lake", "exe", "lorenzTrace", file, str(bill["ops"])], cwd=ROOT,
+def instruction_traces(file, bill, data, stride=None):
+    def line(case):
+        xs, args, ack = case
+        readers = [xs] if stride is None else xs
+        sizes = list(map(len, readers))
+        params = [sizes[0], *args[:4], *sizes[1:], *args[4:]]
+        blocks = [[i * (stride or 0), *words] for i, words in enumerate(readers)]
+        return "|".join(" ".join(map(str, part)) for part in [[int(ack), *params], *blocks]) + "\n"
+
+    requests = "".join(line(case) for case, _ in data)
+    name = "run" if stride is None else f"run{len(data[0][0][0])}"
+    p = subprocess.run(["lake", "exe", "lorenzTrace", file, name, str(bill["ops"])], cwd=ROOT,
                        text=True, capture_output=True, input=requests, timeout=90)
     assert not p.returncode, (p.stderr, p.stdout[:500])
     rows = [json.loads(line) for line in p.stdout.splitlines()]
     assert len(rows) == len(data)
     return rows
+
+
+def check_instructions(file, bill, rows, replies, meter, *, stride=None, pending=False):
+    """Check a direct word guest against its oracle and the WABT instruction meter."""
+    data = list(zip(rows, replies, strict=True))
+    traces = instruction_traces(file, bill, data, stride)
+    for ((xs, args, ack), reply), result in zip(data, traces, strict=True):
+        assert result[:2] == [reply["status"], reply["sent"]], (result, reply)
+        if meter:
+            sizes = list(map(len, xs)) if stride is not None else [len(xs)]
+            params = [sizes[0], *args[:4], *sizes[1:], *args[4:]]
+            r = meter.run(xs, params, ack, limit=bill["ops"], pending=pending)
+            assert result[2:] == [r.ops, r.stack, r.control], (result, r)
 
 
 def replay(file, bill, data):

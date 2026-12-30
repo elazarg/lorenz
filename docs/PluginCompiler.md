@@ -216,11 +216,12 @@ checks the four ways to deny a request.
 their own admission proof, including the lookup import and shared
 price calculations. Their helper bodies still use the structured model.
 
-For direct word guests with one `lorenz.publish` import the checker
-also compares the [whole instruction tree](../Lorenz/Plugin/DirectPlan.lean)
-on the [supported statement forms](../Lorenz/Plugin/DirectCode.lean).
-These include ordinary reader loops, fixed repetitions, conditional
-exits, emissions and checkpoints. [DirectPlan.execute](../Lorenz/Plugin/DirectDispatch.lean)
+For every certified direct word guest with the default `lorenz.publish`
+port, the checker also compares the [whole instruction tree](../Lorenz/Plugin/DirectPlan.lean).
+The [statement proof](../Lorenz/Plugin/DirectBody.lean) includes
+[indexed reads and updates](../Lorenz/Plugin/DirectIndex.lean),
+[zipped traversals](../Lorenz/Plugin/DirectTraverse.lean) and
+[merges](../Lorenz/Plugin/DirectMerge.lean), even in nested loops. [DirectPlan.execute](../Lorenz/Plugin/DirectDispatch.lean)
 starts the [interpreter](../Lorenz/Wasm/DirectInvoke.lean) from the bytes
 alone, with the ABI arguments, memory, host and a recursion bound. It
 proves the returned status, attempted publication, executed instructions

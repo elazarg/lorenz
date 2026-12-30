@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from plugin_chain import compare, compile_checked as compile_chain
 from plugin_meter import MASK
 from plugin_readers import compile_checked, request_ops
-from plugins import EX, NODE, engine, expect, invoke
+from plugins import EX, NODE, check_instructions, engine, expect, invoke
 
 NESTED = """stream walk(mut array d, array a, array b) steps infer {
   let flip = 0;
@@ -104,6 +104,7 @@ def run(src, tmp, extra=()):
                 check(left, right)
     if NODE:
         assert engine(wasm, rows) == replies
+    check_instructions(wasm, bill, rows, replies, meter, stride=limit)
     if name.startswith("interleave"):
         # Guest costs follow the shorter reader, whichever side runs out first.
         caps = {request_ops(src, wasm, ns, extra) for ns in ([1, 1], [1, 4096], [4096, 1])}

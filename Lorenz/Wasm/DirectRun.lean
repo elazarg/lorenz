@@ -59,6 +59,7 @@ def step (pages : Nat) (host : Host) (r : Runner) : Op → State → Stack → T
   | .const v, m, s => tick m (v::s)
   | .get i, m, s => tick m (m.env i::s)
   | .set i, m, v::s => tick {m with env := store m.env i v} s
+  | .tee i, m, v::s => tick {m with env := store m.env i v} (v::s)
   | .eqz, m, v::s => tick m (truth (v == 0)::s)
   | .bin op, m, b::a::s => do tick m ((← op.apply a b)::s)
   | .select, m, test::b::a::s => tick m ((if test = 0 then b else a)::s)
@@ -246,5 +247,17 @@ theorem Runs.set (pages : Nat) (host : Host) (m : State) (i : Nat) (v : Word) :
     Runs pages host [.set i] m [v]
       (.next {m with env := Wasm.store m.env i v} []) ⟨1,0,0⟩ :=
   Runs.single (Nat.le_refl 1) fun _ _ => rfl
+
+theorem Runs.tee (pages : Nat) (host : Host) (m : State) (i : Nat) (v : Word) :
+    Runs pages host [.tee i] m [v]
+      (.next {m with env := Wasm.store m.env i v} [v]) ⟨1,1,0⟩ :=
+  Runs.single (Nat.le_refl 1) fun _ _ => rfl
+
+theorem Runs.cond_value {test value : Word}
+    (h : Runs pages host (if test = 0 then y else x) m [] (.next t [value]) a) :
+    Runs pages host [.cond true x y] m [test] (.next t [value]) (labelCost [] a) := by
+  refine Runs.single (by simp [labelCost]) fun n hn => ?_
+  rw [step,h n (by simp only [labelCost] at hn; omega)]
+  rfl
 
 end Lorenz.Wasm.Direct

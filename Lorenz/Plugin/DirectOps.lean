@@ -15,6 +15,9 @@ open Wasm Wasm.Direct
 open Memory (Machine)
 open Prefix (combine)
 
+/-- Inside a scan the block and loop labels are already live. -/
+def under (c : Cost) : Cost := {c with control := c.control + 2}
+
 def snapshot (m : Machine) : Direct.State := ⟨m.env,m.mem,none⟩
 
 /-- The statement model uses a pending stop flag. In the instruction
@@ -55,6 +58,14 @@ theorem copy_run (pages : Nat) (host : Host) (m : Machine) (src dst : Nat) :
 
 variable {p : Plan} {a : Memory.Access} {m t : Machine} {e : Expr} {v : Word}
 
+theorem load_at_run {pages base cur j : Nat} (host : Host)
+    (h : Memory.index pages base (m.env cur) = some j) (i : Nat) :
+    Runs pages host (loadAt base cur i) (snapshot m) []
+      (.next (snapshot (m.set i (m.mem j))) []) ⟨5,2,0⟩ := by
+  rw [← index_eq] at h
+  exact ((address_run pages host m cur).seq
+    (Runs.load h host _)).seq (Runs.set _ _ _ i _)
+
 theorem load_run {cur r : Nat} (host : Host) (h : m.load p a r cur = some v) (i : Nat) :
     Runs p.pages host (load p cur r i) (snapshot m) []
       (.next (snapshot (m.set i v)) []) ⟨5,2,0⟩ := by
@@ -65,9 +76,7 @@ theorem load_run {cur r : Nat} (host : Host) (h : m.load p a r cur = some v) (i 
     simp only [idx,bind,Option.bind_some] at h
     split at h
     · cases h
-      rw [← index_eq] at idx
-      exact ((address_run p.pages host m cur).seq
-        (Runs.load idx host _)).seq (Runs.set _ _ _ i _)
+      exact load_at_run (m := m) host idx i
     · contradiction
 
 theorem set_run (pages : Nat) (host : Host) (h : e.eval m.env = some v) (i : Nat) :
@@ -75,6 +84,23 @@ theorem set_run (pages : Nat) (host : Host) (h : e.eval m.env = some v) (i : Nat
       (.next (snapshot (m.set i v)) []) (e.spent m.env).unary := by
   have write := (Runs.expr (m := snapshot m) pages host h []).seq (Runs.set _ _ _ i v)
   simpa [snapshot,Memory.Machine.set,combine,Prefix.pushCost,Cost.unary] using write
+
+theorem store_at_run {cur j : Nat} (host : Host) (h : e.eval m.env = some v)
+    (ok : Memory.index p.pages p.scratch (m.env cur) = some j) :
+    Runs p.pages host (storeAt p cur e) (snapshot m) []
+      (.next (snapshot {m with mem := store m.mem j v}) [])
+      (appendCost (Memory.addressedCost (e.spent m.env)) ⟨1,2,0⟩) := by
+  rw [← index_eq] at ok
+  have value := Runs.expr (m := snapshot m) p.pages host h [m.env cur <<< 2]
+  have write := ((address_run p.pages host m cur).seq value).seq (Runs.store ok host _ v)
+  have fee : combine (combine ⟨3,2,0⟩
+      (Prefix.pushCost (e.spent m.env) [m.env cur <<< 2])) ⟨1,0,0⟩ =
+      appendCost (Memory.addressedCost (e.spent m.env)) ⟨1,2,0⟩ := by
+    simp only [combine,Prefix.pushCost,Memory.addressedCost,appendCost,
+      List.length_cons,List.length_nil,Cost.mk.injEq,true_and,and_true]
+    omega
+  rw [← fee]
+  exact write
 
 theorem emit_run (host : Host) (h : e.eval m.env = some v) (ok : m.emit p a v = some t) :
     Runs p.pages host (emit p e) (snapshot m) [] (.next (snapshot t) [])
@@ -86,51 +112,53 @@ theorem emit_run (host : Host) (h : e.eval m.env = some v) (ok : m.emit p a v = 
     simp only [idx,bind,Option.bind_some] at ok
     split at ok
     · cases ok
-      rw [← index_eq] at idx
-      let n : Machine := {m with mem := store m.mem i v}
-      have value := Runs.expr (m := snapshot m) p.pages host h [m.env p.slots <<< 2]
-      have write := ((address_run p.pages host m p.slots).seq value).seq
-        (Runs.store idx host _ v)
-      have paid := write.seq (inc_run p.pages host n p.slots)
+      have write := store_at_run (p := p) (m := m) (cur := p.slots) host h idx
+      have paid := write.seq (inc_run p.pages host _ p.slots)
       refine ⟨?_,rfl⟩
-      simpa [emit,snapshot,n,combine,Prefix.pushCost,Memory.storeCost,Memory.addressedCost,
-        appendCost,Nat.add_assoc] using paid
+      simpa [emit,combine,Memory.storeCost,appendCost,Nat.add_assoc,Nat.max_assoc]
+        using paid
     · contradiction
 
-/-- The guard is the unsigned test followed by a depth-one branch.
-Its operand is removed before either possible continuation. -/
-theorem guard_run (pages : Nat) (host : Host) (m : Machine) (cur : Nat) (limit : Expr)
-    (test : Bool) (ok : (Expr.bin .ge (.get cur) limit).eval m.env = some (truth test))
-    (spent : (Expr.bin .ge (.get cur) limit).spent m.env = ⟨3,2,0⟩) :
-    Runs pages host (guardCode cur limit) (snapshot m) []
-      (if test then .jump (snapshot m) 1 else .next (snapshot m) []) ⟨4,2,0⟩ := by
-  have value := Runs.expr (m := snapshot m) pages host ok []
-  simp only [snapshot,spent] at value
-  exact value.seq (Runs.brIf _ _ _ 1 test)
+theorem value_run (pages : Nat) (host : Host) (h : e.eval m.env = some v) :
+    Runs pages host (lift (Prefix.expr e)) (snapshot m) []
+      (.next (snapshot m) [v]) (e.spent m.env) := by
+  simpa [snapshot,Prefix.pushCost] using Runs.expr (m := snapshot m) pages host h []
 
-private theorem enter_cost (a b : Cost) :
-    combine (Prefix.pushCost a []) (labelCost [] b) = a.enter b := by
-  simp only [combine,Prefix.pushCost,labelCost,Cost.enter,List.length_nil,Cost.mk.injEq]
+theorem enter_cost (a b : Cost) :
+    combine a (labelCost [] b) = a.enter b := by
+  simp only [combine,labelCost,Cost.enter,List.length_nil,Cost.mk.injEq]
   omega
 
-theorem branch_run {x y : List Op} {fee : Cost} {exit : Nat} {pages : Nat} {host : Host}
-    (ok : e.eval m.env = some v)
+variable {pages : Nat} {host : Host} {test x y : List Op} {cost fee : Cost}
+  {u : Machine} {exit : Nat}
+
+theorem cond_run (h : Runs pages host test (snapshot m) [] (.next (snapshot t) [v]) cost)
+    (arm : Runs pages host (if v = 0 then y else x) (snapshot t) [] (.next (snapshot u) []) fee) :
+    Runs pages host (test ++ [.cond false x y]) (snapshot m) []
+      (.next (snapshot u) []) (cost.enter fee) := by
+  rw [← enter_cost]
+  exact h.seq arm.cond
+
+theorem choose_run (h : Runs pages host test (snapshot m) [] (.next (snapshot t) [v]) cost)
+    (arm : Runs pages host (if v = 0 then y else x) (snapshot t) [] (result u (exit+1)) fee) :
+    Runs pages host (test ++ [.cond false x y]) (snapshot m) []
+      (result u exit) (cost.enter fee) := by
+  cases stop : u.stopped <;> simp only [result,stop,Bool.false_eq_true,ite_false,ite_true] at arm ⊢
+  · exact cond_run h arm
+  · rw [← enter_cost]
+    exact h.seq arm.cond_jump
+
+theorem branch_run (ok : e.eval m.env = some v)
     (arm : Runs pages host (if v = 0 then y else x) (snapshot m) [] (result t (exit+1)) fee) :
     Runs pages host (lift (Prefix.expr e) ++ [.cond false x y]) (snapshot m) []
-      (result t exit) ((e.spent m.env).enter fee) := by
-  have value := Runs.expr (m := snapshot m) pages host ok []
-  rw [← enter_cost]
-  cases stop : t.stopped <;> simp only [result,stop,Bool.false_eq_true,ite_false,ite_true] at arm ⊢
-  · exact value.seq arm.cond
-  · exact value.seq arm.cond_jump
+      (result t exit) ((e.spent m.env).enter fee) :=
+  choose_run (value_run _ _ ok) arm
 
 theorem finish_run (pages : Nat) (host : Host) (p : Plan) (h : e.eval m.env = some v) :
     Runs pages host (finish p e) (snapshot m) [] (.next (snapshot (m.settle p v)) [])
       ((e.spent m.env).enter ⟨2,1,0⟩) ∧ (m.settle p v).stopped = m.stopped := by
-  have value := Runs.expr (m := snapshot m) pages host h []
-  rw [← enter_cost]
   constructor
-  · refine value.seq (Runs.cond ?_)
+  · refine cond_run (value_run (m := m) pages host h) ?_
     unfold Memory.Machine.settle
     by_cases zero : v = 0
     · rw [ite_eq_left zero,ite_eq_left zero]

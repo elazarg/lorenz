@@ -250,7 +250,7 @@ node tools/run.mjs "$out/ingest.wasm" 56 9 2
 | Accepted budgets suffice at every covered memory size | Elapsed time. A step is an abstract unit with a [published price](docs/Prices.md) |
 | Promised data and quota spending hold for the linked program | That a promise says what its author meant |
 | Portable budgets hold for every conforming library | The file loader and command-line formatting |
-| The [plugin checker](docs/PluginCompiler.md#what-the-checker-proves) recognizes the submitted bytes against a plan. A second decoder checks admission and, for [both frame decoders](Proofs/ReceiveInstructions.lean), the complete function. The model proves the outcome, memory accesses and operation ceiling. | Agreement with standard Wasm and the engine, the remaining modeled instruction sequences and the host. [Independent engines](experiments/compiler/talos/README.md) test this boundary. |
+| The [plugin checker](docs/PluginCompiler.md#what-the-checker-proves) recognizes the submitted bytes against a plan. A second decoder checks admission. [Direct word guests](Lorenz/Plugin/DirectDispatch.lean) with the default publication port have a proof for the complete function, including [both frame decoders](Proofs/ReceiveInstructions.lean). The model proves the outcome, memory accesses and operation ceiling. | Agreement with standard Wasm and the engine, the remaining modeled instruction sequences and the host. [Independent engines](experiments/compiler/talos/README.md) test this boundary. |
 
 Every push rebuilds the proofs, runs the examples against independent Python
 models and [audits the axioms](tests/Audit.lean). Only Lean's standard
