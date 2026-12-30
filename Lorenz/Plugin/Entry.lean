@@ -19,8 +19,8 @@ structure Entry where
   limit : Nat
   positive : 0 < provider.readers.length
   returns : provider.returnsWord = true
-  /-- An optional bound on a private result, checked against the linked
-  implementation. Only a handoff to another stage may opt in. -/
+  /-- An optional bound on peak scratch, checked against the linked
+  implementation. Applies both between stages and at publication. -/
   handoff : Option {i : Nat // Stream.Width.ByWord.check provider.readers provider.params
     provider.body i = true} := none
   /-- A scalar limit reserves equal regions. A tuple sets the capacity
@@ -165,11 +165,11 @@ theorem pass_priced :
 /-- The scalar bound covers the peak even if a checkpoint discards
 the writes or validation fails. If the argument is absent, only the
 unconditional bound applies. -/
-theorem handoff_priced :
-    let r := e.provider.pass rs (args.take e.provider.params.length)
+theorem local_priced :
+    let r := e.provider.pass rs args
     r.2.Le (.tick (e.provider.costAt (sizes rs))) ∧
       r.1.sink.high ≤ e.handoffWidth (sizes rs) args := by
-  obtain ⟨work,room⟩ := e.pass_priced rs (args.take e.provider.params.length)
+  obtain ⟨work,room⟩ := e.pass_priced rs args
   refine ⟨work,?_⟩
   unfold Entry.handoffWidth
   split
@@ -178,12 +178,26 @@ theorem handoff_priced :
     refine Nat.le_min.mpr ⟨room,?_⟩
     obtain ⟨i,idx,get⟩ := Option.bind_eq_some_iff.mp hit
     obtain ⟨key,_,rfl⟩ := Option.map_eq_some_iff.mp idx
-    have param := Stream.Width.ByWord.index key.property
     have arg := (List.getElem?_eq_some_iff.mp get).choose
-    have peak := Stream.Width.ByWord.pass key.property rs (args.take e.provider.params.length)
-      (by rw [List.length_take]; exact Nat.lt_min.mpr ⟨param,arg⟩)
-    rw [List.getElem?_take_of_lt param,get] at peak
+    have peak := Stream.Width.ByWord.pass key.property rs args arg
+    rw [get] at peak
     exact peak
+
+/-- An intermediate stage consumes its own word arguments only. -/
+theorem handoff_priced :
+    let r := e.provider.pass rs (args.take e.provider.params.length)
+    r.2.Le (.tick (e.provider.costAt (sizes rs))) ∧
+      r.1.sink.high ≤ e.handoffWidth (sizes rs) args := by
+  have price := e.local_priced rs (args.take e.provider.params.length)
+  unfold Entry.handoffWidth at price ⊢
+  cases idx : e.wordIndex with
+  | none => rw [idx] at price; exact price
+  | some i =>
+    rw [idx] at price
+    obtain ⟨key,_,rfl⟩ := Option.map_eq_some_iff.mp idx
+    simp only [Option.bind_some,List.getElem?_take_of_lt
+      (Stream.Width.ByWord.index key.property)] at price
+    exact price
 
 theorem handoffWidth_empty (ns : List Nat) :
     e.handoffWidth ns [] = e.provider.widthAt ns := by

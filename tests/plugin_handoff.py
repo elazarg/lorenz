@@ -98,7 +98,7 @@ def providers(tmp):
         client.write_text(CLIENT.replace("arg(1)", change))
         expect(why, invoke("check", client, reject=True))
     client.write_text(CLIENT.replace("accept 1 publish", "accept 1 width <= arg(0) publish"))
-    expect("requires a following stage", invoke("check", client, reject=True))
+    expect("'echo' has no word argument", invoke("check", client, reject=True))
 
 
 def application(src):

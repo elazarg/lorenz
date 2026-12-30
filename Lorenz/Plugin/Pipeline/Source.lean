@@ -47,11 +47,12 @@ private def parseStages (root : Modules.Project) : Except String {c : Pipeline /
 
 end Pipeline
 
-/-- Keep the direct entry for a single stage, including its existing ABI. -/
+/-- Ordinary single stages keep the direct ABI. A word-dependent
+reservation uses the pipeline gate, even for one stage. -/
 def parseProgram (root : Modules.Project) : Except String (Entry ⊕ Pipeline) := do
   let p ← Pipeline.parseStages root
   match p.val with
-  | .last e => return .inl e
+  | .last e => if e.wordIndex.isSome then return .inr (.last e) else return .inl e
   | .more e t => return .inr (.more e t)
 
 theorem parseProgram_sized {root : Modules.Project} {c : Pipeline}
@@ -62,14 +63,15 @@ theorem parseProgram_sized {root : Modules.Project} {c : Pipeline}
   | ok p =>
     obtain ⟨p,sized⟩ := p
     rw [hp] at h
-    cases p <;> cases h
-    exact sized
+    cases p with
+    | last => dsimp only at h; split at h <;> cases h; exact sized
+    | more => cases h; exact sized
 
 namespace Pipeline
 open Modules.Replacement
 
 def parse (root : Modules.Project) : Except String Pipeline := do
-  let .inr c ← parseProgram root | throw (root.site.report root.tail "expected a multi-stage plugin")
+  let .inr c ← parseProgram root | throw (root.site.report root.tail "expected a pipeline or an argument-dependent width")
   return c
 
 theorem parse_sized {root : Modules.Project} {c : Pipeline} (h : parse root = .ok c) : c.Sized := by
@@ -82,10 +84,10 @@ theorem parse_sized {root : Modules.Project} {c : Pipeline} (h : parse root = .o
     exact parseProgram_sized eq
 
 /-- Compare each stage's signature and prices, including the word position
-used to cap each handoff. The final stage has no handoff. A lower width
+used to cap each stage. A lower width
 can lower the next stage's reservation, so compare only external capacities. -/
 private def fits : Pipeline → Pipeline → Bool
-  | .last e, .last f => streamFits e.provider f.provider
+  | .last e, .last f => e.wordIndex == f.wordIndex && streamFits e.provider f.provider
   | .more e a, .more f b =>
     e.wordIndex == f.wordIndex && (streamFits e.provider f.provider && fits a b)
   | _, _ => false
@@ -108,11 +110,12 @@ private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
     cases b with
     | more => contradiction
     | last f =>
+      obtain ⟨index,h⟩ := Bool.and_eq_true_iff.mp h
       have sig := (streamFits_sound h).1
       refine ⟨congrArg Signature.readers sig,congrArg Signature.words sig,rfl,?_⟩
       intro ns args
       obtain ⟨time,room⟩ := streamFitsAt_sound h ns
-      exact ⟨time,Scratch.single_mono room⟩
+      exact ⟨time,Scratch.single_mono (handoff_le (e := e) (f := f) (eq_of_beq index) room args)⟩
   | more e a ih =>
     cases b with
     | last => contradiction

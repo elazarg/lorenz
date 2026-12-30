@@ -79,10 +79,10 @@ private def price (e : Host) (ns : List Nat) (args : List Word) :=
 
 private def stage (e : Entry) :=
   let f := e.provider
-  let handoff := e.wordIndex.map (fun i => s!" handoff<=arg({i})") |>.getD ""
+  let narrow := e.wordIndex.map (fun i => s!" width<=arg({i})") |>.getD ""
   let key := if f.stepRates.isSome && f.widthRates.isSome then "" else " n=max(lengths)"
   s!"{f.name} lengths=({String.intercalate "," f.readers}) words=({String.intercalate "," f.params}) " ++
-    s!"pass_steps<={f.formula} width<={f.widthFormula}{key}{handoff}"
+    s!"pass_steps<={f.formula} width<={f.widthFormula}{key}{narrow}"
 
 private def summary : Entry ⊕ Pipeline → String
   | .inl e => single e
@@ -124,7 +124,10 @@ private def select (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List
   | .inr c =>
     let a ← Pipeline.select c req ns ops input extra priced
     let m := a.checked.image
-    let layout := s!"scratch_offset={4 * m.last.scratch} intermediate_offset={csv (offsets m.route)}"
+    let extra := match offsets m.route with
+      | [] => ""
+      | xs => s!" intermediate_offset={csv xs}"
+    let layout := s!"scratch_offset={4 * m.last.scratch}{extra}"
     return ⟨m.gate, m.saves, m.tally, a.bytes, a.bill, (fun sizes => a.opsAt sizes priced), layout ++ " guest_frames=2"⟩
 
 private def status : Nat → String
@@ -407,7 +410,7 @@ def target (root : Modules.Project) (opt : Wasm.Command.Options)
   let values := opt.invocation.bind (·.words)
   let json := opt.invocation.any (·.json)
   if json && e.usesWords && values.isNone then
-    throw "--quote-json requires --words when an argument bounds a handoff"
+    throw "--quote-json requires --words when an argument bounds scratch"
   let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths values
   let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
   if json then return ⟨quoteJson client a ns values,a.bytes⟩

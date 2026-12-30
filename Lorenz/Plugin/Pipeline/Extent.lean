@@ -107,7 +107,7 @@ theorem amounts_le (args : List Scalar.Word) {ns : List Nat} (sized : c.Sized) (
     (c.amounts ns args).2.peak ≤ c.lanes.1 + c.lanes.2 := by
   induction c generalizing ns args with
   | last e =>
-    have h := Caps.width_le e.provider valid
+    have h := Nat.le_trans (e.handoffWidth_le ns args) (Caps.width_le e.provider valid)
     exact ⟨Nat.add_le_add_right (Caps.cost_le e.provider valid) _,h,h⟩
   | more e t ih =>
     have head := prefix_le sized valid

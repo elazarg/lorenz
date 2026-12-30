@@ -97,7 +97,7 @@ private theorem priced :
       p.work.steps.peak ≤ a.1 + 2 * c.stages ∧ p.scratch.Le a.2 := by
   induction c generalizing rs args with
   | last e =>
-    obtain ⟨work,room⟩ := e.pass_priced rs args
+    obtain ⟨work,room⟩ := e.local_priced rs args
     simp only [passes,charge_pass,stages,amounts]
     exact ⟨rfl,Nat.add_le_add_right work.1.1 2,Scratch.single_mono room⟩
   | more e t ih =>

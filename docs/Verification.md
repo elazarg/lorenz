@@ -214,10 +214,14 @@ bound still sizes the module. [`streamFitsAt_sound`](../Lorenz/Replace.lean)
 checks both bills across replacements. [`Entry.covers_sound`](../Lorenz/Plugin/Source.lean)
 then preserves admission, including for empty readers.
 
-For several stages, [`ByWord.pass`](../Lorenz/Stream/BySize.lean)
-checks a second scratch bound using one of the producer's scalar
-arguments. [`Entry.handoff_priced`](../Lorenz/Plugin/Entry.lean)
-intersects that bound with the usual width, including discarded writes.
+At any stage, [`ByWord.pass`](../Lorenz/Stream/BySize.lean) checks a
+second scratch bound using one local scalar argument.
+[`Entry.local_priced`](../Lorenz/Plugin/Entry.lean) intersects that
+bound with the usual width, including discarded writes.
+`Entry.handoff_priced` projects it to the producer's arguments before
+advancing to the next stage. [`Alarms.execute`](../Proofs/Alarms.lean)
+connects the final-stage gate and packet size to the submitted bytes,
+including attempted publications and writes on invalid paths.
 [`Pipeline.admitted_universal`](../Lorenz/Plugin/Pipeline/Mono.lean)
 proves that a length-only grant suffices for all argument values.
 [`Prepared.priced`](../Lorenz/Plugin/Pipeline/Gate.lean) identifies

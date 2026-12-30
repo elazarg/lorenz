@@ -836,8 +836,8 @@ to the deployment ceiling. The [proof for these bytes](../Proofs/CountTopK.lean)
 shows that the two clients agree exactly when they make the same
 admission decision.
 
-Write `width <= arg(i)` immediately before `then`. Count only the
-producer's word arguments, starting at zero. This position stays
+Write `width <= arg(i)` immediately before `then` or `publish`. Count
+only this stage’s word arguments, starting at zero. This position stays
 fixed if a replacement renames a parameter. The replacement must
 prove the same claim. The checker currently recognizes bounded
 countdowns such as `repeat min(k,512)` with at most one emission
@@ -856,6 +856,36 @@ win=examples/plugins/window.lor
 At the command line, pass every word in stage order to `--words`.
 Omitting it gives an upper bound for all words. A grant smaller than
 that bound may still succeed.
+
+### Limit the size of a reply
+
+The [alarm report](../examples/plugins/alarms.lor) takes readings, a
+threshold and a packet allowance. It publishes a zero followed by the
+zero-based positions of readings at or above the threshold. If those
+positions would overflow the allowance it sends a one and the count
+instead. Fewer than two slots invalidate the request. A host refusal
+spends a credit and ends the attempt.
+
+```sh
+alarm=examples/plugins/alarms.lor
+"$l" compile "$alarm" "$dir/alarm.wasm" --pages 1
+"$l" certify "$alarm" "$dir/alarm.wasm" --lengths 16128 --words 10,64 --quote-json
+node tools/plugin.mjs "$dir/alarm.wasm" 10,3,14,2,10 4019 9 1 1 10 4
+node tools/plugin.mjs "$dir/alarm.wasm" 10,3,14,2,10 4019 7 1 1 10 2
+```
+
+The same module sends `[0,0,2,4]` with four slots and `[1,3]` with two.
+With `n` readings and `r` slots, the gate reserves `29*n + 3874` steps,
+`n + min(r,256)` cells and one source frame. At 16,128 readings and
+64 slots it asks for 16,192 cells. With one fewer cell, even the short
+report is denied before any sample is read. To ask for the summary in
+less space, set a smaller allowance before invoking the guest.
+
+The one-page layout reserves the full 256-word buffer. A final
+`width <= arg(1)` narrows the source charge. Even with one stage,
+an argument-dependent width uses a wrapper and a private helper,
+so allow two guest frames. [The proof](../Proofs/Alarms.lean) covers
+the exact output and the peak scratch used by the checked bytes.
 
 ### Pass sensor readings through six stages
 

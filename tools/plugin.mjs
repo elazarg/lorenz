@@ -197,7 +197,7 @@ function preflight(bytes, readers, arity, output) {
   // The two groups share one sequence of fresh slots. A direct entry
   // has no assignments and may read the precomputed reader maximum.
   const shared = stages ? locals - (readers === 1 ? 1 : 2) : 0
-  require(stages !== 1 && shared >= 0 && 4 * shared <= end - pos)
+  require(shared >= 0 && 4 * shared <= end - pos)
   let slots = stages ? arity : arity + locals
   const stop = slots + shared
   for (const grant of [1, 2]) {

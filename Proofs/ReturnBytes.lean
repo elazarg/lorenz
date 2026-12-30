@@ -109,11 +109,7 @@ theorem shape (fast once : Bool) :
   dsimp only
   cases fast <;> cases once <;> kernel_rfl
 
-theorem uncapped (fast once : Bool) :
-    (FramedPayout.chain fast once).last.wordIndex = none := by
-  obtain ⟨_,_,_,last,_⟩ := FramedPayout.signature fast once
-  rw [last]
-  cases once <;> kernel_rfl
+theorem uncapped : encoder.wordIndex = none := rfl
 
 theorem rates (n : Nat) :
     encoder.provider.costAt [n] = 10*n+11 ∧

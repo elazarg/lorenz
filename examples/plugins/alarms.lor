@@ -1,0 +1,33 @@
+// A packet can hold at most 256 words. Send [0, ...positions] when it fits.
+// Otherwise send [1, count]. A packet smaller than two words is invalid.
+stream alarms(mut array out, array samples, word floor, word slots) returns word
+    steps infer {
+  let limit = min(slots, 256);
+  let count = 0;
+  for x in samples {
+    if x >= floor { set count = count + 1; }
+  }
+  let overflow = count >= limit;
+  let i = 0;
+  repeat min(slots, 256) {
+    if i == 0 { emit out overflow; }
+    else if overflow { emit out count; break; }
+    else if i <= count { emit out 0; }
+    else { break; }
+    set i = i + 1;
+  }
+  if overflow == 0 {
+    set i = 0;
+    let pos = 1;
+    let hit = 0;
+    for x in samples {
+      if x >= floor {
+        update out[pos] as old = i into hit;
+        set pos = pos + 1;
+      }
+      set i = i + 1;
+    }
+  }
+  return limit >= 2;
+}
+plugin alarms upto (16128) width <= arg(1) publish with quota(Calls);

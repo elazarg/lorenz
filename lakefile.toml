@@ -299,3 +299,12 @@ path = "examples/plugins/frequencies-scan.lor"
 name = "FrequencySources"
 roots = ["Proofs.FrequenciesReplay"]
 needs = ["frequencyClient", "rescanClient"]
+
+[[input_file]]
+name = "alarmsClient"
+path = "examples/plugins/alarms.lor"
+
+[[lean_lib]]
+name = "AlarmSources"
+roots = ["Proofs.AlarmsBytes"]
+needs = ["alarmsClient"]

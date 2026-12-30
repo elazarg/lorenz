@@ -404,8 +404,8 @@ class Module:
             raise ValueError("expected plugin function and memory exports")
         exports.remove('(export "memory" (memory 0))')
         entry = re.fullmatch(r'\(export "run([1-9][0-9]*)?" \(func 1\)\)', exports.pop())
-        if self.chain and len(funcs) < 3:
-            raise ValueError("expected at least two private helpers")
+        if self.chain and len(funcs) < 2:
+            raise ValueError("expected a private helper")
         results = [1] + [2] * (len(funcs)-2) + [1] if self.chain else [1]
         if (imports != ["(type (func (param i32 i32) (result i32)))"] or
                 [f.results for f in funcs] != results or not self.pages or not entry or entry[1] == "1"):

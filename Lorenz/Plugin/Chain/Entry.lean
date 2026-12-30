@@ -17,6 +17,7 @@ structure Chain where
   extent : (Pipeline.more first (.last last)).Sized
   /-- This two-pass view prices the intermediate from reader lengths alone. -/
   plain : first.wordIndex = none
+  terminal : last.wordIndex = none
 
 namespace Chain
 

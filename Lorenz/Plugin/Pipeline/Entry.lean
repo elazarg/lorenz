@@ -60,7 +60,7 @@ def Sized : Pipeline → Prop
 
 /-- Sum the pass costs. Reserve the largest live pair of scratch buffers. -/
 def amounts : Pipeline → List Nat → List Word → Nat × Scratch
-  | .last e, ns, _ => (e.provider.costAt ns, .single (e.provider.widthAt ns))
+  | .last e, ns, args => (e.provider.costAt ns, .single (e.handoffWidth ns args))
   | .more e t, ns, args =>
     let left := ns.take e.provider.readers.length
     let width := e.handoffWidth left args

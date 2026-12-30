@@ -133,7 +133,7 @@ private def predicate (f : Stream.Func) : Parser Stream.Func := do
   let some g := applyPredicate f e | throw s!"invalid 'accept' for '{f.name}' ({scope})"
   return g.val
 
-/-- A client can ask for a second width proof at a private handoff.
+/-- A client can ask for a second width proof on any stage.
 Word positions are local to the producer, independent of its chosen
 formal names. The ordinary width still bounds the physical layout. -/
 private def narrow (f : Stream.Func) :
@@ -144,8 +144,6 @@ private def narrow (f : Stream.Func) :
   expect "("
   let some i := decimal? (← pop) | throw "expected the position of a word argument"
   expect ")"
-  unless (← get).head? == some "then" do
-    throw "width <= arg(i) requires a following stage"
   unless i < f.params.length do
     throw s!"'{f.name}' has no word argument at position {i}"
   if h : Stream.Width.ByWord.check f.readers f.params f.body i then
@@ -228,6 +226,7 @@ end Syntax
 def parse (root : Modules.Project) : Except String Entry :=
   Syntax.read root fun e => do
     if (← get).head? == some "then" then throw "expected a single stream plugin, found a chain"
+    if e.wordIndex.isSome then throw "use Pipeline for an argument-dependent width"
     Syntax.checkArity e.caps e.provider.readers.length
     return e
 

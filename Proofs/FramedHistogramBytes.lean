@@ -112,7 +112,8 @@ theorem signature :
   simp only [← Prod.mk.injEq]
   kernel_rfl
 
-theorem uncapped : decoder.wordIndex = none ∧ counter.wordIndex = none := by
+theorem uncapped : decoder.wordIndex = none ∧ counter.wordIndex = none ∧
+    encoder.wordIndex = none := by
   simp only [← Prod.mk.injEq]
   kernel_rfl
 

@@ -51,7 +51,7 @@ theorem amounts_mono (c : Pipeline) (ns : List Nat) (args : List Word) {m n : Na
     (c.amounts (m :: ns) args).2.Le (c.amounts (n :: ns) args).2 := by
   induction c generalizing ns args m n with
   | last e =>
-    exact ⟨e.provider.costAt_cons_mono ns h, Scratch.single_mono (e.provider.widthAt_cons_mono ns h)⟩
+    exact ⟨e.provider.costAt_cons_mono ns h, Scratch.single_mono (e.handoffWidth_mono args (e.provider.widthAt_cons_mono ns h))⟩
   | more e t ih =>
     obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
     simp only [amounts,eq,List.take_succ_cons,List.drop_succ_cons]
@@ -67,7 +67,8 @@ theorem amounts_universal (c : Pipeline) (ns : List Nat) (args : List Word) :
     (c.amounts ns args).2.Le (c.amounts ns []).2 := by
   induction c generalizing ns args with
   | last e =>
-    exact ⟨Nat.le_refl _,Scratch.single_mono (Nat.le_refl _)⟩
+    simp only [amounts, e.handoffWidth_empty]
+    exact ⟨Nat.le_refl _,Scratch.single_mono (e.handoffWidth_le ns args)⟩
   | more e t ih =>
     let left := ns.take e.provider.readers.length
     let right := ns.drop e.provider.readers.length

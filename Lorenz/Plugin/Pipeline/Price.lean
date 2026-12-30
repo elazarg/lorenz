@@ -271,20 +271,20 @@ case keep the live pair and compare it at run time. -/
 private def grows (e : Entry) := e.wordIndex.isNone && growsWidth e.provider
 
 private theorem grows_ok {e : Entry} (ok : grows e = true) (w : Nat) (ns : List Nat) :
-    w ≤ e.provider.widthAt (w :: ns) ∧ ∀ args, w ≤ e.handoffWidth (w :: ns) args := by
+    ∀ args, w ≤ e.handoffWidth (w :: ns) args := by
   obtain ⟨key,width⟩ := Bool.and_eq_true_iff.mp ok
   have le := growsWidth_ok width w ns
-  refine ⟨le,fun args => ?_⟩
+  intro args
   simpa [Entry.handoffWidth,Option.isNone_iff_eq_none.mp key] using le
 
 private theorem first_grows {c : Pipeline} (ok : grows c.first = true)
     (w : Nat) (ns : List Nat) (args : List Word) : w ≤ (c.amounts (w :: ns) args).2.first := by
   cases c with
-  | last e => exact (grows_ok (e := e) ok w ns).1
+  | last e => exact grows_ok (e := e) ok w ns args
   | more e t =>
     obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
     simp only [amounts,eq,List.take_succ_cons,Scratch.prepend]
-    exact (grows_ok (e := e) ok w (ns.take k)).2 args
+    exact grows_ok (e := e) ok w (ns.take k) args
 
 private theorem dominated {e : Entry} {t : Pipeline}
     (ok : (grows e && grows t.first) = true) (w : Nat) (ns : List Nat) (args : List Word) :
@@ -292,7 +292,7 @@ private theorem dominated {e : Entry} {t : Pipeline}
   obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp ok
   obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
   simp only [amounts,eq,List.take_succ_cons,List.drop_succ_cons,Scratch.prepend]
-  exact Nat.le_trans (Nat.add_le_add ((grows_ok left w (ns.take k)).2 args)
+  exact Nat.le_trans (Nat.add_le_add (grows_ok left w (ns.take k) args)
     (first_grows (c := t) right _ (ns.drop k) _)) (Nat.le_max_left ..)
 
 /-- The last pair covers the final width. Check retained pairs before
@@ -407,9 +407,10 @@ private structure Fees where
 The inline variant has the same schedule with no assignments.
 Each check sees only the arguments and earlier assignments. -/
 private def accumulate (share : Bool) : Pipeline → Nat → List Expr → Nat → Option Fees
-  | .last e, slots, xs, _ => do
+  | .last e, slots, xs, base => do
     let a ← stage slots xs e.provider
-    return ⟨[],a.1,a.2,[a.2]⟩
+    let width ← handoff slots base e a.2
+    return ⟨[],a.1,width,[width]⟩
   | .more e t, slots, xs, base => do
     let cut := e.provider.readers.length
     let a ← stage slots (xs.take cut) e.provider
@@ -436,9 +437,12 @@ private theorem accumulate_ok (p : Plan) {w slots share} (c : Pipeline) {xs vs b
   induction c generalizing w slots xs vs base args fee with
   | last e =>
     simp only [accumulate,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
-    obtain ⟨⟨time,width⟩,pass,rfl⟩ := ok
+    obtain ⟨⟨time,raw⟩,pass,width,cap,rfl⟩ := ok
     refine Builds.nil (inputs.map fun v given => ?_)
-    obtain ⟨work,space⟩ := stage_ok p given.1 arity pass
+    obtain ⟨work,ceiling⟩ := stage_ok p given.1 arity pass
+    have room : e.maxWidth < 2^32 := capacity
+    have space := handoff_ok given.2 (Nat.le_of_eq count.symm) ceiling
+      (Nat.lt_of_le_of_lt (Caps.width_le e.provider valid) room) cap
     exact ⟨work,space,Peaks.single (Nat.lt_of_le_of_lt
       ((last e).amounts_le args sized valid).2.2 capacity) space⟩
   | more e t ih =>

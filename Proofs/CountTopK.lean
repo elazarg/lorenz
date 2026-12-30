@@ -30,7 +30,7 @@ theorem price (n : Nat) (p : Word) :
   have width : TopK.chain.first.provider.widthAt [n] = min n 512 := by omega
   rw [shape]
   simp [Pipeline.quote, Pipeline.amounts, Pipeline.stages, Pipeline.Scratch.two,
-    Entry.handoffWidth, provider, index, cut, width, stepsFor, candidates]
+    Entry.handoffWidth, provider, index, TopK.chain.terminal, cut, width, stepsFor, candidates]
   simp [candidates] at last
   constructor <;> omega
 

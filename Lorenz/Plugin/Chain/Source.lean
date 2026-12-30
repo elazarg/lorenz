@@ -9,8 +9,9 @@ def parse (root : Modules.Project) : Except String Chain :=
   match h : Pipeline.parse root with
   | .error why => .error why
   | .ok (.more a (.last b)) =>
-    if plain : a.wordIndex = none then .ok ⟨a,b,Pipeline.parse_sized h,plain⟩
-    else .error (root.site.report root.tail "use Pipeline for a handoff capped by a word")
+    if plain : a.wordIndex = none ∧ b.wordIndex = none then
+      .ok ⟨a,b,Pipeline.parse_sized h,plain.1,plain.2⟩
+    else .error (root.site.report root.tail "use Pipeline for an argument-dependent width")
   | .ok _ => .error (root.site.report root.tail "expected a two-stage plugin")
 
 end Lorenz.Plugin.Chain
