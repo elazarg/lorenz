@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Replay
+import Lorenz.Plugin.Publication
 import Lorenz.Plugin.MemoryMeter
 import Lorenz.Plugin.Locals
 import Lorenz.Plugin.Relink

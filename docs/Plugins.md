@@ -421,6 +421,17 @@ It need not preserve denial, validation or the payload. The
 [framing proof](../Proofs/Frames.lean) separately establishes equal
 results for these two bodies, including invalid inputs.
 
+For a given input and arguments there is an exact test at the source
+level. Run both providers with one credit and an accepting host at the
+original client's quote. Repeat at the replacement's quote if it differs.
+If status and attempted payload match in both comparisons, they match at
+**every** source budget, credit count and host reply for this input.
+[The proof](../Lorenz/Plugin/Publication.lean) uses the fact that the
+probe distinguishes budget denial, invalid input and every valid payload,
+including an empty one. It covers neither other inputs nor scratch contents.
+Use a simulated host for the probes. Quotes outside the i32 range require
+the source model.
+
 | Decoder | Bytes | Worst ops up to 4,096 words | Ops on the six-word sample | Peak control depth |
 | --- | ---: | ---: | ---: | ---: |
 | Original | 307 | 135,215 | 203 | 5 |
