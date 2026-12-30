@@ -13,8 +13,9 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.p
 ```
 
 Only the last command is needed for another replay. Append `--lookup-only`
-for the 108 typed lookup calls, `--ports-only` for the 84 named-port
-calls without lookup, `--packed-only` for the 42 single-port packed calls,
+for the 108 typed lookup calls, `--ports-only` for 84 named-port
+calls, `--packed-only` for the 42 single-port packed calls,
+`--byte-input-only` for the 84 calls with byte readers and word output,
 `--owners-only` for the 426 single-owner calls or `--extend-only` for the
 352 two-owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
@@ -125,6 +126,36 @@ at addresses 65,532 through 65,535 and reach the certified ceiling
 of 154 operations in both modes. The seven calls per build also
 check credit, refusal, each short grant and excess length on the
 smaller reader.
+
+## Byte input and word output
+
+`--byte-input` reserves one byte per reader element and rounds the end
+of all reservations up to a multiple of four. Scratch loads, stores and
+publication use little-endian 32-bit words. The host receives a byte
+offset and a word count. All three examples fit one 64 KiB page.
+
+| Request | Calls per build | Steps / cells | Loads / stores | Baseline ops / ceiling | Selected ops / ceiling |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Decode](../../../examples/plugins/unvarint.lor), 10 bytes | 15 | 433 / 20 | 10 / 4 | 585 / 639 | 575 / 629 |
+| [Histogram](../../../examples/plugins/byte-histogram.lor), 259 bytes | 10 | 3,886 / 515 | 518 / 515 | 15,280 / 15,280 | 14,762 / 14,762 |
+| [Interleave](../../../examples/plugins/interleave-lengths.lor), two attempts | 17 | 21 / 9 | 4 / 4 | 162 / 162 | 162 / 162 |
+
+The decoder writes `[0,1,624485,4294967295]` at byte 13,104. It rejects
+truncated, overlong and overflowing groups, leaving completed words
+private. The histogram zeroes 256 bins at byte 64,512 and counts 257
+occurrences of key 255 in the last word of the page. Each update reads
+the live pending word and writes it back at the same address. For
+both clients a full input one step short and an input one byte over
+capacity return before any memory access. Full successful scans exceed
+the Talos step cap.
+
+The interleaver fixture uses capacities `(65515,2)` and ports `local`
+and `mirror`. It reads bytes 0, 65,515, 1 and 65,516 in that order.
+Three bytes of padding filled with `0xA5` survive every call. Both
+ports see `[0,255,254,3]` at byte 65,520 when the first refuses and
+another credit is available. After repeated calls on the same Node
+instance, an empty second reader must produce an empty offer even
+though the previous four words remain in memory.
 
 ## Two-owner extensions
 
@@ -787,9 +818,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 2,292 calls check
+## What the 2,376 calls check
 
-The script runs 1,121 calls on the reference builds and repeats them on
+The script runs 1,163 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
@@ -801,8 +832,8 @@ alarms and typed lookup requests also use supplied word arguments for pricing.
   WABT's validated disassembly. Outside the owner cases Lorenz `trace`
   checks the same outcome and path costs on every row, using `--bytes`
   above the CLI's CSV limit.
-  A second Node instance runs all owners and chains, named ports, packed
-  bytes, both interleave clients, merge, both ranges clients, histogram,
+  A second Node instance runs all owners and chains, named ports, both
+  byte input layouts, both interleave clients, merge, both ranges clients, histogram,
   rescan, guarded update, unpack and varint directly. It records the port,
   address and count at each publication and the key and reply at each
   lookup. The harness compares every memory page after each return
@@ -854,7 +885,8 @@ as a dictionary of Boolean replies in source order. For typed lookups
 give `table` as a dictionary of unsigned keys and values, and `queries`
 as the expected tuple of `(key, value)` pairs with `None` for a miss.
 The harness selects `run` or `runN`. Pass `("--packed",)` as the third argument of `build` for
-`runBytes` or `runBytesN`. Each reader starts after the full capacities of all earlier
+`runBytes` or `runBytesN`, or `("--byte-input",)` for `runByteIn` or `runByteInN`.
+Each reader starts after the full capacities of all earlier
 readers, even when their staged prefixes are short. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
 addresses, store count, final scratch contents and `local.tee` slots and values.

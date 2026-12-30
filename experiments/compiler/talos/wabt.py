@@ -92,20 +92,20 @@ def replay(code, sources, params, ack, meter, seed=(), table=None):
     wat = code + "".join(HOST.format(port=i, ack=int(a), load=load) for i, a in enumerate(replies))
     if meter.lookup:
         wat += lookup_host(len(replies), table)
-    regions = list(zip(meter.offsets, sources, strict=True))
+    regions = [(off, xs, meter.input_size) for off, xs in zip(meter.offsets, sources, strict=True)]
     assert all(len(xs) <= cap for xs, cap in zip(sources, meter.caps, strict=True))
+    base = meter.buffers[0][0]
+    if base > meter.input_end:
+        regions.append((meter.input_end, [0xa5] * (base - meter.input_end), 1))
     if seed:
-        regions.append((meter.buffers[0][0], seed))
-    for address, xs in regions:
-        raw = bytes(xs) if meter.packed else struct.pack(f"<{len(xs)}I", *xs)
+        regions.append((base, seed, meter.output_size))
+    for address, xs, width in regions:
+        raw = bytes(xs) if width == 1 else struct.pack(f"<{len(xs)}I", *xs)
         image = "".join(f"\\{x:02x}" for x in raw)
         wat += f'(data (i32.const {address}) "{image}")'
     binary = subprocess.check_output(["wat2wasm", "-", "--output=-"], input=(wat + ")").encode(), timeout=10)
     flags = [flag for x in params for flag in ("-a", f"i32:{x}")]
-    entry = "runBytes" if meter.packed else "run"
-    if meter.readers > 1:
-        entry += str(meter.readers)
-    trace = subprocess.check_output(["wasm-interp", "-", "--trace", "--host-print", "-r", entry, *flags],
+    trace = subprocess.check_output(["wasm-interp", "-", "--trace", "--host-print", "-r", meter.entry, *flags],
                                     input=binary, timeout=20).decode()
     reply = trace.rstrip().rsplit(" => ", 1)[-1]
     assert reply.startswith("i32:"), reply  # WABT can exit zero on a Wasm trap.
@@ -167,7 +167,8 @@ def replay(code, sources, params, ack, meter, seed=(), table=None):
     reads, writes, tees, slots, ends = [], [], [], [], []
 
     def accesses(body, tag):
-        load, store = ("load8_u", "store8") if meter.packed else ("load", "store")
+        load = r"load(?:8_u)?" if meter.byte_input else "load8_u" if meter.packed else "load"
+        store = "store8" if meter.packed else "store"
         reads.extend(re.findall(tag + rf".*?\| i32\.{load} \$0:(\d+)\+\$(\d+)$", body, re.M))
         writes.extend(re.findall(tag + rf".*?\| i32\.{store} \$0:(\d+)\+\$(\d+), (\d+)$", body, re.M))
 
@@ -199,7 +200,7 @@ def replay(code, sources, params, ack, meter, seed=(), table=None):
         if i == 1 and meter.lookup:
             accesses(trace, r"^#0\.")  # between first and second helpers
     result = Result(int(reply[4:]), sent, ops, stack, control, len(reads), len(writes))
-    mask = (1 << (8*meter.itemsize)) - 1
+    mask = (1 << (8*meter.output_size)) - 1
     return Observation(result, [int(a) + int(b) for a, b in reads],
                        [(int(a) + int(b), int(v) & mask) for a, b, v in writes],
                        tees, slots, handoff, ends, attempts, queries)
