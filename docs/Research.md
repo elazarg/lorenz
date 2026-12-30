@@ -194,8 +194,12 @@ It calls itself the first published tool to bound the worst-case cost of WebAsse
 on clang output. The [prefix theorem](../Lorenz/Wasm/Ceiling/Certificate.lean)
 addresses one invocation with arbitrary import results. The
 [worker proof](../Proofs/BatchAccount.lean) separately covers several
-Lorenz modules and a modeled host. We have yet to run Wanalyze on this
-corpus.
+Lorenz modules and a modeled host. We then [ran the public Wanalyze
+executable](../experiments/compiler/ceilings/Wanalyze.md) on the same
+ten distinct binaries. All ten yielded expressions containing symbolic
+loop counts. The build reproduced the upstream bubble-sort expression.
+The remaining comparison is what it takes to turn these expressions
+into trustworthy decisions under [a real host's meter](../experiments/compiler/ceilings/Host.md).
 
 I confirmed the first-tool, upper-bound and future-work statements; one agent read the rest. [Source](https://systemf.epfl.ch/etc/vstte2025/preprints/Bounding%20the%20Execution%20Cost%20of%20WebAssembly%20Functions.pdf)
 
