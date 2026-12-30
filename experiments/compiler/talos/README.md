@@ -12,9 +12,10 @@ python3 -B "$experiment/runtime.py" "$scratch/runtime"
 LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.py" --lorenz .lake/build/bin/lorenz
 ```
 
-Only the last command is needed for another replay. Append `--ports-only`
-for the 84 named-port calls, `--packed-only` for the 42 single-port
-packed calls or `--owners-only` for the 426 compiled owner calls. The setup script
+Only the last command is needed for another replay. Append `--lookup-only`
+for the 108 typed lookup calls, `--ports-only` for the 84 named-port
+calls without lookup, `--packed-only` for the 42 single-port packed calls
+or `--owners-only` for the 426 compiled owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
 It checks each SHA256 before use and builds the execution slice in the
 scratch directory. For offline setup append `--source PATH` pointing to that
@@ -29,6 +30,52 @@ which Talos loads through `Module.initialStore`. In `SmallStep.lean` the
 script retains the executable transitions, initialization and bounded
 runner verbatim, omitting the relational proof development. This experiment
 does not check the upstream proofs.
+
+## Typed lookups between passes
+
+Each build makes 27 calls to [allowance](../../../examples/plugins/allowance.lor).
+For the batch `[501,2500,733,1200,501,700]` and total 4,400, the first
+helper combines the two payments to 501. The wrapper queries 501 then 733
+and fills the third word of each retained row in place. With limits
+3,500 and 1,200 the consumer publishes `[501,3200,300,733,1200,0]`.
+The six-word quote allows five calls. This batch spends three credits.
+
+| Selected guest on that batch | Credits spent | Status | Operations |
+| --- | ---: | ---: | ---: |
+| No credit | 0 | 2 | 909 |
+| Out of credit after the first query | 1 | 2 | 940 |
+| Missing second key | 2 | 5 | 958 |
+| Both replies received, no credit for publication | 2 | 2 | 1,193 |
+| First limit zero, second present | 2 | 1 | 1,181 |
+| Both limits sufficient, offer accepted | 3 | 4 | 1,197 |
+
+The accepted call takes 1,217 operations on the reference build. Both
+builds make 32 loads and 14 stores. Tests include zero, `2^31` and
+`2^32-1`, invalid totals, an overflowing sum and each short grant.
+At the 512-word input limit the replay checks denial one step short.
+A full successful batch exceeds the Talos step cap.
+
+A temporary [window](../../../examples/plugins/window.lor) variant runs
+23 calls per build. It reads the second word of a pair and replaces the
+first, then removes duplicates and tries `primary` before `backup`.
+At six input words, requesting two words allows three calls and 561
+selected guest operations. Requesting four allows four calls and 938
+operations. The wrapper rejects an odd word count or a third pair
+before querying the host.
+
+A third fixture has four cases per build. It repeats a key and stores
+each reply over the key itself. On success a third helper reads a second
+input and reuses the first buffer. The full path reaches its certified
+ceiling of 501 operations.
+
+Talos and WABT use the actual unsigned key to read a fixed snapshot.
+The import returns two i32 values, the value and a presence bit.
+Talos checks that each query has spent one credit by the time it reaches
+the host and each hit writes the reply to the prepared address.
+WABT counts the wrapper instructions separately. Malformed
+rows cost 12 visits. A valid shape costs 18 plus 31 per hit, with an
+additional 5 on exhaustion before a query or 23 on a miss. The replay
+assumes synchronous replies and excludes host exceptions.
 
 ## Ordered publication attempts
 
@@ -696,14 +743,14 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,832 calls check
+## What the 1,940 calls check
 
-The script runs 891 calls on the reference builds and repeats them on
+The script runs 945 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
-certified for those reader lengths. The counted top-k, window, cascade
-and alarms requests also use the supplied word arguments for pricing.
+certified for those reader lengths. The counted top-k, window, cascade,
+alarms and typed lookup requests also use supplied word arguments for pricing.
 
 - Node executes the original binaries and reports status, attempted payload
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
@@ -713,8 +760,9 @@ and alarms requests also use the supplied word arguments for pricing.
   A second Node instance runs all owners and chains, named ports, packed
   bytes, both interleave clients, merge, both ranges clients, histogram,
   rescan, guarded update, unpack and varint directly. It records the port,
-  address and count at each publication. The harness compares every
-  memory page after each return with the initial memory, staged inputs
+  address and count at each publication and the key and reply at each
+  lookup. The harness compares every memory page after each return
+  with the initial memory, staged inputs
   and stores observed by Talos and WABT.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
   Its host reads live memory and returns the requested acknowledgement.
@@ -738,11 +786,11 @@ WABT stage the same reader prefixes and stale suffixes for admitted calls.
 Denied calls receive their declared lengths with no staged input words.
 
 Talos, WABT and the Python meter must agree on status, attempted payload,
-ordered ports and replies, operations, operand and control peaks, and
-ordered load and store addresses. Talos and WABT also compare every store value, the read
-and write counts per helper, both words returned by every producer,
-and the final parameter and local slots
-of each executed function. For multiple readers the
+ordered queries, ports and replies, operations, operand and control peaks,
+and ordered load and store addresses. Talos and WABT also compare every
+store value, the read and write counts per helper, both words returned by
+every producer, and the final parameter and local slots of each executed
+function. For multiple readers the
 last temporary must hold the maximum length even on denial. Each read
 must fall inside an initialized prefix. Helpers can read their assigned
 external readers, the previous helper's retained prefix and their own
@@ -758,8 +806,10 @@ input staging and host work.
 To replay another plugin, call `check(*build(folder, source), cases)`
 with a list of `Case` values. Give one vector per reader and list
 the four grants before any word parameters. For named ports give `route`
-as a dictionary of Boolean replies in source order. The harness selects `run`
-or `runN`. Pass `("--packed",)` as the third argument of `build` for
+as a dictionary of Boolean replies in source order. For typed lookups
+give `table` as a dictionary of unsigned keys and values, and `queries`
+as the expected tuple of `(key, value)` pairs with `None` for a miss.
+The harness selects `run` or `runN`. Pass `("--packed",)` as the third argument of `build` for
 `runBytes` or `runBytesN`. Each reader starts after the full capacities of all earlier
 readers, even when their staged prefixes are short. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
@@ -767,7 +817,7 @@ addresses, store count, final scratch contents and `local.tee` slots and values.
 For updates in any pass, use `pending=True` with expected `reads`,
 `writes` and final scratch or intermediate contents. Each write gives
 an absolute byte address and stored value.
-For chains, `intermediate` specifies the words left by the first helper
+For chains, `intermediate` specifies the first helper's words after any lookup writes
 and `handoff` lists each reached producer's validity flag and retained
 length in order, for example `[1,6,0,4]`. Use
 `helper_words` for the final word parameters of each executed helper.

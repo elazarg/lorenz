@@ -49,6 +49,7 @@ COMPACT = multi.EX / "ranges-compact.lor"
 TELEMETRY = multi.EX / "telemetry.lor"
 ALARMS = multi.EX / "alarms.lor"
 FALLBACK = multi.EX / "alarm-fallback.lor"
+ALLOWANCE = multi.EX / "allowance.lor"
 LIMIT = 4096
 CAPS = ("--ops", 151599, "--pages", 1, "--allow", "Calls=1")
 
@@ -70,6 +71,8 @@ class Case:
     writes: list[tuple[int, int]] | None = None
     helper_words: list[list[int]] | None = None
     route: dict[str, bool] | None = None  # replies in source order
+    table: dict[int, int] | None = None  # read-only lookup snapshot
+    queries: tuple[tuple[int, int | None], ...] = ()
 
     @property
     def params(self):
@@ -86,7 +89,13 @@ class Case:
             return []
         if not self.route:
             return [("publish", self.ack)]
-        return decision(self.sent, self.route, self.ack, self.args[3], self.status != 0)[1]
+        credits = self.args[3] - len(self.queries)
+        return decision(self.sent, self.route, self.ack, credits, self.status != 0)[1]
+
+    def services(self, meter):
+        ports = self.route or {"publish": self.ack}
+        assert bool(meter.lookup) == (self.table is not None)
+        return {**ports, meter.lookup["name"]: self.table} if meter.lookup else ports
 
 
 def stage(samples, count):
@@ -317,7 +326,8 @@ def talos(path, staged, meter, seed):
     tests = []
     for s, mem in staged:
         replies = s.ack if s.route else [s.ack]
-        tests.append(f"{';'.join(map(csv, mem))}|{csv(s.params)}|{csv(map(int, replies))}")
+        table = csv(f"{k}:{v}" for k, v in (s.table or {}).items())
+        tests.append(f"{';'.join(map(csv, mem))}|{csv(s.params)}|{csv(map(int, replies))}|{table}")
     manifest.write_text("\n".join(tests))
     cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), csv(meter.caps),
            str(meter.buffers[0][1])]
@@ -329,7 +339,8 @@ def talos(path, staged, meter, seed):
         cmd.append(csv(seed))
     output = subprocess.check_output(cmd, text=True, timeout=120)
     for line in output.splitlines():
-        status, ops, stack, control, pages, reads, writes, tees, frames, pairs_out, ends, log, calls = line.split()
+        (status, ops, stack, control, pages, reads, writes, tees, frames,
+         pairs_out, ends, log, calls, lookups) = line.split()
         assert int(pages) == meter.pages
         sent = None
         if log != "-":
@@ -344,7 +355,13 @@ def talos(path, staged, meter, seed):
             for call in calls.split(","):
                 name, answer = call.split(":")
                 attempts.append((name, bool(int(answer))))
-        yield Observation(result, loads, stores, pairs(tees), slots, numbers(pairs_out), pairs(ends), attempts)
+        queries = []
+        if lookups != "-":
+            for call in lookups.split(","):
+                key, answer = call.split(":")
+                queries.append((int(key), None if answer == "-" else int(answer)))
+        yield Observation(result, loads, stores, pairs(tees), slots, numbers(pairs_out), pairs(ends),
+                          attempts, queries)
 
 
 class Build(NamedTuple):
@@ -386,7 +403,8 @@ def build(root, source, extra=(), baseline=False, *, compact=False):
             offsets = ",".join(str(meter.buffers[i % 2][0]) for i in range(len(meter.cuts)-1))
             layout += f" intermediate_offset={offsets}"
         layout += " guest_frames=2"
-    expect(layout + " import=" + ",".join("lorenz." + name for name in meter.ports), text)
+    services = meter.ports + ([meter.lookup["name"]] if meter.lookup else [])
+    expect(layout + " import=" + ",".join("lorenz." + name for name in services), text)
     bill = report(text)
     assert (file.stat().st_size, meter.locals, meter.pages) == (bill["bytes"], bill["locals"], bill["pages"])
     return Build(file, source, extra, bill, meter)
@@ -405,6 +423,8 @@ def trace(file, source, extra, sample):
     if sample.route:
         refused = ",".join(name for name, yes in sample.route.items() if not yes)
         replies = ["--decline", refused] if refused else []
+    if sample.table:
+        replies.extend(["--lookup", ",".join(f"{k}={v}" for k, v in sample.table.items())])
     return invoke("trace", source, "--wasm", file, *data, *sample.args, *extra, *replies)
 
 
@@ -444,7 +464,28 @@ def check_access(source, sample, meter, observed, pending):
     lengths = list(map(len, sample.readers))
     middle = meter.buffers[0][0]
     reserved = meter.readers + 4
-    assert entry[:reserved] == sample.params[:reserved]
+    expected = sample.params
+    stopped = False
+    spec = meter.lookup
+    if spec and observed.handoff and observed.handoff[0]:
+        # Shape failure precedes cursor initialization. A miss spends
+        # one credit without advancing the cursor or changing the row.
+        n = observed.handoff[1]
+        stride = spec["stride"]
+        if n % stride or n // stride > spec["limit"]:
+            assert not observed.queries and sample.status == 1
+            stopped = True
+        else:
+            hits = sum(v is not None for _, v in observed.queries)
+            expected[0] = hits * stride
+            expected[4] -= len(observed.queries)
+            stopped = expected[0] != n
+            if hits < len(observed.queries):
+                assert stopped and sample.status == 5
+                assert len(observed.queries) == hits + 1 and observed.queries[-1][1] is None
+            elif stopped:
+                assert sample.status == 2 and expected[4] == 0
+    assert entry[:reserved] == expected[:reserved]
     assert [len(frame) for frame in observed.slots] == [
         fn.locals for fn in meter.functions[:len(observed.slots)]]
     if meter.readers > 1:
@@ -458,9 +499,10 @@ def check_access(source, sample, meter, observed, pending):
             assert not any(entry[meter.arity:len(entry) - int(meter.readers > 1)])
     if meter.chain and sample.status:
         flags, counts = observed.handoff[::2], observed.handoff[1::2]
-        assert entry[:meter.arity] == sample.params  # helper writes cannot change the caller
+        assert entry[:meter.arity] == expected
         assert len(flags) == len(counts) == min(len(helpers), len(meter.cuts)-1)
-        assert all(flags[:-1]) and len(helpers) == len(flags) + int(not flags or bool(flags[-1]))
+        finished = not stopped and (not flags or bool(flags[-1]))
+        assert all(flags[:-1]) and len(helpers) == len(flags) + int(finished)
         if counts:
             assert entry[meter.arity] == counts[-1]
         words = []
@@ -470,6 +512,8 @@ def check_access(source, sample, meter, observed, pending):
             if i:
                 inputs.insert(0, counts[i-1])
             header = [inputs[0], *sample.args[:4], *inputs[1:]]
+            if i:
+                header[4] -= len(observed.queries)
             assert frame[:len(header)] == header
             if len(inputs) > 1:
                 assert frame[-1] == max(inputs)
@@ -491,7 +535,6 @@ def check_access(source, sample, meter, observed, pending):
     # A third pass can overwrite the first. Delimit accesses by the calls
     # themselves, then require a newly initialized prefix at every pass.
     assert len(observed.ends) == len(observed.slots)
-    assert observed.ends[-1] == (len(observed.reads), len(observed.writes))
     if meter.chain:
         assert observed.ends[0] == (0, 0)
     r = w = 0
@@ -523,6 +566,22 @@ def check_access(source, sample, meter, observed, pending):
                 prev = meter.buffers[(i-1) % 2][0]
                 assert prev <= addr < prev + size*observed.handoff[2*i-1]
         r, w = r_end, w_end
+        if spec and i == 0:
+            # Query effects lie strictly between private activations.
+            # Check each key and store against the retained rows, even
+            # when a missing key or exhaustion prevents the second call.
+            for j, (key, value) in enumerate(observed.queries):
+                lo = j * spec["stride"]
+                assert lo + spec["stride"] <= observed.handoff[1]
+                assert key == buf[lo + spec["key"]] and value == sample.table.get(key)
+                assert observed.reads[r] == base + size * (lo + spec["key"])
+                r += 1
+                if value is not None:
+                    slot = lo + spec["slot"]
+                    assert observed.writes[w] == (base + size * slot, value)
+                    buf[slot] = value
+                    w += 1
+    assert (r, w) == (len(observed.reads), len(observed.writes))
     if sample.intermediate is not None:
         assert intermediate == sample.intermediate
     if sample.scratch is not None:
@@ -537,8 +596,9 @@ import {readFileSync} from 'node:fs'
 import {load} from './tools/plugin.mjs'
 const run = load(readFileSync(process.argv[1]))
 const rows = JSON.parse(readFileSync(0, 'utf8'))
+const handler = reply => typeof reply === 'boolean' ? () => reply : key => reply[key] ?? null
 const callbacks = route => Object.fromEntries(
-  Object.entries(route).reverse().map(([name, yes]) => [name, () => yes]))
+  Object.entries(route).reverse().map(([name, reply]) => [name, handler(reply)]))
 console.log(JSON.stringify(rows.map(([xs, args, route]) => run(xs, args, callbacks(route)))))
 """
     cmd = [NODE, "--input-type=module", "-e", program, file]
@@ -554,6 +614,12 @@ const module = new WebAssembly.Module(readFileSync(path))
 let calls, ack
 const lorenz = Object.fromEntries(WebAssembly.Module.imports(module).map(({name}) =>
   [name, (off, n) => {
+    if (n === undefined) {
+      const key = off >>> 0
+      const value = ack[name][key] ?? null
+      calls.push([name, key, value])
+      return [value ?? 0, Number(value !== null)]
+    }
     calls.push([name, off >>> 0, n >>> 0])
     return Number(ack[name])
   }]))
@@ -574,7 +640,7 @@ for (const [sources, params, reply] of rows) {
   console.log(JSON.stringify([status, calls, Buffer.from(memory.buffer).toString('base64')]))
 }
 """
-    rows = [(mem, s.params, s.route or {"publish": s.ack}) for s, mem in staged]
+    rows = [(mem, s.params, s.services(meter)) for s, mem in staged]
     cmd = [NODE, "--input-type=module", "-e", program, file]
     first = meter.buffers[0][0]
     data = json.dumps([meter.itemsize, meter.offsets, first, seed, rows])
@@ -585,7 +651,8 @@ for (const [sources, params, reply] of rows) {
     for (s, mem), writes, line in zip(staged, stores, output.splitlines(), strict=True):
         status, calls, page = json.loads(line)
         assert status == s.status
-        assert calls == [[port, meter.scratch, len(s.sent)] for port, _ in s.attempts]
+        requested = [[meter.lookup["name"], k, v] for k, v in s.queries]
+        assert calls == requested + [[port, meter.scratch, len(s.sent)] for port, _ in s.attempts]
         for i, words in enumerate(mem):
             struct.pack_into(f"<{len(words)}{fmt}", image, meter.offsets[i], *words)
         for address, value in writes:
@@ -598,9 +665,9 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
     subprocess.run(["wasm2wat", "--no-debug-names", file, "-o", path], check=True)
     code = instrument(path.read_text())
     assert samples and all(len(s.readers) == meter.readers for s in samples)
-    named = meter.ports != ["publish"]
+    named = meter.ports != ["publish"] or bool(meter.lookup)
     assert all((list(s.route) if s.route else ["publish"]) == meter.ports for s in samples)
-    rows = [(host_input(s.readers), s.args, s.route or s.ack) for s in samples]
+    rows = [(host_input(s.readers), s.args, s.services(meter) if named else s.ack) for s in samples]
     native = named_engine(file, rows) if named else engine(file, rows)
     owning = owner_quotes is not None
     append_only = owning and owner_quotes[0]["ownerABI"] == "append-v1"
@@ -613,10 +680,13 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
     else:
         staged = list(stage(samples, meter.readers))
     seed = [0xCE if meter.packed else 0xFEEDFACE] * (16 if owning else 8) if owning or pending else []
+    if meter.lookup:
+        low, high = meter.buffers[0]
+        seed = [0xFEEDFACE] * min(8, (high-low)//4)
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
-    queries = source in (RANGES, COMPACT, TELEMETRY, BINS, SCAN)
-    snapshot = (named or owning or pending or meter.packed or meter.chain or queries or
+    reader_price = source in (RANGES, COMPACT, TELEMETRY, BINS, SCAN)
+    snapshot = (named or owning or pending or meter.packed or meter.chain or reader_price or
                 source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT))
     def address(reader, offset):
         if reader == -1:
@@ -627,19 +697,21 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
 
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
-        spent = len(s.attempts)
+        spent = len(s.queries) + len(s.attempts)
         remaining = s.args[3] - spent
         wanted = dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining)
         if named:
             wanted["attempts"] = [dict(port=name, accepted=yes) for name, yes in s.attempts]
+        if meter.lookup:
+            wanted["queries"] = [dict(key=k, value=v) for k, v in s.queries]
         assert node == wanted, key
-        reads, writes, attempts = [], [], []
+        reads, writes, attempts, queries = [], [], [], []
         lengths = tuple(map(len, s.readers))
         within = all(n <= cap for n, cap in zip(lengths, meter.caps, strict=True))
         if within and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if within and (named or owning or meter.packed or queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
+        if within and (named or owning or meter.packed or reader_price or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
             words = tuple(s.args[4:])
             request = (lengths, words)
             if owning:
@@ -648,22 +720,32 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
                 quotes[request] = q["source"], q["guest"]
             elif (meter.packed or named) and request not in quotes:
                 raw = ",".join(map(str, lengths))
-                flags = ("--words", ",".join(map(str, words))) if source == FALLBACK else ()
+                priced = words and (meter.lookup is not None or source == FALLBACK)
+                flags = ("--words", ",".join(map(str, words))) if priced else ()
                 q = json.loads(invoke("certify", source, file, *extra, "--lengths", raw, *flags, "--quote-json"))
-                assert q.get("elementBytes", 4) == meter.itemsize and q["guest"]["ops"] == limit
-                assert q.get("ports", ["publish"]) == meter.ports and q["source"]["calls"] == len(meter.ports)
+                assert q.get("elementBytes", 4) == meter.itemsize and q.get("ports", ["publish"]) == meter.ports
+                if meter.lookup:
+                    assert q["lookup"] == meter.lookup and q.get("words", []) == list(words)
+                    if source == ALLOWANCE or source.name == "priced-window.lor":
+                        assert q["source"] == lookup_price(source, lengths[0], words)
+                    assert q["guest"]["ops"] <= limit
+                else:
+                    assert q["guest"]["ops"] == limit and q["source"]["calls"] == len(meter.ports)
                 quotes[request] = q["source"], q["guest"]
             elif request not in quotes:
-                quotes[request] = (query_quote(source, file, lengths, limit) if queries else
+                quotes[request] = (query_quote(source, file, lengths, limit) if reader_price else
                                    word_quote(source, file, lengths[0], words, limit))
             grant, guest = quotes[request]
+            if meter.lookup:
+                assert spent <= min(s.args[3], grant["calls"]), key
             missing = next((k for k, paid in zip(("steps", "cells", "frames"), s.args)
                             if paid < grant[k]), None)
             assert bool(missing) == (s.status == 0), key
             limit = guest["denialOps"][missing] if missing else guest["ops"]
         actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads,
-                           writes=writes, pending=pending, attempts=attempts)
+                           writes=writes, pending=pending, attempts=attempts, lookup=s.table, queries=queries)
         assert external.attempts == attempts == s.attempts, key
+        assert external.queries == queries == list(s.queries), key
         assert external.reads == [address(r, off) for r, off in reads], key
         assert writes == [addr for addr, _ in external.writes], key
         assert (actual.status, actual.sent) == (s.status, s.sent), key
@@ -676,7 +758,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
             # A valid key skips the error assignment. Each nonmatch
             # skips four instructions of the counter increment.
             assert actual.ops == limit - 2*q - 4*(n*q - sum(s.sent)), key
-        observed = replay(code, mem, s.params, s.ack, meter, seed)
+        observed = replay(code, mem, s.params, s.ack, meter, seed, s.table)
         assert observed == external, key
         check_access(source, s, meter, observed, pending)
         if snapshot:
@@ -700,13 +782,24 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
         text = trace(file, source, () if meter.packed else extra, s)
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
         expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
+        if meter.lookup:
+            log = ",".join(f"{k}:{'missing' if v is None else v}" for k, v in s.queries)
+            expect(f"queries=[{log}]", text)
+            if not s.status:
+                expect("work=0 cells=0 frames=0", text)
+            elif len(meter.cuts) == 2 and s.intermediate is not None and s.scratch is not None:
+                # In-place replies never allocate an extra scratch word.
+                cells = sum(lengths) + len(s.intermediate) + len(s.scratch)
+                expect(f"cells={cells} frames=1", text)
+                work = int(text.partition("work=")[2].split()[0])
+                assert 0 < work <= grant["steps"] and cells <= grant["cells"], key
         if named:
             log = ",".join(f"{port}={'accepted' if ok else 'refused'}" for port, ok in s.attempts)
             expect(f"attempts=[{log}]", text)
         expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
         if source in (BINS, SCAN, ALARMS):
             check_usage(source, s, text)
-        elif queries and s.sent is not None:
+        elif reader_price and s.sent is not None:
             # Successful validation spends seven of the ten steps per timestamp.
             steps, cells = range_price(lengths, meter.chain)
             expect(f"work={steps-3*lengths[0]} cells={cells} frames=1", text)
@@ -1736,6 +1829,161 @@ def check_bytes(folder, baseline):
     check(*built, [pair, *boundaries(pair), over])
 
 
+LIMITS = dict(name="limits", stride=3, key=0, slot=2, limit=256)
+PRICES = dict(name="prices", stride=2, key=1, slot=0, limit=2)
+
+
+def lookup_price(source, n, words):
+    # Reserve work for the declared number of rows. The quote for
+    # calls counts only whole records that fit the producer's width.
+    if source == ALLOWANCE:
+        return dict(steps=21*n*n + 48*n + 1065, cells=5*n, frames=1, calls=min(256, 2*n//3) + 1)
+    steps, cells, m = handoff_price(WINDOW, n, words[1])
+    return dict(steps=steps + 11, cells=cells, frames=1, calls=min(2, m//2) + 2)
+
+
+def lookup_case(source, xs, words, table, credits, route):
+    # Compute the producer's report with ordinary arithmetic. The group
+    # totals fit a word on success, but even invalid scratch is observed.
+    n = len(xs)
+    if source == ALLOWANCE:
+        spec = LIMITS
+        sums = {}
+        for k, amount in zip(xs[::2], xs[1::2]):
+            sums[k] = sums.get(k, 0) + amount
+        valid = n % 2 == 0 and all(xs[1::2]) and sum(sums.values()) == words[0]
+        rows = [x for k, total in sums.items() for x in (k, total & MASK, 0)]
+        if n % 2 and xs[-1] not in sums:
+            rows.append(xs[-1])
+    else:
+        spec = PRICES
+        start, count = words
+        valid = count <= 512 and start + count <= n
+        rows = xs[start:start+count] if valid else []
+    price = lookup_price(source, n, words)
+    args = [price["steps"], price["cells"], 1, credits, *words]
+    case = Case(f"{xs}, {words}, {table}, credits {credits}, {route}", [xs], args, 1, scratch=[], intermediate=rows,
+                handoff=[int(valid), len(rows)], route=route, table=table)
+    stride = spec["stride"]
+    if not valid or len(rows) % stride or len(rows) > stride * spec["limit"]:
+        return case
+    for i in range(0, len(rows), stride):
+        if len(case.queries) == credits:
+            return replace(case, status=2)
+        key = rows[i + spec["key"]]
+        value = table.get(key)
+        case.queries += ((key, value),)
+        if value is None:
+            return replace(case, status=5)
+        rows[i + spec["slot"]] = value
+    if source == ALLOWANCE:
+        for k, amount, cap in zip(rows[::3], rows[1::3], rows[2::3], strict=True):
+            case.scratch.extend([k, amount])
+            if cap < amount:
+                valid = False
+            else:
+                case.scratch.append(cap - amount)
+    else:
+        case.scratch = list(dict.fromkeys(rows))
+    if valid:
+        remaining = credits - len(case.queries)
+        case.status, attempts = decision(case.scratch, route, case.ack, remaining, True)
+        if attempts:
+            case.sent = case.scratch
+    return case
+
+
+def check_lookup(folder, baseline):
+    def short(row):
+        return [replace(shortfall(row, i), table=row.table, route=row.route) for i in range(3)]
+
+    batch = [501, 2500, 733, 1200, 501, 700]
+    limits = {733: 1200, 501: 3500}  # opposite to the producer's row order
+
+    def payment(xs=batch, total=4400, table=limits, calls=3, accept=True):
+        return lookup_case(ALLOWANCE, xs, [total], table, calls, {"publish": accept})
+
+    built = build(folder, ALLOWANCE, baseline=baseline)
+    assert built.meter.lookup == LIMITS and built.meter.pages == 1
+    good = payment()
+    assert good.sent == [501, 3200, 300, 733, 1200, 0]
+    full = [0, 1]*256
+    cap = lookup_price(ALLOWANCE, 512, [256])
+    cases = [
+        good, *short(good), *(payment(calls=k) for k in (0, 1, 2, 5, MASK)), payment(accept=False),
+        payment(table={}), payment(table={501: 3500}), payment(table={501: 0, 733: 1200}),
+        payment(table={501: 3500}, calls=2), payment(table={501: 0, 733: 1200}, calls=2),
+        payment(table={501: 3199, 733: 1200}), payment(table={501: 0}),
+        payment(total=4399), payment([5, 0], 0), payment([7, 2, 9], 2),
+        payment([0, MASK, 0, 1], 0), payment([MASK, MASK], MASK, {MASK: MASK}),
+        payment([0, 1, 1 << 31, 2], 3, {0: MASK, 1 << 31: 1 << 31}),
+        payment([], 0, {}), payment([], 0, {}, 0),
+        Case("full, short steps", [full], [cap["steps"]-1, 2560, 1, 257, 256], 0, table=limits),
+        Case("overlong", [full+[0]], [MASK]*5, 0, table=limits)]
+    caps = check(*built, cases)
+    check_request_cap(built, (6,), caps[6,], ("--words", "4400"))
+
+    # A different field order, a word-capped producer, and named fallback.
+    src = folder / "priced-window.lor"
+    src.write_text(WINDOW.read_text().replace("then distinct publish with",
+        "lookup prices stride 2 key 1 into 0 upto 2\n  then distinct publish to primary else backup with"))
+    built = build(folder, src, baseline=baseline)
+    assert built.meter.lookup == PRICES and built.meter.pages == 1
+    data = [7, 501, 3, 733, 1, 501]
+    prices = {501: 0, 733: MASK}
+
+    def window(count=4, calls=4, start=0, table=prices, first=False, second=True, xs=data):
+        return lookup_case(src, xs, [start, count], table, calls, {"primary": first, "backup": second})
+
+    good = window()
+    assert good.sent == [0, 501, MASK, 733]
+    cases = [
+        good, *short(good), *(window(calls=k) for k in (0, 1, 2, 3, 5)),
+        window(first=True), window(second=False), window(table={501: 0}), window(start=2),
+        window(xs=[1, 501, 2, 501]), *(window(count=n) for n in (0, 2, 3, 6, 7)),
+        window(0, 0), window(3, 0), window(2, 1, table={}), window(1, start=MASK)]
+    caps = check(*built, cases)
+    # Holding reader length fixed, two requested words fund only one lookup.
+    flags = ("--lengths", 6, "--words", "0,2")
+    q = json.loads(invoke("certify", src, built.file, *flags, "--quote-json", "--allow", "Calls=4"))
+    assert q["guest"]["ops"] < caps[6,] and q["source"]["calls"] == 3
+    # Deployment still covers both records and both publication ports.
+    expect("Calls needs 4", invoke("certify", src, built.file, *flags, "--allow", "Calls=3", reject=True))
+    check_request_cap(built, (6,), q["guest"]["ops"], ("--words", "0,2"))
+
+    # Replace the key itself. The last helper reuses the producer's
+    # buffer, routes a second reader and receives only the leftover grant.
+    src = folder / "lookup-through.lor"
+    src.write_text("""stream collect(mut array dst, array raw) returns word steps infer {
+  for x in raw { emit dst x; }
+  return 1;
+}
+stream appendTag(mut array dst, array ids, array footer) returns word steps infer {
+  for x in ids { emit dst x; }
+  for y in footer { emit dst y; }
+  return 1;
+}
+plugin collect upto (16,2) lookup prices stride 1 key 0 into 0 upto 3
+  then collect then appendTag publish to primary else backup with quota(Calls);
+""")
+    built = build(folder, src, baseline=baseline)
+    assert built.meter.lookup == dict(name="prices", stride=1, key=0, slot=0, limit=3)
+    q = json.loads(invoke("certify", src, built.file, "--lengths", "3,1", "--quote-json"))
+    assert q["source"] == dict(steps=69, cells=13, frames=1, calls=5)
+    keys, values = [0, MASK, 0], [MASK, 0, MASK]
+    out = values + [7]
+    route = {"primary": False, "backup": True}
+    through = Case("same slot", [keys, [7]], [69, 13, 1, 5], 4, out, out, reaches_cap=True,
+                   intermediate=values, handoff=[1, 3, 1, 3], route=route, table={0: MASK, MASK: 0},
+                   queries=tuple(zip(keys, values, strict=True)))
+    partial = replace(through, name="mid-query", args=[69, 13, 1, 2], status=2, sent=None, scratch=[],
+                      intermediate=[MASK, 0, 0], handoff=[1, 3], reaches_cap=False, queries=through.queries[:2])
+    check(*built, [through, partial,
+                   replace(partial, name="missing", status=5, table={0: MASK},
+                           intermediate=[MASK, MASK, 0], queries=((0, MASK), (MASK, None))),
+                   replace(through, name="mid-publication", args=[69, 13, 1, 4], status=2, reaches_cap=False)])
+
+
 def offers(row, ports):
     # Accept at each possible position or refuse all. Test one spare
     # credit as well as every way of exhausting the route early.
@@ -1832,10 +2080,12 @@ if __name__ == "__main__":
     subset = parser.add_mutually_exclusive_group()
     subset.add_argument("--owners-only", action="store_true", help="only replay compiled owner procedures")
     subset.add_argument("--packed-only", action="store_true", help="only replay single-port packed byte plugins")
-    subset.add_argument("--ports-only", action="store_true", help="only replay named publication routes")
+    subset.add_argument("--ports-only", action="store_true", help="only replay named routes without lookup")
+    subset.add_argument("--lookup-only", action="store_true", help="only replay typed lookup handoffs")
     args = parser.parse_args()
     driver.CLI = args.lorenz.resolve()
-    if not args.packed_only and not args.ports_only:
+    full = not (args.lookup_only or args.packed_only or args.ports_only or args.owners_only)
+    if full or args.owners_only:
         print("compiled owners, baseline and selected")
         with TemporaryDirectory() as folder:
             check_owners(Path(folder))
@@ -1844,13 +2094,15 @@ if __name__ == "__main__":
     for baseline in (True, False):
         print("baseline" if baseline else "selected")
         with TemporaryDirectory() as folder:
-            if not args.ports_only:
+            if full or args.packed_only:
                 check_bytes(Path(folder), baseline)
-            if not args.packed_only:
+            if full or args.ports_only:
                 check_ports(Path(folder), baseline)
-            if not args.packed_only and not args.ports_only:
+            if full or args.lookup_only:
+                check_lookup(Path(folder), baseline)
+            if full:
                 check_builds(Path(folder), baseline)
-    if args.packed_only or args.ports_only:
+    if not full:
         sys.exit(0)
     print("baseline and fused unpack, default and compact varint")
     with TemporaryDirectory() as folder:

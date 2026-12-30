@@ -9,7 +9,7 @@ from plugin_meter import Result
 
 # Log the port and reply, the address and count, then each element.
 HOST = """
-(func $publish{port} (param i32 i32) (result i32) (local i32)
+(func $service{port} (param i32 i32) (result i32) (local i32)
   i32.const {port} i32.const {ack} call 0
   local.get 0 local.get 1 call 0
   block loop
@@ -21,6 +21,21 @@ HOST = """
   end end
   i32.const {ack})
 """
+
+
+def lookup_host(index, table):
+    """Respond to the key on the guest stack, logging both returned words."""
+    wat = f"""(func $service{index} (param i32) (result i32 i32)
+        i32.const {index} local.get 0 call 0"""
+    for k, v in table.items():
+        wat += f"""
+        local.get 0 i32.const {k} i32.eq if
+          i32.const {v} i32.const 1 call 0
+          i32.const {v} i32.const 1 return
+        end"""
+    return wat + """
+        i32.const 0 i32.const 0 call 0
+        i32.const 0 i32.const 0)"""
 
 
 def instrument(wat):
@@ -52,7 +67,7 @@ def instrument(wat):
                 depth += op in ("block", "loop", "if")
                 lines.append(f"i64.const {depth} drop")
             if op == "call" and (i := int(line.split()[1].rstrip(")"))) < ports:
-                line = f"call $publish{i}"
+                line = f"call $service{i}"
         lines.append(line)
     assert depth == 0
     return "\n".join(lines)
@@ -67,13 +82,16 @@ class Observation(NamedTuple):
     handoff: list[int]  # validity flag and retained length per producer reached
     ends: list[tuple[int, int]]  # cumulative reads and writes after each frame
     attempts: list[tuple[str, bool]]
+    queries: list[tuple[int, int | None]]
 
 
-def replay(code, sources, params, ack, meter, seed=()):
+def replay(code, sources, params, ack, meter, seed=(), table=None):
     load = "i32.add i32.load8_u" if meter.packed else "i32.const 2 i32.shl i32.add i32.load"
     replies = [ack] if isinstance(ack, bool) else ack
     assert len(replies) == len(meter.ports)
     wat = code + "".join(HOST.format(port=i, ack=int(a), load=load) for i, a in enumerate(replies))
+    if meter.lookup:
+        wat += lookup_host(len(replies), table)
     regions = list(zip(meter.offsets, sources, strict=True))
     assert all(len(xs) <= cap for xs, cap in zip(sources, meter.caps, strict=True))
     if seed:
@@ -93,10 +111,16 @@ def replay(code, sources, params, ack, meter, seed=()):
     assert reply.startswith("i32:"), reply  # WABT can exit zero on a Wasm trap.
     logs = re.findall(r"called host host.print\(i32:(\d+), i32:(\d+)\)", trace)
     sent = None
-    attempts = []
+    attempts, queries = [], []
     pos = 0
     while pos < len(logs):
         port, answer = map(int, logs[pos])
+        if meter.lookup and port == len(replies):
+            value, present = map(int, logs[pos+1])
+            assert not attempts and present in (0, 1)
+            queries.append((answer, value if present else None))
+            pos += 2
+            continue
         offset, n = map(int, logs[pos+1])
         assert offset == meter.scratch and answer == replies[port]
         data = logs[pos+2:pos+2+n]
@@ -107,12 +131,14 @@ def replay(code, sources, params, ack, meter, seed=()):
         attempts.append((meter.ports[port], bool(answer)))
         pos += n + 2
     # A private call suspends the wrapper and enters WABT frame #1.
-    # Split on actual call sites. The reporting host is never a guest frame.
+    # Split only on private calls. A reporting host is never a guest frame.
     frames, handoff = [(trace, params)], []
     if meter.chain:
-        parts = re.split(r"^#0\..*?\| call \$(\d+)$", trace, flags=re.M)
+        imports = len(replies) + int(bool(meter.lookup))
+        private = "|".join(str(imports + i) for i in range(1, len(meter.functions)))
+        parts = re.split(rf"^#0\..*?\| call \$({private})$", trace, flags=re.M)
         for index, body in zip(parts[1::2], parts[2::2], strict=True):
-            assert int(index) == len(frames) + len(meter.ports)
+            assert int(index) == len(frames) + imports
             assert len(frames) < len(meter.functions)
             probe = body.partition("| i64.const ")[0]
             args = re.findall(r"^#1\..*?\| i32\.eqz (\d+)$", probe, re.M)
@@ -122,16 +148,34 @@ def replay(code, sources, params, ack, meter, seed=()):
                 # tests the flag. Both instructions print their operands.
                 saved = re.findall(r"^#0\..*?\| local\.set \$\d+, (\d+)$", body, re.M)
                 flags = re.findall(r"^#0\..*?\| i32\.eqz (\d+)$", body, re.M)
-                assert len(saved) == len(flags) == 1
+                # A lookup subsequently updates the cursor and the grant.
+                if not meter.lookup or len(frames) != 2:
+                    assert len(saved) == len(flags) == 1
                 handoff.extend([int(flags[0]), int(saved[0])])
+        if meter.lookup and handoff and handoff[0]:
+            # Exclude the three instructions checking the producer's pair
+            # and the argument loads and call if the consumer was reached.
+            visits = len(re.findall(r"^#0\..*?\| i64\.const ", frames[1][0], re.M)) - 3
+            cost = 18 + 31 * len(queries)
+            if len(frames) > 2:
+                visits -= meter.functions[2].arity + 1
+            else:
+                cost = {1: 12, 2: cost + 5, 5: cost - 8}[int(reply[4:])]
+            assert visits == cost, (visits, cost)
 
     ops = stack = control = 0
     reads, writes, tees, slots, ends = [], [], [], [], []
+
+    def accesses(body, tag):
+        load, store = ("load8_u", "store8") if meter.packed else ("load", "store")
+        reads.extend(re.findall(tag + rf".*?\| i32\.{load} \$0:(\d+)\+\$(\d+)$", body, re.M))
+        writes.extend(re.findall(tag + rf".*?\| i32\.{store} \$0:(\d+)\+\$(\d+), (\d+)$", body, re.M))
+
     for i, (body, args) in enumerate(frames):
         fn = meter.functions[i]
         assert len(args) == fn.arity
         # WABT reports a shared value stack, including the suspended
-        # caller's slots. The wrapper has no memory accesses or tees.
+        # caller's slots. Only the lookup wrapper has memory accesses.
         base = meter.functions[0].locals if i else 0
         tag = rf"^#{int(i > 0)}\."
         visits = re.findall(tag + r"\s+\d+: V:(\d+)\s*\| i64\.const (\d+)$", body, re.M)
@@ -139,9 +183,8 @@ def replay(code, sources, params, ack, meter, seed=()):
         ops += len(visits)
         stack = max(stack, max(int(h) for h, _ in visits) - base - fn.locals)
         control = max(control, max(int(marker) for _, marker in visits))
-        load, store = ("load8_u", "store8") if meter.packed else ("load", "store")
-        reads.extend(re.findall(tag + rf".*?\| i32\.{load} \$0:(\d+)\+\$(\d+)$", body, re.M))
-        writes.extend(re.findall(tag + rf".*?\| i32\.{store} \$0:(\d+)\+\$(\d+), (\d+)$", body, re.M))
+        if i or not meter.lookup:
+            accesses(body, tag)
         # WABT prints a stack-relative local index, measured before the pop.
         frame = args + [0] * (fn.locals - fn.arity)
         changes = re.findall(tag + r"\s+\d+: V:(\d+)\s*\| local\.(set|tee) \$(\d+), (\d+)$", body, re.M)
@@ -153,8 +196,10 @@ def replay(code, sources, params, ack, meter, seed=()):
                 tees.append((slot, int(value)))
         slots.append(frame)
         ends.append((len(reads), len(writes)))
+        if i == 1 and meter.lookup:
+            accesses(trace, r"^#0\.")  # between first and second helpers
     result = Result(int(reply[4:]), sent, ops, stack, control, len(reads), len(writes))
     mask = (1 << (8*meter.itemsize)) - 1
     return Observation(result, [int(a) + int(b) for a, b in reads],
                        [(int(a) + int(b), int(v) & mask) for a, b, v in writes],
-                       tees, slots, handoff, ends, attempts)
+                       tees, slots, handoff, ends, attempts, queries)
