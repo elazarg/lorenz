@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path("tests").resolve()))
 import owner_compile as owner
+import owner_extend as extend
 import owner_stream as stream
 from owner_transform import model as rewrite_model
 from plugin_cascade import CASCADE, readings, sensor
@@ -670,13 +671,14 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
     rows = [(host_input(s.readers), s.args, s.services(meter) if named else s.ack) for s in samples]
     native = named_engine(file, rows) if named else engine(file, rows)
     owning = owner_quotes is not None
-    append_only = owning and owner_quotes[0]["ownerABI"] == "append-v1"
+    owner_abi = owner_quotes[0]["ownerABI"] if owning else None
+    append_only = owner_abi == "append-v1"
+    paths = {}
     if append_only:
         # Keep the real prefix at the host. Give the raw engines unrelated
         # words in every input slot, even on a repeated logical request.
         staged = [(s, [[(0x9E3779B9*(i+1) + j) & MASK for i in range(meter.input_limit)]])
                   for j, s in enumerate(samples)]
-        paths = {}
     else:
         staged = list(stage(samples, meter.readers))
     seed = [0xCE if meter.packed else 0xFEEDFACE] * (16 if owning else 8) if owning or pending else []
@@ -777,6 +779,10 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
             if append_only:
                 assert actual.loads == 0, key
                 assert observed == paths.setdefault((tuple(s.params), s.ack), observed), key
+            elif owner_abi == "extend-v1":
+                # The destination prefix is private even on a repeated call.
+                request = tuple(s.readers[0]), tuple(s.params), s.ack
+                assert observed == paths.setdefault(request, observed), key
             continue
         # The trace command identifies packed storage from the submitted module.
         text = trace(file, source, () if meter.packed else extra, s)
@@ -1668,16 +1674,21 @@ def owner_inputs(path, name):
     yield [MASK], [*rows[0][:3], *words], rows[0][3]
 
 
-def owner_reference(path, name):
+def typed_lines(program, args, lines):
     # The typed evaluator needs the repository's existing Lean objects.
     # The separate Talos process keeps its own runtime search path.
-    rows = list(rewrite_inputs(path, name) if name in REWRITES else owner_inputs(path, name))
-    lines = [" ".join([name, *multi.wire([xs]), *map(str, words)]) for xs, words, _ in rows]
     env = dict(os.environ, LEAN_PATH=str(driver.ROOT / ".lake/build/lib/lean"))
-    run = subprocess.run(["lean", "-j1", "--run", owner.DRIVER / "Run.lean", path],
+    run = subprocess.run(["lean", "-j1", "--run", program, *args],
                          input="\n".join(lines)+"\n", env=env, text=True, stdout=subprocess.PIPE,
                          timeout=60, check=True)
-    for (xs, words, expected), line in zip(rows, run.stdout.splitlines(), strict=True):
+    return run.stdout.splitlines()
+
+
+def owner_reference(path, name):
+    rows = list(rewrite_inputs(path, name) if name in REWRITES else owner_inputs(path, name))
+    lines = [" ".join([name, *multi.wire([xs]), *map(str, words)]) for xs, words, _ in rows]
+    replies = typed_lines(owner.DRIVER / "Run.lean", [path], lines)
+    for (xs, words, expected), line in zip(rows, replies, strict=True):
         if name in REWRITES:
             packet, scratch = rewrite_result(path, name, xs, words, expected, line)
             yield xs, words, packet, scratch
@@ -1771,6 +1782,138 @@ def check_owners(folder):
             check(*built, samples, owner_quotes=quotes)
             n = len(reference[0][0])
             check_request_cap(built, (n,), quotes[n]["guest"]["ops"], options)
+
+
+def extend_reference(path, name, bound):
+    # Use the independent branch prices and run the typed procedure with
+    # both owners. Only src and scalar metadata reach the guest below.
+    batch = []
+    for row in extend.samples(name, bound):
+        line, expected, xs, words = row
+        dst = line.split()[0 if bound is None else 3]
+        ss, ds = (0, 0) if bound is None else (words[3], words[5])
+        primary = dst == "1,2" and xs == [7, 8, 9]
+        regular = name == "appendAll" or words[-1] == 8
+        standard = (ss, ds) == (bound or 0, 0)
+        # Vary fuel, space and depth around both sides of a reservation.
+        # Swapping four spare cells keeps occupancy fixed but changes growth.
+        if primary and regular and (standard or ((ss, ds) == (0, 4) and words[1] == 11)):
+            batch.append(row)
+        elif words[1] == MASK and isinstance(expected, list):
+            if primary and (standard or (ss, ds) in [(0, 0), (4, 2)]):
+                batch.append(row)
+            elif standard and (not xs or len(xs) >= 5 or dst in ("-", f"{MASK},0")):
+                batch.append(row)
+    lines = typed_lines(extend.ORACLE, [path, name], [row[0] for row in batch])
+    for (line, expected, xs, words), raw in zip(batch, lines, strict=True):
+        actual = json.loads(raw) if raw.startswith("[") else raw
+        assert actual == expected, (name, line, expected, actual)
+        candidate = xs if name == "appendAll" else [x for x in xs if x >= words[-1]]
+        packet = actual if isinstance(actual, list) else None
+        if packet:
+            assert packet[-8] in (1, 2)
+            assert packet[:-8] == (candidate if packet[-8] == 1 else [])
+        yield line, xs, words, candidate, packet
+
+
+def extend_cases(reference, quotes, base):
+    varied = set()
+    for line, xs, words, candidate, packet in reference:
+        price = quotes[len(xs)]["source"]
+        outer = [price[k] for k in ("steps", "cells", "frames", "calls")]
+        # The single physical pass always writes the candidate. A right
+        # return overwrites it with an ordinary footer at the checkpoint.
+        reads = list(range(0, 4*len(xs), 4))
+        writes = stores_at(base, candidate)
+        if packet:
+            writes += stores_at(base + 4*(len(packet)-8), packet[-8:])
+        tag = packet[-8] if packet else None
+        row = Case(line, [xs], outer + words, 4 if packet else 1, packet, packet or candidate,
+                   reads, writes=writes, reaches_cap=tag == 1 and candidate == xs and packet[-3] > 0)
+        yield row
+        if len(xs) == 3 and tag not in varied:
+            varied.add(tag)
+            if packet:
+                yield from boundaries(row)
+            else:
+                yield shortfall(row, 0)
+                yield replace(row, name="no logical result or credit", args=[*outer[:3], 0, *words])
+    assert varied == {1, 2, None}
+    yield Case("over source capacity", [[0]*(extend.LIMIT+1)], [MASK]*4 + words, 0)
+
+
+def extend_handles(path, name, builds):
+    # Chain two of the selected guest packets through the public owner
+    # loader. Only the loader knows the destination words.
+    src = [7, 8, 9]
+    scalar = [] if name == "appendAll" else [8]
+    cases = []
+    for (file, samples), meta, tag in zip(builds, ([2], [0, 2, 0]), (2, 1), strict=True):
+        s = next(r for r in samples if r.status == 4 and r.readers == [src]
+                 and r.args[7:] == meta + scalar and r.sent[-8] == tag)
+        cases.append([str(file), s.args[4:7] + scalar, s.sent])
+    program = """
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {dense, loadOwner} from './tools/owner.mjs'
+const [name, path, upto, src, cases] = JSON.parse(readFileSync(0, 'utf8'))
+const [[, first, right], [, next, left]] = cases
+const [start, resume] = cases.map(([file], i) => loadOwner(readFileSync(file), path,
+  {name, upto, length: src.length, resume: i ? 4 : undefined}))
+for (const dst of [[1, 2], [0xffffffff, 0]]) {
+  const pair = [dense(dst), dense(src)]
+  const declined = start(pair, first, start.quote.source, () => false)
+  assert.deepEqual([declined.status, declined.sent, ...pair.map(h => h.read())], [3, right, dst, src])
+  const kept = start(pair, first)
+  assert.deepEqual([kept.status, kept.sent, kept.owner.read(), kept.source.read()], [4, right, dst, src])
+  const done = resume([kept.owner, kept.source], next)
+  assert.deepEqual([done.status, done.sent, done.owner.read(), done.source.read()],
+                   [4, left, [...dst, ...left.slice(0, -8)], src])
+  assert.deepEqual([done.owner.capacity, done.source.capacity], [left.at(-7), src.length])
+}
+"""
+    subprocess.run([NODE, "--input-type=module", "-e", program], timeout=30, check=True,
+                   env=dict(os.environ, LORENZ=str(driver.CLI)), text=True,
+                   input=json.dumps([name, str(path), extend.LIMIT, src, cases]))
+
+
+def check_extend(folder):
+    for name, path, rate, fixed, slope, fresh, resumed in [
+            ("appendAll", extend.APPEND, 3, 170, 23, (374, 362), (455, 445)),
+            ("filterAppend", extend.EXTEND, 15, 174, 35, (378, 375), (459, 458))]:
+        selected = []
+        for bound in (None, 4):
+            resume = bound is not None
+            ref_ops, selected_ops = resumed if resume else fresh
+            reference = list(extend_reference(path, name, bound))
+            lengths = sorted({len(xs) for _, xs, *_ in reference})
+            options = ("--owner", name, "--upto", extend.LIMIT)
+            if resume:
+                options += ("--resume", bound)
+            for baseline in (True, False):
+                mode = "reference" if baseline else "selected"
+                print(f"{name} {mode}, " + (f"resume {bound}" if resume else "fresh"))
+                dest = folder / f"{mode}-{bound}"
+                dest.mkdir(exist_ok=True)
+                built = build(dest, path, options, baseline)
+                m = built.meter
+                assert m.pages == 1 and m.caps == [extend.LIMIT] and m.scratch == 4*extend.LIMIT
+                quotes = {n: owner.quote(path, built.file, options, n) for n in lengths}
+                for n, q in quotes.items():
+                    steps = fixed + rate*n + 26*resume
+                    assert q["ownerABI"] == "extend-v1" and q["ownerLimit"] == extend.LIMIT
+                    assert q.get("ownerMaxSpare") == bound
+                    assert q["wordCount"] == m.arity - 5 == 4 + 2*resume + (name == "filterAppend")
+                    assert q["source"] == dict(steps=steps, cells=2*n+8, frames=1, calls=1)
+                    assert q["guest"]["ops"] == (ref_ops if baseline else selected_ops) + slope*n
+                assert quotes[extend.LIMIT]["guest"]["ops"] == built.bill["ops"]
+                samples = list(extend_cases(reference, quotes, m.scratch))
+                samples.sort(key=lambda s: not (s.reaches_cap and s.status == 4 and len(s.readers[0]) == 3))
+                check(*built, samples, owner_quotes=quotes)
+                check_request_cap(built, (3,), quotes[3]["guest"]["ops"], options)
+                if not baseline:
+                    selected.append((built.file, samples))
+        extend_handles(path, name, selected)
 
 
 def path_cases(meter):
@@ -2078,18 +2221,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lorenz", type=Path, default=driver.ROOT / ".lake/build/bin/lorenz")
     subset = parser.add_mutually_exclusive_group()
-    subset.add_argument("--owners-only", action="store_true", help="only replay compiled owner procedures")
+    subset.add_argument("--owners-only", action="store_true", help="only replay single-owner procedures")
+    subset.add_argument("--extend-only", action="store_true", help="only replay two-owner extensions")
     subset.add_argument("--packed-only", action="store_true", help="only replay single-port packed byte plugins")
     subset.add_argument("--ports-only", action="store_true", help="only replay named routes without lookup")
     subset.add_argument("--lookup-only", action="store_true", help="only replay typed lookup handoffs")
     args = parser.parse_args()
     driver.CLI = args.lorenz.resolve()
-    full = not (args.lookup_only or args.packed_only or args.ports_only or args.owners_only)
+    full = not (args.lookup_only or args.packed_only or args.ports_only or args.owners_only or args.extend_only)
     if full or args.owners_only:
         print("compiled owners, baseline and selected")
         with TemporaryDirectory() as folder:
             check_owners(Path(folder))
-    if args.owners_only:
+    if full or args.extend_only:
+        with TemporaryDirectory() as folder:
+            check_extend(Path(folder))
+    if args.owners_only or args.extend_only:
         sys.exit(0)
     for baseline in (True, False):
         print("baseline" if baseline else "selected")

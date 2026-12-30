@@ -14,8 +14,9 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.p
 
 Only the last command is needed for another replay. Append `--lookup-only`
 for the 108 typed lookup calls, `--ports-only` for the 84 named-port
-calls without lookup, `--packed-only` for the 42 single-port packed calls
-or `--owners-only` for the 426 compiled owner calls. The setup script
+calls without lookup, `--packed-only` for the 42 single-port packed calls,
+`--owners-only` for the 426 single-owner calls or `--extend-only` for the
+352 two-owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
 It checks each SHA256 before use and builds the execution slice in the
 scratch directory. For offline setup append `--source PATH` pointing to that
@@ -123,7 +124,48 @@ of 154 operations in both modes. The seven calls per build also
 check credit, refusal, each short grant and excess length on the
 smaller reader.
 
-## Compiled owners
+## Two-owner extensions
+
+The [typed evaluator](../../../tests/OwnerExtend.lean) receives both
+arrays and checks that the source allocation and destination prefix
+survive. The guest gets one reader containing only the source.
+After the four transport grants it receives logical fuel, space and
+depth, then the destination length and any procedure arguments.
+With `--resume 4`, source spare, destination length and destination
+spare replace the single length. The [branch model](../../../tests/owner_extend.py)
+predicts the suffix and all eight footer words of each `extend-v1` packet.
+
+Both builds use `--upto 8`. The table gives call counts per build and
+measured costs when all three source words qualify and the destination
+grows. Each request reaches its certified guest ceiling with three loads
+and eleven stores. The transport grant also includes a frame and a credit.
+
+| Procedure | Entry | Calls | Transport steps / cells | Guest ops, reference / selected |
+| --- | --- | ---: | ---: | ---: |
+| [appendAll](../../../lib/append.lorlib) | Fresh | 34 | 179 / 14 | 443 / 431 |
+| appendAll | Resumed | 38 | 205 / 14 | 524 / 514 |
+| [filterAppend](../../../examples/owners/extend.lorlib) | Fresh | 48 | 219 / 14 | 483 / 480 |
+| filterAppend | Resumed | 56 | 245 / 14 | 564 / 563 |
+
+On destination `[1,2]` and source `[7,8,9]`, fresh `appendAll` with
+30 logical steps, 11 cells and two frames returns the right arm. Its
+footer `[2,2,30,5,7,0,2,2]` overwrites the speculative suffix. At 12
+cells the reservation succeeds but the same fuel runs out. The three
+candidate words remain private in scratch. With 40 steps the left arm publishes
+the suffix and footer `[7,8,9,1,5,40,0,12,2,2,2]`.
+
+On resumption, four spare cells held by the source still leave the
+destination short at 11 cells. Moving those four cells to the destination
+allows the append without growth. The selected guest uses 295 operations
+on that path. The filter also tests rejecting five qualifying words and
+accepting exactly four. Width and reservation refusals both use tag 2.
+
+The [owner loader](../../../tools/owner.mjs) separately checks selected
+packets through a host refusal, an accepted right arm and a resumed
+append. Changing the retained destination to `[4294967295,0]` preserves
+the guest packet and changes the host's reconstructed result.
+
+## Single-owner procedures
 
 The harness compiles each [owning procedure](../../../docs/Owners.md)
 with `--owner` and `--upto 257` in both reference and selected modes.
@@ -743,9 +785,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,940 calls check
+## What the 2,292 calls check
 
-The script runs 945 calls on the reference builds and repeats them on
+The script runs 1,121 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
