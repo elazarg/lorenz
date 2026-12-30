@@ -4,6 +4,7 @@ import Proofs.GatherFrame
 import Proofs.MergePlugin
 import Proofs.UnpackBytes
 import Proofs.HistogramBytes
+import Proofs.DeltaBytes
 import Proofs.FramedPayout
 
 /-! Replay actual stream providers through the plugin machine. -/
@@ -221,6 +222,7 @@ private def checkChain {src bytes cap} (r : Chain.Replay src bytes cap) : IO Uni
 
 private def framed : IO Unit := do
   checkChain Library.GatherFrame.deployed
+  checkChain Proofs.Delta.deployed
   let wire : List Scalar.Word := [7,10,8,5,7,3,0,1]
   let policy : List Scalar.Word := [7,20,8,5]
   let mem : Memory.Words := fun i =>

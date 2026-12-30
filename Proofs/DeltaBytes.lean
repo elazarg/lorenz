@@ -206,19 +206,8 @@ theorem execute :
     let limit := deployed.certificate.boundAt [xs.length]
     go {} = expected ∧ go (mask xs.length) = expected ∧ fee.Le limit ∧ limit.Le cap.toCost := by
   obtain ⟨_,_,_,count,arity,_⟩ := signature
-  have gate := admitted xs.length (allowance steps cells frames)
-  have ran := outcome xs p (allowance steps cells frames) calls.toNat host
-  have watch := watched xs p
-  unfold chain at count arity gate ran watch
-  have h := deployed.metered [xs] [p,p] steps cells frames calls mem host
-    (by simpa [span,sizes]) count.symm arity.symm (by
-      intro yes i hi
-      rw [layout.1] at hi
-      have zero : i = 0 := by omega
-      rw [zero,layout.2.1]
-      exact loaded (gate.mp yes))
-  rw [ran,watch] at h
-  exact h
+  exact deployed.execute_single xs [p,p] steps cells frames calls mem host len count arity
+    (admitted _ _) (outcome xs p _ _ host) (watched xs p) loaded
 
 /-- The single host-visible payload is the unmodified input, including
 when the host refuses it. This also covers successful empty offers. -/

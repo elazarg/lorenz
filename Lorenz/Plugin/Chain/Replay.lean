@@ -68,6 +68,35 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
   rw [r.price] at h
   exact h
 
+/-- A single external array begins at zero. A denial can be replayed
+without any staging premise. The second stage sees only the retained
+intermediate, even if the caller supplied more data on an earlier call. -/
+theorem execute_single {funded : Prop} {expected : Outcome} {guarded : Watch}
+    (xs : List Word) (args : List Word) (steps cells frames calls : Word)
+    (mem : Memory.Words) (host : List Word → Bool)
+    (len : xs.length < 2^32)
+    (count : r.client.parsed.readers = 1) (arity : r.client.parsed.params = args.length)
+    (gate : r.client.parsed.admitted [xs.length] (allowance steps cells frames) = true ↔ funded)
+    (ran : r.client.parsed.run [xs] args (allowance steps cells frames) calls.toNat host = expected)
+    (watched : r.client.parsed.watch r.plan [xs] args = guarded)
+    (loaded : funded → Memory.Contains mem 0 xs) :
+    let fee := r.plan.tally [xs] args steps cells frames calls
+    let go := fun w => invokeMeter r.plan bytes mem [BitVec.ofNat 32 xs.length]
+      steps cells frames calls args host w
+    let cap := r.certificate.boundAt [xs.length]
+    go {} = (some expected,fee) ∧ go guarded = (some expected,fee) ∧
+      fee.Le cap ∧ cap.Le bill.toCost := by
+  have proof := r.metered [xs] args steps cells frames calls mem host
+    (by simpa [span,sizes]) count.symm arity.symm (by
+      intro yes i hi
+      change i < r.client.parsed.readers at hi
+      rw [count] at hi
+      have zero : i = 0 := by omega
+      subst i
+      simpa [plan,Prepared.image,Plan.base,Stream.readAt] using loaded (gate.mp yes))
+  rw [ran,watched] at proof
+  exact proof
+
 /-- Observable contract of a deployment on two external arrays. The
 unrestricted and access-checked runs have the same outcome and charge. -/
 structure Executes (xs ys : List Word) (args : List Word) (steps cells frames calls : Word)
