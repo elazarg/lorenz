@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path("tests").resolve()))
 from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
 import plugin_readers as multi
+from plugin_repeat import REPEAT, VARINT, leb128
 import plugin_traversal as traversal
+from plugin_width import unpack
 from plugins import ENTRY, NODE, SWAP, engine, expect, invoke, report, wire
 from wabt import Observation, instrument, replay
 
@@ -40,6 +42,7 @@ class Case:
     tees: list[tuple[int, int]] | None = None
     intermediate: list[int] | None = None
     handoff: list[int] | None = None
+    reaches_cap: bool = False
 
     @property
     def params(self):
@@ -288,13 +291,17 @@ class Build(NamedTuple):
     meter: Module
 
 
-def build(root, source, extra=(), baseline=False):
+def build(root, source, extra=(), baseline=False, *, compact=False):
     suffix = "-replacement" if extra else ""
     if source == CHAIN:
         suffix = "".join("-" + Path(provider).stem for provider in extra[2::3])
+    options = ["--baseline"] if baseline else []
+    if compact:
+        suffix += "-compact"
+        options.extend(["--min", "bytes"])
     file = root / (source.stem + suffix + ".wasm")
     caps = CAPS if source == ENTRY else ()
-    text = invoke("compile", source, file, *extra, *caps, *(["--baseline"] if baseline else []))
+    text = invoke("compile", source, file, *extra, *caps, *options)
     assert text == invoke("certify", source, file, *extra, *caps)
     if source == ENTRY:
         expect(f"input<={LIMIT} words=0 steps<=8*n + 11 cells<=n + n frames<=1 Calls<=1", text)
@@ -387,22 +394,23 @@ def check_access(sample, meter, observed):
 
 
 def check_node_memory(file, meter, staged, stores):
-    """Observe both readers and all scratch bytes, including stale regions."""
-    assert meter.readers == 2
+    """Observe the inputs and all scratch bytes, including stale regions."""
     program = """
 import {readFileSync} from 'node:fs'
 const [path, stride] = process.argv.slice(1)
 const module = new WebAssembly.Module(readFileSync(path))
 let calls, ack
-const {memory, run2} = new WebAssembly.Instance(module, {lorenz: {
+const exports = new WebAssembly.Instance(module, {lorenz: {
   publish(off, n) { calls.push([off >>> 0, n >>> 0]); return Number(ack) }
 }}).exports
+const {memory} = exports
 const view = new DataView(memory.buffer)
 for (const [sources, params, reply] of JSON.parse(readFileSync(0, 'utf8'))) {
   sources.forEach((xs, i) => xs.forEach((x, j) => view.setUint32(i*stride + 4*j, x, true)))
   calls = []
   ack = reply
-  const status = run2(...params)
+  const run = exports[sources.length === 1 ? 'run' : 'run' + sources.length]
+  const status = run(...params)
   console.log(JSON.stringify([status, calls, Buffer.from(memory.buffer).toString('base64')]))
 }
 """
@@ -432,7 +440,7 @@ def check(file, source, extra, bill, meter, samples):
     staged = list(stage(samples, meter.readers))
     matches = zip(staged, native, talos(path, staged, meter), strict=True)
     caps, stores = {}, []
-    snapshot = source in (CHAIN, GATHER_FRAME, INTERLEAVE, MERGE)
+    snapshot = source in (CHAIN, GATHER_FRAME, INTERLEAVE, MERGE, REPEAT, VARINT)
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
         spent = int(s.sent is not None)
@@ -448,6 +456,8 @@ def check(file, source, extra, bill, meter, samples):
         assert (actual.status, actual.sent) == (s.status, s.sent), key
         assert actual.stack <= bill["stack"] and actual.control <= bill["control"], key
         assert actual == external.result, (key, actual, external.result)
+        if s.reaches_cap:
+            assert actual.ops == limit, (key, actual.ops, limit)
         observed = replay(code, mem, s.params, s.ack, meter)
         assert observed == external, key
         check_access(s, meter, observed)
@@ -465,6 +475,71 @@ def check(file, source, extra, bill, meter, samples):
     if snapshot:
         check_node_memory(file, meter, staged, stores)
     print(f"{file.stem}: {len(rows)} calls agreed")
+    return caps
+
+
+def counted(source, meter, fused=False):
+    if source == REPEAT:
+        assert meter.input_limit == 3276
+        inputs = [[2, 7, 3, 42], [1, 0, 8, MASK], [8, MASK, 8, 0], [],
+                  [1, 7, 2], [3, 0, 9, 7, 1, 3], [MASK, 7], [0]*3276]
+    else:
+        assert meter.input_limit == 2730
+        edges = [x for k in (7, 14, 21, 28) for x in (2**k - 1, 2**k)]
+        inputs = [[0, 1, 624485, MASK], [MASK]*4, [0]*4, edges, []]
+    for i, words in enumerate(inputs):
+        n = len(words)
+        tees = []
+        if source == REPEAT:
+            steps, cells = 41*n + 13, 5*n
+            out = unpack(words)
+            # An invalid count stops the scan before the following value.
+            # An orphaned count leaves the preceding complete pairs in scratch.
+            stop = next((j for j in range(0, n, 2) if not 1 <= words[j] <= 8), n)
+            pairs = words[:stop - stop % 2]
+            scratch = unpack(pairs)
+            assert scratch is not None
+            loads = min(n, stop + 1)
+            if fused:
+                # The private countdown saves the decremented value for every store.
+                tees = [(meter.locals - 1, k) for c in pairs[::2] for k in reversed(range(c))]
+        else:
+            steps, cells = 70*n + 7, 6*n
+            out = scratch = leb128(words)
+            loads = n
+        expect(f"n={n} steps<={steps} cells<={cells} frames<=1", invoke("price", source, n))
+        row = Case(f"repeat {i}", [words], [steps, cells, 1, 1], 4 if out is not None else 1,
+                   out, scratch, list(range(0, 4*loads, 4)), stores=len(scratch), tees=tees,
+                   reaches_cap=not n or (source == VARINT and words == [MASK]*4))
+        yield row
+        if not i:
+            yield from boundaries(row)
+    yield Case("over capacity", [[1]*(meter.input_limit+1)], [MASK, MASK, 1, 1], 0)
+
+
+def check_repeats(folder):
+    ref = folder / "baseline"
+    ref.mkdir()
+    baseline = build(ref, REPEAT, baseline=True)
+    fused = build(folder, REPEAT)
+    unrolled = build(folder, VARINT)
+    compact = build(folder, VARINT, compact=True)
+    assert fused.bill["bytes"] < baseline.bill["bytes"]
+    assert compact.bill["bytes"] < unrolled.bill["bytes"]
+    assert [sum(op == "i32.shr_u" for op, _ in b.meter.code) for b in (unrolled, compact)] == [4, 1]
+    prices = []
+    for built in (baseline, fused, unrolled, compact):
+        rows = list(counted(built.source, built.meter, built is fused))
+        caps = check(*built, rows)
+        cap = caps[(4,)]
+        options = ["--lengths", 4, "--request-ops"]
+        invoke("certify", built.source, built.file, *options, cap)
+        expect("--request-ops allows", invoke("certify", built.source, built.file,
+                                             *options, cap-1, reject=True))
+        prices.append(cap)
+    old, new, fast, small = prices
+    assert new < old and fast < small
+    print(f"Four-word unpack ceilings fell from {old} to {new}. Varint uses {fast} or {small} for --min bytes.")
 
 
 def check_chains(folder, baseline):
@@ -506,3 +581,6 @@ if __name__ == "__main__":
         print("baseline" if baseline else "selected")
         with TemporaryDirectory() as folder:
             check_builds(Path(folder), baseline)
+    print("baseline and fused unpack, default and compact varint")
+    with TemporaryDirectory() as folder:
+        check_repeats(Path(folder))

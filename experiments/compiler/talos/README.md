@@ -168,20 +168,55 @@ valid hits. The stale entry at index 1 stays unread. The producer
 returns `(0,2)`, so the consumer never runs. Empty selections succeed
 and send the two-word terminator `[0,1]`.
 
-## What the 642 calls check
+## Counted loops
+
+[Unpack](../../../examples/plugins/unpack-repeat.lor) decodes count and
+value pairs. [Varint](../../../examples/plugins/varint.lor) writes unsigned
+LEB128 bytes. Each source has two compiled implementations. These are the
+results for four input words. The request ceiling applies to every
+four-word input, including those producing longer outputs.
+
+| Source and implementation | Module bytes | Guest operations | Request ceiling |
+| --- | ---: | ---: | ---: |
+| Unpack, `--baseline` | 331 | 303 | 959 |
+| Unpack, fused countdown | 319 | 266 | 774 |
+| Varint, unrolled default | 443 | 327 | 549 |
+| Varint, `--min bytes` | 308 | 372 | 657 |
+
+Both unpack builds admit `[2,7,3,42]` at 177 steps, 20 cells and one
+frame. Both send `[7,7,42,42,42]`. The fused loop uses `local.tee` to
+save each decremented counter. Talos and WABT observe `[1,0,2,1,0]`.
+Each build gets 14 requests. They include an unpaired count and a late
+invalid count in `[3,0,9,7,1,3]`. Only the first three words are loaded
+in the latter case. Three zeros remain private.
+
+Both varint builds admit `[0,1,624485,4294967295]` at 287 steps, 24 cells
+and one frame. Both send `[0,1,229,142,38,255,255,255,255,15]`.
+The default has four copies of the shift and the compact build has one.
+Each gets 11 requests covering every change of encoded length at
+7, 14, 21 and 28 bits. Four maximal words attain each request ceiling
+exactly. Four zeros take 197 operations in either build.
+
+All four implementations replay an empty input, a length above capacity,
+a shortfall at each admission gate, exhausted credit and a refused
+publication. The runner checks each in-range length's source price and
+guest ceiling. Certification must accept a request cap equal to the
+four-word ceiling and reject a cap one operation lower.
+
+## What the 692 calls check
 
 The script runs 321 calls on the reference builds and repeats them on
-the selected builds. Each `trace --wasm` uses the actual file handed to
-the other engines.
+the selected builds. Another 50 calls compare the counted loops.
+Each `trace --wasm` uses the actual file handed to the other engines.
 
 - Node executes the original binaries and reports status, attempted payload
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
   WABT's validated disassembly. Lorenz `trace` checks the same outcome and
   path costs on every row, using `--bytes` above the CLI's CSV limit.
-  A second Node instance runs both chains, interleave and merge directly.
-  It records the address and count at publication. The harness compares
-  every memory page after each return with the staged inputs and stores
-  observed by Talos and WABT.
+  A second Node instance runs both chains, interleave, merge, unpack and
+  varint directly. It records the address and count at publication.
+  The harness compares every memory page after each return with the
+  staged inputs and stores observed by Talos and WABT.
 - Talos reads the unchanged disassembly with its [strict decoder](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/Decoder/Wat.lean#L3439-L3444).
   Its host reads live memory and returns the requested acknowledgement.
   Charge the explicit [return](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1060-L1064)
@@ -222,6 +257,6 @@ with a list of `Case` values. Give one vector per reader and list
 the four grants before any word parameters. The harness selects `run`
 or `runN` and stages the vectors at the compiled stride. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
-addresses, store count, final scratch contents and selector slots and values.
+addresses, store count, final scratch contents and `local.tee` slots and values.
 For chains, `intermediate` specifies the words left by the first helper
 and `handoff` specifies its validity flag and retained length.
