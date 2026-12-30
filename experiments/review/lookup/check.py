@@ -35,10 +35,13 @@ def requests():
 def main():
     with TemporaryDirectory() as tmp:
         plans = []
-        for src in [SCAN, GATHER]:
+        narrow = Path(tmp) / "exit.lor"
+        narrow.write_text(SCAN.read_text().replace("width len(indexes)*len(table)", "width len(indexes)"))
+        for src in [SCAN, narrow, GATHER]:
             wasm = Path(tmp) / (src.stem + ".wasm")
             out = invoke("compile", src, wasm, "--baseline")
             assert invoke("certify", src, wasm) == out
+            assert report(out)["pages"] == (1025 if src == SCAN else 1)
             plans.append((src, wasm, Module(wasm.read_bytes()), report(out)))
         for src, wasm, meter, bill in plans:
             print(src.name, bill)
@@ -46,7 +49,8 @@ def main():
 
             def add(table, keys, label=None):
                 t, n = len(table), len(keys)
-                work, width = (6*n+11, n) if src == GATHER else (14*t*n+9*n+11, t*n)
+                work = 6*n+11 if src == GATHER else 14*t*n+9*n+11
+                width = t*n if src == SCAN else n
                 args = [work, t+n+width, 1, 1]
                 inputs = [table, keys]
                 rows.append([inputs, args, True])

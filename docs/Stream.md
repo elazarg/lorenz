@@ -133,6 +133,33 @@ the count costs 4, comparing against zero costs 1 including the branch, and
 two emissions cost 4. Initialization, opening the scan, the two final words
 and the return account for the remaining 9 steps.
 
+### Writing only on exit
+
+A scan may write only when it leaves the loop. For example, with
+`cursor` initialized to zero for each requested position `i`,
+
+```text
+for value in table {
+  if cursor == i { emit dst value; break; }
+  set cursor = cursor + 1;
+}
+```
+
+Every path reaching the next visit is silent. The checker can certify
+one scratch word for this search, even if the table has thousands of
+entries. A surrounding scan over `indexes` can publish `width len(indexes)`.
+The [comparison](../experiments/review/lookup/README.md) fits this change
+and an indexed replacement under the same one-page client budget.
+
+The rule applies to explicit widths, including zip and merge. If the
+usual estimate fails, the checker can try [the exit proof](../Lorenz/Stream/ExitWidth.lean)
+on bodies up to 512 nodes. It counts every write before an exit, including
+one later discarded by `finish`. An inner break only leaves the inner
+scan. The full visit count still contributes to work. `price` reports
+`width proof by break` and the original structural estimate. Inference
+keeps the original behavior because reserving one word can cost more
+than the structural price on an empty table.
+
 ### Saving capacity across visits
 
 The [pair decoder](../examples/plugins/unpack.lor) reads a count, then

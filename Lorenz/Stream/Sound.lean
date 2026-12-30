@@ -24,7 +24,7 @@ private theorem step_peak (a : Act) (f : Frame) :
     · exact Nat.le_refl _
   | _ => simp [Act.apply, Act.count, Frame.write]
 
-private theorem test_sink (g : Test) (rs : Readers) (f : Frame) :
+theorem Test.choose_sink (g : Test) (rs : Readers) (f : Frame) :
     ((g.choose rs f).elim id id).sink = f.sink := by
   cases g <;> simp only [Test.choose] <;> split <;> rfl
 
@@ -65,7 +65,7 @@ theorem loop (hp : Valid p u c) (n : Nat) : Valid (.loop n p) (n*u) (n*c) := by
 theorem branch (rs : Readers) (g : Test) (hp : Valid p u c) (hq : Valid q v d) :
     Valid (.seq (.prim (.test rs g)) (.branch p q)) (g.cost + max u v) (0 + max c d) := by
   intro f s
-  have ht := test_sink g rs f
+  have ht := g.choose_sink rs f
   simp only [Prog.run, Prog.thenRun, sem, Nat.zero_add]
   rw [← Usage.tick_seq]
   cases he : g.choose rs f with
@@ -225,8 +225,8 @@ theorem Func.pass_priced (f : Func) (rs : Readers) (args : List Word) :
     cases f.byWidth with
     | none => exact f.peak_bounded rs args _ bound
     | some q =>
-      have high := priced.2
+      have high := q.covers len rs actual (f.start rs args) 0
       rw [show (f.start rs args).sink.high = 0 from rfl, Nat.zero_add] at high
-      exact Nat.le_trans high (q.covers len)
+      exact high
 
 end Lorenz.Stream

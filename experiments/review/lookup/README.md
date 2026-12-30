@@ -12,20 +12,23 @@ The [control](scan.lor) restarts a scan for each request and breaks when
 the cursor reaches the requested position. Both have the same 4,096-word
 limit on each input. Let `t` be table length and `q` be request count.
 
-| Quantity | Scan | Checked index |
-| --- | ---: | ---: |
-| Steps reserved | `14*t*q + 9*q + 11` | `6*q + 11` |
-| Cells reserved | `t + q + t*q` | `t + 2*q` |
-| Wasm bytes | 359 | 291 |
-| Pages | 1,025 | 1 |
-| Guest operation ceiling | 369,229,891 | 135,227 |
-| Operand stack / control depth | 4 / 5 | 3 / 3 |
+| Quantity | Original scan | Same scan with exit proof | Checked index |
+| --- | ---: | ---: | ---: |
+| Steps reserved | `14*t*q + 9*q + 11` | `14*t*q + 9*q + 11` | `6*q + 11` |
+| Cells reserved | `t + q + t*q` | `t + 2*q` | `t + 2*q` |
+| Wasm bytes | 359 | 354 | 291 |
+| Pages | 1,025 | 1 | 1 |
+| Guest operation ceiling | 369,229,891 | 369,229,889 | 135,227 |
+| Operand stack / control depth | 4 / 5 | 4 / 5 | 3 / 3 |
 
-The scan's width check allows one write per table visit. It misses the
-fact that every write is followed immediately by a break. That explains
-the large page reservation. Both programs actually write the same number
-of words, one per hit. A better width analysis could recover this space
-for the scan. It could not remove the repeated loads.
+The second build changes only the published width from `len(indexes)*len(table)`
+to `len(indexes)`. Every write is followed by a break from that table
+scan. The [proof](../../../Lorenz/Stream/ExitWidth.lean) establishes that
+no visit which reaches the back edge can increase the scratch peak. The
+scan needs at most one word per request, regardless of how long it spends
+looking. With 4,096 words in each array, the reservation falls from
+16,785,408 cells to 12,288. Every load remains. The simpler width gate
+saves two guest operations on every admitted request.
 
 ```sh
 lake build lorenz
@@ -33,7 +36,7 @@ python3 -B experiments/review/lookup/check.py
 python3 -B tests/plugin_lookup.py
 ```
 
-Compile and certify both modules before generating requests. Each
+Compile and certify all three modules before generating requests. Each
 unchanged binary passed 3,138 Node calls against the same Python
 oracle. The tests include the four-word table `[35,17,42,3]` with
 positions `[2,0,2]` and the expected publication `[42,35,42]`.
@@ -59,8 +62,14 @@ statement-by-statement replays. The final successful indexed case
 reaches the certified instruction ceiling exactly. All these counts
 exclude staging, compilation and host work.
 
-There is one case in which the scan reserves fewer cells. With an empty
-table and 64 requests it reserves 64, while the indexed program reserves
-128. The published indexed width makes no assumption about the table.
-Both use 64 cells. The two programs were tested independently because
-the indexed width exceeds the scan's published width for this case.
+With an empty table and 64 requests the original scan reserves 64
+cells while the other two reserve 128. All three actually use 64.
+This is why `steps infer` keeps its previous meaning and the author
+chooses which width to publish. Neither width dominates the other.
+
+The [replacement test](../../../tests/plugin_width.py) fixes the second
+scan's step price and width in a client. The indexed provider fits both.
+They share a one-page limit, a 206-step and 10-cell gate on the sample,
+the same one-cell-short denial and the same response to a miss. A client
+asking for the second width rejects the original provider's product
+price. Remove the `break` and the scan can no longer prove the new width.

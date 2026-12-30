@@ -34,10 +34,71 @@ private def checkPass (f : Func) (rs : Readers) (args : List Word)
   unless width == f.width n && out.length ≤ peak && peak ≤ width && cost == f.cost n && actual ≤ cost do
     throw (IO.userError s!"{f.name} n={n} work={actual}/{f.cost n} {f.formula}, width={f.width n} {f.widthFormula}")
 
-private def reject (s : String) : IO Unit := do
-  if let .ok _ := readStream s then throw (IO.userError s!"accepted invalid program {s}")
+private def reject (s : String) (reason := "") : IO Unit := do
+  let .error msg := readStream s | throw (IO.userError s!"accepted invalid program {s}")
+  unless msg.contains reason do throw (IO.userError s!"unexpected rejection {msg}")
+
+private def exitWidths : IO Unit := do
+  -- A successful search writes once and breaks only the inner scan.
+  let policy := "budget steps 8*len(a)*len(b) + 2*len(a) + 1 width len(a)"
+  let src := "stream firstMatch(mut array d, array a, array b) " ++ policy ++ " {
+      for x in a {
+        for y in b { if x == y { emit d y; break; } }
+      }
+    }"
+  let search ← inlineStream src
+  -- The old product still costs zero with an empty table. Without an
+  -- explicit width, the common estimate still counts all pairs.
+  let product ← inlineStream (src.replace "width len(a)" "width len(a)*len(b)")
+  let inferred ← inlineStream (src.replace policy "steps infer")
+  unless product.widthAt [3,0] == 0 && product.widthAt [3,2] == 6 &&
+      search.widthAt [3,0] == 3 && inferred.widthAt [3,2] == 9 do
+    throw (IO.userError "a published or inferred width changed")
+  let cases : Readers := [[],[0],[1,1,1],[0,2,1],[3,0,2,2]]
+  for a in cases do
+    for b in cases do
+      let ns := [a.length,b.length]
+      let out := a.filter b.contains
+      let pass := search.pass [a,b] []
+      unless pass.1.output.reverse == out && pass.1.sink.high == out.length &&
+          search.widthAt ns == a.length && search.costAt ns == 8*a.length*b.length+2*a.length+1 do
+        throw (IO.userError "inner exit changed the work or width of a search")
+  reject (src.replace "break;" "") "width estimate"
+  reject (src.replace "width len(a)" "width len(b)") "width estimate"
+  reject (src.replace "width len(a)" "width 1") "width estimate"
+  reject (src.replace "8*len" "7*len") "pass step estimate"
+  reject ((src.replace "8*len" "20*len").replace "break;" "emit d y; finish d 0; break;") "width estimate"
+  reject (src.replace "break; }" "break; } else { emit d x; }") "width estimate"
+
+  -- An inner break can reach the next outer visit. Only a silent
+  -- inner scan leaves the outer loop eligible for a single write.
+  let nested := "stream outer(mut array d, array a, array b)
+    budget steps 20*n*n + 20*n + 2 width 1 {
+      for x in a {
+        for y in b { if y { break; } }
+        if x { emit d x; break; }
+      }
+    }"
+  let first ← inlineStream nested
+  checkPass first [[0,0,5],[1]] [] [5] 0 1 242
+  reject (nested.replace "if y { break; }" "if y { emit d y; break; }") "width estimate"
+
+  let once ← inlineStream "stream first(mut array d, array a, array b)
+    budget steps 40*n + 3 width 2 {
+      for x in a, y in b { emit d y; break; }
+      for x in a, y in b prefer x <= y as z { if z { emit d z; break; } }
+    }"
+  checkPass once [[0,3,4],[1,5]] [] [1,1] 0 2 123
+  let discard ← inlineStream "stream rewind(mut array d, array a)
+    budget steps 10*n + 1 width 1 {
+      for x in a { if x { emit d x; finish d 0; break; } }
+    }"
+  let sink := (discard.pass [[0,0,3,9]] []).1.sink
+  unless sink.data.isEmpty && sink.high == 1 do
+    throw (IO.userError "rewind lost the peak before a break")
 
 def main : IO Unit := do
+  exitWidths
   let stop ← inlineStream "stream untilZero(mut array d, array a) steps infer {
     for x in a { if x == 0 { break; } emit d x; }
     emit d 7;

@@ -1,6 +1,7 @@
 import Lorenz.Loan.Price
 import Lorenz.Stream.ByReader
 import Lorenz.Stream.Width
+import Lorenz.Stream.ExitWidth
 
 /-!
 # Public prices by reader
@@ -54,27 +55,31 @@ def ceiling (readers : List String) : Parser Ceiling := do
   unless Loan.Compare.affordable p.value do throw "step bound exceeds polynomial comparison work limit"
   return .common p.value
 
+private structure Checked (b : Block) (work : Bool) (arity : Nat) (p : Rates) : Type where
+  inRange : Rates.scoped arity p = true
+  covers : ∀ len, b.priceAt work (Scan.allowance len) ≤ Rates.eval len p
+
 /-- Check all length vectors, including those with empty readers. -/
 private def check (fn : String) (names : List String) (b : Block) (work : Bool) (p : Rates) :
-    Except String (RateQuote b work names.length (Rates.uniform p)) := do
+    Except String (Checked b work names.length p) := do
   let metric := if work then "pass step" else "width"
   let actual ← match h : b.rates? work with
     | none => throw s!"cannot bound '{fn}' {metric} within the reader analysis work limit"
     | some a => pure (⟨a, Block.rates_eq h⟩ : {x // b.rates work = x})
   if keys : Rates.scoped names.length p = true then
     if fits : Rates.fits actual.val p = true then
-      return ⟨p, keys, rfl, fun len => by
+      return ⟨keys, fun len => by
         have priced := b.rates_ok work len
         rw [actual.property] at priced
         exact Nat.le_trans priced (Rates.fits_sound fits len)⟩
     throw s!"cannot prove '{fn}' {metric} estimate {Rates.render names actual.val} ≤ {Rates.render names p}"
   throw "reader index outside stream signature"
 
-private def uniform {b work arity bill} (q : RateQuote b work arity bill) :
+private def uniform {b work arity p} (q : Checked b work arity p) :
     Loan.Quote (b.bound work).bound where
-  bill := bill
+  bill := Rates.uniform p
   valid n := by
-    rw [Formula.bound_eval, Block.bound_priceAt, ← q.same, Rates.uniform_eval]
+    rw [Formula.bound_eval, Block.bound_priceAt, Rates.uniform_eval]
     exact q.covers _
 
 def steps (fn : String) (readers : List String) (body : Block) (policy : StepPolicy Ceiling) :
@@ -90,8 +95,40 @@ def steps (fn : String) (readers : List String) (body : Block) (policy : StepPol
     throw s!"cannot prove '{fn}' pass step estimate {inferred.bill} ≤ {b}"
   | .check (.readers p) | .publish (.readers p) =>
     let proof ← check fn readers body true p
-    if let .publish _ := policy then return ⟨uniform proof, some proof⟩
+    if let .publish _ := policy then
+      return ⟨uniform proof, some ⟨p,proof.inRange,rfl,proof.covers⟩⟩
     return ⟨inferred, none⟩
+
+/-- A width estimate may have fewer scan multipliers than the original
+structural price. It must still cover the original code at every length. -/
+private structure Estimate (body : Block) where
+  shape : Block
+  reason : Option Width.Reason
+  safe : ∀ len, body.protects len (shape.priceAt false (Scan.allowance len))
+
+private def exits? (b : Block) : Option (Estimate b) := do
+  guard (b.spend 512).isSome
+  return ⟨b.widthShape, some .onExit, fun len rs h f k => (b.validWidthShape rs len h f k).2⟩
+
+private def Estimate.offer {b : Block} (e : Estimate b) (readers params : List String)
+    (q : Loan.Quote (e.shape.bound false).bound) : Width readers params b where
+  witness := e.reason
+  inferred := (e.shape.bound false).bound
+  quote := q
+  valid := by
+    intro rs args n h
+    have peak := e.safe (fun _ => n) rs (fun i => length_readAt rs i n h)
+      (Frame.start readers params rs args) 0
+    simpa only [Frame.start, Sink.empty, Nat.zero_add, Formula.bound_eval, Block.bound_priceAt]
+      using peak
+
+private def byReader (fn : String) (readers params : List String) {b : Block} (e : Estimate b)
+    (p : Rates) : Except String ((q : Width readers params b) ×
+      Option (RateQuote b false readers.length q.bill)) := do
+  let proof ← check fn readers e.shape false p
+  return ⟨e.offer readers params (uniform proof),
+    some ⟨p,proof.inRange,rfl,fun len rs h f k => Nat.le_trans
+      (e.safe len rs h f k) (Nat.add_le_add_left (proof.covers len) _)⟩⟩
 
 def width (fn : String) (readers params : List String) (body : Block) (limit : Option Ceiling) :
     Except String ((q : Width readers params body) ×
@@ -99,12 +136,17 @@ def width (fn : String) (readers params : List String) (body : Block) (limit : O
   match limit with
   | none => return ⟨Width.infer readers params body, none⟩
   | some (.common w) =>
-    let some q := Width.publish? readers params body w
-      | throw s!"cannot prove '{fn}' width estimate {(body.bound false).bound} ≤ {w}"
-    return ⟨q.val, none⟩
+    if let some q := Width.publish? readers params body w then return ⟨q.val, none⟩
+    if let some e := exits? body then
+      let q := e.offer readers params (.exact _)
+      if ok : q.bill.fits w = true then return ⟨q.publish w ok, none⟩
+    throw s!"cannot prove '{fn}' width estimate {(body.bound false).bound} ≤ {w}"
   | some (.readers p) =>
-    let proof ← check fn readers body false p
-    return ⟨{ inferred := (body.bound false).bound, quote := uniform proof,
-              valid := (Width.structural readers params body).valid }, some proof⟩
+    let plain : Estimate body := ⟨body, none, fun len rs h f k => (body.validFor rs len h f k).2⟩
+    let original := byReader fn readers params plain p
+    if let .ok q := original then return q
+    if let some e := exits? body then
+      if let .ok q := byReader fn readers params e p then return q
+    original
 
 end Lorenz.Stream.Budget

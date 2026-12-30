@@ -256,6 +256,7 @@ structure Width.Cert where
 inductive Width.Reason where
   | table (cert : Width.Cert)
   | prefix (peaks : List Nat) (rate : Nat)
+  | onExit
   deriving Repr
 
 /-- A width must cover the highest scratch position on every run.
@@ -274,13 +275,37 @@ def Width.publish {rs ps b} (w : Width rs ps b) (target : Loan.Bound)
     (ok : w.bill.fits target = true) : Width rs ps b :=
   { w with quote := w.quote.publish target ok }
 
-/-- A reader-specific charge carries a structural bound for arbitrary
-lengths. Setting every length to `n` yields its ordinary public ceiling. -/
+/-- A width proof protects every intermediate write, including writes
+subsequently discarded by a checkpoint. -/
+def Block.protects (b : Block) (len : Nat → Nat) (width : Nat) : Prop :=
+  ∀ rs, (∀ i, (readAt rs i).length ≤ len i) → ∀ f k,
+    ((b.code rs).run sem f k).1.sink.high ≤ f.sink.high + width
+
+/-- Work covers the structural schedule. Width covers the actual peak,
+allowing proofs that take control flow into account. Setting every length
+to `n` yields the ordinary public ceiling in either case. -/
 structure RateQuote (body : Block) (work : Bool) (arity : Nat) (bill : Loan.Bound) where
   rates : Rates
   inRange : Rates.scoped arity rates = true
   same : Rates.uniform rates = bill
-  covers : ∀ len, body.priceAt work (Scan.allowance len) ≤ Rates.eval len rates
+  covers : ∀ len, match work with
+    | true => body.priceAt true (Scan.allowance len) ≤ Rates.eval len rates
+    | false => body.protects len (Rates.eval len rates)
+
+/-- A client can pay a higher price without inspecting how it was
+proved. This also covers width certificates obtained by early exit. -/
+def RateQuote.weaken {body work arity bill} (q : RateQuote body work arity bill) (p : Rates)
+    (scope : Rates.scoped arity p = true) (fits : Rates.fits q.rates p = true) :
+    RateQuote body work arity (Rates.uniform p) :=
+  ⟨p,scope,rfl,by
+    intro len
+    have larger := Rates.fits_sound fits len
+    have cover := q.covers len
+    cases work with
+    | true => exact Nat.le_trans cover larger
+    | false =>
+      intro rs h f k
+      exact Nat.le_trans (cover rs h f k) (Nat.add_le_add_left larger _)⟩
 
 theorem longest_le {ns : List Nat} {n : Nat} : ns.foldr max 0 ≤ n ↔ ∀ k ∈ ns, k ≤ n := by
   induction ns with

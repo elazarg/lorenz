@@ -203,6 +203,14 @@ bound still sizes the module. [`streamFitsAt_sound`](../Lorenz/Replace.lean)
 checks both bills across replacements. [`Entry.covers_sound`](../Lorenz/Plugin/Source.lean)
 then preserves admission, including for empty readers.
 
+For explicit stream widths, [`Block.validWidthShape`](../Lorenz/Stream/ExitWidth.lean)
+charges at most one visit's growth if every continuing visit preserves
+the scratch peak. It keeps the original work schedule. The proof covers
+the high water mark before any checkpoint is restored. A
+[`RateQuote`](../Lorenz/Stream/Model.lean) for width protects this peak for
+all readers and initial states. `RateQuote.weaken` lets clients reserve
+a larger amount independently of which proof the provider used.
+
 To fix a pool source and a module independently, combine `checkPool` and
 `checkWasm` in [`Named.Source.checkWasm_sound`](../Lorenz/Wasm/Source.lean).
 Both checks select the same client and typed program. The

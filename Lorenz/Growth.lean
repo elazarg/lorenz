@@ -137,9 +137,11 @@ private def stream (f : Stream.Func) (o : Options) : Except String (List String)
     metric o label (Stream.Fixed.publicBound pins bill detail)
   let expanded := fun work => if o.fixed.isEmpty then (f.body.bound work).bound
     else Stream.Fixed.expanded pins work f.body
-  let proved ← if f.output.witness.isSome then do
-      pure [← charge "proved width" f.output.inferred none]
-    else pure []
+  let proved ← match f.output.witness with
+    | some .onExit => do
+      pure [← metric o "proved width" (Stream.Fixed.expanded pins false f.body.widthShape)]
+    | some _ => do pure [← charge "proved width" f.output.inferred none]
+    | none => pure []
   return [s!"stream {f.name}", scope,
     ← charge "public pass_steps" f.work.bill f.stepRates,
     ← charge "public width" f.output.bill f.widthRates,

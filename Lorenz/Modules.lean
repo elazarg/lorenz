@@ -48,6 +48,7 @@ def price (lib : Library) (name : String) (n : Nat) : Except String String := do
     let evidence := match why with
       | .table c => s!"word={c.key} saved={c.phi} per_visit={c.rate}"
       | .prefix peaks rate => s!"prefix={peaks} per_visit={rate}"
+      | .onExit => "by break"
     return detail ++ s!"\nwidth proof {evidence} structural={(f.body.bound false).eval n}"
   throw s!"unknown function '{name}'"
 

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 from plugin_csv import check_sent
 from plugin_meter import Module
-from plugins import EX, MASK, NODE, WABT, engine, expect, invoke, report
+from plugins import EX, MASK, NODE, ROOT, WABT, engine, expect, invoke, report
 
 SOURCE = EX / "unpack.lor"
 LIMIT = 3276
@@ -15,6 +15,51 @@ def unpack(words):
     if len(words) % 2 or any(not 1 <= x <= 8 for x in words[::2]):
         return None
     return [v for k, v in zip(words[::2], words[1::2]) for _ in range(k)]
+
+
+def exit_width(tmp):
+    # A width of t*q in the original contract precludes swapping in a
+    # provider that advertises q, since t may be zero. Price each request
+    # at one possible write. The body of the scan stays unchanged.
+    provider = tmp / "scan.lorlib"
+    replacement = tmp / "index.lorlib"
+    src = tmp / "same-client.lor"
+    old = (ROOT / "experiments/review/lookup/scan.lor").read_text()
+    fast = (EX / "gather.lor").read_text()
+
+    def library(program):
+        return "export gatherValid;\n" + program.split("plugin gatherValid")[0]
+
+    replacement.write_text(library(fast))
+    src.write_text("""use "scan.lorlib";
+plugin gatherValid(table, indexes) upto 4096
+  budget steps 14*len(indexes)*len(table) + 9*len(indexes) + 7
+  width len(indexes) publish with quota(Calls);
+""")
+    provider.write_text(library(old))
+    expect("width estimate", invoke("check", src, reject=True))
+    narrow = library(old).replace("width len(indexes)*len(table)", "width len(indexes)")
+    provider.write_text(narrow)
+    expect("width proof by break structural=16777216", invoke("price", src, "gatherValid", 4096))
+    fixed = invoke("growth", src, "gatherValid", "--fixed", "indexes", 4, "--at", 4096)
+    expect("proved width<=4 growth=Theta(1)", fixed)
+    expect("expanded width<=n*4 growth=Theta(n)", fixed)
+    expect("identical admission gates", invoke("relink", src, provider, replacement))
+    for i, extra in enumerate([(), ("--replace", provider, replacement)]):
+        file = tmp / f"lookup-{i}.wasm"
+        text = invoke("compile", src, file, "--pages", 1, "--lengths", "4096,4", *extra)
+        expect("steps<=229423 cells<=4104", text)
+        assert invoke("certify", src, file, "--lengths", "4096,4", *extra) == text
+        expect("cells<=128", invoke("price", src, 0, 64, *extra))
+        if NODE:
+            rows = [[[[35,17,42,3], keys], [206, cells, 1, 1], True]
+                    for keys, cells in [([2,0,2], 10), ([2,0,2], 9), ([2,4,2], 10)]]
+            replies = engine(file, rows)
+            assert [r["status"] for r in replies] == [4, 0, 1]
+            assert replies[0]["sent"] == [42, 35, 42]
+    provider.write_text(narrow.replace("break;", ""))
+    expect("width estimate", invoke("check", src, reject=True))
+    print("Checked early-exit width, fixed reader prices and a swap under the same one-page budget")
 
 
 def proofs(tmp):
@@ -162,5 +207,6 @@ def check(tmp):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
+        exit_width(Path(folder))
         proofs(Path(folder))
         check(Path(folder))

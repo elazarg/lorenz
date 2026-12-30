@@ -42,8 +42,7 @@ private def pin {b work arity bill} (key metric : String) (names : List String)
       | throw s!"'{key}' needs a published {metric} price in reader lengths"
     if scope : Stream.Rates.scoped arity p = true then
       if fits : Stream.Rates.fits q.rates p = true then
-        return some ⟨p, scope, rfl, fun len =>
-          Nat.le_trans (q.covers len) (Stream.Rates.fits_sound fits len)⟩
+        return some (q.weaken p scope fits)
       let showPrice := Stream.Rates.render names
       throw s!"cannot prove '{key}' {metric} estimate {showPrice q.rates} ≤ {showPrice p}"
     throw "reader index outside plugin signature"
