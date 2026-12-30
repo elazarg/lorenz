@@ -85,6 +85,7 @@ def main : IO Unit := do
     runScript s!"tests/{file}"
   for file in ["check.py", "replay.py"] do
     runScript s!"experiments/review/owners/{file}"
+  runScript "experiments/review/batch/run.py"
 where
   runScript (file : String) : IO Unit := do
     let result ← IO.Process.output {cmd := "python3", args := #["-B", file]}

@@ -27,6 +27,11 @@ pay for a refusal with five steps returned. At 13 cells, success needs
 query and attempted publication. The open question is how much of the
 whole service a client can certify from interfaces alone.
 
+Try the [compiled worker](../experiments/review/batch/README.md) to
+reproduce the shared credit and storage boundary. Its host sequences
+three separately checked modules. The conventional model predicts the
+same outcomes in 173 tests.
+
 ## Work in order
 
 | Milestone | Evidence needed to move on |
