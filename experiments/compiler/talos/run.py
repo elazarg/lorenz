@@ -393,7 +393,14 @@ def build(root, source, extra=(), baseline=False, *, compact=False):
     file = root / (source.stem + suffix + ".wasm")
     caps = CAPS if source == ENTRY else ()
     text = invoke("compile", source, file, *extra, *caps, *options)
-    assert text == invoke("certify", source, file, *extra, *caps)
+    return certified(file, source, extra, caps, text)
+
+
+def certified(file, source, extra, caps=(), generated=None):
+    """Check a submitted image, including one captured from the real worker."""
+    text = invoke("certify", source, file, *extra, *caps)
+    if generated is not None:
+        assert generated == text
     if source == ENTRY:
         expect(f"input<={LIMIT} words=0 steps<=8*n + 11 cells<=n + n frames<=1 Calls<=1", text)
     meter = Module(file.read_bytes())
@@ -671,7 +678,8 @@ for (const [sources, params, reply] of rows) {
         assert image == b64decode(page), (file.stem, s.name)
 
 
-def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quotes=None):
+def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quotes=None,
+          observations=None):
     path = file.with_suffix(".wat")
     subprocess.run(["wasm2wat", "--no-debug-names", file, "-o", path], check=True)
     code = instrument(path.read_text())
@@ -681,7 +689,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
     rows = [(host_input(s.readers), s.args, s.services(meter) if named else s.ack) for s in samples]
     native = named_engine(file, rows) if named else engine(file, rows)
     owning = owner_quotes is not None
-    owner_abi = owner_quotes[0]["ownerABI"] if owning else None
+    owner_abi = next(iter(owner_quotes.values()))["ownerABI"] if owning else None
     append_only = owner_abi == "append-v1"
     paths = {}
     if append_only:
@@ -780,6 +788,8 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
         observed = replay(code, mem, s.params, s.ack, meter, seed, s.table)
         assert observed == external, key
         check_access(source, s, meter, observed, pending)
+        if observations is not None:
+            observations.append(observed)
         if snapshot:
             stores.append(observed.writes)
         if not within:
@@ -1838,20 +1848,26 @@ def extend_reference(path, name, bound):
         yield line, xs, words, candidate, packet
 
 
+def extension(row, base, candidate, packet):
+    # A right arm rolls back the logical count and overwrites the start
+    # of the candidate. Its physical tail can survive past the footer.
+    reads = list(range(0, 4*len(row.readers[0]), 4))
+    writes = stores_at(base, candidate)
+    if packet:
+        writes += stores_at(base + 4*(len(packet)-8), packet[-8:])
+    scratch = packet + candidate[len(packet):] if packet else candidate
+    return replace(row, reads=reads, writes=writes, scratch=scratch)
+
+
 def extend_cases(reference, quotes, base):
     varied = set()
     for line, xs, words, candidate, packet in reference:
         price = quotes[len(xs)]["source"]
         outer = [price[k] for k in ("steps", "cells", "frames", "calls")]
-        # The single physical pass always writes the candidate. A right
-        # return overwrites it with an ordinary footer at the checkpoint.
-        reads = list(range(0, 4*len(xs), 4))
-        writes = stores_at(base, candidate)
-        if packet:
-            writes += stores_at(base + 4*(len(packet)-8), packet[-8:])
         tag = packet[-8] if packet else None
-        row = Case(line, [xs], outer + words, 4 if packet else 1, packet, packet or candidate,
-                   reads, writes=writes, reaches_cap=tag == 1 and candidate == xs and packet[-3] > 0)
+        row = Case(line, [xs], outer + words, 4 if packet else 1, packet,
+                   reaches_cap=tag == 1 and candidate == xs and packet[-3] > 0)
+        row = extension(row, base, candidate, packet)
         yield row
         if len(xs) == 3 and tag not in varied:
             varied.add(tag)
@@ -2276,6 +2292,101 @@ def check_ports(folder, baseline):
     check(*built, [*offers(row, ports), *extra])
 
 
+def batch_case(row, i, xs, credits, base):
+    """Use the observed upstream result as input. The oracle supplies expectations."""
+    stage = row["receipt"]["stages"][i]
+    grant = stage["grant"]
+    assert credits == grant["calls"] and len(xs) == stage["length"]
+    args = [grant["steps"], grant["cells"], grant["frames"], credits]
+    sample = Case(row["label"], [xs], args, stage["status"], row["packets"][i])
+    if stage["name"] == "allowance":
+        args.append(row["control"])
+        sample.table = dict(row["limits"])
+        sample.queries = tuple((q["key"], q["value"]) for q in row["receipt"]["queries"])
+    elif stage["name"] == "append":
+        # The host retains the destination. Only its length and the
+        # three logical grants accompany the live source words.
+        args.extend([*row["owner"], row["destination"]])
+        if sample.status:
+            sample = extension(sample, base, xs, row.get("draft"))
+    return sample
+
+
+def batch_audit(session):
+    """Reconstruct the external offers and each compacted prefix from guest packets."""
+    audit = session["prefix"].copy()
+    for row in session["rows"]:
+        visits, receipt = row["visits"], row["receipt"]
+        assert len(visits) == len(receipt["stages"]) and len(audit) == row["destination"]
+        spent = sum(len(v.queries) + len(v.attempts) for v in visits)
+        assert (spent, row["calls"] - spent) == (receipt["spent"], receipt["remaining"])
+        offers = []
+        if len(visits) == 3 and (packet := visits[-1].result.sent) is not None:
+            assert len(packet) >= 8 and packet[-8] in (1, 2)
+            if packet[-8] == 1:
+                offers.append(packet[:-8])
+            accepted = bool(offers) and row["accept"]
+            assert visits[-1].attempts == [("publish", accepted)]
+            if accepted:
+                audit.extend(offers[0])
+        assert offers == row["offers"] and audit == row["audit"], row["label"]
+        assert len(audit) == receipt["compactedCapacity"]
+
+
+def check_batch(folder):
+    """Run one worker corpus in stage order, batching the interpreter starts."""
+    script = driver.ROOT / "experiments/review/batch/check.mjs"
+    capture = json.loads(subprocess.check_output([NODE, script, "--replay"], timeout=60,
+                         env=dict(os.environ, LORENZ=str(driver.CLI))))
+    active, rows = [], []
+    for session in capture["sessions"]:
+        prefix = session["prefix"]
+        for row in session["rows"]:
+            # Check this dependency again in order once the append packets arrive.
+            row["destination"], row["visits"] = len(prefix), []
+            prefix = row["audit"]
+            rows.append(row)
+            if len(row["bytes"]) <= 13104:
+                active.append((row, row["bytes"], row["calls"]))
+
+    for i, name in enumerate(("decode", "allowance", "append")):
+        image = capture["images"][name]
+        file = folder / f"batch-{name}.wasm"
+        file.write_bytes(b64decode(image["bytes"], validate=True))
+        b = certified(file, driver.ROOT / image["source"], tuple(image["flags"]))
+        lengths = {len(xs) for _, xs, _ in active}
+        quotes = {n: json.loads(invoke("certify", b.source, file, *b.extra, "--lengths", n,
+                                       "--quote-json")) for n in lengths}
+        if name == "append":
+            assert all(q["ownerABI"] == "extend-v1" and q["ownerLimit"] == 4096 for q in quotes.values())
+        samples = [batch_case(row, i, xs, credits, b.meter.scratch) for row, xs, credits in active]
+        visits = []
+        check(*b, samples, observations=visits, owner_quotes=quotes if name == "append" else None)
+        onward = []
+        for (row, xs, credits), visit in zip(active, visits, strict=True):
+            row["visits"].append(visit)
+            stage = row["receipt"]["stages"][i]
+            assert stage["name"] == name
+            assert all(stage[k] == quotes[len(xs)][k] for k in ("source", "guest"))
+            used = len(visit.queries) + len(visit.attempts)
+            assert (used, credits-used) == (stage["spent"], stage["remaining"])
+            assert visit.result.ops <= stage["reservedOps"]
+            if visit.result.status == 4 and name != "append":
+                payload = visit.result.sent
+                limit = 512 if name == "decode" else 4096-row["destination"]
+                if len(payload) <= limit:
+                    onward.append((row, payload, credits-used))
+                else:
+                    assert row["receipt"]["reason"] == "overflow"
+        active = onward
+    for session in capture["sessions"]:
+        batch_audit(session)
+    print("batch: first request ops / ceiling", ", ".join(
+        f"{s['name']} {v.result.ops}/{s['reservedOps']}"
+        for v, s in zip(rows[0]["visits"], rows[0]["receipt"]["stages"], strict=True)))
+    print(f"batch: {len(rows)} requests, {sum(len(r['visits']) for r in rows)} stage calls agreed")
+
+
 def check_builds(folder, baseline):
     for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
         swap = SWAP if entry == ENTRY else multi.SWAP
@@ -2329,10 +2440,14 @@ if __name__ == "__main__":
     subset.add_argument("--byte-input-only", action="store_true", help="only replay byte readers with word output")
     subset.add_argument("--ports-only", action="store_true", help="only replay named routes without lookup")
     subset.add_argument("--lookup-only", action="store_true", help="only replay typed lookup handoffs")
+    subset.add_argument("--batch-only", action="store_true", help="only replay the three-stage batch worker")
     args = parser.parse_args()
     driver.CLI = args.lorenz.resolve()
     full = not (args.lookup_only or args.packed_only or args.byte_input_only or args.ports_only or
-                args.owners_only or args.extend_only)
+                args.owners_only or args.extend_only or args.batch_only)
+    if full or args.batch_only:
+        with TemporaryDirectory() as folder:
+            check_batch(Path(folder))
     if full or args.owners_only:
         print("compiled owners, baseline and selected")
         with TemporaryDirectory() as folder:
@@ -2340,7 +2455,7 @@ if __name__ == "__main__":
     if full or args.extend_only:
         with TemporaryDirectory() as folder:
             check_extend(Path(folder))
-    if args.owners_only or args.extend_only:
+    if args.owners_only or args.extend_only or args.batch_only:
         sys.exit(0)
     for baseline in (True, False):
         print("baseline" if baseline else "selected")

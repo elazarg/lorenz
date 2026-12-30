@@ -12,8 +12,9 @@ python3 -B "$experiment/runtime.py" "$scratch/runtime"
 LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.py" --lorenz .lake/build/bin/lorenz
 ```
 
-Only the last command is needed for another replay. Append `--lookup-only`
-for the 108 typed lookup calls, `--ports-only` for 84 named-port
+Only the last command is needed for another replay. Append `--batch-only`
+for the 42 batch requests, `--lookup-only` for 108 typed lookup calls,
+`--ports-only` for 84 named-port
 calls, `--packed-only` for the 42 single-port packed calls,
 `--byte-input-only` for the 84 calls with byte readers and word output,
 `--owners-only` for the 426 single-owner calls or `--extend-only` for the
@@ -32,6 +33,54 @@ which Talos loads through `Module.initialStore`. In `SmallStep.lean` the
 script retains the executable transitions, initialization and bounded
 runner verbatim, omitting the relational proof development. This experiment
 does not check the upstream proofs.
+
+## One worker, three guest modules
+
+After setting up the runtime, replay the [payment worker](../../review/batch/README.md)
+from the repository root with
+
+```sh
+LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B experiments/compiler/talos/run.py --lorenz .lake/build/bin/lorenz --batch-only
+```
+
+The runner starts [the Node comparison](../../review/batch/check.mjs)
+with `--replay`. Its ordinary JavaScript model predicts charges, queries,
+packets, external offers and the retained audit. The optional second
+argument to `openBatch`, a capture object initialized to `{}`,
+collects copies of the worker's compiled images and each raw guest offer.
+One JSON stream carries the synthetic inputs, checked receipts and those
+images to Python. The runner certifies the captured bytes again.
+
+The 42 requests reach the decoder 41 times, the allowance checker 32
+times and the owner 18 times. One oversized request stops at the host.
+To share interpreter startup, the runner groups calls by stage. At each
+handoff it takes the payload and remaining credit count from the agreed
+execution of Talos, WABT and the Python meter. The owner receives only
+the report, logical grant and destination length after its transport
+grants. The runner then reconstructs offers and audits in request order
+from the owner packets, checking every destination length used earlier.
+
+The first request starts with an empty audit. Its eleven bytes produce
+payments to 624485, 31 and 624485 in that order. Two policy queries
+produce the report `[624485,256,4,31,3,17]`.
+
+| Captured guest | Input elements | Credits spent | Guest operations / request ceiling |
+| --- | ---: | ---: | ---: |
+| Byte decoder | 11 | 1 | 642 / 687 |
+| Allowance | 6 | 3 | 1,209 / 2,234 |
+| Fresh `appendAll` up to 4,096 words | 6 | 1 | 500 / 500 |
+
+One refusal writes a nine-word candidate ending in 99. The right arm
+replaces its first eight words with `[2,3,62,12,14,0,2,2]`. The final
+word stays in scratch at byte 16,416. Only the footer reaches the host,
+which declines it without contacting the external sink. Other cases
+cover short grants at each stage, exhausted shared credits, retries,
+missing policy entries, compaction, exact fill and overflow.
+
+The external replay covers synchronous Boolean replies. Run the ordinary
+Node comparison for callback exceptions, its 128 generated requests and
+the 256-key stress case that exceeds the Talos step cap. Each guest has
+its own certificate. The orchestration and host work remain outside them.
 
 ## Typed lookups between passes
 
@@ -818,10 +867,11 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 2,376 calls check
+## What the 2,467 calls check
 
 The script runs 1,163 calls on the reference builds and repeats them on
-the selected builds. Another 50 calls compare the counted loops.
+the selected builds. Another 50 calls compare the counted loops and
+91 replay the three selected worker modules.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
 certified for those reader lengths. The counted top-k, window, cascade,

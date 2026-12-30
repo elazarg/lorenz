@@ -56,9 +56,16 @@ function word(x) {
 // policy snapshots and callback work are outside all guest ceilings.
 // The sink must return a synchronous Boolean. A refusal or exception
 // preserves the audit, but cannot undo effects performed by the sink.
-export function openBatch(initial = []) {
+// Optional test capture. Pass an empty object to receive copies of the
+// compiled images and one raw publication (or null) per executed stage.
+export function openBatch(initial = [], capture = null) {
   if (initial.length > upto) throw RangeError('audit too long')
   images ??= compile()
+  if (capture) {
+    capture.packets ??= []
+    capture.images ??= Object.fromEntries(Object.entries(images).map(([name, image]) =>
+      [name, {source:specs[name][0], flags:[...image.flags], bytes:image.bytes.toString('base64')}]))
+  }
   const runners = Object.fromEntries(Object.keys(specs).map(name => [name, bind(name)]))
   let audit = dense(initial), busy = false
 
@@ -112,6 +119,7 @@ export function openBatch(initial = []) {
       }
       if (reply.spent !== spent-before || reply.remaining !== calls-spent ||
           (reply.status === 0) !== Boolean(short)) throw Error('inconsistent guest receipt')
+      if (capture) capture.packets.push(reply.sent?.slice() ?? null)
       stages.push({name, length, source, guest, grant, status:reply.status,
         spent:reply.spent, remaining:reply.remaining,
         reservedSteps:short ? 0 : source.steps, reservedOps:short ? guest.denialOps[short] : guest.ops})

@@ -5,6 +5,10 @@ import assert from 'node:assert/strict'
 import {openBatch} from './driver.mjs'
 
 const max = 0xffffffff
+// The external interpreters take synchronous replies and have a step cap.
+// In replay mode emit one JSON stream with the fixed cases they can run.
+const replay = process.argv.includes('--replay') ? {sessions:[]} : null
+const defaultGrant = [100000,16384,2]
 function encode(words) {
   const bytes = []
   for (let x of words) {
@@ -66,10 +70,10 @@ function extend(d, n, [fuel, space, depth]) {
 }
 
 function reference(audit, request, accept) {
-  const {bytes, control, limits, calls, owner = [100000,16384,2], caps = {}} = request
+  const {bytes, control, limits, calls, owner = defaultGrant, caps = {}} = request
   const r = {spent:0, remaining:calls, stages:[], queries:[], tag:null, capacity:null,
     usage:null, regrant:null, handoff:null}
-  const expected = {receipt:r, offers:[], audit}
+  const expected = {receipt:r, offers:[], audit, packets:{}}
   let stage
   function enter(name, length) {
     const source = price(name, length)
@@ -104,6 +108,7 @@ function reference(audit, request, accept) {
   const batch = decode(bytes)
   if (!batch) return finish('invalid')
   if (!charge()) return finish('quota')
+  expected.packets.decode = batch
   if (batch.length > 512) return finish('overflow')
   if (!enter('allowance', batch.length)) return finish('denied')
   if (batch.length % 2) return finish('invalid')
@@ -130,6 +135,7 @@ function reference(audit, request, accept) {
   }
   if (suffix.some(x => x < 0)) return finish('invalid')
   if (!charge()) return finish('quota')
+  expected.packets.allowance = suffix
 
   const d = audit.length, n = suffix.length
   if (d+n > 4096) return finish('overflow')
@@ -137,7 +143,12 @@ function reference(audit, request, accept) {
   if (!enter('append', n)) return finish('denied')
   const proposal = extend(d, n, owner)
   if (!proposal) return finish('owner-denied')
+  // Even with no credit the guest has already written the footer.
+  const {tag, capacity, usage} = proposal
+  expected.draft = [...(tag === 'left' ? suffix : []), tag === 'left' ? 1 : 2, capacity,
+    ...['steps','cells','frames'].flatMap(k => [usage[k].peak, usage[k].refund])]
   if (!charge()) return finish('quota')
+  expected.packets.append = expected.draft
   Object.assign(r, proposal)
   if (r.tag === 'right') return finish('space')
   expected.offers.push(suffix)
@@ -151,7 +162,8 @@ function reference(audit, request, accept) {
 
 const outcomes = new Map()
 function trial(prefix) {
-  const app = openBatch(prefix)
+  const app = openBatch(prefix, replay), rows = []
+  if (replay) replay.sessions.push({prefix, rows})
   let audit = prefix.slice()
   return (label, request, accept = true) => {
     const want = reference(audit, request, accept), offers = []
@@ -170,6 +182,13 @@ function trial(prefix) {
     assert.deepEqual({...got, stages}, want.receipt, label)
     assert.deepEqual(offers, want.offers, label)
     assert.deepEqual(app.read(), want.audit, label)
+    if (replay) {
+      const packets = replay.packets.splice(0)
+      assert.deepEqual(packets, stages.map(s => want.packets[s.name] ?? null), label)
+      const {bytes, control, limits, calls, owner = defaultGrant} = request
+      rows.push({label, bytes:[...bytes], control, limits:[...limits], calls, owner, accept,
+        receipt:got, packets, draft:want.draft, offers, audit:want.audit})
+    }
     audit = want.audit
     outcomes.set(got.reason, (outcomes.get(got.reason) ?? 0) + 1)
     return got
@@ -204,21 +223,28 @@ for (const [name,words,control] of [
   ['wrong total',[733,2],3], ['over cap',[501,3500,733,1,501,1],3502],
   ['missing',[501,1,999,1,733,1],3], ['missing after zero cap',[42,1,999,1],2]
 ]) run(name, {bytes:encode(words), control})
-run('aborted lookup', {limits:new Map(limits).set(733,max+1)})
+if (!replay) run('aborted lookup', {limits:new Map(limits).set(733,max+1)})
 run('too many words', {bytes:Buffer.alloc(513)})
 run('too many bytes', {bytes:Buffer.alloc(13105)})
 run('owner staging short', {owner:[1000,10,2]})
 run('owner refusal draw short', {owner:[46,19,2]})
 run('owner depth short', {owner:[1000,20,1]})
-for (const reply of [false, 'throw', null]) run('cancel ' + reply, {}, reply)
+for (const reply of (replay ? [false] : [false, 'throw', null])) run('cancel ' + reply, {}, reply)
+if (replay) {
+  // A right result replaces the first eight candidate words with its
+  // footer. Word nine survives in private scratch beyond the offer.
+  const right = run('private ninth word', {bytes:encode([1,1,2,1,3,1]), control:3, calls:6,
+    limits:new Map([[1,1],[2,1],[3,100]]), owner:[62,25,2]})
+  assert.equal(right.reason, 'space')
+}
 
 // Holding the step grant fixed, one extra cell enables the second pass.
 // No attempt before the fully funded retry can change the retained audit.
 for (const [fuel, space, reason] of [[47,19,'space'], [47,20,'owner-denied'],
                                     [65,20,'owner-denied'], [66,20,'accepted']]) {
-  const r = run('frontier', {owner:[fuel,space,2]})
+  const r = run(`frontier ${fuel}/${space}`, {owner:[fuel,space,2]})
   assert.equal(r.reason, reason)
-  console.log('frontier', JSON.stringify({fuel, space, reason, spent:r.spent,
+  if (!replay) console.log('frontier', JSON.stringify({fuel, space, reason, spent:r.spent,
     capacity:r.capacity, retained:r.compactedCapacity, usage:r.usage}))
 }
 const grown = run('grow then compact', {bytes:encode([0,1]), control:1})
@@ -226,7 +252,7 @@ assert.deepEqual([grown.capacity, grown.compactedCapacity], [18,12])
 run('empty', {bytes:encode([]), control:0, calls:3})
 run('maximum word', {bytes:encode([max,max]), control:max, calls:max})
 const full = Array.from({length:256}, (_, i) => [i,1])
-run('all keys', {bytes:encode(full.flat()), control:256, limits:new Map(full), calls:259})
+if (!replay) run('all keys', {bytes:encode(full.flat()), control:256, limits:new Map(full), calls:259})
 const boundary = trial(Array(4090).fill(1))
 assert.equal(boundary('audit exact fit', sample).compactedCapacity, 4096)
 assert.equal(boundary('audit overflow', sample).reason, 'overflow')
@@ -239,9 +265,9 @@ function random(n) {
   state = (Math.imul(1664525, state) + 1013904223) >>> 0
   return Math.floor(state / 2**32 * n)
 }
-const exercise = trial([])
+const exercise = replay ? null : trial([])
 const keys = [0, 127, 128, 255, 16384, 2**21, 2**31, max]
-for (let i = 0; i < 128; i++) {
+for (let i = 0; !replay && i < 128; i++) {
   const policy = new Map(), words = []
   let control = 0
   for (let n = 1+random(12); n; --n) {
@@ -261,5 +287,6 @@ for (let i = 0; i < 128; i++) {
   exercise('seed ' + seed + ' case ' + i, request, i % 8 !== 6)
 }
 const total = [...outcomes.values()].reduce((a,b) => a+b, 0)
-console.log('Matched audit contents, offers, queries, credits and resource receipts.',
+if (replay) console.log(JSON.stringify({images:replay.images, sessions:replay.sessions}))
+else console.log('Matched audit contents, offers, queries, credits and resource receipts.',
   JSON.stringify({seed, total, outcomes:Object.fromEntries(outcomes)}))
