@@ -34,8 +34,9 @@ for waiting. All 1,023 bit strings of lengths zero through nine and
 54 larger patterned inputs were included. No production traffic or
 outside operator participated.
 
-1. [An independent model](replay.py) skips the ready prefix and predicts
-   the scratch requests, halving and rounding up on refusal. For each
+1. After reading the algorithm we [translated its move counts into
+   Python](replay.py). The model skips the ready prefix and predicts the
+   scratch requests, halving and rounding up on refusal. For each
    possible grant it computes the debit from the bits. The
    [library](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/libstdc%2B%2B/api/a00737_source.html#l01452)
    can buffer a subproblem of length `n` for `n` moves plus one per
@@ -105,8 +106,9 @@ short Python table would suffice for this one call. The model has all
 the input bits. It does not predict from length alone. The connection
 to C++ is empirical. Allocation latency, predicate time, stack size,
 the cost to build the profile and the pool's own step price are separate
-from the move allowance. The result motivates testing whether prices
-remain useful as **several** calls share storage and move credits.
+from the move allowance. The scratch is released on return. For
+consecutive calls with the same available capacity we could just add
+the debits. Retaining data between calls would change the next grant.
 
 ## After seeing the results, can the host just pick an endpoint?
 
@@ -147,3 +149,33 @@ cells**, including the two owners. The final command reports no
 sufficient threshold because ten cells and larger cost 21 moves.
 This distinction already follows from the existing commands. We have
 little evidence for adding a separate grant optimizer.
+
+## Can the caller decide from length alone?
+
+**No single grant buys a 10,500-move guarantee at length 4,096.**
+Two inputs from the original test suffice to show this.
+
+| Grant offered | Input that breaks the allowance | Least moves over those grants |
+| --- | --- | ---: |
+| 0 through 4,095 | Alternating, starting with a waiting record | 11,265 |
+| 4,096 or more | All waiting | 12,289 |
+
+At full capacity the recurrence gives a simple bound. For a suffix
+of `m` records, setup costs at most `m + 1` and the buffered partition
+costs at most `2m`. At length `n`, `3n + 1` therefore suffices, and the
+all-waiting batch attains it here. The lower allowance on the first
+table relies on knowing the readiness bits in advance.
+
+For a fixed input with price `f(s)` at grant `s`, a caller that can
+withhold scratch can choose the least price among `s ≤ capacity`.
+Adding options can only lower that minimum or leave it unchanged.
+A caller required to accept **any grant at or above a minimum** must
+cover the highest price across that whole range. This is the question
+answered by [`require`](../../../Lorenz/Require.lean). If only the
+length is known, each offered grant must also cover all inputs of
+that length.
+
+Run `python3 -B experiments/review/partition/test_profile.py -v` to
+replay the two short threshold decisions and these length witnesses.
+This fast check uses the Lorenz executable. Repeating the native
+comparison above needs the specified C++ library.
