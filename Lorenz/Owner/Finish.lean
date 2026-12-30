@@ -5,8 +5,8 @@ import Lorenz.Owner
 /-!
 # Close the paths and apply the source gate
 
-Every reachable leaf must return one dense owner or one tagged owner.
-Staging is included once. Branch comparisons and the wire fields must
+Every reachable leaf must return one owner, optionally tagged.
+The initial charge is included once. Branch comparisons and the wire fields must
 all lower to unsigned words with no loss of precision.
 -/
 namespace Lorenz.Owner
@@ -66,35 +66,27 @@ theorem Paths.lower_ok (paths : Paths) (prior : Charges) {p : Script}
     · simpa only [test,ite_true] using hy ha
     · simpa only [test,ite_false] using hn hb
 
-def staging (n : Quantity) : Charges :=
-  ⟨⟨n.add (.lit 3),.lit 0⟩,⟨n.add (.lit 1),.lit 0⟩,.zero⟩
+def available (prior : Charges) : Space :=
+  (Space.start (.read (.var "$space"))).after prior.cells
 
-theorem staging_ok : (staging n).eval v = stage xs.length := by
-  simp [staging,stage,len]
+omit len in
+theorem available_eval (prior : Charges) (env : Env) :
+    (available prior).eval env = ((prior.eval env).remaining (grant env)).cells := by
+  rw [available,Space.eval_after,Space.eval_start]
+  rfl
 
-def Plan.compile (p : Plan) (n : Quantity) (a : Symbol) : Option Script :=
-  let prior := staging n
-  let space := (Space.start (.read (.var "$space"))).after prior.cells
-  (p.paths n a space).prune.lower n prior
+def Plan.compile (p : Plan) (n : Quantity) (a : Symbol) (prior : Charges) : Option Script :=
+  (p.paths n a (available prior)).prune.lower n prior
 
-theorem Plan.compile_ok (p : Plan) (a : Symbol) {script : Script}
-    (ok : p.compile n a = some script) :
-    ∃ r, p.eval (a.eval xs v) ((grant v).cells - (xs.length+1)) = some r ∧
-      Reports xs (script.eval v) (result (grant v) (stage xs.length) r) := by
+theorem Plan.compile_ok (p : Plan) (a : Symbol) (prior : Charges) {script : Script}
+    (ok : p.compile n a prior = some script) :
+    ∃ r, p.eval (a.eval xs v) ((prior.eval v).remaining (grant v)).cells = some r ∧
+      Reports xs (script.eval v) (result (grant v) (prior.eval v) r) := by
   unfold compile at ok
-  dsimp only at ok
   obtain ⟨r,h,obs⟩ := Paths.lower_ok len _ _ ok
   rw [Paths.pick_prune] at h
   have step := Plan.paths_ok len p a _ h
-  rw [staging_ok len] at obs
-  refine ⟨_,?_,obs⟩
-  have balance : ((Space.start (.read (.var "$space"))).after (staging n).cells).eval v =
-      (grant v).cells - (xs.length+1) := by
-    rw [Space.eval_after,Space.eval_start]
-    change ((Charges.eval (staging n) v).cells.remaining (grant v).cells) = _
-    rw [staging_ok len]
-    simp only [stage,Demand.remaining,Demand.ofGate]
-    omega
-  rwa [balance] at step
+  rw [available_eval] at step
+  exact ⟨_,step,obs⟩
 
 end Lorenz.Owner

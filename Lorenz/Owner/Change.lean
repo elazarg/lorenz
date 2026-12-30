@@ -54,11 +54,10 @@ theorem Paths.change_ok {xs : List Scalar.Word} {s : Stream.Frame} {n : Quantity
   · obtain ⟨⟨a,b⟩,h,rfl⟩ := Option.map_eq_some_iff.mp ok
     exact paths.retry_ok len empty input live start mark prior h
 
-def versions (p : Plan) (keys : List String) (limit : Nat) : Bool → Option Change :=
+def versions (p : Plan) (keys : List String) (limit : Nat) (o : Origin) : Bool → Option Change :=
   let n := size limit
-  let prior := staging n
-  let space := (Space.start (.read (.var "$space"))).after prior.cells
-  (p.paths n (initial keys) space).prune.change n prior
+  let prior := o.charge n
+  (p.paths n (initial keys o) (available prior)).prune.change n prior
 
 def transform (b : Change) (keys : List String) (limit : Nat) : Plugin.Entry where
   provider := {
@@ -87,22 +86,22 @@ theorem Change.affordable_ok {base alt : Change} {keys : List String} {limit : N
   exact ⟨Nat.add_le_add_right (Loan.Bound.fits_sound s n) _,
     Nat.add_le_add_left (Loan.Bound.fits_sound w n) _, Nat.le_refl _⟩
 
-def changes (p : Plan) (keys : List String) (limit : Nat) : Option Change :=
-  let make := versions p keys limit
+def changes (p : Plan) (keys : List String) (limit : Nat) (o : Origin) : Option Change :=
+  let make := versions p keys limit o
   match make false with
   | none => none
   | some base =>
     if base.retains then
       match make true with
-      | some alt => if base.affordable alt keys limit then some alt else some base
+      | some alt => if base.affordable alt (o.keys keys) limit then some alt else some base
       | none => some base
     else some base
 
-variable {p : Plan} {keys : List String} {limit : Nat} {b : Change}
-    (chosen : changes p keys limit = some b)
+variable {p : Plan} {keys : List String} {limit : Nat} {b : Change} {o : Origin}
+    (chosen : changes p keys limit o = some b)
 include chosen
 
-theorem changes_selected : ∃ lift, versions p keys limit lift = some b := by
+theorem changes_selected : ∃ lift, versions p keys limit o lift = some b := by
   unfold changes at chosen
   dsimp only at chosen
   split at chosen
@@ -117,8 +116,8 @@ theorem changes_selected : ∃ lift, versions p keys limit lift = some b := by
     · exact ⟨false,h.trans chosen⟩
   · exact ⟨false,h.trans chosen⟩
 
-theorem changes_quote {base : Change} (ref : versions p keys limit false = some base) (n : Nat) :
-    ((transform base keys limit).quote [n]).Covers ((transform b keys limit).quote [n]) := by
+theorem changes_quote {base : Change} (ref : versions p keys limit o false = some base) (n : Nat) :
+    ((transform base (o.keys keys) limit).quote [n]).Covers ((transform b (o.keys keys) limit).quote [n]) := by
   unfold changes at chosen
   dsimp only at chosen
   rw [ref] at chosen
@@ -133,15 +132,15 @@ theorem changes_quote {base : Change} (ref : versions p keys limit false = some 
     · cases chosen; exact ⟨Nat.le_refl _,Nat.le_refl _,Nat.le_refl _⟩
   · cases chosen; exact ⟨Nat.le_refl _,Nat.le_refl _,Nat.le_refl _⟩
 
-theorem changes_admitted {base : Change} (ref : versions p keys limit false = some base)
-    (n : Nat) (grant : Budget) (paid : (transform base keys limit).admitted [n] grant) :
-    (transform b keys limit).admitted [n] grant := by
+theorem changes_admitted {base : Change} (ref : versions p keys limit o false = some base)
+    (n : Nat) (grant : Budget) (paid : (transform base (o.keys keys) limit).admitted [n] grant) :
+    (transform b (o.keys keys) limit).admitted [n] grant := by
   obtain ⟨steps,cells,frames⟩ := changes_quote chosen ref n
   unfold Plugin.Entry.admitted at paid ⊢
   split at paid
   · rename_i within
-    rw [ite_eq_left (show Plugin.Within [n] (transform b keys limit).limit
-      (transform b keys limit).caps from within)]
+    rw [ite_eq_left (show Plugin.Within [n] (transform b (o.keys keys) limit).limit
+      (transform b (o.keys keys) limit).caps from within)]
     simp only [decide_eq_true_eq] at paid ⊢
     exact ⟨Nat.le_trans steps paid.1,Nat.le_trans cells paid.2.1,
       Nat.le_trans frames paid.2.2⟩

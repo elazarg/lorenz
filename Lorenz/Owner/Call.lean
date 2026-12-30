@@ -25,9 +25,9 @@ private def words : (fs : Fields) → (args : List Word) →
     rw [ha]
     rfl
 
-def pack {keys : List String} (xs args : List Word) (arity : keys.length = args.length)
+def pack {keys : List String} (xs args : List Word) (spare : Nat) (arity : keys.length = args.length)
     (fs : Fields) (ok : arguments fs = some keys) :
-    {x : Value fs // (layout fs).measure.view x = .pair (bufferSize.view (.ofList xs)) (wordView args)} := by
+    {x : Value fs // (layout fs).measure.view x = .pair (bufferSize.view (owned xs spare)) (wordView args)} := by
   unfold arguments at ok
   split at ok
   · rename_i k fs
@@ -35,33 +35,33 @@ def pack {keys : List String} (xs args : List Word) (arity : keys.length = args.
     · rename_i scalars
       cases ok
       obtain ⟨a,h⟩ := words fs args scalars (by simpa using arity)
-      refine ⟨(Buffer.ofList xs,a),?_⟩
+      refine ⟨(owned xs spare,a),?_⟩
       change Fact.Tree.pair (bufferSize.view _) ((layout fs).measure.view a) = _
       rw [h]
     · contradiction
   · contradiction
 
 namespace Artifact
-variable {p : Procedure} {limit : Nat} (a : Artifact p limit)
-    (xs args : List Word) (arity : a.keys.length = args.length) (fuel space depth : Word)
+variable {p : Procedure} {limit : Nat} {o : Origin} (a : Artifact p limit o)
+    (xs args : List Word) (arity : a.keys.length = args.length) (fuel space depth spare : Word)
 
 def request : Option Observation :=
-  let x := (pack xs args arity _ a.layoutOk).val
+  let x := (pack xs args spare.toNat arity _ a.layoutOk).val
   let b : Budget := ⟨fuel.toNat,space.toNat,depth.toNat⟩
-  (staged p.invoke.code xs.length x b).map (observeResult (layout p.body.ys).measure)
+  (funded p.invoke.code (o.prior xs.length spare.toNat) x b).map (observeResult (layout p.body.ys).measure)
 
-theorem offer (len : xs.length ≤ limit) (fits : xs.length < 2^32) :
-    (a.entry.offer [xs] (fuel::space::depth::args)).map (a.format.read xs) =
-      (a.request xs args arity fuel space depth).map some := by
+theorem offer (room : spare.toNat ≤ o.bound) (len : xs.length ≤ limit) (fits : xs.length < 2^32) :
+    (a.entry.offer [xs] (fuel::space::depth::o.words spare args)).map (a.format.read xs) =
+      (a.request xs args arity fuel space depth spare).map some := by
   unfold entry format
   cases a.code with
   | append s generated =>
     rw [Lowering.entry,Script.improve_offer]
-    exact a.source.offer_staged generated a.unique xs len fits args arity _
-      (pack xs args arity _ a.layoutOk).property fuel space depth
+    exact a.source.offer_funded generated a.unique xs len fits args arity spare room _
+      (pack xs args spare.toNat arity _ a.layoutOk).property fuel space depth
   | rewrite b safe generated =>
-    exact a.source.offer_transform generated a.unique safe xs len fits args arity _
-      (pack xs args arity _ a.layoutOk).property fuel space depth
+    exact a.source.offer_transform generated a.unique safe xs len fits args arity spare room _
+      (pack xs args spare.toNat arity _ a.layoutOk).property fuel space depth
 
 end Artifact
 end Lorenz.Owner

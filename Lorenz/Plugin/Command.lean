@@ -396,7 +396,7 @@ def source (root : Modules.Project) (mode : String) (args : List String)
 Only fixed field names and natural numbers enter this format. Keep the
 standalone checker independent of Lean's elaboration libraries. -/
 private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
-    (values : Option (List Word)) (owner : Option Owner.Format) : String :=
+    (values : Option (List Word)) (owner : Option (Owner.Format × Owner.Origin)) : String :=
   let src := (host client).quote ns (values.getD [])
   let denied := a.gate.denialOps a.saves
   let depth := match client with | .inl _ => 1 | .inr _ => 2
@@ -411,13 +411,17 @@ private def quoteJson (client : Entry ⊕ Pipeline) (a : Build) (ns : List Nat)
     | some ws => "\"schema\":\"lorenz.plugin.v2\",\"words\":[" ++ csv (ws.map BitVec.toNat) ++ "]"
   let abi := match owner with
     | none => ""
-    | some kind => ",\"ownerABI\":\"" ++ kind.name ++ "\""
+    | some (kind,origin) =>
+      let spare := match origin with
+        | .fresh => ""
+        | .resume n => ",\"ownerMaxSpare\":" ++ toString n
+      ",\"ownerABI\":\"" ++ kind.name ++ "\"" ++ spare
   let memory := if a.packing == .bytes then ",\"elementBytes\":1" else ""
   "{" ++ header ++ abi ++ memory ++ ",\"wordCount\":" ++ toString (host client).params ++ ",\"lengths\":[" ++
     csv ns ++ "],\"source\":{" ++ source ++
     "},\"guest\":{" ++ guest ++ ",\"denialOps\":{" ++ denial ++ "}}}"
 
-private def targetEntry (client : Entry ⊕ Pipeline) (owner : Option Owner.Format)
+private def targetEntry (client : Entry ⊕ Pipeline) (owner : Option (Owner.Format × Owner.Origin))
     (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result := do
@@ -431,13 +435,21 @@ private def targetEntry (client : Entry ⊕ Pipeline) (owner : Option Owner.Form
   if json && e.usesWords && values.isNone then
     throw "--quote-json requires --words when an argument bounds scratch"
   let quote ← opt.invocation.mapM fun r => quoteAt e r.lengths values
+  let resume ← match owner with
+    | some (_, .resume bound) => do
+      if let some ws := values then
+        let some spare := ws[3]? | throw "--words requires spare after fuel,space,depth"
+        if spare.toNat > bound then
+          throw s!"--words spare {spare.toNat} exceeds --resume limit {bound}"
+      pure s!" spare<={bound}"
+    | _ => pure ""
   let a ← select client opt.search ns (opt.invocation.bind (·.ops)) input extra (values.getD [])
     (if opt.packed then .bytes else .words)
   if json then return ⟨quoteJson client a ns values owner,a.bytes⟩
   let detail := match quote with
     | none => ""
     | some text => s!"\nrequest {text} guest_ops<={a.opsAt ns}"
-  return ⟨s!"certified {summary client}\n{a.bill.describe} input_offset=0 " ++
+  return ⟨s!"certified {summary client}{resume}\n{a.bill.describe} input_offset=0 " ++
     s!"{a.layout} import=lorenz.publish{detail}",a.bytes⟩
 
 def target (root : Modules.Project) (opt : Wasm.Command.Options)
@@ -446,9 +458,9 @@ def target (root : Modules.Project) (opt : Wasm.Command.Options)
   targetEntry (← parseProgram root) none opt caps input extra
 
 /-- The certified entry itself decides whether staging can be elided. -/
-def owner {p limit} (a : Owner.Artifact p limit) (opt : Wasm.Command.Options)
+def owner {p limit origin} (a : Owner.Artifact p limit origin) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
     Except String Wasm.Command.Result :=
-  targetEntry (.inl a.entry) (some a.format) opt caps input extra
+  targetEntry (.inl a.entry) (some (a.format,origin)) opt caps input extra
 
 end Lorenz.Plugin.Command

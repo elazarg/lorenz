@@ -375,6 +375,9 @@ function certify(binary, check, required) {
   // Interpret precisely the option strings passed to the checker.
   const options = Array.from(check.options, String)
   const words = requestedWords(options)
+  const at = options.indexOf('--resume')
+  if (at !== options.lastIndexOf('--resume')) throw Error('duplicate --resume')
+  const maxSpare = at < 0 ? undefined : parse(options[at + 1])
   const argv = ['certify', check.source, '-', '--lengths', required.join(','), '--quote-json', ...options]
   const result = spawnSync(process.env.LORENZ || 'lorenz', argv, { input: binary, encoding: 'utf8' })
   if (result.error) throw result.error
@@ -396,10 +399,13 @@ function certify(binary, check, required) {
       quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
+  if (quote.ownerMaxSpare !== maxSpare || (maxSpare !== undefined && !Object.hasOwn(quote, 'ownerABI'))) {
+    throw Error('invalid owner resume certificate')
+  }
   if (Object.hasOwn(quote, 'ownerABI') &&
       (quote.elementBytes === 1 || !['append-v1', 'rewrite-v1', 'rewrite-v2'].includes(quote.ownerABI) ||
        !options.includes('--owner') || required.length !== 1 ||
-       !Number.isInteger(quote.wordCount) || quote.wordCount < 3)) {
+       !Number.isInteger(quote.wordCount) || quote.wordCount < (maxSpare === undefined ? 3 : 4))) {
     throw Error('invalid owner certificate')
   }
   Object.freeze(quote.lengths)
@@ -486,6 +492,9 @@ function instantiate({ binary, required, quote }) {
       // before asking any reader for its elements or even its length.
       if (quote?.words && !sameVector(words, quote.words)) {
         throw Error('word arguments differ from the certified request')
+      }
+      if (quote?.ownerMaxSpare !== undefined && words[3] > quote.ownerMaxSpare) {
+        throw Error('owner spare exceeds the certified resume limit')
       }
       const sources = Array.from({ length: readers }, (_, i) => inputs[i])
       const lengths = sources.map(input => files ? fileLength(input) : word(input.length))

@@ -24,8 +24,9 @@ do
 done
 ```
 
-`--upto` bounds the length of the incoming **dense** array. Its capacity
-equals its length. The binary takes new arguments at each call.
+`--upto` bounds the initialized input length. By default the array is
+**dense**. Its capacity equals its length. A [returned array](#reuse-a-returned-array)
+can also bring spare capacity. The binary takes new arguments at each call.
 `--lengths 1` asks for the transport price when the incoming array has
 one word. The direct provider quotes 132 steps, 13 cells and one frame.
 The buffered provider quotes 144 steps, 13 cells and one frame. Each
@@ -70,7 +71,7 @@ extra capacity even though no words were appended.
 
 ### Keep the three measures separate
 
-1. The **procedure** grant in the request includes staging at `n+3` steps,
+1. For fresh inputs the **procedure** grant covers staging at `n+3` steps,
    `n+1` cells and zero frames, then the typed call with dispatch. Each
    gate records a peak and a refund. Their difference gives the net cost,
    including cells still live in the returned owner.
@@ -96,10 +97,10 @@ The default accepts.
 
 A throwing callback raises `PublicationError` with a charged `.receipt`.
 `reply.offer` contains a tag, capacity, usage and either the appended
-suffix or the complete replacement when publication was attempted. Only acceptance moves the input handle. `read()` gives a
-copy. Use `reply.owner.compact()` to consume the result and make a new dense
-handle for another call. This discards spare capacity and the new call pays
-staging again. Independent arrays held by JavaScript remain independent.
+suffix or the complete replacement when publication was attempted.
+Only acceptance moves the input handle. `read()` gives a copy. Pass
+`reply.owner` directly to a [continuation](#reuse-a-returned-array) to
+keep its spare capacity. Independent JavaScript copies stay independent.
 
 ## Insert into a sorted array
 
@@ -148,6 +149,62 @@ writes transformed words and tallies steps in one traversal. The
 input condition belongs to the algorithm's specification. Execution on
 other words still follows the exact source, so inserting 4 into `[6,1]`
 produces `[4,1,6]`.
+
+## Reuse a returned array
+
+Insert 3 into `[1,4,8]`, then append two copies of 17 using the space
+left by insertion. The two procedures share **68 steps, 10 total cells
+and 2 frames**. Each has its own transport grant and one publication
+credit. Keep the `insert.wasm` from the previous example.
+
+```sh
+log=examples/log/direct.lorlib
+"$LORENZ" compile "$log" "$dir/append.wasm" --owner appendSamples \
+  --upto 4096 --resume 2 --pages 1 --lengths 4
+node --input-type=module - "$dir" "$log" <<'JS'
+import {readFileSync} from 'node:fs'
+import {composeUsage, dense, loadOwner} from './tools/owner.mjs'
+
+const dir = process.argv[2]
+const insert = loadOwner(readFileSync(dir + '/insert.wasm'),
+  'experiments/review/owners/cases.lorlib',
+  {name: 'insort_right', upto: 4096, length: 3})
+const append = loadOwner(readFileSync(dir + '/append.wasm'), process.argv[3],
+  {name: 'appendSamples', upto: 4096, resume: 2, length: 4})
+
+const first = insert(dense([1,4,8]), [68,10,2,3])
+console.log(first.owner.read(), first.owner.capacity, first.regrant)
+const last = append(first.owner, [...first.regrant, 2,17])
+console.log(last.owner.read(), last.regrant)
+console.log(composeUsage(first.offer.usage, last.offer.usage))
+JS
+```
+
+| Procedure | Result | Capacity | Step peak | Cell peak | Cells left live |
+|---|---|---:|---:|---:|---:|
+| Insert | `[1,3,4,8]` | 6 | 57 | 10 | 7 |
+| Append | `[1,3,4,8,17,17]` | 6 | 11 | 7 | 7 |
+| Together | `[1,3,4,8,17,17]` | 6 | 68 | 10 | 7 |
+
+After insertion `first.regrant` is `[11,10,2]`. The next grant keeps
+the total cell limit. The owner already occupies seven cells, including
+two spare words. Resuming charges those live cells and zero staging
+steps. Even a reduced grant of `[11,7,1]` admits the append. Compacting
+first would discard both spare words and require 13 cells for growth.
+
+`--resume 2` allows between zero and two spare words at the bound
+length. `loadOwner` obtains the actual count from the handle. With
+`--resume 0` a returned owner must be full and still skips staging.
+A fresh `dense` handle always requires a fresh entry. To start over
+from a returned handle, `compact()` consumes it and makes a dense one.
+
+Only status 4 provides `regrant` and a new handle. To combine the
+procedure usage of two consecutive accepted calls, use `composeUsage`.
+The larger cell peak and final occupancy determine the combined cell
+refund. The [composition proof](../Lorenz/Owner/Carry.lean) covers
+continuation on either arm and denial of the second call. It assumes
+the first result is taken forward. Keep a separate account of transport
+work and credits for every attempt, including refused publications.
 
 ## Retry a frame reservation
 
@@ -310,8 +367,12 @@ node tools/plugin.mjs "$dir/direct.wasm" 1 144 13 1 1 21 7 1 4 17 \
 
 A checked `append-v1` call leaves the initialized prefix with the host.
 The guest receives its length, the four transport allowances, then the
-logical grant and scalar arguments. Its offer has eight header words
-followed by the initialized suffix.
+logical grant and scalar arguments. With `--resume S`, the private
+spare word comes immediately after the three procedure grants, before
+the scalar arguments. The certified host checks it against
+`ownerMaxSpare` in the quote. Raw callers must supply the true spare
+within that bound. An `append-v1` offer has eight header words followed
+by the initialized suffix.
 
 ```text
 tag capacity stepPeak stepRefund cellPeak cellRefund framePeak frameRefund
@@ -361,7 +422,7 @@ return the original array unchanged. Multiple mutable scans and loans
 with nested loops or additional readers remain outside this translation.
 
 An allocating stream can target a fresh array and read the unchanged
-dense input. Its body can use assignments, emits, conditions, forward
+input prefix. Its body can use assignments, emits, conditions, forward
 visits, fixed repeats and loop breaks. Retries must agree on a single
 pass. Different stream bodies or arguments can prevent reuse even when
 a test input happens to produce identical data. The [owner

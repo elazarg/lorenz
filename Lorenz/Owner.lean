@@ -2,10 +2,11 @@ import Lorenz.Store
 import Lorenz.Admission
 
 /-!
-# A call on a fresh dense owner
+# A grant for a fresh or returned owner
 
-The incoming array occupies one cell for the owner and one for each
-initialized word. Other parameters are already supplied by the caller.
+A returned array retains one cell for the owner and one per unit of
+capacity. Only a fresh dense input needs a staging pass. Other parameters
+are already supplied by the caller.
 The procedure includes its dispatch. A returned owner remains live.
 -/
 namespace Lorenz.Owner
@@ -45,32 +46,64 @@ theorem remaining (n : Nat) (b : Budget) :
   simp [stage, Usage.remaining, Demand.ofGate, Demand.remaining, Demand.zero]
   all_goals omega
 
-section
-variable {α β : Type} (p : Prog Op α β) (n : Nat) (x : α) (b : Budget)
+/-- A returned buffer is already live. Its capacity still counts toward
+the total cell grant, including any uninitialized spare. -/
+def hold (capacity : Nat) : Usage :=
+  ⟨.zero, .ofGate (capacity + 1) 0, .zero⟩
 
-/-- Apply the staging gate to an already packed input. At a procedure
-boundary the caller proves its view contains exactly one dense array of
-length `n` and the supplied scalar parameters. -/
-def staged : Option (β × Usage) :=
-  let u := stage n
-  if u.Fits b then
-    (p.admit sem x (u.remaining b)).map fun r =>
-      (r.1, u.seq r.2)
+theorem hold_valid (c : Nat) : (hold c).Valid := by
+  simp [hold, Usage.Valid, Demand.Valid, Demand.ofGate, Demand.zero]
+
+theorem hold_remaining (c : Nat) (b : Budget) :
+    (hold c).remaining b = ⟨b.steps, b.cells - (c+1), b.frames⟩ := by
+  simp [hold, Usage.remaining, Demand.ofGate, Demand.remaining, Demand.zero]
+  all_goals omega
+
+/-- A compiled entry either stages a dense array or resumes one whose
+spare capacity is bounded at deployment and supplied at each call. -/
+inductive Origin where
+  | fresh
+  | resume (maxSpare : Nat)
+  deriving DecidableEq
+
+def Origin.ofOption : Option Nat → Origin
+  | none => .fresh
+  | some n => .resume n
+
+def Origin.bound : Origin → Nat
+  | .fresh => 0
+  | .resume n => n
+
+def Origin.prior (o : Origin) (n spare : Nat) : Usage :=
+  match o with
+  | .fresh => stage n
+  | .resume _ => hold (n + spare)
+
+theorem Origin.valid (o : Origin) (n spare : Nat) : (o.prior n spare).Valid := by
+  cases o
+  · exact stage_valid _
+  · exact hold_valid _
+
+section
+variable {α β : Type} (p : Prog Op α β)
+
+/-- Admission checks the initial occupancy before providing the callee
+with its remaining grant. The reported peak includes the live owner. -/
+def funded (before : Usage) (x : α) (b : Budget) : Option (β × Usage) :=
+  if before.Fits b then
+    (p.admit sem x (before.remaining b)).map fun r => (r.1,before.seq r.2)
   else none
 
-/-- Reduce this interface to a reference execution with free cells,
-including both the entry check and every gate inside the callee. -/
-theorem staged_of_run {out : β} {work : Usage}
-    (step : p.run sem x (b.cells - (n + 1)) = (out,work)) :
-    let total := (stage n).seq work
-    staged p n x b = if total.Fits b then some (out,total) else none := by
-  unfold staged
-  simp only [Usage.seq_fits (stage_valid _)]
-  let rest := (stage n).remaining b
-  have actual : rest.cells = b.cells - (n + 1) := by rw [show rest = _ from remaining _ _]
-  rw [← actual] at step
-  by_cases funded : (stage n).Fits b
-  · simp only [funded, ite_true, true_and]
+theorem funded_of_run (before : Usage) (x : α) (b : Budget) (good : before.Valid)
+    {out : β} {work : Usage}
+    (step : p.run sem x (before.remaining b).cells = (out,work)) :
+    let total := before.seq work
+    funded p before x b = if total.Fits b then some (out,total) else none := by
+  unfold funded
+  simp only [Usage.seq_fits good]
+  let rest := before.remaining b
+  by_cases ready : before.Fits b
+  · simp only [ready, ite_true, true_and]
     by_cases paid : work.Fits rest
     · have admitted := (Prog.admit_iff valid p _ rest _).mpr ⟨step,paid⟩
       rw [admitted, ite_eq_left paid]; rfl
@@ -82,7 +115,18 @@ theorem staged_of_run {out : β} {work : Usage}
         rw [← eq] at fit
         exact paid fit
       rw [denied,ite_eq_right paid]; rfl
-  · simp [funded]
+  · simp [ready]
+
+variable (n : Nat) (x : α) (b : Budget)
+
+def staged : Option (β × Usage) := funded p (stage n) x b
+
+theorem staged_of_run {out : β} {work : Usage}
+    (step : p.run sem x (b.cells - (n + 1)) = (out,work)) :
+    let total := (stage n).seq work
+    staged p n x b = if total.Fits b then some (out,total) else none := by
+  apply funded_of_run _ _ _ _ (stage_valid _)
+  rwa [remaining]
 
 end
 

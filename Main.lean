@@ -54,6 +54,8 @@ private def usage : String := String.intercalate "\n" [
   "lorenz certify FILE MODULE.wasm [CAPS]     check bytes independently against the source",
   "For certify, use - in place of MODULE.wasm to read the bytes from standard input.",
   "Use --owner PROC --upto MAX_INPUT to compile an exported procedure on a dense array.",
+  "Add --resume MAX_SPARE for an owner with spare capacity.",
+  "For --resume, give --words CSV as fuel,space,depth,spare followed by procedure arguments.",
   "Use --packed to store byte inputs and checked byte outputs in a single-stage plugin.",
   "Use --min COST or --baseline when generating code. Cap any cost with --COST N.",
   "Use --from-header to deny storage below a named pool's cell minimum and keep all other decisions.",
@@ -636,13 +638,13 @@ private def replacement (opts : List String) : Except String (List String × Swa
   return (args.erase "--same",⟨changes,strict⟩)
 
 private def checkSwap {files provider key} (s : Named.Rebuilt files provider key)
-    (owner : Option (String × Nat)) (strict : Bool) : Except String Unit := do
+    (owner : Option Wasm.Command.OwnerRequest) (strict : Bool) : Except String Unit := do
   match owner with
   | none =>
     unless s.client.tail.head? == some "plugin" do throw "--replace requires a plugin"
     discard <| relinkPlugin s strict
-  | some (name,limit) =>
-    match Owner.relink s name limit strict with
+  | some (name,limit,spare) =>
+    match Owner.relink s name limit (Owner.Origin.ofOption spare) strict with
     | .ok _ => pure ()
     | .error msg => throw msg
 
@@ -650,7 +652,7 @@ private def checkSwap {files provider key} (s : Named.Rebuilt files provider key
 reload an earlier client or silently drop a failed substitution. -/
 private def withProvider {α : Type} (path : String) (swaps : Swaps)
     (structural : Named.Program → Except String α) (named : Modules.Project → Except String α)
-    (owner : Option (String × Nat) := none) : IO (Except String α) := do
+    (owner : Option Wasm.Command.OwnerRequest := none) : IO (Except String α) := do
   let ((last,target) :: earlier) := swaps.changes.reverse | return ← withSource path structural named
   let mut files ← match ← Modules.graph path with
     | .error e => return .error e
@@ -768,10 +770,11 @@ private def target (op path : String) (args : List String) (limits : Limits) :
   let compile := fun (block : Named.Program) =>
     Wasm.Command.pool block.code req (op == "target") bytes extra
   let result ← match req.owner,req.word with
-  | some (key,limit), _ =>
+  | some (key,limit,spare), _ =>
     withProvider path swap (owner := req.owner)
         (fun _ => .error "--owner requires a procedure library") fun root => do
-      Owner.withTarget root key limit fun a => Plugin.Command.owner a req limits bytes extra
+      Owner.withTarget root key limit (Owner.Origin.ofOption spare) fun a =>
+        Plugin.Command.owner a req limits bytes extra
   | none,none => withProvider path swap compile fun root =>
     if root.tail.head? == some "plugin" then Plugin.Command.target root req limits bytes extra else
     match Named.parsePool root with

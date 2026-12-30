@@ -44,6 +44,9 @@ structure Invocation where
   json : Bool := false
   words : Option (List Word) := none
 
+/-- Export name, maximum input length and optional maximum incoming spare. -/
+abbrev OwnerRequest := String × Nat × Option Nat
+
 structure Options where
   word : Option String
   result : Option Nat
@@ -52,17 +55,19 @@ structure Options where
   suggest : Bool
   fromHeader : Bool := false
   invocation : Option Invocation := none
-  owner : Option (String × Nat) := none
+  owner : Option OwnerRequest := none
   packed : Bool := false
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
   if after.isEmpty then return (args,none)
   let _ :: value :: more := after | throw s!"missing argument after {flag}"
-  if more.contains flag then throw s!"duplicate {flag}"
+  if value == flag || more.contains flag then throw s!"duplicate {flag}"
+  if value.isEmpty || value.startsWith "--" then throw s!"missing argument after {flag}"
   return (before ++ more,some value)
 
 def parse (review : Bool) (args : List String) : Except String Options := do
+  let (args,resume) ← take "--resume" args
   let mut rest := args
   let mut extra := []
   for _ in [:9] do
@@ -80,13 +85,16 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if fromHeader && word.isSome then throw "--from-header requires a named pool, incompatible with --word"
   let (args,procName) ← take "--owner" args
   let (args,capacity) ← take "--upto" args
+  if resume.isSome && procName.isNone then throw "--resume requires --owner"
   let owner ← match procName,capacity with
     | none,none => pure none
     | none,some _ => throw "--upto requires --owner"
     | some _,none => throw "--owner requires --upto MAX_INPUT"
     | some key,some n => do
       if word.isSome || fromHeader then throw "--owner requires a procedure library"
-      pure (some (key,(← CLI.parseWord n).toNat))
+      let spare ← resume.mapM fun raw =>
+        (CLI.parseWord raw).mapError (fun msg => s!"--resume {msg}")
+      pure (some (key,(← CLI.parseWord n).toNat,spare.map BitVec.toNat))
   let (args,sizes) ← take "--lengths" args
   let (args,values) ← take "--words" args
   let (args,budget) ← take "--request-ops" args

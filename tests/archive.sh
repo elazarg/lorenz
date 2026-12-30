@@ -33,14 +33,23 @@ run_bundled "$node" tools/plugin.mjs paths.wasm --bytes names 317 24 1 1 7782695
 printf 'a.csv\0' | cmp - selected
 
 run_bundled ./lorenz check experiments/review/request/packet.lor
-run_bundled ./lorenz target experiments/review/owners/cases.lorlib --owner insort_right --upto 4096
+run_bundled ./lorenz compile experiments/review/owners/cases.lorlib insert.wasm --owner insort_right --upto 4096
+run_bundled ./lorenz compile examples/log/direct.lorlib append.wasm --owner appendSamples --upto 4096 --resume 2
 
 run_bundled ./lorenz compile examples/owners/frame.lorlib frame.wasm --owner frame --upto 4096 \
   --replace lib/framing.lorlib examples/owners/framing-fast.lorlib
 run_bundled "$node" --input-type=module - <<'JS'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {dense, loadOwner} from './tools/owner.mjs'
+import {composeUsage, dense, loadOwner} from './tools/owner.mjs'
+const insert = loadOwner(readFileSync('insert.wasm'), 'experiments/review/owners/cases.lorlib',
+  {name: 'insort_right', upto: 4096, length: 3})
+const append = loadOwner(readFileSync('append.wasm'), 'examples/log/direct.lorlib',
+  {name: 'appendSamples', upto: 4096, resume: 2, length: 4})
+const first = insert(dense([1,4,8]), [68,10,2,3])
+const last = append(first.owner, [...first.regrant,2,17])
+assert.deepEqual(last.owner.read(), [1,3,4,8,17,17])
+assert.deepEqual(composeUsage(first.offer.usage,last.offer.usage).cells, {peak: 10, refund: 3})
 const run = loadOwner(readFileSync('frame.wasm'), 'examples/owners/frame.lorlib', {
   name: 'frame', upto: 4096, length: 3,
   replace: [['lib/framing.lorlib', 'examples/owners/framing-fast.lorlib']]
