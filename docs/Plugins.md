@@ -222,7 +222,7 @@ named backup. The gates, scans, loads, stores and calls run in WebAssembly.
 | Select the largest readings or limit a packet | [Report sizes](PluginWidth.md) |
 | <a name="choose-an-algorithm-under-both-grants"></a><a name="check-the-guest-budget-for-one-request"></a>Bind inputs, budget a queue or select an algorithm | [JavaScript host](PluginHost.md) |
 | <a name="select-and-trace-a-build"></a><a name="boundary-and-current-limits"></a>Compare builds, limits and proofs | [WebAssembly compiler](PluginCompiler.md) |
-| <a name="require-identical-behavior-on-every-input"></a><a name="change-the-provider-without-editing-the-client"></a>Check compatibility or require identical behavior | [Provider replacement](PluginReplacement.md) |
+| <a name="require-identical-behavior-on-every-input"></a><a name="change-the-provider-without-editing-the-client"></a>Check compatibility or require identical behavior | [Provider replacement](PluginReplacement.md) and [fitting a budget](Fit.md) |
 
 To compile a procedure that owns and grows its array, see
 [Compile an owning procedure](Owners.md). That interface publishes a

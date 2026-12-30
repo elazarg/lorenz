@@ -27,6 +27,7 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 | Guide | What it covers |
 | --- | --- |
 | [Modules](Modules.md) | Imports, published prices and provider replacement |
+| [Fitting a budget](Fit.md) | Keep the client's grant and prove delivery after changing suppliers |
 | [Postconditions](Postconditions.md) | Promises about what a procedure returns |
 | [Portable](Portable.md) | Pricing a client by hand from public contracts |
 | [What does a caller buy?](Purchase.md) | How much a call needs, spends and leaves for the next operation |

@@ -27,6 +27,22 @@ run_bundled ./lorenz check examples/telemetry.lor
 run_bundled ./lorenz compile examples/ingest.lor ingest.wasm
 run_bundled "$node" tools/run.mjs ingest.wasm 56 9 2
 
+booking=experiments/review/booking
+for pair in "$booking"/attempts/{1..8}; do
+  test -s "$pair/design/client.lor"
+  test -s "$pair/design/bins.lorlib"
+  test -s "$pair/supply/swap.lorlib"
+done
+test -s "$booking/fit.py"
+test -s "$booking/control/refuse.lorlib"
+client="$booking/attempts/3/design/client.lor"
+fit=(--replace "$booking/attempts/3/design/bins.lorlib" "$booking/attempts/2/supply/swap.lorlib" --fit --same --pages 1)
+run_bundled ./lorenz compile "$client" restock.wasm "${fit[@]}"
+run_bundled "$node" tools/plugin.mjs restock.wasm 17,7,3,18,5,2 --reader 18 246 11 1 1 10 \
+  --certify "$client" "${fit[@]}" | grep -Fx '{"status":4,"sent":[17,6],"spent":1,"remaining":0}'
+run_bundled "$node" tools/plugin.mjs restock.wasm 17,7,3,18,5,2 --reader 18 245 11 1 1 10 \
+  --certify "$client" "${fit[@]}" | grep -Fx '{"status":0,"sent":null,"spent":0,"remaining":1}'
+
 src=examples/plugins/receive.lor
 run_bundled ./lorenz compile "$src" receive.wasm --pages 1
 run_bundled ./lorenz certify "$src" receive.wasm --pages 1

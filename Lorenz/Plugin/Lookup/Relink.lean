@@ -11,11 +11,43 @@ Compare the two offers separately and the effective gates together.
 namespace Lorenz.Plugin.Lookup
 open Scalar
 
+/-- The portable budget and the maximum host calls for this request. -/
+def Client.quote (a : Client) (ns : List Nat) (args : List Word) : Budget × Nat :=
+  match a.priced with
+  | .inl e => (e.quote ns,a.ports.count)
+  | .inr p => (p.quote ns args,match a.lookup with
+      | none => a.ports.count
+      | some s => (s.forRequest p ns args).calls a.ports)
+
+private theorem sameBudget {a b : Pipeline} (ab : a.covers b) (ba : b.covers a)
+    (ns : List Nat) (args : List Word) : a.quote ns args = b.quote ns args := by
+  have x := Pipeline.quote_le ab ns args
+  have y := Pipeline.quote_le ba ns args
+  have steps := Nat.le_antisymm x.1 y.1
+  have cells := Nat.le_antisymm x.2 y.2
+  simp only [Pipeline.quote] at steps cells ⊢
+  rw [steps,cells]
+
 structure Stages where
   producer : Entry
   consumer : Pipeline
 
 def Stages.pipeline (p : Stages) := Pipeline.more p.producer p.consumer
+
+/-- The lookup credit limit depends on the first handoff width, even
+when a later stage determines the peak space in the whole quote. -/
+private theorem first_width {a b : Stages} (h : a.pipeline.covers b.pipeline)
+    (ns : List Nat) (args : List Word) :
+    a.producer.handoffWidth (ns.take a.pipeline.cut) args ≤
+      b.producer.handoffWidth (ns.take b.pipeline.cut) args := by
+  obtain ⟨idx,rest⟩ := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp h).2
+  have index : a.producer.wordIndex = b.producer.wordIndex := eq_of_beq idx
+  have first := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp rest).2).1
+  have cut : a.producer.provider.readers.length = b.producer.provider.readers.length :=
+    congrArg Modules.Replacement.Signature.readers (Modules.Replacement.streamFits_sound first).1
+  have room := (Modules.Replacement.streamFitsAt_sound first (ns.take b.pipeline.cut)).2
+  simp only [Stages.pipeline,Pipeline.cut,Pipeline.first,Entry.handoffWidth,index,cut] at room ⊢
+  split <;> omega
 
 structure Stages.Agrees (a b : Stages) : Prop where
   reverse : a.pipeline.covers b.pipeline
@@ -76,13 +108,8 @@ theorem identical (c : Change a b strict) (rev : c.reverse)
 /-- Equal published charges include the lookup and fallback reserves.
 Private providers can still perform different amounts of work. -/
 theorem quote_eq (c : Change a b strict) (rev : c.reverse) (ns : List Nat) (args : List Word) :
-    c.before.pipeline.quote ns args = c.after.pipeline.quote ns args := by
-  have x := Pipeline.quote_le rev ns args
-  have y := Pipeline.quote_le c.compatible ns args
-  have steps := Nat.le_antisymm x.1 y.1
-  have cells := Nat.le_antisymm x.2 y.2
-  simp only [Pipeline.quote] at steps cells ⊢
-  rw [steps,cells]
+    c.before.pipeline.quote ns args = c.after.pipeline.quote ns args :=
+  sameBudget rev c.compatible ns args
 
 variable (c : Change a b true) (rs : Stream.Readers) (args : List Word)
   (budget : Budget) (calls : Nat) (lookup : Host) (host : Delivery.Host)
@@ -148,21 +175,22 @@ theorem charges_eq :
 
 end Change
 
-variable {files provider key} {s : Named.Rebuilt files provider key} {strict : Bool}
+variable {s : Named.Clients} {strict : Bool}
 
 /-- Ordinary plugins retain the existing delivery check. A lookup must
 remain on the same edge with the same ordered publication destinations. -/
-def relink (s : Named.Rebuilt files provider key) (strict : Bool) : Except String Bool :=
+def relink (s : Named.Clients) (strict : Bool) : Except String Bool :=
   match parse s.client, parse s.candidate with
   | .error msg, _ => .error msg
   | _, .error msg => .error s!"relinked client: {msg}"
   | .ok a, .ok b =>
-    if a.lookup = none ∧ b.lookup = none then Delivery.relink s strict
+    if a.lookup = none ∧ b.lookup = none then Delivery.relink a.toClient b.toClient strict
     else (change a b strict).map Change.reverse
 
 theorem relink_sound {reverse : Bool} (ok : relink s strict = .ok reverse) :
     ∃ a b : Client, parse s.client = .ok a ∧ parse s.candidate = .ok b ∧
-      ((a.lookup = none ∧ b.lookup = none ∧ ∃ c : Delivery.Change s strict, c.reverse = reverse) ∨
+      ((a.lookup = none ∧ b.lookup = none ∧
+        ∃ c : Delivery.Change a.toClient b.toClient strict, c.reverse = reverse) ∨
         ∃ c : Change a b strict, c.reverse = reverse) := by
   unfold relink at ok
   split at ok <;> try contradiction
@@ -175,5 +203,49 @@ theorem relink_sound {reverse : Bool} (ok : relink s strict = .ok reverse) :
     cases h : change a b strict with
     | error msg => rw [h] at ok; contradiction
     | ok c => rw [h] at ok; exact ⟨c,Except.ok.inj ok⟩
+
+/-- Comparing both ways fixes the gate for every request and preserves
+the ordered publication ports and any lookup edge. -/
+theorem relink_gates (ok : relink s strict = .ok true) :
+    ∃ a b : Client, parse s.client = .ok a ∧ parse s.candidate = .ok b ∧
+      a.ports = b.ports ∧ a.lookup = b.lookup ∧
+      ∀ ns args budget, Delivery.Priced.admitted a.priced ns args budget =
+        Delivery.Priced.admitted b.priced ns args budget := by
+  obtain ⟨a,b,ha,hb,cases⟩ := relink_sound ok
+  refine ⟨a,b,ha,hb,?_⟩
+  rcases cases with ⟨left,right,c,rev⟩ | ⟨c,rev⟩
+  · refine ⟨c.ports,left.trans right.symm,?_⟩
+    intro ns args budget
+    simp only [Client.priced,left,right]
+    exact c.identical rev ns args budget
+  · refine ⟨c.ports,c.original.trans c.replacement.symm,?_⟩
+    intro ns args budget
+    rw [c.priced,c.repriced]
+    exact c.identical rev ns args budget
+
+/-- The portable steps, cells, frames and calls agree at all input
+lengths and word arguments. This holds even outside the admitted sizes. -/
+theorem relink_quote (ok : relink s strict = .ok true) :
+    ∃ a b : Client, parse s.client = .ok a ∧ parse s.candidate = .ok b ∧
+      ∀ ns args, a.quote ns args = b.quote ns args := by
+  obtain ⟨a,b,ha,hb,cases⟩ := relink_sound ok
+  refine ⟨a,b,ha,hb,?_⟩
+  intro ns args
+  rcases cases with ⟨left,right,c,rev⟩ | ⟨c,rev⟩
+  · have ab : Delivery.Priced.covers a.toClient.priced b.toClient.priced := rev
+    have ba := c.compatible
+    simp only [Client.quote,Client.priced,left,right,c.ports]
+    generalize a.toClient.priced = x at ab ba ⊢
+    generalize b.toClient.priced = y at ab ba ⊢
+    cases x <;> cases y <;> try contradiction
+    · have l := Modules.Replacement.streamFitsAt_sound (Bool.and_eq_true_iff.mp ab).2 ns
+      have r := Modules.Replacement.streamFitsAt_sound (Bool.and_eq_true_iff.mp ba).2 ns
+      simp only [Entry.quote,Nat.le_antisymm l.1 r.1,Nat.le_antisymm l.2 r.2]
+    · exact Prod.ext (sameBudget ab ba ns args) rfl
+  · have width := Nat.le_antisymm (first_width rev ns args) (first_width c.compatible ns args)
+    simp only [Client.quote,c.priced,c.repriced,c.ports,c.original,c.replacement,
+      c.quote_eq rev ns args,Spec.forRequest]
+    simp only [Stages.pipeline,Pipeline.first] at width ⊢
+    rw [width]
 
 end Lorenz.Plugin.Lookup

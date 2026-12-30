@@ -15,6 +15,17 @@ cp tools/{run,plugin,owner}.mjs "$dest/tools/"
 mkdir -p "$dest/experiments/review/"{owners,request,batch}
 cp experiments/review/batch/{README.md,driver.mjs,deploy.mjs,check.mjs,budget.mjs,funded.mjs,retained.mjs,providers.mjs,replacement.mjs,installed.mjs,window.mjs,slots.mjs} \
   "$dest/experiments/review/batch/"
+# Keep the handoff reproducible without shipping trial prompts or submissions
+# other than the three immutable source files for each design/supplier pair.
+booking=experiments/review/booking
+mkdir -p "$dest/$booking/control"
+cp "$booking/fit.py" "$dest/$booking/"
+cp "$booking/control/refuse.lorlib" "$dest/$booking/control/"
+for pair in "$booking"/attempts/{1..8}; do
+  mkdir -p "$dest/$pair/"{design,supply}
+  cp "$pair/design/"{client.lor,bins.lorlib} "$dest/$pair/design/"
+  cp "$pair/supply/swap.lorlib" "$dest/$pair/supply/"
+done
 cp experiments/review/owners/cases.lorlib "$dest/experiments/review/owners/"
 cp experiments/review/request/packet.lor "$dest/experiments/review/request/"
 # The executable statically links the Lean runtime.

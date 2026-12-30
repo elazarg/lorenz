@@ -4,6 +4,7 @@ import Lorenz.Growth
 import Lorenz.Plugin.Command
 import Lorenz.Owner.Relink
 import Lorenz.Plugin.Lookup.Relink
+import Lorenz.Plugin.Fit
 import Lorenz.Wasm.Command
 import Lorenz.Wasm.Source
 import Lorenz.Gpu.Command
@@ -18,8 +19,9 @@ private def usage : String := String.intercalate "\n" [
   "lorenz check FILE --against LIBRARY        check signatures, prices and declared facts",
   "lorenz portable FILE [STEPS CELLS FRAMES]  cover all conforming procedure providers",
   "lorenz portable FILE --header              prove the entire pool header for every provider",
-  "lorenz relink CLIENT OLD NEW [--same]      check a replacement and replay client promises",
+  "lorenz relink CLIENT OLD NEW [--fit] [--same]  check a replacement and replay client promises",
   "Repeat --replace OLD NEW on plugin and --owner commands to check provider swaps in order.",
+  "Add --fit on plugins to prove the old prices against each new stream body and retain the gates.",
   "Add --same to prove matching admission and offers for every swap.",
   "lorenz comptime FILE                       show staged values and interpreter steps",
   "lorenz next FILE HANDLE N                  quote resume and cancel at handle size N",
@@ -535,8 +537,8 @@ private def relinkGraphs {α : Type} (files provider : List Modules.SourceFile) 
             | none => throw "replacement absent from rebuilt graph"
             | some impl =>
               let ok ← compareLibraries impl spec
-              visit ⟨client,candidate,same.2,entry,imports,plan,impl,spec,rest,orig,found,swap,
-                by rw [same.1]; exact rebuilt,supplied,ok.property⟩ plan.sources ok.val
+              visit ⟨⟨client,candidate,same.2⟩,entry,imports,plan,impl,spec,rest,orig,found,swap,
+                by dsimp only; rw [same.1]; exact rebuilt,supplied,ok.property⟩ plan.sources ok.val
           else throw s!"relink changed the client {client.tail.headD ""} source"
         | .ok [] => throw "empty dependency graph"
         | .error e => throw e
@@ -570,17 +572,43 @@ private def relinkPool {files provider key} (s : Named.Rebuilt files provider ke
 identifies unchanged admission gates. -/
 private def relinkPlugin {files provider key} (s : Named.Rebuilt files provider key)
     (strict : Bool) : Except String Bool :=
-  Plugin.Lookup.relink s strict
+  Plugin.Lookup.relink s.toClients strict
 
-private def relink (client old new : String) (limits : Limits) (strict := false) : IO (Except String String) :=
+private def withFit {α : Type} (path : String) (changes : List (String × String)) (strict : Bool)
+    (visit : Modules.Project → String → Except String α) : IO (Except String α) := do
+  let mut state ← match ← Modules.graph path with
+    | .error e => return .error e
+    | .ok files => pure ({ files } : Plugin.Fit.State)
+  for (old,new) in changes, i in [:changes.length] do
+    let key ← try IO.FS.realPath old catch _ => return .error "cannot resolve reference library"
+    match ← Modules.graph new with
+    | .error e => return .error e
+    | .ok provider =>
+      match Plugin.Fit.change state provider key strict compareLibraries with
+      | .error e => return .error e
+      | .ok s =>
+        if i+1 == changes.length then return visit s.candidate s.message
+        state := s.after
+  return .error "--fit requires --replace OLD NEW"
+
+private def pluginReport (root : Modules.Project) (msg : String) (strict same : Bool)
+    (limits : Limits) : Except String String := do
+  let policy := if strict then "identical admission gates and offers"
+    else if same then "identical admission gates"
+    else "admission preserved"
+  let report ← Plugin.Command.source root "check" [] limits
+  return s!"{msg}\nrelinked plugin ({policy})\n{report}"
+
+private def relink (client old new : String) (limits : Limits) (strict fit : Bool) :
+    IO (Except String String) := do
+  if fit then
+    return ← withFit client [(old,new)] strict fun root msg =>
+      pluginReport root (msg ++ "\nchecked replacement bodies at the original stream prices")
+        strict true limits
   withSwap client old new fun s _ msg => do
     if s.client.tail.head? == some "plugin" then
       let same ← relinkPlugin s strict
-      let policy := if strict then "identical admission gates and offers"
-        else if same then "identical admission gates"
-        else "admission preserved"
-      let report ← Plugin.Command.source s.candidate "check" [] limits
-      return s!"{msg}\nrelinked plugin ({policy})\n{report}"
+      return ← pluginReport s.candidate msg strict same limits
     if strict then throw "--same requires a plugin"
     let report ← relinkPool s limits
     return msg ++ "\nrelinked client\n" ++ report.val
@@ -613,11 +641,12 @@ private def located (path msg : String) :=
 private structure Swaps where
   changes : List (String × String)
   strict : Bool
+  fit : Bool
 
 private def parseSwaps : List String → Except String (List String × List (String × String))
   | [] => .ok ([],[])
   | "--replace" :: old :: new :: rest => do
-    if [old,new].any (fun k => k == "--replace" || k == "--same") then
+    if [old,new].any (fun k => k == "--replace" || k == "--same" || k == "--fit") then
       throw "expected --replace OLD NEW"
     let (args,more) ← parseSwaps rest
     return (args,(old,new) :: more)
@@ -626,12 +655,16 @@ private def parseSwaps : List String → Except String (List String × List (Str
     let (args,more) ← parseSwaps rest
     return (arg :: args,more)
 
+private def swapOptions (args : List String) (changes : List (String × String)) :
+    Except String (List String × Swaps) := do
+  for flag in ["--same","--fit"] do
+    if args.contains flag && changes.isEmpty then throw s!"{flag} requires --replace OLD NEW"
+    if args.count flag > 1 then throw s!"duplicate {flag}"
+  return ((args.erase "--same").erase "--fit",⟨changes,args.contains "--same",args.contains "--fit"⟩)
+
 private def replacement (opts : List String) : Except String (List String × Swaps) := do
   let (args,changes) ← parseSwaps opts
-  let strict := args.contains "--same"
-  if strict && changes.isEmpty then throw "--same requires --replace OLD NEW"
-  if args.count "--same" > 1 then throw "duplicate --same"
-  return (args.erase "--same",⟨changes,strict⟩)
+  swapOptions args changes
 
 private def checkSwap {files provider key} (s : Named.Rebuilt files provider key)
     (owner : Option Wasm.Command.OwnerRequest) (strict : Bool) : Except String Unit := do
@@ -649,6 +682,9 @@ reload an earlier client or silently drop a failed substitution. -/
 private def withProvider {α : Type} (path : String) (swaps : Swaps)
     (structural : Named.Program → Except String α) (named : Modules.Project → Except String α)
     (owner : Option Wasm.Command.OwnerRequest := none) : IO (Except String α) := do
+  if swaps.fit then
+    if owner.isSome then return .error "--fit requires a plugin"
+    return ← withFit path swaps.changes swaps.strict fun root _ => named root
   let ((last,target) :: earlier) := swaps.changes.reverse | return ← withSource path structural named
   let mut files ← match ← Modules.graph path with
     | .error e => return .error e
@@ -810,8 +846,11 @@ private def dispatch (args : List String) (limits : Limits) : IO (Except String 
       (fun root => .ok root.stageReport)).mapError (located path)
   | ["explore", path, cells] => return ← profiles path none cells limits
   | ["compare", a, b, cells] => return ← profiles a (some b) cells limits
-  | ["relink", client, old, new] => return ← relink client old new limits
-  | ["relink", client, old, new, "--same"] => return ← relink client old new limits true
+  | "relink" :: client :: old :: new :: opts =>
+    match swapOptions opts [(old,new)] with
+    | .error e => return .error e
+    | .ok ([],swap) => return ← relink client old new limits swap.strict swap.fit
+    | _ => return .error usage
   | "demo" :: rest => return Demo.dispatch rest
   | op :: path :: more =>
     if ["compile","target","certify"].contains op then

@@ -10,10 +10,15 @@ claim or an open, input-dependent admission gate.
 namespace Lorenz
 namespace Named
 
-structure Rebuilt (files provider : List Modules.SourceFile) (key : System.FilePath) where
+/-- Compare the effective gates and offers at the unchanged client.
+Each installation mode also supplies its own registry evidence. -/
+structure Clients where
   client : Modules.Project
   candidate : Modules.Project
   same : client.tail = candidate.tail
+
+structure Rebuilt (files provider : List Modules.SourceFile) (key : System.FilePath)
+    extends Clients where
   checked : ∃ entry imports plan impl spec rest,
     Modules.registry files = .ok ((entry,client) :: imports) ∧
     imports.lookup key = some spec ∧

@@ -4,7 +4,8 @@ Check compatibility, then decide whether the new provider must also
 preserve [behavior on every input](#require-identical-behavior-on-every-input).
 Use the [framed message](Plugins.md#try-a-framed-message) as the first client.
 Its [fixed price](Plugins.md#set-a-portable-price) lets two different decoders
-share a grant.
+share a grant. If a supplier publishes a larger bound, [try `--fit`](Fit.md)
+to prove the old promise directly from the new implementation.
 
 Run the blocks in order from the root of the [download or checkout](../README.md).
 Keep one shell open and use Node.js for host commands. Proofs, tests and

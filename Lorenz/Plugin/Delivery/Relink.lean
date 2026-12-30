@@ -69,55 +69,49 @@ theorem Client.publication_eq (c : Client) (rs : Stream.Readers) (args : List Wo
   unfold publication admitted service
   cases c.priced <;> rfl
 
-structure Change {files provider key} (s : Named.Rebuilt files provider key) (strict : Bool) where
-  before : Client
-  after : Client
-  original : parse s.client = .ok before
-  replacement : parse s.candidate = .ok after
+/-- The caller supplies the already parsed clients. Both delivery and
+lookup proofs then refer to the exact entries used by the compiler. -/
+structure Change (before after : Client) (strict : Bool) : Type where
   ports : before.ports = after.ports
   compatible : Priced.covers after.priced before.priced
   same : strict → Priced.Agrees before.priced after.priced
 
-variable {files provider key} {s : Named.Rebuilt files provider key} {strict : Bool}
+variable {before after : Client} {strict : Bool}
 
-def change (s : Named.Rebuilt files provider key) (strict : Bool) : Except String (Change s strict) :=
-  match x : parse s.client, y : parse s.candidate with
-  | .error msg, _ => .error msg
-  | _, .error msg => .error s!"relinked client: {msg}"
-  | .ok a, .ok b =>
-    if ports : a.ports = b.ports then
-      if ok : Priced.covers b.priced a.priced then
-        if check : strict then do
-          let law ← Priced.compareGates a.priced b.priced ok
-          return ⟨a,b,x,y,ports,ok,fun _ => law.down⟩
-        else .ok ⟨a,b,x,y,ports,ok,fun h => (check h).elim⟩
-      else match a.source with
-        | .inl _ => .error "relinked plugin does not preserve the input interface and resource ceilings"
-        | .inr _ => .error "relinked plugin does not preserve all stage signatures, handoff caps and resource ceilings"
-    else .error "relinked plugin changed the ordered publication destinations"
+def change (a b : Client) (strict : Bool) : Except String (Change a b strict) :=
+  if ports : a.ports = b.ports then
+    if ok : Priced.covers b.priced a.priced then
+      if check : strict then do
+        let law ← Priced.compareGates a.priced b.priced ok
+        return ⟨ports,ok,fun _ => law.down⟩
+      else .ok ⟨ports,ok,fun h => (check h).elim⟩
+    else match a.source with
+      | .inl _ => .error "relinked plugin does not preserve the input interface and resource ceilings"
+      | .inr _ => .error "relinked plugin does not preserve all stage signatures, handoff caps and resource ceilings"
+  else .error "relinked plugin changed the ordered publication destinations"
 
 namespace Change
 
-def reverse (c : Change s strict) : Bool := Priced.covers c.before.priced c.after.priced
+def reverse (_c : Change before after strict) : Bool := Priced.covers before.priced after.priced
 
-theorem admission (c : Change s strict) (ns : List Nat) (args : List Word) (b : Budget) :
-    c.before.admitted ns args b → c.after.admitted ns args b :=
+theorem admission (c : Change before after strict) (ns : List Nat) (args : List Word) (b : Budget) :
+    before.admitted ns args b → after.admitted ns args b :=
   (Priced.covers_sound c.compatible).2.2 ns args b
 
-theorem identical (c : Change s strict) (rev : c.reverse)
+theorem identical (c : Change before after strict) (rev : c.reverse)
     (ns : List Nat) (args : List Word) (b : Budget) :
-    c.before.admitted ns args b = c.after.admitted ns args b :=
+    before.admitted ns args b = after.admitted ns args b :=
   Bool.eq_iff_iff.mpr ⟨c.admission ns args b,(Priced.covers_sound rev).2.2 ns args b⟩
 
 /-- Includes denial, invalid input, exhausted credit, and interruption
 at any port, as well as acceptance and refusal. -/
-theorem receipt_eq (c : Change s true) (rs : Stream.Readers) (args : List Word)
+theorem receipt_eq (c : Change before after true) (rs : Stream.Readers) (args : List Word)
     (b : Budget) (calls : Nat) (host : Host)
-    (count : rs.length = c.before.service.readers) (arity : args.length = c.before.service.params) :
-    c.before.receipt rs args b calls host = c.after.receipt rs args b calls host := by
+    (count : rs.length = before.service.readers) (arity : args.length = before.service.params) :
+    before.receipt rs args b calls host = after.receipt rs args b calls host := by
   have law := c.same rfl
-  have gate : c.before.admitted = c.after.admitted := law.gateEq
-  have offer : c.before.service.offer rs args = c.after.service.offer rs args :=
+  have gate : before.admitted = after.admitted := law.gateEq
+  have offer : before.service.offer rs args = after.service.offer rs args :=
     law.offer rs args count arity
   simp only [Client.receipt,Client.publication_eq,c.ports,gate,offer]
 
@@ -125,13 +119,13 @@ end Change
 
 /-- The command returns the reverse comparison to distinguish unchanged
 gates from a one-way refinement. -/
-def relink (s : Named.Rebuilt files provider key) (strict : Bool) : Except String Bool :=
-  (change s strict).map Change.reverse
+def relink (before after : Client) (strict : Bool) : Except String Bool :=
+  (change before after strict).map Change.reverse
 
-theorem relink_sound {reverse : Bool} (ok : relink s strict = .ok reverse) :
-    ∃ c : Change s strict, c.reverse = reverse := by
+theorem relink_sound {reverse : Bool} (ok : relink before after strict = .ok reverse) :
+    ∃ c : Change before after strict, c.reverse = reverse := by
   unfold relink at ok
-  cases h : change s strict with
+  cases h : change before after strict with
   | error msg => rw [h] at ok; contradiction
   | ok c => rw [h] at ok; exact ⟨c,Except.ok.inj ok⟩
 
