@@ -205,6 +205,16 @@ private theorem Keeps.set (m : Machine) (i : Nat) (v : Word)
   have := count_lt_first p
   simp [Machine.set,Wasm.store,show j ≠ i by omega]
 
+private theorem Agrees.afterGates (ok : Agrees p before s m) (reserved : 4 + p.readers ≤ p.slots) :
+    Agrees p before s (m.afterGates p) ∧ Keeps p p.first m (m.afterGates p) := by
+  unfold Machine.afterGates Plan.gateEnv
+  split
+  · exact ⟨ok,Keeps.refl _⟩
+  · rename_i many
+    have top : p.first ≤ p.top ∧ p.top < p.locals := by
+      simp [Plan.top,Plan.locals,many]
+    exact ⟨ok.cursor reserved top.1 _, Keeps.set m p.top _ (.inr top)⟩
+
 private theorem length_eq (ok : Agrees d.p d.before s m)
     {reader : Nat} (valid : reader < d.p.readers) :
     (m.env (lenSlot reader)).toNat = (Stream.readAt d.rs reader).length := by
@@ -574,14 +584,14 @@ theorem run_sound (p : Plan) (rs : Stream.Readers) (args : List Word)
       (some r,p.body.spent rs (initial rs args steps cells frames calls)) :=
     Prod.ext ((Code.meter_eval ..).trans logical) rfl
   obtain ⟨_,exec⟩ := simulate d p.body p.first safe id (Nat.le_refl _) (Nat.le_add_right ..) billed
-  obtain ⟨out,done,kept,pass⟩ := exec
-    (initial_agrees p rs args steps cells frames calls mem positive count arity)
-    trivial (Nat.le_refl _)
+  have init := initial_agrees p rs args steps cells frames calls mem positive count arity
+  obtain ⟨ready,pre⟩ := init.afterGates (by omega)
+  obtain ⟨out,done,kept,pass⟩ := exec ready trivial (Nat.le_refl _)
   have plain := pass {} ⟨fun _ _ _ _ => rfl,fun _ _ => rfl⟩
   refine ⟨out,(meter_run ..).symm.trans (congrArg Prod.fst plain),done,pass,?_⟩
   intro i hi
   have lower : p.first ≤ i := by unfold Plan.locals at hi; omega
-  exact kept i lower (.inr hi)
+  exact (pre.trans kept) i lower (.inr hi)
 
 /-- Discharge the layout obligations using preparation and a logical
 pass bound. These three readbacks feed the terminal decision and call. -/

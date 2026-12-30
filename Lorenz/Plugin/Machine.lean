@@ -173,8 +173,13 @@ def execute (p : Plan) (a : Access) : Code → Nat → Machine → Option Machin
   | .scan r i b, cur, m =>
     loop p a r cur i (execute p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0)
 
+/-- The longest-reader preamble leaves its temporary live in the guest.
+Its instructions are accounted for by the gates. -/
+def Machine.afterGates (m : Machine) (p : Plan) : Machine :=
+  { m with env := p.gateEnv m.env }
+
 def run (p : Plan) (m : Machine) (a : Access := {}) : Option Machine :=
-  execute p a p.body p.first m
+  execute p a p.body p.first (m.afterGates p)
 
 def start (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
     (mem : Words) : Machine :=
@@ -268,7 +273,7 @@ def executeMeter (p : Plan) (a : Access) : Code → Nat → Machine → Option M
     loopMeter p a r cur i (executeMeter p a b (cur+1)) (m.env (lenSlot r)).toNat (m.set cur 0) startScan
 
 def meter (p : Plan) (m : Machine) (a : Access := {}) : Option Machine × Cost :=
-  executeMeter p a p.body p.first m
+  executeMeter p a p.body p.first (m.afterGates p)
 
 private theorem loopMeter_loop (p : Plan) (a : Access) (r cur dst : Nat)
     (body : Machine → Option Machine × Cost) (k : Nat) (m : Machine) (c : Cost) :

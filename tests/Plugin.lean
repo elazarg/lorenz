@@ -124,6 +124,11 @@ private def multiple : IO Unit := do
   let mem : Memory.Words := fun i => match i with
     | 0 => 10 | 16 => 24 | 17 => 25 | 18 => 26 | _ => 0xdecafbad
   let steps := BitVec.ofNat 32 q.steps
+  -- The longest-reader preamble writes a local outside the cursors.
+  -- The result alone cannot tell whether the machine preserved it.
+  let initial := Memory.start rs [7] steps 14 1 1 mem
+  for after in [Memory.run p initial, (Memory.meter p initial).1] do
+    check (after.map (·.env p.top) == some 3) "lost the maximum length local"
   let payload : List Wasm.Word := [11,24,25,26,10]
   let attempt := fun lens work cells mask =>
     Memory.invokeMeter p bytes mem lens work cells 1 1 [7] (· == payload) mask
