@@ -16,6 +16,7 @@ import Proofs.AlarmFallback
 import Proofs.AllowancePolicy
 import Proofs.AllowanceFast
 import Proofs.AllowanceRows
+import Proofs.AllowanceInstall
 import Proofs.AllowanceRowsOperations
 import Proofs.RgbaBytes
 import Proofs.BatchBudget

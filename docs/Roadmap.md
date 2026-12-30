@@ -88,14 +88,15 @@ changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 
-1. **Install an unlisted supplier.** Keep a reference contract for the
-   [payment worker](../experiments/review/batch/README.md). Its current
-   [deployment](../experiments/review/batch/deploy.mjs) recognizes
-   particular images backed by individual proofs. Accept new binaries
-   through the same checks for every supplier. Keep the client's budget
-   and independently check target limits. Compare ordered lookups,
-   credits, refusals and deliveries. Require a proof to claim behavioral
-   agreement. Use tests and counterexamples to diagnose failures.
+1. **Test the limits of the installer.** The [payment worker](../experiments/review/batch/README.md#install-a-supplier-outside-the-fixed-list)
+   now accepts an unlisted supplier. [One proof](../Proofs/AllowanceInstall.lean)
+   transfers the reference contract to any successful strict installation.
+   Two builds of one calibration supplier pass. Four affordable variants
+   corrupt a balance, refuse a valid request, reorder queries or repeat a
+   query. All four fail the strict check. A scan that agrees on 135 tests
+   also fails it. Separate price failures from missing proofs, and use
+   [lookup observations](PluginLookup.md#compare-lookup-receipts-for-one-message)
+   to find concrete discrepancies.
 2. **Check the instruction model in parallel.** Start with the path from
    function entry to a short-grant denial. Decode the actual instructions
    and prove that control returns before the first load, store or import.

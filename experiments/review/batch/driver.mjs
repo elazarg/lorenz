@@ -1,6 +1,8 @@
 // LORENZ=.lake/build/bin/lorenz node experiments/review/batch/driver.mjs
-// The deployment checks pin the guests. JavaScript implements the modeled handoffs.
-import {pathToFileURL} from 'node:url'
+// Fixed guests are pinned. Submitted policies must certify against Rows.
+// JavaScript implements the modeled handoffs.
+import {resolve} from 'node:path'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {compileChecked} from './deploy.mjs'
 import {installCertified, LookupError, PublicationError} from '../../../tools/plugin.mjs'
 import {dense, installOwner} from '../../../tools/owner.mjs'
@@ -13,11 +15,14 @@ const specs = {
 }
 const axes = ['steps','cells','frames']
 const compiled = new Map()
+const suppliers = new WeakMap()
 export const policies = Object.freeze(['rows','fast','original'])
 
 // Keep the common images across provider changes. Each worker keeps
 // its own instances keyed by the certified lengths.
 function imagesFor(provider) {
+  const installed = suppliers.get(provider)
+  if (installed) return installed
   if (provider !== 'slots' && !policies.includes(provider)) throw RangeError('unknown policy provider')
   return Object.fromEntries(Object.entries(specs).map(([stage, [file, ...options]]) => {
     const key = stage === 'allowance' ? provider : stage
@@ -45,12 +50,19 @@ export function policyPrice(provider, length) {
 
 // Filter using module-wide limits certified at installation. The
 // per-length ceilings only affect the request budget.
-export function* fittingPolicies(limits = {}) {
-  const caps = Object.entries(limits)
+function policyLimits(limits) {
+  if (!limits || ![null, Object.prototype].includes(Object.getPrototypeOf(limits)))
+    throw TypeError('expected policy limits')
+  const caps = Reflect.ownKeys(limits).map(key => [key,limits[key]])
   for (const [key, value] of caps) {
     if (!['ops','control','stack','bytes','locals','pages'].includes(key) ||
         !Number.isSafeInteger(value) || value < 0) throw RangeError('invalid policy limit')
   }
+  return caps
+}
+
+export function* fittingPolicies(limits = {}) {
+  const caps = policyLimits(limits)
   for (const provider of policies) {
     const {guest} = imagesFor(provider).allowance.bind
     if (caps.every(([key, cap]) => guest[key] <= cap)) yield provider
@@ -59,6 +71,27 @@ export function* fittingPolicies(limits = {}) {
 
 export function selectPolicy(limits = {}) {
   return fittingPolicies(limits).next().value ?? null
+}
+
+// The host chooses this client and its reference. No name or digest
+// identifies a third-party supplier. Only a successful certification of
+// the submitted image under *both* checks can create a usable handle.
+export function installPolicy(source, bytes, limits = {}) {
+  if (typeof source !== 'string' || !source || !(bytes instanceof Uint8Array))
+    throw TypeError('expected a supplier library path and Wasm bytes')
+  const caps = Object.fromEntries(policyLimits(limits))
+  caps.pages = Math.min(1, caps.pages ?? 1)
+  const file = 'examples/plugins/allowance-rows.lor'
+  const client = new URL('../../../' + file, import.meta.url)
+  const original = fileURLToPath(new URL('allowance-rows.lorlib', client))
+  const options = ['--replace',original,resolve(source),'--fit','--same',
+    ...Object.entries(caps).flatMap(([name, cap]) => ['--' + name,String(cap)])]
+  const copy = Buffer.from(bytes)
+  const bind = installCertified(copy, fileURLToPath(client), 512, options)
+  const rows = imagesFor('rows')
+  const supplier = Object.freeze({guest:bind.guest, price:bind.price})
+  suppliers.set(supplier, {...rows, allowance:{source:file, options, bytes:copy, bind}})
+  return supplier
 }
 
 function bind(images, name) {
@@ -105,7 +138,7 @@ export function openBatch(initial = [], capture = null, provider = 'original') {
   if (capture) {
     capture.packets ??= []
     capture.images ??= Object.fromEntries(Object.entries(images).map(([name, image]) =>
-      [name, {source:specs[name][0], flags:[...image.options], bytes:image.bytes.toString('base64')}]))
+      [name, {source:image.source ?? specs[name][0], flags:[...image.options], bytes:image.bytes.toString('base64')}]))
   }
   const runners = Object.fromEntries(Object.keys(specs).map(name => [name, bind(images, name)]))
   let audit = dense(initial), busy = false

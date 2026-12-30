@@ -2,15 +2,22 @@
 // The reference uses ordinary arrays, natural-number sums and a Map.
 // Only the comparison harness below invokes the compiled service.
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {openBatch} from './driver.mjs'
+import {installSupplier} from './budget.mjs'
 
 const max = 0xffffffff
 // The external interpreters take synchronous replies and have a step cap.
 // In replay mode emit one JSON stream with the fixed cases they can run.
 const replay = process.argv.includes('--replay') ? {sessions:[]} : null
-const provider = process.argv.includes('--slots') ? 'slots' :
-                 process.argv.includes('--rows') ? 'rows' :
-                 process.argv.includes('--fast') ? 'fast' : 'original'
+function select(args) {
+  if (!args.length) return 'original'
+  if (args.length === 1 && ['--fast','--rows','--slots'].includes(args[0])) return args[0].slice(2)
+  if (args.length === 3 && args[0] === '--supplier') return installSupplier(args[1],readFileSync(args[2]))
+  throw Error('usage: node check.mjs [--replay] [--fast | --rows | --slots | --supplier LIBRARY WASM]')
+}
+const provider = select(process.argv.slice(2).filter(x => x !== '--replay'))
+const records = typeof provider === 'object' || provider === 'rows' || provider === 'slots'
 const defaultGrant = [100000,16384,2]
 function encode(words) {
   const bytes = []
@@ -46,7 +53,7 @@ function decode(bytes) {
 function price(name, n) {
   const reads = Math.min(256, Math.floor(2*n / 3))
   if (name === 'decode') return {steps:42*n + 13, cells:2*n, frames:1, calls:1}
-  if (name === 'allowance' && (provider === 'rows' || provider === 'slots')) {
+  if (name === 'allowance' && records) {
     const r = Math.floor(n/2)
     return {steps:32*r*r + (provider === 'slots' ? 93 : 80)*r + 37 + 4*Math.min(256, r),
       cells:n + 6*r, frames:1, calls:Math.min(256, r) + 1}

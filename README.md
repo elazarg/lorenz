@@ -142,9 +142,18 @@ can be faster when two payees dominate. It has a higher worst-case price.
 LORENZ="$lorenz" node experiments/review/batch/providers.mjs
 ```
 
-The demo currently accepts a [fixed list of policy images](experiments/review/batch/deploy.mjs).
-Each has its own functional proof. Installing a previously unseen policy
-with the same guarantee is an open goal.
+[Install another supplier](experiments/review/batch/README.md#install-a-supplier-outside-the-fixed-list)
+against the record policy. The checker must prove matching offers and
+the old budget, then certify the submitted Wasm under the host's limits.
+The new supplier needs no entry in the planner's list or separate Lean
+proof. Try the calibration example and four incorrect replacements.
+
+```sh
+LORENZ="$lorenz" node experiments/review/batch/supplier.mjs
+```
+
+The example changes the tests and bookkeeping within one algorithm.
+How well this works for independent algorithms is still open.
 
 </details>
 

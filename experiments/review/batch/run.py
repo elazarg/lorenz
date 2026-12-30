@@ -48,7 +48,7 @@ def main():
         print("Matched all three batch images to the deployed-byte proofs with", proof)
         subprocess.run([node, check, *flags], env=env, cwd=ROOT, check=True, timeout=120)
     for script in ("retained.mjs", "funded.mjs", "providers.mjs", "replacement.mjs", "installed.mjs",
-                   "window.mjs", "slots.mjs"):
+                   "window.mjs", "slots.mjs", "supplier.mjs"):
         subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
                        check=True, timeout=120)
 

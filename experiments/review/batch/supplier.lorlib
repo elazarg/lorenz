@@ -1,0 +1,39 @@
+export groupPayments, reportAllowance;
+
+// A calibration supplier with its own budget. A mismatch in either
+// amount check invalidates the entire message before any lookup.
+stream groupPayments(mut array out {payee,total,limit}, array lines {payee,amount},
+                     word checksum) returns word
+    budget steps 40*rows(len(lines),2)*rows(len(lines),2) + 50*rows(len(lines),2) + 22
+    width 3*rows(len(lines),2) {
+  let remaining = checksum;
+  let ok = 1;
+  for line at index in lines {
+    if (remaining < line.amount) | (0 == line.amount) {
+      set ok = 0;
+      break;
+    }
+    set remaining = remaining - line.amount;
+    let seen = 0;
+    let subtotal = 0;
+    for other at pos in lines {
+      if other.payee == line.payee {
+        if pos < index { set seen = 1; break; }
+        set subtotal = subtotal + other.amount;
+      }
+    }
+    if seen == 0 { emit out {payee = line.payee, total = subtotal, limit = 0}; }
+  }
+  return ok & (remaining == 0);
+}
+
+stream reportAllowance(mut array out {payee,total,remaining},
+                       array requests {payee,total,limit}) returns word steps infer {
+  let permitted = 1;
+  for request in requests {
+    if request.limit < request.total { set permitted = 0; break; }
+    emit out {payee = request.payee, total = request.total,
+              remaining = request.limit - request.total};
+  }
+  return permitted;
+}

@@ -136,6 +136,7 @@ test -s experiments/review/batch/README.md
 run_bundled "$node" experiments/review/batch/installed.mjs
 run_bundled "$node" experiments/review/batch/window.mjs
 run_bundled "$node" experiments/review/batch/slots.mjs
+run_bundled "$node" experiments/review/batch/supplier.mjs
 run_bundled "$node" experiments/review/batch/providers.mjs > providers.json
 grep -Fq '"compact":"original","fast":"fast","rows":"rows"' providers.json
 run_bundled "$node" experiments/review/batch/replacement.mjs > replacement.json

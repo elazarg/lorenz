@@ -22,7 +22,8 @@ The [driver](driver.mjs) compiles three modules once and checks every
 supported length at installation. The first command using Node
 shows two requests sharing an audit. [The comparison](check.mjs) predicts
 the outcomes in plain JavaScript using a map of totals, ordinary integer
-arithmetic, length formulas and a separate decoder.
+arithmetic, length formulas and a separate decoder. To test a different
+implementation, [install a supplier outside the fixed list](#install-a-supplier-outside-the-fixed-list).
 
 ## Run without the compiler after installation
 
@@ -265,6 +266,87 @@ then preserves the receipt for every input and prior memory whenever
 the policy gates agree. Paying 813 steps on the six-word batch admits
 Fast and denies Original after the decoder spends one credit.
 
+## Install a supplier outside the fixed list
+
+The host fixes the [client](../../../examples/plugins/allowance-rows.lor)
+and [Rows contract](../../../examples/plugins/allowance-rows.lorlib).
+The supplier sends a library and a Wasm image. Try the
+[calibration supplier](supplier.lorlib) or set `new` to another library.
+
+```sh
+client=examples/plugins/allowance-rows.lor
+old=examples/plugins/allowance-rows.lorlib
+new=experiments/review/batch/supplier.lorlib
+dir=$(mktemp -d)
+"$LORENZ" compile "$client" "$dir/policy.wasm" --replace "$old" "$new" --fit --same --pages 1
+node experiments/review/batch/check.mjs --supplier "$new" "$dir/policy.wasm"
+```
+
+To serve requests with that image, call [`installSupplier`](budget.mjs)
+once. From a module at the project root the host can do this.
+
+```js
+import {readFileSync} from 'node:fs'
+import {installSupplier, openFunded} from './experiments/review/batch/budget.mjs'
+
+export function open(library, wasm) {
+  const policy = installSupplier(library, readFileSync(wasm), {ops:3400000})
+  return openFunded([9,8,7], policy)
+}
+```
+
+Use `worker.quote(n)`, `worker.run(request, grant)` and `worker.respond`
+as above. A handle also works in `openBatch([], null, policy)`. Selection
+among the fixed choices stays unchanged. The host can limit `ops`,
+`bytes`, `locals`, `control`, `stack` and `pages` at installation. This
+worker always caps policy memory at one page.
+
+The calibration supplier publishes a larger budget, reverses two comparisons and
+tracks repeats with the opposite flag. [Fitting](../../../docs/Fit.md)
+checks the original supplier body against Rows prices. The host also
+requires matching offers on both sides of the ordered lookup, and
+certifies a private copy of the submitted bytes. [The proof](../../../Proofs/AllowanceInstall.lean)
+turns these checks against the fixed client into the existing payment
+contract, including missing limits, refusals and exhausted credits. It
+uses the new image's own bill. There is no supplier checksum or
+supplier-specific proof.
+
+The host checks all 513 rows for equal source prices and lookup credits.
+It substitutes the highest certified guest cost up to the possible
+decoded length in the Rows quote. That covers a supplier even if shorter
+inputs cost more. Above 2,560 wire bytes only decoding is possible.
+The prefix calculation and scheduler are tested JavaScript. Installation
+trusts the host's fixed sources, [pinned components](deploy.mjs),
+checker and source loader. Later requests use the installed images and
+tables in memory. Host work and callback time remain outside the grants.
+
+Run `node experiments/review/batch/supplier.mjs` for both builds, every
+wire length and the rejection cases. After removing the supplier files
+and disabling the checker, the script runs both images at all 513 decoded
+lengths. A 3.4 million operation cap admits
+the optimized image. A 31-local cap admits the baseline. On the 12-byte
+message both reserve nine credits and spend five.
+
+| Image | Maximum policy operations | Whole request before decoding | Stage ceilings after handoffs |
+| --- | ---: | ---: | ---: |
+| Optimized | 3,396,780 | 4,801 | 2,512 |
+| Baseline | 3,529,153 | 4,924 | 2,566 |
+
+With WABT in a checkout, add `--meter` to [count instructions](../policy-control/meter.mjs)
+on a separate copy of the optimized policy. The six decoded words use
+994 of 1,267 operations. At 256 payments the ceiling is 3,396,780.
+Alternating two payees uses 59,583, grouping the same payments uses
+753,130 and distinct payees use 2,874,538. The ceiling is about 57 times the
+first count and 1.18 times the last.
+
+Four price-fitting variants erase a balance, reject a valid request,
+reorder lookups or repeat one. All fail the delivery check. One extra
+step on empty input fails fitting. The two-slot algorithm also exceeds
+the Rows price. A full scan that continues after detecting a duplicate
+fits and agrees on 135 probes, but the checker cannot prove its delivery
+law. It stays out. These examples calibrate the checks and carry no
+independent trial score.
+
 ## When two payees dominate
 
 Run `LORENZ=./lorenz node experiments/review/batch/slots.mjs` in a
@@ -299,8 +381,10 @@ The correct third word is 300.
 SHA-256 checksums of the compiled modules with the known builds before
 use. [Tests](run.py) compare the actual images byte for byte with
 the inputs to the proofs. This assumes a trusted installation, including
-the checksum list. A new correct implementation also needs its proof
-and a new entry. A price alone gives no such data guarantee.
+the checksum list. The fixed list requires an entry for each
+image. The [open installer](#install-a-supplier-outside-the-fixed-list)
+can instead establish the payment contract from a strict replacement.
+A price alone gives no such data guarantee.
 
 ## What the check covers
 
@@ -342,9 +426,10 @@ schedule. [`Example.frontier`](../../../Proofs/BatchExample.lean) proves
 the four decisions in the table for any previous memory contents.
 
 [The combined account](../../../Proofs/BatchAccount.lean) covers every
-path for each provider. For messages up to 13,104 bytes, funding each
-reached stage and reserving the forecast owner grant and calls reduces
-delivery to the format, policy, audit space and sink conditions above.
+path for each provider with a proved meter. For messages up to 13,104
+bytes, funding each reached stage and reserving the forecast owner
+grant and calls reduces delivery to the format, policy, audit space
+and sink conditions above.
 
 The JavaScript driver is tested against that schedule. Each module has
 its own one-page memory. A stage gets a fresh source grant and the
