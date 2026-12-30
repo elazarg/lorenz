@@ -178,6 +178,13 @@ Unsupported shapes, exhausted analysis limits and unproved
 equalities all stop `--same`. Failure alone does not show that the
 providers disagree.
 
+In a [trial with eight new implementations](../experiments/review/suppliers/RESULTS.md)
+of a payment policy, all eight fit the old price and passed the reference
+tests. The checker proved the offers of only two. Both used the same
+rescan as the reference. A table update, a bit set and a cached first
+key all gave it different computations to compare. Treat behavior as
+an additional guarantee only when the check succeeds.
+
 For example, swap just the decoder in the
 [framed payout](PluginPipelines.md#pass-a-decoded-batch-directly-to-a-validator).
 The payout stage still reads the same independently supplied policy.

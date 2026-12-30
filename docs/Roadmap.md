@@ -1,17 +1,37 @@
 # Roadmap for a checked application
 
-**Can a host accept an unfamiliar implementation with less review than
-a conventional metered Wasm plugin, while preserving the service the
-caller bought?** A host needs to predict admission, what a supplier can
-publish, which calls it can attempt and how much budget comes back.
+**Can a host use a checked instruction ceiling to finish more work
+under a hard grant, without risking a cutoff after an effect?** The
+host can already reject an unaffordable plugin before it reads input.
+The question is what that guarantee buys compared with a careful
+host running metered Wasm.
 
-Use a replaceable validator as the first application. Keep the language
-core general. The first test of a new feature is whether it removes a
-real obstacle to writing, checking or installing such a validator.
-[Exact prices for closed pools](Model.md) remain a separate research
-result. Defer further GPU work, new owner features and tuning over a
-fixed list of algorithms until the replacement test can distinguish
-what they would buy.
+## What the supplier trial changed
+
+Eight independent AI sessions each wrote the same payment policy in
+Lorenz and C. In the [frozen trial](../experiments/review/suppliers/RESULTS.md)
+all eight Lorenz programs fit the client's prices and carried checked
+guest ceilings. All sixteen implementations passed the test oracle.
+Only two Lorenz programs installed with `--fit --same`. Both produced
+the reference bytes. Six used other algorithms. They fit the old
+budget but the checker could not prove matching behavior.
+
+The decision was set [before opening submissions](../experiments/review/suppliers/README.md#decision-before-opening-submissions).
+Lead with resource ceilings. Keep behavioral replacement available
+where the proof succeeds. Stop the planned review-time comparison.
+There is no evidence here that a human can review a supplier faster.
+
+C used fewer guest instructions on every one of the 48 paired
+workloads. Lorenz supplied an independently checked ceiling for each
+length. Both facts matter. In 23 of 48 Lorenz observations the ceiling
+exceeded ten times the work. The same amount of input can encode
+one payee or 256. A safe length-only bound must cover both.
+
+Keep the language core general. Focus on one validator that can make
+a host call. Keep [exact prices for closed pools](Model.md) as a
+separate research result. Defer further GPU work, new owner features,
+special cases for these eight programs and tuning a fixed list of
+grouping algorithms.
 
 ## First test, a warehouse handoff
 
@@ -88,42 +108,39 @@ changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 
-1. **Test the limits of the installer.** The [payment worker](../experiments/review/batch/README.md#install-a-supplier-outside-the-fixed-list)
-   now accepts an unlisted supplier. [One proof](../Proofs/AllowanceInstall.lean)
-   transfers the reference contract to any successful strict installation.
-   Two builds of one calibration supplier pass. Four affordable variants
-   corrupt a balance, refuse a valid request, reorder queries or repeat a
-   query. All four fail the strict check. A scan that agrees on 135 tests
-   also fails it. Separate price failures from missing proofs, and use
-   [lookup observations](PluginLookup.md#compare-lookup-receipts-for-one-message)
-   to find concrete discrepancies.
-2. **Check the instruction model in parallel.** The [direct plugin proof](../Lorenz/Plugin/Prefix.lean)
-   covers entry through admission. A short grant returns before any load,
-   store or import. The [warehouse replay](../experiments/compiler/talos/README.md#distinguish-admission-from-validation)
-   agrees on operation and stack costs. Extend this to pipeline admission,
-   then to loops, updates and publication. [Current certification](PluginCompiler.md#what-the-checker-proves)
-   still relies on the correspondence between the recognized sequences
-   and their execution by an engine. A mismatch takes priority over features.
-3. **Try suppliers the checker has never seen.** Before collecting new
-   solutions, freeze the client, contract, compiler, tests and scoring rule.
-   Aim for eight correct implementations spanning at least four distinct
-   algorithms. An initial target is six installations without supplier or
-   client edits, custom proofs or a list of approved supplier hashes.
-   Include wrong balances, unconditional refusal, stale data, extra queries
-   and work beyond the grant as negative controls. Accepting any one
-   of them invalidates the claim for that contract.
-4. **Compare review effort.** Give a conventional C or Rust implementation
-   the same opportunity to reserve before touching data. Record reviewer
-   time, code inspected, edits required, installation and host work, and
-   reserved versus used resources by workload. Involve an outside author
-   with an existing validation task. A trial with AI authors alone cannot
-   establish how much time a human reviewer saves.
-
-If the automatic checker only accepts near copies, narrow the claim to
-checked resource ceilings. If conventional review is equally reliable
-and cheaper, keep the exact cost semantics as the research result and
-reconsider the deployment goal. A large gap between a ceiling and actual
-work is a reason to test staged admission before optimizing the planner.
+1. **Test whether the language is needed for the ceiling.** Five authors
+   [estimated smaller reservations](../experiments/review/suppliers/RESULTS.md#five-manual-c-estimates)
+   for ordinary clang output than Lorenz certified at 256 payments.
+   Check whether the loop bounds can be recovered from the bytes.
+   Use the existing controls for development, then freeze the analysis
+   before scoring all eight submitted C implementations and new frame
+   and warehouse programs. Count unproved loops as refusals. Compare
+   with the corresponding Lorenz ceilings and measure actual execution.
+   A checker that works across algorithms and applications at competitive
+   prices is a reason to move the deployment work to ordinary Wasm.
+2. **Reduce the trusted instruction model.** Independent decoders
+   [check direct admission](../Lorenz/Plugin/Prefix.lean) and
+   [pipeline admission](../Lorenz/Plugin/Pipeline/Admission.lean).
+   A short grant returns before any load, store or import.
+   [Lookup guards](../Proofs/AllowanceRowsQueries.lean) cover individual
+   sites in the payment guest. Connect complete instruction paths to
+   the source and cost proofs. Stop feature work on any mismatch with
+   the [independent engines](../experiments/compiler/talos/README.md).
+3. **Find a host that needs completion before it starts.** A simpler host
+   can read a private snapshot and defer durable effects until the guest
+   returns. A cutoff then wastes work, but need never publish a partial
+   result. Compare that approach with advance admission on an outside
+   host's existing workload. Measure completed requests, wasted work,
+   reservation slack, host costs and which effects can actually be
+   deferred. An [earlier experiment](../experiments/review/pipeline/RESERVATIONS.md)
+   found few recoverable requests when steps and cells were both tight.
+   A loose ceiling alone is insufficient evidence to change admission.
+4. **Separate the research question.** For programs where memory refusal
+   changes the algorithm, a host may need the least grant that works at
+   each size, including sizes where more space costs more work. Preserve
+   the exact semantics and look for real consumers of that information.
+   If a simpler host covers the validator case, prioritize this research
+   over adding features to the plugin language.
 
 ## What counts as evidence
 

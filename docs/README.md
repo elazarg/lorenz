@@ -1,8 +1,8 @@
 # Documentation
 
 Start with the [frame decoder](../README.md#decode-a-frame-on-a-budget),
-[write a plugin](Plugins.md) and [replace a supplier](Fit.md) with its
-original budget. The [roadmap](Roadmap.md) gives the current limits.
+[write a plugin](Plugins.md) and [reserve a budget](PluginHost.md#serve-a-queue)
+for each request. The [roadmap](Roadmap.md) gives the current limits.
 The download includes
 the checker, Node.js hosts, libraries and examples. Use a source checkout
 for proof files, experiments, trials, tests and optional LLVM and GPU tools.

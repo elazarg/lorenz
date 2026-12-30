@@ -4,13 +4,14 @@
 [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
 [![Dependencies: none](https://img.shields.io/badge/Lean_dependencies-none-brightgreen)](lake-manifest.json)
 
-**Lorenz lets a host check a plugin's budget before the plugin reads
-the input.** It compiles to WebAssembly. When you change the implementation,
-you can also require a proof that the new plugin denies the same requests
-and offers the same data to the host.
+**Lorenz checks a WebAssembly plugin's resource budget before the
+plugin reads the input.** Given the input lengths, a host can reserve
+memory, guest instructions and call credits. If the caller grants too
+few steps, cells or frames, the guest returns before loading data or
+calling the host. A shortage of call credits can surface later.
 
-Try one frame decoder, then replace it. Both fit a single Wasm page.
-Lean checks the resource bounds and the agreement between the decoders.
+Try a frame decoder on a single Wasm page. Then change its implementation
+and see why a lower worst-case price can cost more on a particular input.
 
 ## Try it
 
@@ -91,9 +92,11 @@ Without it, a cheaper plugin can pass the price check and give a wrong
 answer. [`--fit`](docs/Fit.md) can prove the original budget against
 a new body even when its published price is higher. You can combine both.
 
-Read the [plugin guide](docs/Plugins.md) to write a validator. The
-[roadmap](docs/Roadmap.md) asks how much review a new supplier needs
-compared with conventional metered Wasm.
+The behavior check has a narrow reach. In a [trial of eight payment
+suppliers](experiments/review/suppliers/RESULTS.md), all eight proved
+the client's prices. Only two proved the same behavior. Both compiled
+to the reference bytes. Use the [plugin guide](docs/Plugins.md) to write
+a validator and the [roadmap](docs/Roadmap.md) to see what remains open.
 
 <details>
 <summary>A larger example with host lookups and a retained audit</summary>
@@ -152,8 +155,10 @@ proof. Try the calibration example and four incorrect replacements.
 LORENZ="$lorenz" node experiments/review/batch/supplier.mjs
 ```
 
-The example changes the tests and bookkeeping within one algorithm.
-How well this works for independent algorithms is still open.
+This calibration changes the tests and bookkeeping within one algorithm.
+The [independent trial](experiments/review/suppliers/RESULTS.md) found
+that the other three grouping strategies all needed a proof the checker
+could not produce.
 
 </details>
 
