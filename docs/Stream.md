@@ -179,8 +179,9 @@ decline a large expression.
 
 `steps at_most P` checks a price locally. Only `budget` publishes it.
 An open [plugin](Plugins.md#set-a-portable-price) can use actual lengths
-at admission. A pool and a one-size library `price` query use the common
-ceiling, obtained by replacing all lengths with `n`.
+at admission. A pool can use upper bounds on individual lengths when
+[pricing a call](#pricing-a-call). A one-size library `price` query
+uses the common ceiling obtained by replacing all lengths with `n`.
 
 A local write, return, emission or `finish` costs the expression price plus one.
 A register equality or inequality with a literal takes one step. Other
@@ -315,9 +316,10 @@ fails. With `growth`, `expanded width` shows the structural estimate and
 
 ### Pricing a call
 
-A call reserves space for the words the stream actually emits. For the
-static budget, the checker uses the smaller of the caller's `upto` limit
-and any constant ceiling it proves from the public width. For example,
+A call reserves space for the words the stream actually emits. For
+the static budget, a constant ceiling proved from the public width can
+limit the cost of every call, even before considering particular inputs.
+For example,
 
 ```v
 stream once(mut array dst) budget steps 2 width 1 { emit dst 42; }
@@ -332,12 +334,27 @@ This has the same price and local growth as `upto 1`. The portable
 estimate is 12 steps, 4 cells and one frame. A call with `upto 0` still
 rejects the planned word before reservation.
 
-For a stream without readers, use the public width at `n = 0`. With
-readers, the checker must prove that this value covers the formula
-at every length. If the proof fails, the budget uses `upto`. A proved
-ceiling can also establish that the planner accepts and that enough
-spare capacity guarantees delivery. The number of emitted words can
-be smaller than the ceiling.
+For a stream without readers, use the public width at `n = 0`.
+With readers, the constant improvement requires a proof at every
+length. A constant bound can also establish that the planner accepts
+and that enough spare capacity guarantees delivery.
+
+A caller can often do better with **known length bounds**. If it can
+bound each reader, evaluate the published width at those bounds.
+Charge the smaller of this number and `upto` on the reservation path.
+The width covers even a discarded scratch prefix. A successful call
+can reserve fewer words at run time. Each of the planning and writing
+passes also uses the public step formula at its own reader bounds.
+Aliased readers keep their separate argument positions.
+
+For example, a stream that copies `src` with `width len(src)` can
+reserve at most two words when the caller has pushed twice. In the
+[append test](../tests/request_price.py), a procedure wraps this call
+with `upto 4096`. The linked price is 40 steps and 12 cells, just as
+with `upto 2`. Changing the source limit to two would refuse the
+entire append on a three-word request. A caller missing the length
+facts can still use the original limit. An imported procedure's portable
+price continues to cover all providers of its public contract.
 
 ## What Lean checks
 

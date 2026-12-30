@@ -202,6 +202,13 @@ its limit takes the refusal branch before allocation, after expression
 evaluation. A storage refusal pays the reservation charge and preserves
 the entire input array. A failed mandatory gate prevents admission.
 
+The checker can use a proved bound on the requested word when pricing
+`reserve` and `issue`. A choice between counts 1 and 4 can therefore
+cost the same as `upto 4` even with a written limit of 4,096. The limit
+in the running program stays unchanged. Cancelling a reservation may
+still leave a larger backing block. The [regression tests](../tests/request_price.py)
+check that the charge covers that capacity and both forms of refusal.
+
 To return a choice, build its payload and then name the type of the *other*
 arm. This complete procedure takes a fee or gives both owners back.
 

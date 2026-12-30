@@ -204,6 +204,39 @@ well as the emitted word. Clients can still buy a cheaper gate or
 deliberately change a policy with ordinary replacement. Each accepted
 build needs its own target certificate.
 
+## Does bulk append need a new growth contract?
+
+A copy stream already publishes `width len(src)`. When the caller
+knows the input length, it can price the reservation at that bound.
+In these [tests](../../tests/request_price.py), the destination
+contains 17 and the source contains 7 and 42. A procedure that allows
+up to 4,096 new words used to quote 4,134 steps and 8,200 cells.
+It now quotes 40 and 12, the same as a limit of two.
+
+| Available cells | Outcome | Steps | Cell peak | Publication |
+| --- | --- | ---: | ---: | --- |
+| 0–5 | Too little to start | | | |
+| 6–8 | Storage refusal | 30 | 6 | `[17]` |
+| 9 and up | Append | 40 | 9 | `[17,7,42]` |
+
+Reducing the literal would be wrong. Add 99 to the source and supply
+12 cells. The wide implementation publishes `[17,7,42,99]`. The
+two-word variant publishes `[17]` and skips the allocation entirely.
+Even cancellation matters. A destination of length one can retain a
+capacity of three after cancelling a two-word reservation.
+
+[The pricing rule](../../Lorenz/LocalPrice.lean) requires equal results
+and equal resource use for **every** available cell count. It changes
+only the analysis. The [stream calculation](../../Lorenz/Borrow.lean)
+also charges both passes by reader. Looking up two keys in a seven-word
+table dropped from 4,321 steps and 8,218 cells to 107 steps and 30 cells.
+
+The procedure's portable quote remains 36,912 steps and 12,300 cells.
+It covers other bodies that satisfy the procedure contract, including
+one that chooses to grow by the full 4,096. This is where a separate
+bounded-input guarantee would still help. On the 44 current example
+pools, seven linked quotes fell and all portable ones stayed unchanged.
+
 ## Client evidence
 
 The same 28 named pools and imports from `68d08a0` went through both
@@ -294,6 +327,7 @@ python3 -B experiments/histogram/replay.py
 python3 -B experiments/topk/study.py
 python3 -B experiments/topk/bounds.py
 python3 -B tests/plugin_same.py
+python3 -B tests/request_price.py
 ```
 
 Pass `--baseline-only --lorenz PATH` to `scope.py` and `publication.py`

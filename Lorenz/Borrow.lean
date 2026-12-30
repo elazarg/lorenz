@@ -223,6 +223,73 @@ theorem streamLimit_iff (v : Value xs) (args : List Word) (limit : Nat) :
     omega
   · rfl
 
+/-- A stream can price its successful reservation at the current reader
+lengths, including repeated arguments. A missing ceiling preserves the
+original request limit. No public price depends on the private body. -/
+private def plannedWidth (m : Fact.Mark) : Fact.Mark :=
+  match rs.mapM (fun r => Transfer.ceiling (r.lengthMark m)) with
+  | none => .unknown
+  | some ns => Transfer.atMost .unknown (f.widthAt ns)
+
+/-- The uniform and per-reader prices are both monotone in the lengths
+of the same ordered list of readers. Repeated projections keep both slots. -/
+private theorem amount_le (bill : Loan.Bound) (detail : Option Stream.Rates)
+    (v : Value xs) (upper : Reader xs → Option Nat) {ns : List Nat}
+    (covers : ∀ r k, upper r = some k → (r.read v).length ≤ k)
+    (eq : rs.mapM upper = some ns) :
+    Stream.amount bill detail ((inputs rs v).map List.length) ≤ Stream.amount bill detail ns := by
+  have bounds : ((inputs rs v).map List.length).foldr max 0 ≤ ns.foldr max 0 ∧
+      ∀ i : Nat, ((inputs rs v).map List.length)[i]?.getD 0 ≤ ns[i]?.getD 0 := by
+    induction rs generalizing ns with
+    | nil =>
+      simp at eq
+      subst ns
+      exact ⟨Nat.le_refl _, fun _ => Nat.le_refl _⟩
+    | cons r rs ih =>
+      simp only [List.mapM_cons, bind, Option.bind_eq_some_iff] at eq
+      obtain ⟨_,head,_,tail,result⟩ := eq
+      cases result
+      have first := covers r _ head
+      obtain ⟨rest,each⟩ := ih tail
+      refine ⟨Nat.max_le.mpr ⟨Nat.le_trans first (Nat.le_max_left ..),
+        Nat.le_trans rest (Nat.le_max_right ..)⟩, ?_⟩
+      intro i
+      cases i with
+      | zero => exact first
+      | succ j => exact each j
+  cases detail with
+  | none => exact Loan.Bound.mono _ bounds.1
+  | some rates => exact Stream.Rates.eval_mono rates bounds.2
+
+private theorem plannedWidth_ok (v : Value xs) (args : List Word)
+    {root : Fact.Tree} {m : Fact.Mark} (h : Fact.Holds root m ((layout xs).measure.view v)) :
+    Fact.Holds root (plannedWidth f rs m) (.atom (f.run (inputs rs v) args).1.length) := by
+  unfold plannedWidth
+  split
+  · trivial
+  · rename_i ns eq
+    apply Transfer.atMost_ok (m := .unknown) trivial
+    simp only [Stream.Func.run, Stream.Frame.output, List.length_reverse, Stream.Sink.length_eq]
+    exact Nat.le_trans (f.pass _ args).1.sink.bounded (Nat.le_trans (f.pass_priced _ args).2
+      (amount_le rs _ _ v _ (fun r _ => Transfer.ceiling_ok (r.marked v root m h)) eq))
+
+/-- The total size is always available to the step quote as a fallback. -/
+private def streamCost (n : Nat) (m : Fact.Mark) :=
+  f.costAt (rs.map fun r => LocalPrice.limit (r.lengthMark m) n)
+
+private theorem streamCost_ok (v : Value xs) (args : List Word) {n : Nat}
+    {root : Fact.Tree} {m : Fact.Mark} (size : (layout xs).measure.size v ≤ n)
+    (h : Fact.Holds root m ((layout xs).measure.view v)) :
+    (f.pass (inputs rs v) args).2.steps.peak ≤ streamCost f rs n m := by
+  apply Nat.le_trans (f.pass_priced _ args).1.1.1
+  apply amount_le rs _ _ v (fun r => some (LocalPrice.limit (r.lengthMark m) n))
+  · intro r k eq
+    cases eq
+    exact LocalPrice.limit_ok (r.marked v root m h) (Nat.le_trans (r.bound v) size)
+  · induction rs with
+    | nil => rfl
+    | cons r rs ih => simp only [List.mapM_cons, List.map_cons, ih]; rfl
+
 end Width
 
 /-- A plan over the explicit output limit takes the failure arm without
@@ -241,7 +308,7 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       by_cases h : (f.run (inputs rs v) (unpack args table)).1.length ≤ limit ∧
           (f.run (inputs rs v) (unpack args table)).1.length < 2^32
       all_goals simp [h, Packet, Sized, Kind.measure, Account.totals, pair, free, wordSize, sum] <;> repeat' constructor
-    flow := fun m => .inl (.pair (.pair m.fst.fst .unknown) m.fst.snd) ::
+    flow := fun m => .inl (.pair (.pair m.fst.fst (plannedWidth f rs m.fst.snd)) m.fst.snd) ::
       if always then [] else [.inr m.fst]
     describes := by
       rintro ⟨⟨b,v⟩,table⟩ root m h
@@ -249,7 +316,11 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       by_cases fits : (f.run (inputs rs v) (unpack args table)).1.length ≤ limit ∧
           (f.run (inputs rs v) (unpack args table)).1.length < 2^32
       · erw [ite_eq_left fits]
-        exact ⟨_, List.mem_cons_self, ⟨h.fst.fst, trivial⟩, h.fst.snd⟩
+        refine ⟨_, List.mem_cons_self, ⟨h.fst.fst, ?_⟩, h.fst.snd⟩
+        change Fact.Holds _ _ (.atom (BitVec.ofNat 32
+          (f.run (inputs rs v) (unpack args table)).1.length).toNat)
+        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt fits.2]
+        exact plannedWidth_ok f rs v (unpack args table) h.fst.snd
       · erw [ite_eq_right fits]
         have no : always = false := by
           apply Bool.eq_false_iff.mpr
@@ -274,10 +345,10 @@ def plan (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
       rintro ⟨⟨b,v⟩,table⟩
       exact (f.work_bounded _ _ _ (fun bs h => Nat.le_trans (inputs_bound rs v bs h)
         (Nat.le_add_left _ _))).1.1
-  } (fun n m => f.cost (readerLimit n m.fst.snd rs)) (by
+  } (fun n m => streamCost f rs n m.fst.snd) (by
     rintro ⟨⟨b,v⟩,table⟩ n root m size h
     change bufferSize.size b + (layout xs).measure.size v + 0 ≤ n at size
-    exact (f.work_bounded _ _ _ (readerLimit_ok rs v (n := n) (by omega) h.fst.snd)).1.1))
+    exact streamCost_ok f rs v (unpack args table) (by omega) h.fst.snd))
 
 def commit (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
     (args : Scalar.Args) : Code (Ticket xs) (.pair .word (Packet xs)) :=
@@ -312,10 +383,10 @@ def commit (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs)
       rintro ⟨⟨p,v⟩,table⟩
       exact (f.work_bounded _ _ _ (fun bs h => Nat.le_trans (inputs_bound rs v bs h)
         (Nat.le_add_left _ _))).1.1
-  } (fun n m => f.cost (readerLimit n m.fst.snd rs)) (by
+  } (fun n m => streamCost f rs n m.fst.snd) (by
     rintro ⟨⟨p,v⟩,table⟩ n root m size h
     change pendingSize.size p + (layout xs).measure.size v + 0 ≤ n at size
-    exact (f.work_bounded _ _ _ (readerLimit_ok rs v (n := n) (by omega) h.fst.snd)).1.1)) (.second (.first (.prim .write))))
+    exact streamCost_ok f rs v (unpack args table) (by omega) h.fst.snd)) (.second (.first (.prim .write))))
 
 def stream (f : Stream.Func) (xs : Fields) (key : String) (rs : List (Reader xs))
     (args : Scalar.Args) (limit : Nat) :

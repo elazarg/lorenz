@@ -26,18 +26,21 @@ private def requestCode (k : Kind) (limit : Nat) :
 
 private theorem request_run (k : Kind) (limit : Nat) (x : Word) (b : Buffer) (rest : k.denote)
     (s : Nat) :
-    ((requestCode k limit).code.run sem (x,b,rest) s).1 =
+    (requestCode k limit).code.run sem (x,b,rest) s =
       if x.toNat ≤ limit then
-        (b.reserve x.toNat s).elim (fun p => .inl (p,rest)) (fun a => .inr (a,rest))
-      else .inr (b,rest) := by
+        ((b.reserve x.toNat s).elim (fun p => .inl (p,rest)) (fun a => .inr (a,rest)),
+         b.reserveUsage x.toNat s)
+      else (.inr (b,rest), .zero) := by
   by_cases h : x.toNat ≤ limit <;>
     simp only [requestCode, pureEdit, observedEdit, liftEdit, group, Block.seq, Block.branch, Block.prim,
       Block.first, Block.swap, Block.assoc, Block.dist, Block.inr, Block.leaf,
       Prog.run, Prog.thenRun, sem]
   · erw [ite_eq_left h, ite_eq_left h]
-    change (b.reserve (min x.toNat limit) (Demand.zero.remaining (Demand.zero.remaining s))).elim
-      (fun p => Sum.inl (p,rest)) (fun a => Sum.inr (a,rest)) = _
-    simp [Demand.remaining, Demand.zero, Nat.min_eq_left h]
+    let space := Demand.zero.remaining (Demand.zero.remaining s)
+    let width := min x.toNat limit
+    change ((b.reserve width space).elim (fun p => Sum.inl (p,rest)) (fun a => Sum.inr (a,rest)),
+      Usage.zero.seq (Usage.zero.seq ((b.reserveUsage width space).seq .zero))) = _
+    simp [width, space, Demand.remaining, Demand.zero, Nat.min_eq_left h, Buffer.reserve_valid]
     rfl
   · erw [ite_eq_right h, ite_eq_right h]
     rfl
@@ -139,10 +142,26 @@ private theorem request_sound (k : Kind) (limit : Nat) (funded : Bool)
   · erw [ite_eq_right le]
     exact ⟨.inr m.snd, refuse (Bool.eq_false_iff.mpr (fun yes => le (fits yes).1)), h.snd⟩
 
+/-- Keep the width test as well as the allocator in the comparison.
+In particular, a rejected oversized word still takes the failure arm. -/
+private theorem request_same (k : Kind) (limit : Nat) (a : Word × Buffer × k.denote)
+    (s n : Nat) (eq : min a.1.toNat limit = min a.1.toNat n) :
+    (requestCode k limit).code.run sem a s = (requestCode k n).code.run sem a s := by
+  obtain ⟨w,b,rest⟩ := a
+  change min w.toNat limit = min w.toNat n at eq
+  have test : w.toNat ≤ limit ↔ w.toNat ≤ n := by omega
+  erw [request_run k limit, request_run k n]
+  simp only [test]
+
 def request (k : Kind) (limit : Nat) :
     Code (.pair .word (.pair .buffer k)) (.sum (.pair .pending k) (.pair .buffer k)) :=
   let p := requestCode k limit
   { p.withFlow (requestFlow limit) (fun a s => request_sound k limit false a s (by simp)) with
+    localPrice := LocalPrice.capped limit Prod.fst Mark.fst (fun _ _ _ h => h.fst)
+      (fun n => (requestCode k n).code)
+      (fun n => .leaf _ (requestCode k n).shape (requestFlow n)
+        (fun a s => request_sound k n false a s (by simp)))
+      (request_same k limit)
     -- Keep the two prices inside the checked width test. Giving
     -- the whole block one price would charge a refusal for copying.
     stepAnalysis := p.stepAnalysis

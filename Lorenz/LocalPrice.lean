@@ -371,6 +371,38 @@ def cut {a b : Kind} {p : Providers → Prog Op a.denote b.denote}
     exact ⟨better before d c,c,
       extent_ok b _ (Mark.shared_ok m.choose_spec.1 m.choose_spec.2) g,m⟩
 
+/-- A proved upper bound on a request word can reduce the quoted limit.
+The executed code is unchanged. The cheaper quote must describe the same
+result and usage for every free-cell allowance, including refusals. -/
+def capped (cap : Nat) (word : α → Word) (width : Mark → Mark)
+    (marked : ∀ a root m, Holds root m (i.view a) → Holds root (width m) (.atom (word a).toNat))
+    (code : Nat → Prog Op α β) (quote : ∀ k, LocalPrice i j (fun _ => code k))
+    (same : ∀ a s k, min (word a).toNat cap = min (word a).toNat k →
+      (code cap).run sem a s = (code k).run sem a s) :
+    LocalPrice i j (fun _ => code cap) where
+  cost mode n ms := (quote (limit (width (Mark.shared ms true)) cap)).cost mode n ms
+  sound mode env a s n root ms size h := by
+    let m := width (Mark.shared ms true)
+    have mark : Holds root m (.atom (word a).toNat) :=
+      marked _ _ _ (Mark.shared_ok h.choose_spec.1 h.choose_spec.2)
+    have cut : min (word a).toNat cap = min (word a).toNat (limit m cap) := by
+      unfold limit
+      cases eq : Transfer.ceiling m with
+      | none => simp
+      | some k =>
+        have := Transfer.ceiling_ok mark eq
+        simp only [Option.getD_some]
+        omega
+    rw [same a s _ cut]
+    exact (quote (limit m cap)).sound mode env a s n root ms size h
+
+private def request (cap : Nat) :
+    LocalPrice (pair bufferSize wordSize) (sum pendingSize bufferSize)
+      (fun _ => .prim (.request cap)) :=
+  capped cap Prod.snd Mark.snd (fun _ _ _ h => h.snd) (fun k => .prim (.request k))
+    (fun k => leaf _ (.prim (.request k)) _ (Transfer.primitive_ok (.request k)))
+    (by rintro ⟨b,w⟩ s k eq; simp only [Prog.run, sem, eq])
+
 /-- When the primitive operates on a buffer, its charge depends on the
 focused owner. A complete destruction returns a zero-size unit. -/
 def focus : {α β : Type} → (op : Op α β) →
@@ -382,7 +414,7 @@ def focus : {α β : Type} → (op : Op α β) →
   | _,_,.push _,x => cut (a := .buffer) (b := .buffer) x
   | _,_,.pushWord,x => cut (a := .pair .buffer .word) (b := .buffer) x
   | _,_,.reserve _,x => cut (a := .buffer) (b := .sum .pending .buffer) x
-  | _,_,.request _,x => cut (a := .pair .buffer .word) (b := .sum .pending .buffer) x
+  | _,_,.request cap,_ => cut (a := .pair .buffer .word) (b := .sum .pending .buffer) (request cap)
   | _,_,_,x => x
 
 /-- The argument price is admissible only after proving that it pays
