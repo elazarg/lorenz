@@ -1,0 +1,5 @@
+export restock;
+stream restock(mut array out, array bins {sku,onHand,reserved}, array holds, word level)
+    returns word budget infer {
+  return 0;
+}

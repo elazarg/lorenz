@@ -1,0 +1,33 @@
+export restock;
+
+stream restock(mut array out, array bins {sku,onHand,reserved}, array holds, word level)
+    returns word
+    budget steps (11*len(holds) + 64)*rows(len(bins),3) + 16*len(holds) + 32
+    width 2*rows(len(bins),3) {
+  let ok = level <= 65535;
+  if ok {
+    for sku in holds {
+      if (sku == 0) | (sku > 65535) { set ok = 0; break; }
+    }
+  }
+  if ok {
+    for b in bins {
+      if (b.sku == 0) | (b.sku > 65535) | (b.onHand > 65535) | (b.reserved > b.onHand) {
+        set ok = 0;
+        break;
+      }
+      let available = b.onHand - b.reserved;
+      if available < level {
+        let blocked = 0;
+        for sku in holds {
+          if sku == b.sku { set blocked = 1; break; }
+        }
+        if blocked == 0 {
+          emit out b.sku;
+          emit out level - available;
+        }
+      }
+    }
+  }
+  return ok;
+}

@@ -1,0 +1,4 @@
+use "bins.lorlib";
+
+plugin restock(bins, holds) upto (9600,128)
+  publish with quota(Calls);

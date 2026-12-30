@@ -1,0 +1,6 @@
+use "bins.lorlib";
+
+plugin restock(bins, holds) upto (9600,128)
+  budget steps (11*len(holds) + 64)*rows(len(bins),3) + 16*len(holds) + 32
+  width 2*rows(len(bins),3)
+  publish with quota(Calls);
