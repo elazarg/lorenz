@@ -36,6 +36,14 @@ The [length forecast](../Proofs/BatchForecast.lean) lets the host reserve
 before it reads the payload. The remaining composition question is how
 much can be recovered from a provider's interface alone.
 
+[A metered C implementation](../experiments/review/policy-control/README.md)
+matches both policy providers on 148 requests. Its mutable table uses
+fewer Wasm instructions on all four measured workloads. It can also
+reserve enough visits before any import. In all three guests an external
+instruction cutoff can trap after publication. The test for Lorenz is
+whether the compiler can check that advance reservation again after an
+implementation changes, including a change to the grouping algorithm.
+
 ## Work in order
 
 | Milestone | Evidence needed to move on |
