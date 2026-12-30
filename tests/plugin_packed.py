@@ -35,6 +35,9 @@ def compare(tmp):
     invoke("target", SRC, *flags, "--allow", "Calls=0", reject=True)
     invoke("certify", SRC, byte, *flags, "--request-ops", a["ops"]-1, reject=True)
     invocation = ("trace", SRC, "--wasm", byte)
+    args = ("255,0", 67, 4, 1, 1, CSV, "--refuse")
+    assert invoke("trace", SRC, "--packed", *args) == invoke(*invocation, *args)
+    expect("fit a byte", invoke("trace", SRC, "--packed", "256,0", 67, 4, 1, 1, CSV, reject=True))
     expect("fit a byte", invoke(*invocation, "256,0", 67, 4, 1, 1, CSV, reject=True))
     expect("status=0", invoke(*invocation, "256,0", 66, 4, 1, 1, CSV))
 

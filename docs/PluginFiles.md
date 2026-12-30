@@ -114,9 +114,10 @@ one publication credit. Both cap the guest at 1,605,684 instructions.
 | Words | 326 | 131,072 | 4 |
 | Packed | 339 | 32,768 | 1 |
 
-Use `--packed` on `target`, `compile` and `certify` for a single-stage
-plugin. `trace --wasm` reads the layout from the module. The host accepts
-`--bytes` files and numeric arrays with elements in 0–255. It rejects
+Use `--packed` on `target`, `compile`, `certify` or `trace` for a single-stage
+plugin. With `trace --wasm`, omit layout flags because the module
+determines the layout. The host accepts `--bytes` files and numeric
+arrays with elements in 0–255. It rejects
 out-of-range elements on admission and rejects `--u32le` inputs.
 The default word layout still widens each input file byte to a word.
 
@@ -134,6 +135,9 @@ exceed 255. The [decoder](../examples/plugins/unvarint.lor) reads
 canonical unsigned LEB128. Each byte contributes seven bits, low groups
 first. A high bit means another byte follows. The two bytes `172,2`
 represent `44 + 128 × 2 = 300`.
+
+To trace that pair before saving a module, run
+`"$l" trace examples/plugins/unvarint.lor 172,2 97 4 1 1 --byte-input`.
 
 ```sh
 src=examples/plugins/unvarint.lor

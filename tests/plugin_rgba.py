@@ -124,6 +124,32 @@ def compare(src, wasm, flags, samples):
     return quote
 
 
+def trace_layout(tmp, image):
+    grant = (92, 8, 1, 1)
+    csv = "255,0,0,0,128,255"
+    raw = tmp / "pixels"
+    raw.write_bytes(bytes(map(int, csv.split(","))))
+    replay = invoke("trace", RGB, "--wasm", image, csv, *grant)
+    expect("sent=[4278190335,4294934528]", replay)
+    assert invoke("trace", RGB, csv, *grant, "--byte-input") == replay
+    assert invoke("trace", RGB, "--byte-input", "--bytes", raw, *grant) == replay
+    raw.write_bytes(bytes(4))
+    expect("byte files", invoke("trace", RGB, "--u32le", raw, *grant, "--byte-input", reject=True))
+    # An unfunded call is denied before any element has to fit in a byte.
+    expect("status=0", invoke("trace", RGB, "--byte-input", "1,256,2", 53, 4, 1, 1))
+    expect("fit a byte", invoke("trace", RGB, "--byte-input", "1,256,2", 54, 4, 1, 1, reject=True))
+    for flags, error in [
+        (("--byte-input", "--byte-input"), "duplicate --byte-input"),
+        (("--byte-input", "--packed"), "choose --packed or --byte-input"),
+        (("--wasm", image, "--byte-input"), "--wasm determines the layout"),
+        (("--packed",), "scratch write"),
+    ]:
+        expect(error, invoke("trace", RGB, *flags, csv, *grant, reject=True))
+    expect("requires trace", invoke("run", RGB, csv, *grant, "--byte-input", reject=True))
+    expect("single-stage", invoke("trace", EX / "framed-payout.lor", "--byte-input",
+                                  "-", "--reader", "-", 100, 5, 1, 1, 0, reject=True))
+
+
 def check(tmp):
     flat, image = tmp / "counted.lor", tmp / "rgba.wasm"
     flat.write_text(COUNTED)
@@ -133,6 +159,7 @@ def check(tmp):
                full, full[:-1], full[:-2], full+[0], sample]
     counted = compare(flat, tmp / "flat.wasm", MIXED, samples)
     records = compare(RGB, image, MIXED, samples)
+    trace_layout(tmp, image)
     assert records(6)[1] == 8 < counted(6)[1] == 12
     assert records(LIMIT)[1] == counted(LIMIT)[1] == 37448
     for n in (0, 1, 2, 3, 4, 5, 6, LIMIT):

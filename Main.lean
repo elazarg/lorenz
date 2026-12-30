@@ -37,7 +37,8 @@ private def usage : String := String.intercalate "\n" [
   "Use --decline PORT,PORT to simulate refusals at specific publication destinations.",
   "Use --lookup KEY=VALUE,... for a lookup table. Unlisted keys are missing.",
   "For plugin run and trace, replace CSV with --bytes PATH or --u32le PATH (little-endian words).",
-  "For trace, put --wasm MODULE before the plugin inputs to meter those checked bytes.",
+  "For single-stage plugin traces, choose --packed or --byte-input to build that layout.",
+  "Alternatively, put --wasm MODULE before the plugin inputs to trace those checked bytes.",
   "Use --reader CSV for additional CSVs. For files, mix --reader-bytes PATH and --reader-u32le PATH.",
   "Give readers and words in stage order. Omit the first reader of each stage after the first.",
   "lorenz price FILE N [N ...] [--words CSV]   quote a plugin at these lengths and optional word values",
@@ -666,6 +667,12 @@ private def sourceCommand (mode path : String) (args : List String) (limits : Li
   let (args,swap) ← match replacement args with
     | .error msg => return .error msg
     | .ok pair => pure pair
+  let (args,packing) ← match Wasm.Command.takePacking args with
+    | .error msg => return .error msg
+    | .ok pair => pure pair
+  if let some flag := packing.flag then
+    unless mode == "trace" do return .error s!"{flag} requires trace, target, compile or certify"
+    if args.contains "--wasm" then return .error s!"--wasm determines the layout, omit {flag}"
   let (rest,bytes) ← match args with
     | "--wasm" :: more => do
       unless mode == "trace" do return .error "--wasm requires trace"
@@ -682,11 +689,13 @@ private def sourceCommand (mode path : String) (args : List String) (limits : Li
       match ← withProvider path swap (fun _ => need)
           (fun root => if root.tail.head? == some "plugin" then Plugin.Lookup.parse root else need) with
       | .error msg => return .error msg
-      | .ok e => return ← Plugin.Command.fileAny e.priced (mode == "trace") file options limits bytes format e.ports e.lookup
-  if bytes.isSome then
-    let need := Except.error "--wasm requires a plugin"
+      | .ok e =>
+        return ← Plugin.Command.fileAny e.priced (mode == "trace") file options limits
+          bytes format e.ports e.lookup packing
+  if bytes.isSome || packing != .words then
+    let need := Except.error s!"{packing.flag.getD "--wasm"} requires a plugin"
     return ← withProvider path swap (fun _ => need) fun root =>
-      if root.tail.head? == some "plugin" then Plugin.Command.source root mode rest limits bytes else need
+      if root.tail.head? == some "plugin" then Plugin.Command.source root mode rest limits bytes packing else need
   withProvider path swap (evalBlock mode · rest) (namedCommand mode · rest limits)
 
 private def profile (path : String) (n : Nat) (limits : Limits) : IO (Except String (List Profile.Row)) := do

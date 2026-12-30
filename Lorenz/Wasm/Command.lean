@@ -67,6 +67,17 @@ private def take (flag : String) (args : List String) : Except String (List Stri
   if value.isEmpty || value.startsWith "--" then throw s!"missing argument after {flag}"
   return (before ++ more,some value)
 
+/-- Select the same single-stage layout for a generated trace and a build. -/
+def takePacking (args : List String) : Except String (List String × Plugin.Packing) := do
+  let mut packing := Plugin.Packing.words
+  for mode in [Plugin.Packing.bytes,.byteInput] do
+    if let some flag := mode.flag then
+      if args.count flag > 1 then throw s!"duplicate {flag}"
+      if args.contains flag then
+        if packing != .words then throw "choose --packed or --byte-input"
+        packing := mode
+  return ((packing.flag.map args.erase).getD args,packing)
+
 def parse (review : Bool) (args : List String) : Except String Options := do
   let (args,resume) ← take "--resume" args
   let mut rest := args
@@ -120,17 +131,11 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   let suggest := args.contains "--suggest"
   if suggest && word.isNone then throw "--suggest requires --word"
   if args.count "--suggest" > 1 then throw "duplicate --suggest"
-  let mut packing := Plugin.Packing.words
-  for mode in [Plugin.Packing.bytes,.byteInput] do
-    if let some flag := mode.flag then
-      if args.count flag > 1 then throw s!"duplicate {flag}"
-      if args.contains flag then
-        if packing != .words then throw "choose --packed or --byte-input"
-        if word.isSome || owner.isSome || fromHeader then
-          throw s!"{flag} requires a single-stage plugin"
-        packing := mode
-  let args := args.erase "--suggest"
-  let search ← request review ((packing.flag.map args.erase).getD args)
+  let (args,packing) ← takePacking (args.erase "--suggest")
+  if let some flag := packing.flag then
+    if word.isSome || owner.isSome || fromHeader then
+      throw s!"{flag} requires a single-stage plugin"
+  let search ← request review args
   if search.minimizeRequest && invocation.isNone then throw "--min request-ops requires --lengths"
   if word.isSome && search.receiptBytes.isSome then throw "--receipt-bytes requires a pool"
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"

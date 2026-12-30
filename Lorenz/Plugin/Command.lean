@@ -254,14 +254,14 @@ private def details (first : String) (u : Usage) (m : Cost) :=
   let charge := s!"work={u.steps.peak} cells={u.cells.peak} frames={u.frames.peak}"
   s!"{first}\n{charge}\nops={m.ops} stack={m.stack} control={m.control}"
 
-/-- Replay the specified bytes, or the same default build as `compile`. -/
-private def tracePlan (e : Host) (client : Entry ⊕ Pipeline) (trace : Bool) (input : Option ByteArray) :
-    Except String (Option Build) := do
+/-- Replay the specified bytes, or build the requested layout as in `compile`. -/
+private def tracePlan (e : Host) (client : Entry ⊕ Pipeline) (trace : Bool) (input : Option ByteArray)
+    (packing : Packing) : Except String (Option Build) := do
   unless trace do return none
-  match select e.ports e.lookup client {} [] none input [] with
+  match select e.ports e.lookup client {} [] none input [] [] packing with
   | .ok build => return some build
   | .error why =>
-    if input.isSome && client.isLeft then
+    if input.isSome && client.isLeft && packing == .words then
       for k in [Packing.bytes,.byteInput] do
         if let .ok build := select e.ports e.lookup client {} [] none input [] [] k then
           return some build
@@ -424,11 +424,12 @@ private def files (e : Host) (trace : Option Build)
 
 def fileAny (client : Entry ⊕ Pipeline) (trace : Bool) (first : System.FilePath) (args : List String)
     (caps : Option Store.Spending) (input : Option ByteArray := none) (format : FileFormat := .bytes)
-    (ports : Ports := {}) (lookup : Option Lookup.Spec := none) : IO (Except String String) :=
+    (ports : Ports := {}) (lookup : Option Lookup.Spec := none) (packing : Packing := .words) :
+    IO (Except String String) :=
   let e := host ports lookup client
   let parse := fun flag path => (FileFormat.reader flag).map (System.FilePath.mk path, ·)
   let paths := inputs e (first,format) "--reader-bytes or --reader-u32le" parse args caps
-  match paths, tracePlan e client trace input with
+  match paths, tracePlan e client trace input packing with
   | .error msg, _ | _, .error msg => pure (.error msg)
   | .ok (raw,q), .ok plan => files e plan raw q
 
@@ -456,7 +457,8 @@ private def quoteAt (e : Host) (ns : List Nat) (values : Option (List Word)) :
   return s!"{detail}n={n}{labels} {price e ns (values.getD [])}"
 
 def source (root : Modules.Project) (mode : String) (args : List String)
-    (caps : Option Store.Spending) (input : Option ByteArray := none) : Except String String := do
+    (caps : Option Store.Spending) (input : Option ByteArray := none) (packing : Packing := .words) :
+    Except String String := do
   let service ← Lookup.parse root
   let client := service.priced
   let e := host service.ports service.lookup client
@@ -468,7 +470,7 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     -- every word and let the same gate as file input deny oversized readers.
     let limit := if e.capacities.isEmpty then max 4096 e.limit else 2^32 - 1
     let rs ← raw.mapM fun item => return (← CLI.parseArrayUpTo limit item).data
-    return ← simulate e (← tracePlan e client (mode == "trace") input) rs q
+    return ← simulate e (← tracePlan e client (mode == "trace") input packing) rs q
   authorize caps e.calls
   if mode == "price" then
     let (sizes,tail) := args.span (· != "--words")

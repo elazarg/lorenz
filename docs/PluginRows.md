@@ -40,6 +40,7 @@ p=examples/plugins
 "$l" run "$p/rgba.lor" 255,0,0,0,128,255 92 8 1 1
 "$l" run "$p/rgba.lor" 255,0,0,0,128 54 6 1 1
 "$l" target "$p/rgba.lor" --byte-input --pages 1
+"$l" trace "$p/rgba.lor" --byte-input 255,0,0,0,128,255 92 8 1 1
 ```
 
 The first run publishes two opaque pixels as `[4278190335,4294934528]`.
