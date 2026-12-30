@@ -388,6 +388,14 @@ private def same (localVisits : Bool) (ns : Names) : (a b : Block) → Check (PL
         · exact fun _ _ _ _ h => leave h⟩
   | _, _ => failure
 
+/-- Reuse the same checked read and write discipline to show that a
+block is insensitive to slots omitted from a frame relation. -/
+def respects (ns : Names) (b : Block) : Check (PLift
+    (∀ rs f g, Related ns f g → Related ns
+      (((b.code rs).run sem f 0).1) (((b.code rs).run sem g 0).1))) := do
+  let ⟨_,law⟩ ← same false ns b b
+  return ⟨fun rs f g => law rs f g 0 0⟩
+
 def result (f : Frame) : List Word × Word := (f.output.reverse,f.env "$result")
 
 /-- A comparison may first simplify the terminal block if it proves
@@ -397,44 +405,70 @@ abbrev Normalize {α : Type} (observe : List Word × Word → α) :=
     observe (result (((b.code rs).run sem f 0).1)) =
     observe (result (((p.code rs).run sem f 0).1))}
 
-private def verify (localVisits : Bool) (ns : Names) (a b : Func) (observe : List Word × Word → α)
-    (normalize : Normalize observe) : Check (PLift
-    (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
-      ∀ rs args, observe (a.run rs args) = observe (b.run rs args))) := do
+private def CompareBlocks (a b : Func) (x y : Block) : Prop :=
+  a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
+  ∀ rs args, result (((x.code rs).run sem (a.start rs args) 0).1) =
+    result (((y.code rs).run sem (b.start rs args) 0).1)
+
+private def verify (localVisits : Bool) (ns : Names) (a b : Func) (x y : Block) :
+    Check (PLift (CompareBlocks a b x y)) := do
   let ⟨count,arity,init⟩ ← start ns a b
   let ⟨key⟩ ← lookup "$result" "$result" ns
-  let ⟨x,hx⟩ ← normalize a.body
-  let ⟨y,hy⟩ ← normalize b.body
   let ⟨_,left,right,_,law⟩ ← Polarity.compare (same localVisits ns) x y
   return ⟨count,arity,by
     intro rs args
     have done := law rs _ _ 0 0 (init rs args)
-    refine (hx rs (a.start rs args)).trans (Eq.trans ?_ (hy rs (b.start rs args)).symm)
-    apply congrArg observe
     change Polarity.result x rs (a.start rs args) 0 = Polarity.result y rs (b.start rs args) 0
     rw [left rs _ _,right rs _ _]
     exact Prod.ext (congrArg (fun sink : Sink => sink.data.reverse) done.sink)
       (done.env _ _ key)⟩
 
-/-- A syntax limit failure rules out even the ordinary transducer fallback.
-An inconclusive comparison still permits that separate proof. -/
-def compareBy (a b : Func) (observe : List Word × Word → α) (normalize : Normalize observe) :
+/-- Propose slot pairs from the two blocks being compared. An earlier
+normalization may have removed some private writes. -/
+private def pair (a b : Func) (x y : Block) (budget : Nat) :
+    Except Unit (Option (PLift (CompareBlocks a b x y))) := do
+  let some xs := bindings? x | throw ()
+  let some ys := bindings? y | throw ()
+  unless a.readers.length + a.params.length ≤ limit &&
+      b.readers.length + b.params.length ≤ limit do throw ()
+  let some (ns,fuel) := (propose a b xs ys).run budget | return none
+  if let some (ok,_) := (verify false ns a b x y).run fuel then return some ok
+  return ((verify true (LocalScan.hide x y ns) a b x y).run fuel).map Prod.fst
+
+/-- A stream always starts outside a break. A conditional normalization
+must preserve the caller's observation on that entire domain. -/
+abbrev NormalizeLive {α : Type} (observe : List Word × Word → α) :=
+  (b : Block) → Check {p : Block // ∀ rs f, f.stopped = false →
+    observe (result (((b.code rs).run sem f 0).1)) =
+    observe (result (((p.code rs).run sem f 0).1))}
+
+def compareLive (a b : Func) (observe : List Word × Word → α) (normalize : NormalizeLive observe) :
     Except Unit (Option (PLift
       (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
         ∀ rs args, observe (a.run rs args) = observe (b.run rs args)))) := do
-  let some xs := bindings? a.body | throw ()
-  let some ys := bindings? b.body | throw ()
-  unless a.readers.length + a.params.length ≤ limit &&
-      b.readers.length + b.params.length ≤ limit do throw ()
-  let some (ns,fuel) := (propose a b xs ys).run limit | return none
-  if let some (ok,_) := (verify false ns a b observe normalize).run fuel then return some ok
-  return ((verify true (LocalScan.hide a.body b.body ns) a b observe normalize).run fuel).map Prod.fst
+  let some _ := bindings? a.body | throw ()
+  let some _ := bindings? b.body | throw ()
+  let some (⟨x,hx⟩,left) := (normalize a.body).run limit | return none
+  let some (⟨y,hy⟩,fuel) := (normalize b.body).run left | return none
+  let some ⟨count,arity,law⟩ ← pair a b x y fuel | return none
+  return some ⟨count,arity,fun rs args =>
+    (hx rs (a.start rs args) rfl).trans ((congrArg observe (law rs args)).trans
+      (hy rs (b.start rs args) rfl).symm)⟩
 
-/-- Raw stream callers can inspect the output even for a zero return. -/
+def compareBy (a b : Func) (observe : List Word × Word → α) (normalize : Normalize observe) :
+    Except Unit (Option (PLift
+      (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
+        ∀ rs args, observe (a.run rs args) = observe (b.run rs args)))) :=
+  compareLive a b observe fun p => do
+    let ⟨q,h⟩ ← normalize p
+    return ⟨q,fun rs f _ => h rs f⟩
+
+/-- Raw stream callers can inspect the output even for a zero return.
+A syntax limit failure rules out even the ordinary transducer fallback. -/
 def compare (a b : Func) : Except Unit (Option (PLift
     (a.readers.length = b.readers.length ∧ a.params.length = b.params.length ∧
       ∀ rs args, a.run rs args = b.run rs args))) :=
-  compareBy a b id (fun p => pure ⟨p,fun _ _ => rfl⟩)
+  pair a b a.body b.body limit
 
 /-- Callers requiring literal equality of both headers keep that stronger result. -/
 def check? (a b : Func) : Option (PLift (a.readers = b.readers ∧ a.params = b.params ∧

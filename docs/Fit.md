@@ -78,10 +78,9 @@ depends on the engine and host.
 
 Run `python3 -B experiments/review/booking/fit.py "$l"` to try all 64 pairs.
 The [matrix](../experiments/review/booking/fit.py) accepts 12 of 64 pairs
-ordinarily and 61 with `--fit`, keeping all 24 files unchanged. Of those,
-56 also pass `--same`. A `?` means the checker could prove the budget but
-could not establish matching offers. Each accepted pair fits one Wasm
-page. The 244 guest runs check one sample at the grant and one step,
+ordinarily and 61 with `--fit`, keeping all 24 files unchanged. All 61
+also pass `--same`. Each accepted pair fits one Wasm page.
+The 244 guest runs check one sample at the grant and one step,
 cell or frame short.
 
 Three pairs fail for a concrete reason. Supplier 4 uses two scans.
@@ -96,5 +95,6 @@ processing any. The original starts emitting before validation finishes.
 [The proof for these two images](../Proofs/Booking.lean) establishes equal
 outcomes under the same grant and host reply. It uses a
 [general rule](../Lorenz/Stream/Precheck.lean) for moving validation ahead
-of a scan. This is a separate Lean proof. The automatic checker can still
-report an inconclusive result for these two implementations.
+of a scan. The [automatic checker](../Lorenz/Stream/Fusion/Recognize.lean)
+recognizes this case. It compares the offers as if both providers made
+one pass. The supplier still runs and pays for both passes.

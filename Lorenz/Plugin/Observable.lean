@@ -1,5 +1,5 @@
 import Lorenz.Plugin.Agreement
-import Lorenz.Stream.Identity
+import Lorenz.Stream.Fusion.Recognize
 import Lorenz.Stream.Until
 
 /-!
@@ -46,29 +46,41 @@ private theorem terminal (test : Expr) (safe : RejectsZero test) (p : Block) (ke
     simp only [exec_seq,Block.exits,he,hs,Bool.or_false,Bool.false_and,Bool.true_and,
       Bool.false_eq_true,ite_false,ite_true,exec_step,halt,done]
 
-private abbrev Simplify (test : Expr) :=
+private abbrev Checkpoint (test : Expr) :=
   (b : Block) → Check {p : Block // ∀ rs f, see test (exec rs b f) = see test (exec rs p f)}
 
-private def simplify (test : Expr) (safe : RejectsZero test) : Simplify test
+private def strip (test : Expr) (safe : RejectsZero test) : Checkpoint test
   | .seq (.seq p (.step (.finish keep))) (.step (.assign "$result" valid)) => do
     let ⟨eq⟩ ← Identity.sameCondition [] keep valid
     return ⟨.seq p (.step (.assign "$result" valid)),
       terminal test safe p keep valid (fun env => eq env env (by intro x y h; cases h; rfl))⟩
   | b => return ⟨b,fun _ _ => rfl⟩
 
+private abbrev Simplify (test : Expr) :=
+  (b : Block) → Check {p : Block // ∀ rs f, f.stopped = false →
+    see test (exec rs b f) = see test (exec rs p f)}
+
+private def simplify (fuse : Bool) (test : Expr) (safe : RejectsZero test) :
+    Simplify test := fun b => do
+  let ⟨x,hx⟩ ← strip test safe b
+  if fuse && Fusion.candidate x then
+    if let some ⟨y,hy⟩ ← optional (Fusion.combine test safe x) then
+      return ⟨y,fun rs f live => (hx rs f).trans (hy rs f live)⟩
+  return ⟨x,fun rs f _ => hx rs f⟩
+
 /-- A record reader validates its shape in an outer conditional. Only
 descend into terminal positions, never into a scan or a shared prefix. -/
-private def normalize (test : Expr) (safe : RejectsZero test) : Simplify test
+private def normalize (fuse : Bool) (test : Expr) (safe : RejectsZero test) : Simplify test
   | .branch (.cond shape) yes no => do
-    let ⟨y,hy⟩ ← simplify test safe yes
-    let ⟨n,hn⟩ ← simplify test safe no
+    let ⟨y,hy⟩ ← simplify fuse test safe yes
+    let ⟨n,hn⟩ ← simplify fuse test safe no
     return ⟨.branch (.cond shape) y n,by
-      intro rs f
+      intro rs f live
       rw [exec_if,exec_if]
       split
-      · apply hy
-      · apply hn⟩
-  | b => simplify test safe b
+      · exact hy rs f live
+      · exact hn rs f live⟩
+  | b => simplify fuse test safe b
 
 /-- Evaluate a client predicate at a failed result. The client can only
 name the result. Record guards may also inspect lengths, but a choice of
@@ -109,14 +121,14 @@ private theorem accept (test : Expr) (p : Block) (closed : p.exits = false)
 
 /-- Keep an explicit client predicate in the comparison. If it can
 turn zero into acceptance, the original pending suffix may be visible. -/
-private def withPredicate : Identity.Normalize offer
+private def withPredicate (fuse : Bool) : Identity.NormalizeLive offer
   | .seq body (.step (.assign "$result" test)) => do
     let some ⟨v,hv⟩ := atZero test | failure
     if h : v = 0 then
-      let ⟨x,hx⟩ ← normalize test (fun env z => (hv env z).trans h) body
+      let ⟨x,hx⟩ ← normalize fuse test (fun env z => (hv env z).trans h) body
       if closed : body.exits = false ∧ x.exits = false then
-        return ⟨.seq x (.step (.assign "$result" test)),fun rs f =>
-          (accept _ _ closed.1 rs f).trans ((hx rs f).trans (accept _ _ closed.2 rs f).symm)⟩
+        return ⟨.seq x (.step (.assign "$result" test)),fun rs f live =>
+          (accept _ _ closed.1 rs f).trans ((hx rs f live).trans (accept _ _ closed.2 rs f).symm)⟩
       else failure
     else failure
   | _ => failure
@@ -125,23 +137,41 @@ private def checkpoint : Block → Bool
   | .seq (.seq _ (.step (.finish _))) (.step (.assign "$result" _)) => true
   | _ => false
 
-private def candidate : Block → Bool
-  | .branch (.cond _) yes no => checkpoint yes || checkpoint no
-  | b => checkpoint b
+private def eligible (fuse : Bool) (p : Block) : Bool :=
+  if !fuse then checkpoint p else
+    match p with
+    | .seq (.seq prior (.step (.finish _))) ret => Fusion.candidate (.seq prior ret)
+    | _ => Fusion.candidate p
 
-private def wrapped : Block → Bool
-  | .seq body (.step (.assign "$result" _)) => candidate body
+private def candidate (fuse : Bool) : Block → Bool
+  | .branch (.cond _) yes no => eligible fuse yes || eligible fuse no
+  | b => eligible fuse b
+
+private def wrapped (fuse : Bool) : Block → Bool
+  | .seq body (.step (.assign "$result" _)) => candidate fuse body
   | _ => false
 
-/-- Try this only after exact stream comparison fails. In particular,
-preserve its handling of checkpoints unrelated to the return word. -/
-def compare? (a b : Entry) : Option (PLift (a.service.Same b.service)) := do
-  let norm : Identity.Normalize offer ←
-    if candidate a.provider.body || candidate b.provider.body then
-      some (normalize (.var "$result") (fun _ h => h))
-    else if wrapped a.provider.body || wrapped b.provider.body then some withPredicate
+def AllOffers (a b : Entry) : Prop :=
+  a.service.readers = b.service.readers ∧ a.service.params = b.service.params ∧
+    ∀ rs args, a.offer rs args = b.offer rs args
+
+private def attempt (fuse : Bool) (a b : Entry) : Option (PLift (AllOffers a b)) := do
+  let norm : Identity.NormalizeLive offer ←
+    if candidate fuse a.provider.body || candidate fuse b.provider.body then
+      some (normalize fuse (.var "$result") (fun _ h => h))
+    else if wrapped fuse a.provider.body || wrapped fuse b.provider.body then
+      some (withPredicate fuse)
     else none
-  let ⟨rd,words,eq⟩ ← (Identity.compareBy a.provider b.provider offer norm).toOption.join
+  let ⟨rd,words,eq⟩ ← (Identity.compareLive a.provider b.provider offer norm).toOption.join
+  return ⟨rd,words,eq⟩
+
+/-- Try terminal checkpoints before the larger validation proof.
+Neither alternative changes the provider used for pricing or execution. -/
+def allOffers? (a b : Entry) : Option (PLift (AllOffers a b)) :=
+  attempt false a b <|> attempt true a b
+
+def compare? (a b : Entry) : Option (PLift (a.service.Same b.service)) := do
+  let ⟨rd,words,eq⟩ ← allOffers? a b
   return ⟨⟨rd,words,fun rs args _ _ => eq rs args⟩⟩
 
 end Lorenz.Plugin.Observable

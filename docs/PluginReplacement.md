@@ -148,6 +148,14 @@ The checker can also recognize these changes in a supplier.
   requires the client to reject a zero result. An override such as
   `accept 1` could expose the discarded words. A raw stream comparison
   still observes the output even on failure.
+- One supplier can validate an input, then process it in a second
+  loop guarded by the validity flag. Another can do both in one loop.
+  [The checker](../Lorenz/Stream/Fusion/Proposal.lean) pairs visits over
+  the same words or records, checks that processing cannot change a
+  later validation decision and requires the client to reject a zero
+  result. A bad later record can then hide different private output.
+  In the [warehouse example](Fit.md) this check proves the same offers
+  while preserving the supplier's actual loop structure and price.
 
 A branch can test a single flag with `if flags & 2` or
 `if (flags & 2) == 2`. The [one-bit lemma](../Lorenz/BitTest.lean)

@@ -25,15 +25,15 @@ these programs**. They measure coverage on known cases.
 | --- | ---: |
 | Compare each supplier's published price with each client's | 12 |
 | [Prove the old price from the supplier's checked body](Fit.md) | 61 |
-| Require the same price and [matching offers](PluginReplacement.md#require-identical-behavior-on-every-input) | 56 |
+| Require the same price and [matching offers](PluginReplacement.md#require-identical-behavior-on-every-input) | 61 |
 
 Run `python3 -B experiments/review/booking/fit.py ./lorenz` in a download.
-The supplier with two separate scans accounts for all eight differences.
-At 24 low-stock bins, its work [exceeds three client budgets](../Proofs/BookingRefusals.lean).
-The other five fit. For the fourth pair, a [separate proof](../Proofs/Booking.lean)
-shows the two actual images agree even though a late error can leave
-different private output. A reusable checker should reach this conclusion
-without a new proof for each supplier.
+A supplier that validates before processing originally left five affordable
+combinations unproved. The [general check](../Lorenz/Stream/Fusion/Recognize.lean)
+now accepts all five. [Both images of the fourth pair](../Proofs/Booking.lean)
+agree on delivery even though a late error can leave different private output.
+The three remaining refusals are necessary. At 24 low-stock bins the
+same supplier's work [exceeds those three client budgets](../Proofs/BookingRefusals.lean).
 
 ## The demonstration
 

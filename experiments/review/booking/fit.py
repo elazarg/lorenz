@@ -98,20 +98,15 @@ def cross(tmp):
             call("compile", client, image, *swap, "--pages", 1)
             assert quote(client, image, swap) == expected
             guests.append((str(image), expected))
-            strict = run([CLI, "relink", client, old, new, "--fit", "--same"],
-                         capture_output=True, text=True, timeout=30)
-            if strict.returncode:
-                assert j == 4 and strict.returncode == 1 and "cannot prove matching" in strict.stderr, strict
-                row.append("?")
-            else:
-                assert "identical admission gates and offers" in strict.stdout
-                # Use the same file the engine is about to execute.
-                assert quote(client, image, (*swap, "--same")) == expected
-                matching += 1
-                row.append("Y")
+            result = call("relink", client, old, new, "--fit", "--same")
+            assert "identical admission gates and offers" in result
+            # Certify the same bytes the engine will execute.
+            assert quote(client, image, (*swap, "--same")) == expected
+            matching += 1
+            row.append("Y")
         print(i, "ordinary", ORDINARY[i-1], "fit + same", "".join(row))
     assert (ordinary, len(guests)) == (12, 61)
-    assert 56 <= matching <= len(guests)
+    assert matching == len(guests)
     run_guests(guests)
     assert snapshot() == before
     print(f"12/64 ordinary, 61/64 fitted, {matching}/64 with matching offers")
