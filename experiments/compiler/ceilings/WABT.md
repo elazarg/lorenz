@@ -22,7 +22,8 @@ For every request the three executions agree on status or interruption,
 ordered lookup keys, and publication address and payload. WABT and the
 meter agree on attempted guest instructions and the count of loads and
 stores. Each charge fits the [deployment ceiling](README.md). The 144 requests cover all 52 loop back edges across the twelve
-submissions, counting duplicate images separately. They include 36
+submissions, counting duplicate images separately. There are 44 back
+edges across the ten distinct binaries. The requests include 36
 one-unit grant shortages with no memory access and 20 interruptions in
 an import. Altogether the original guests attempted 71,347 instructions.
 

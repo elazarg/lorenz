@@ -2,10 +2,11 @@
 
 **For these programs, yes.** Both frozen analyses bounded eight unchanged C
 payment policies and two of four new C submissions. The first result was
-inconclusive. The one permitted follow-up recovered both remaining entries,
-which were the same binary. Under the [decision rule](DESIGN.md#decision-before-testing)
-we moved the next proof effort to ordinary Wasm. We stopped treating a new
-source language as a prerequisite for bounding guest instructions.
+inconclusive under the [decision rule](DESIGN.md#decision-before-testing).
+The one permitted follow-up recovered both remaining entries, which
+were the same binary. **The original threshold was missed.** Given the
+payment results and this improvement on a known case, we chose to test
+proofs on compiled Wasm directly. That was an engineering judgment.
 
 These figures are **experimental**. After inspecting the programs, we
 [proved separate deployment ceilings](../../compiler/ceilings/README.md)
@@ -60,10 +61,17 @@ at `18d6b7d`. The new tasks have no author-paired Lorenz entries.
 All 8 × 513 = 4,104 **length-specific** comparisons favored C, including
 2,056 complete payment lengths. The smallest gap was 89 instructions
 with the primary analysis and 28 with the independent one. There is no
-general price ordering. The two existing [Lorenz frame decoders](../../../README.md)
-have lower ceilings of 135,215 and 127,023 than either frozen method
-gives these C decoders. Compilers, implementations and proof precision
-all influence the price. These counts do not measure execution time.
+general price ordering. Both frozen methods priced the C decoders
+above [Lorenz's 135,215 and 127,023](../../../README.md). The
+[later Lean proofs](../../compiler/ceilings/README.md#recheck-the-comparison-corpus)
+brought the same two C binaries down to 126,990 and 127,020.
+The better ceiling on each side differs by just 33 instructions.
+
+A lower absolute ceiling can coexist with a larger gap to measured
+work. On six of eight payment seats Lorenz's proved ceiling divided by
+its largest observation was **smaller** than that ratio for the later
+C proof. Compilers, implementations and proof precision all influence
+the price. These counts do not measure execution time.
 
 ## The one change and what it cost
 

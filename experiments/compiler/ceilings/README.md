@@ -48,7 +48,9 @@ for each invocation separately.
 The [reader](../../../Lorenz/Wasm/Ceiling/Decode.lean) requires a defined
 `run(i32, …) → i32`, integer operands, void labels, empty stacks at
 branches after consuming the condition, and direct calls to imports only.
-It handles a subset of Wasm. The [execution model](../../../Lorenz/Wasm/Ceiling/Semantics.lean)
+It rejects internal calls, `if`, signed i32 comparisons, floating point
+and indirect calls. It cannot directly handle a no-argument entry
+point. The [execution model](../../../Lorenz/Wasm/Ceiling/Semantics.lean)
 keeps i32 arithmetic and treats loads, global reads, import results and
 i64 computations as arbitrary words. This can make a price conservative.
 It covers prefixes ending in traps. Validation by WABT and agreement
@@ -92,7 +94,12 @@ input uses.
 ## Recheck the comparison corpus
 
 These witnesses were developed **after** the [frozen experiment](../../review/ceilings/RESULTS.md).
-They prove one deployment ceiling per distinct binary. The sharper
+The programs shared narrow [author constraints](../../review/ceilings/holdout/AUTHOR.md)
+and [build flags](../../review/suppliers/c.mjs). The C functions used
+fixed buffers, no recursion or allocator, no library calls, and no
+supplier-defined globals. The build disables unrolling, vectorization
+and jump tables. The proofs establish one ceiling per distinct binary
+in this set. The sharper
 length tables in that experiment still have only test evidence.
 The two duplicated binaries account for four submissions.
 
@@ -110,8 +117,19 @@ The two duplicated binaries account for four submissions.
 | Both warehouses | 9,600 | 5,934,947 | 5,934,947 |
 
 Each payment bound is lower than its paired Lorenz deployment ceiling.
-A small request illustrates the weakness of a deployment-wide price.
-The sample for payment 7 used just 405 instructions.
+Relative to the largest observations, the Lorenz ceiling is closer on
+six seats. The clearest case is payment 6. The C proof reserves 5.63
+times the largest measured C cost. The paired Lorenz proof reserves
+1.36 times its largest measured cost. Measured maxima are lower bounds
+on worst cases. The sample request for payment 7 used just 405 instructions.
+
+One sequential run of all ten generated Lean files took 184 seconds
+in total, including loading and kernel checking and excluding solver
+search. Individual files took 4.7 to 31.1 seconds. A separate full
+`--search --lower` replay took 394 seconds, including rebuild, execution
+tests, the fresh search, the axiom checks and the ten failed attempts
+to reduce the budgets. These are wall times from individual runs.
+They depend on load and the existing build cache.
 
 [One proof per task](../../../Proofs/CeilingExamples.lean) is part of
 `lake build` and the repository axiom audit. For all ten proofs,

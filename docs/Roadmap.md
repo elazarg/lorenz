@@ -19,8 +19,9 @@ submissions. Both methods priced all eight policies below Lorenz at
 **all 513 lengths**. Both priced two of four new submissions. The
 single permitted follow-up priced all four at the cost of about
 15 minutes of analysis across the full study. The two warehouses were
-one binary. This changed our engineering priority. It gives us no
-general result about C or human demand.
+one binary. The primary result missed the precommitted threshold.
+We changed our engineering priority on the combined evidence. It
+gives us no general result about C or human demand.
 
 The comparison used experimental analyzers. A separate
 [proof on literal module bytes](../experiments/compiler/ceilings/README.md)
@@ -134,7 +135,7 @@ changes, and what work it takes to establish that guarantee.
 1. **Turn the Wasm result into a reusable guarantee.** Check proposed
    instruction balances against the exact deployment bytes.
    [The first engine check](../experiments/compiler/ceilings/WABT.md)
-   covered all 52 loop back edges in these submissions. Recover a
+   covered 44 loop back edges across ten distinct images. Recover a
    price as a function of the public length so a small request can
    leave capacity for the next call. Measure proof time and slack on
    a new workload. Keep the original trial scores frozen.
