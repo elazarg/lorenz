@@ -5,16 +5,19 @@ open Wasm Wasm.SmallStep
 
 private abbrev Log := Option (UInt32 × List UInt32)
 
-private def publisher (ack : UInt32) : HostFn Log where
+private def element (mem : Mem) (width addr : Nat) : UInt32 :=
+  if width == 1 then (mem.read8 addr.toUInt32).toUInt32 else mem.read32 addr.toUInt32
+
+private def publisher (width : Nat) (ack : UInt32) : HostFn Log where
   params := [.i32, .i32]
   results := [.i32]
   invoke st args :=
     match args with
     | [.i32 off, .i32 n] =>
-      if st.host.isSome || off.toNat + 4 * n.toNat > st.mem.pages * 65536 then
+      if st.host.isSome || off.toNat + width * n.toNat > st.mem.pages * 65536 then
         .Trap st "duplicate or invalid publish"
       else
-        let words := (List.range n.toNat).map fun i => st.mem.read32 (off + (4 * i).toUInt32)
+        let words := (List.range n.toNat).map fun i => element st.mem width (off.toNat + width * i)
         .Return [.i32 ack] { st with host := some (off, words) }
     | _ => .Trap st "invalid signature"
 
@@ -36,9 +39,9 @@ private def snapshot (locals : Locals) : IO String := do
     | _ => throw <| IO.userError "expected i32 local"
   return csv values
 
-private def put (words : Array UInt32) (base stop addr : Nat) (v : UInt32) : IO (Array UInt32) := do
-  let i := (addr - base) / 4
-  unless addr ≥ base && addr + 4 ≤ stop && addr % 4 == 0 && i ≤ words.size do
+private def put (words : Array UInt32) (width base stop addr : Nat) (v : UInt32) : IO (Array UInt32) := do
+  let i := (addr - base) / width
+  unless addr ≥ base && addr + width ≤ stop && addr % width == 0 && i ≤ words.size do
     throw <| IO.userError "write outside scratch prefix"
   return if i == words.size then words.push v else words.set! i v
 
@@ -54,7 +57,7 @@ private def bounds (locals : Locals) (slot high : Nat) : IO (Nat × Nat) := do
   unless k ≤ n && n.toNat ≤ high do throw <| IO.userError "unwritten output prefix"
   return (k.toNat, n.toNat)
 
-private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (seed : Array UInt32)
+private def measurePlugin (m : Wasm.Module) (caps : List Nat) (width upper : Nat) (seed : Array UInt32)
     (row : String) : IO Unit := do
   let [input,params,reply] := row.splitOn "|" | throw <| IO.userError "malformed test"
   let sources ← (input.splitOn ";").mapM numbers
@@ -67,19 +70,19 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
   unless sources.length == caps.length && f.params.length == args.length && args.length ≥ caps.length + 4 do
     throw <| IO.userError "wrong arity"
   let s : Store Log := m.initialStore
-  let base := 4 * caps.sum
+  let base := width * caps.sum
   let stop := s.mem.pages * 65536
-  unless base + 4*seed.size ≤ upper && upper ≤ stop &&
+  unless base + width*seed.size ≤ upper && upper ≤ stop &&
       (sources.zip caps).all (fun (xs, cap) => xs.length ≤ cap) do
     throw <| IO.userError "input or seed too large"
   -- A short prefix may leave earlier words in the same reader region.
   -- A denied call receives its real lengths but can have no staged data.
   let regions := (caps.scanl Nat.add 0).zip (sources.map List.toArray)
   let mem := { s.mem with bytes := fun i =>
-    let word := if i ≥ base then seed[(i-base)/4]? else
-      regions.findSome? fun (start, xs) => if start ≤ i/4 then xs[i/4-start]? else none
-    ((word.getD 0) >>> (8 * (i%4)).toUInt32).toUInt8 }
-  let host : HostEnv Log := { funcs := [publisher ack] }
+    let word := if i ≥ base then seed[(i-base)/width]? else
+      regions.findSome? fun (start, xs) => if start ≤ i/width then xs[i/width-start]? else none
+    ((word.getD 0) >>> (8 * (i%width)).toUInt32).toUInt8 }
+  let host : HostEnv Log := { funcs := [publisher width ack] }
   let start ← match initSingleModuleConfig m host 1 { s with mem } (args.reverse.map Value.i32) with
     | .ok c => pure c
     | .error err => throw <| IO.userError err.message
@@ -126,7 +129,9 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
         let .i32 kept :: _ := after.locals.values | throw <| IO.userError "empty operand stack"
         unless v == kept && v == saved do throw <| IO.userError "incorrect local.tee"
         tees := v.toNat :: slot :: tees
-      | .instruction (.load32 off) =>
+      | .instruction (.load32 off) | .instruction (.load8U off) =>
+        let narrow := match kind with | .instruction (.load8U _) => true | _ => false
+        unless narrow == (width == 1) do throw <| IO.userError "wrong load width"
         if chain && t.calls.isEmpty then throw <| IO.userError "wrapper load"
         let .i32 a :: _ := t.locals.values | throw <| IO.userError "load without address"
         let address := a.toNat + off.toNat
@@ -134,8 +139,8 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
         if address ≥ base then
           let .running after := next.expr | throw <| IO.userError "missing loaded word"
           let .i32 v :: _ := after.locals.values | throw <| IO.userError "empty load result"
-          let k := a.toNat / 4
-          unless a.toNat % 4 == 0 do throw <| IO.userError "unaligned scratch load"
+          let k := a.toNat / width
+          unless a.toNat % width == 0 do throw <| IO.userError "unaligned scratch load"
           if !frames.isEmpty && off.toNat == prev then
             let words := if lower then highWords else lowWords
             unless k < retained && words[k]? == some v do
@@ -148,11 +153,14 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
               throw <| IO.userError "load outside pending interval"
             pending := some address
         reads := address :: reads
-      | .instruction (.store32 off) =>
+      | .instruction (.store32 off) | .instruction (.store8 off) =>
+        let narrow := match kind with | .instruction (.store8 _) => true | _ => false
+        unless narrow == (width == 1) do throw <| IO.userError "wrong store width"
         let .i32 v :: .i32 a :: _ := t.locals.values | throw <| IO.userError "bad store"
+        let v := if narrow then v.toUInt8.toUInt32 else v
         let address := a.toNat + off.toNat
         if chain && t.calls.isEmpty then throw <| IO.userError "wrapper store"
-        let k := a.toNat / 4
+        let k := a.toNat / width
         unless off.toNat == dest && k ≤ high do throw <| IO.userError "gap in scratch prefix"
         if !seed.isEmpty then
           let some (some i) := counters[frames.length]? | throw <| IO.userError "missing counter"
@@ -165,9 +173,9 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
           | none =>
             unless t.locals.get i == some (.i32 k.toUInt32) do throw <| IO.userError "invalid append"
         if lower then
-          lowWords ← put lowWords base upper address v
+          lowWords ← put lowWords width base upper address v
         else
-          highWords ← put highWords upper stop address v
+          highWords ← put highWords width upper stop address v
         high := max high (k+1)
         writes := v.toNat :: address :: writes
       | .instruction _ => pure ()
@@ -212,15 +220,15 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
       if pending.isSome then throw <| IO.userError "missing write-back"
       let final := c.store.wasm.mem
       for i in [lowWords.size:seed.size] do
-        unless final.read32 (base + 4*i).toUInt32 == seed[i]! do
+        unless element final width (base + width*i) == seed[i]! do
           throw <| IO.userError "changed scratch suffix"
       for (start,words) in regions do
         for (word,i) in words.toList.zipIdx do
-          unless final.read32 (4*(start+i)).toUInt32 == word do
+          unless element final width (width*(start+i)) == word do
             throw <| IO.userError "changed input"
       for (startAt,words) in [(base,lowWords), (upper,highWords)] do
         for (word,i) in words.toList.zipIdx do
-          unless final.read32 (startAt + 4*i).toUInt32 == word do
+          unless element final width (startAt + width*i) == word do
             throw <| IO.userError "changed scratch"
       let counts := s!"{v} {steps - exits} {operands} {labels} {final.pages}"
       let accesses := s!"{csv reads.reverse} {csv writes.reverse} {csv tees.reverse}"
@@ -235,7 +243,11 @@ private def measurePlugin (m : Wasm.Module) (caps : List Nat) (upper : Nat) (see
 def main (argv : List String) : IO Unit := do
   let file :: tests :: count :: limits :: split :: extra := argv
     | throw <| IO.userError "expected WAT, inputs, readers, capacities and scratch boundary"
-  let (packed, extra) := match extra with
+  let (width, extra) := match extra with
+    | "bytes" :: rest => (1, rest)
+    | _ => (4, extra)
+  -- The earlier "packed" flag denotes unequal reader capacities at either width.
+  let (shaped, extra) := match extra with
     | "packed" :: rest => (true, rest)
     | _ => (false, extra)
   let seed ← match extra with
@@ -245,8 +257,9 @@ def main (argv : List String) : IO Unit := do
   let readers := (← u32 count).toNat
   let caps := (← numbers limits).map UInt32.toNat
   unless caps.length == readers do throw <| IO.userError "expected one capacity per reader"
-  unless packed || caps.all (· == caps.headD 0) do throw <| IO.userError "inconsistent stride"
-  let entry := if readers == 1 then "run" else s!"run{readers}"
+  unless shaped || caps.all (· == caps.headD 0) do throw <| IO.userError "inconsistent stride"
+  let stem := if width == 1 then "runBytes" else "run"
+  let entry := if readers == 1 then stem else s!"{stem}{readers}"
   let m ← match Wasm.Decoder.Wat.decodeForVerification (← IO.FS.readFile file) with
     | .ok m => pure m
     | .error err => throw <| IO.userError err
@@ -258,18 +271,19 @@ def main (argv : List String) : IO Unit := do
     m.importedGlobals.isEmpty && m.tables.isEmpty && m.elements.isEmpty &&
     m.tags.isEmpty && m.extraMemories.isEmpty do
     throw <| IO.userError "unsupported module profile"
-  let base := 4 * caps.sum
+  let base := width * caps.sum
   let results : List (List ValueType) := m.funcs.map (·.results)
   let upper := (← u32 split).toNat
   match results, m.globals, m.globalExports with
   | [[.i32]], [], [] =>
     unless upper == (m.initialStore : Store Log).mem.pages * 65536 do throw <| IO.userError "invalid scratch boundary"
   | [.i32] :: rest, [g], [("scratch",0)] =>
+    unless width == 4 do throw <| IO.userError "packed bytes require a single pass"
     let .i32 off := g.init | throw <| IO.userError "expected i32 scratch"
     let layout := if rest.length % 2 == 1 then base else upper
     -- Packed pipelines reserve the widest odd output between the buffers.
     -- Only a uniform layout also reserves at least one whole input stride.
-    let gap := if packed then 0 else 4 * caps.headD 0
+    let gap := if shaped then 0 else 4 * caps.headD 0
     -- A word cap on the final output can require a wrapper even for
     -- one helper. In that case there are no producer pairs to return.
     unless rest == List.replicate (rest.length - 1) [.i32,.i32] ++ [[.i32]] &&
@@ -279,4 +293,4 @@ def main (argv : List String) : IO Unit := do
       throw <| IO.userError "invalid chain layout"
   | _, _, _ => throw <| IO.userError "unexpected functions or globals"
   for row in (← IO.FS.readFile tests).splitOn "\n" do
-    unless row.isEmpty do measurePlugin m caps upper seed row
+    unless row.isEmpty do measurePlugin m caps width upper seed row

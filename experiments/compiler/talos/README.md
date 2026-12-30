@@ -12,8 +12,9 @@ python3 -B "$experiment/runtime.py" "$scratch/runtime"
 LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.py" --lorenz .lake/build/bin/lorenz
 ```
 
-Only the last command is needed for another replay. Append `--owners-only`
-to replay just the 426 compiled owner calls. The setup script
+Only the last command is needed for another replay. Append `--packed-only`
+for the 42 packed byte calls or `--owners-only` for the 426 compiled
+owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
 It checks each SHA256 before use and builds the execution slice in the
 scratch directory. For offline setup append `--source PATH` pointing to that
@@ -28,6 +29,30 @@ which Talos loads through `Module.initialStore`. In `SmallStep.lean` the
 script retains the executable transitions, initialization and bounded
 runner verbatim, omitting the relational proof development. This experiment
 does not check the upstream proofs.
+
+## Packed bytes
+
+Both compiler modes replay two one-page modules with `--packed`.
+Talos and WABT use unsigned byte loads, byte stores and byte counts
+for publication. Scalar arguments retain all 32 bits.
+
+The [path filter](../../../examples/plugins/paths32.lor) reserves
+32,768 bytes each for input and scratch. Its 14 calls per build
+include empty input, an empty name, a missing final NUL, high bytes,
+short grants, no credit and host refusal. The 23-byte batch first
+drops `drop.txt`, then writes two matching names over its scratch.
+The reference takes 1,100 operations and the selected guest takes
+967. Both make 23 loads and 23 stores. A 32,768-byte request one
+step short and an overlong request both exit before memory access.
+The full successful scan exceeds the Talos step cap.
+
+For a short test of the last byte, the harness gives the
+[interleaver](../../../examples/plugins/interleave-lengths.lor)
+capacities of 65,530 and 2. Two visits publish `[0,255,254,3]`
+at addresses 65,532 through 65,535 and reach the certified ceiling
+of 154 operations in both modes. The seven calls per build also
+check credit, refusal, each short grant and excess length on the
+smaller reader.
 
 ## Compiled owners
 
@@ -649,9 +674,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,706 calls check
+## What the 1,748 calls check
 
-The script runs 828 calls on the reference builds and repeats them on
+The script runs 849 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
@@ -663,7 +688,7 @@ and alarms requests also use the supplied word arguments for pricing.
   WABT's validated disassembly. Outside the owner cases Lorenz `trace`
   checks the same outcome and path costs on every row, using `--bytes`
   above the CLI's CSV limit.
-  A second Node instance runs all owners and chains, both interleave clients, merge,
+  A second Node instance runs all owners and chains, packed bytes, both interleave clients, merge,
   both ranges clients, histogram, rescan, guarded update, unpack and varint directly.
   It records the address and count at publication. The harness compares every
   memory page after each return with the initial memory, staged inputs
@@ -700,8 +725,8 @@ must fall inside an initialized prefix. Helpers can read their assigned
 external readers, the previous helper's retained prefix and their own
 pending words during updates. Every pass starts with an empty logical
 output even when reusing a physical region.
-Each store must extend its own scratch prefix by one word or overwrite
-an existing word. Talos checks the inputs and both scratch regions
+Each store must extend its own scratch prefix by one element or overwrite
+an existing element. Talos checks the inputs and both scratch regions
 again at return. Its safety stop is 310,000 transitions per call,
 raised to 750,000 for unequal capacities to cover the full page.
 The two external replays share WABT's disassembly step. Counts exclude
@@ -710,13 +735,14 @@ input staging and host work.
 To replay another plugin, call `check(*build(folder, source), cases)`
 with a list of `Case` values. Give one vector per reader and list
 the four grants before any word parameters. The harness selects `run`
-or `runN`. Each reader starts after the full capacities of all earlier
+or `runN`. Pass `("--packed",)` as the third argument of `build` for
+`runBytes` or `runBytesN`. Each reader starts after the full capacities of all earlier
 readers, even when their staged prefixes are short. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
 addresses, store count, final scratch contents and `local.tee` slots and values.
 For updates in any pass, use `pending=True` with expected `reads`,
 `writes` and final scratch or intermediate contents. Each write gives
-an absolute byte address and word value.
+an absolute byte address and stored value.
 For chains, `intermediate` specifies the words left by the first helper
 and `handoff` lists each reached producer's validity flag and retained
 length in order, for example `[1,6,0,4]`. Use

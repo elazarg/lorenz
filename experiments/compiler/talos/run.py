@@ -23,6 +23,7 @@ from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
 import plugin_pipeline as pipeline
 import plugin_readers as multi
+from plugin_records import CSV, paths as filter_paths
 from plugin_repeat import REPEAT, VARINT, leb128
 from plugin_routes import INDEPENDENT
 import plugin_traversal as traversal
@@ -306,6 +307,8 @@ def talos(path, staged, meter, seed):
     manifest.write_text("\n".join(tests))
     cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), csv(meter.caps),
            str(meter.buffers[0][1])]
+    if meter.packed:
+        cmd.append("bytes")
     if meter.shaped:
         cmd.append("packed")
     if seed:
@@ -335,6 +338,8 @@ class Build(NamedTuple):
 
 def build(root, source, extra=(), baseline=False, *, compact=False):
     suffix = "-replacement" if extra else ""
+    if "--packed" in extra:
+        suffix = "-packed"
     if extra[:1] == ("--owner",):
         suffix = "-" + extra[1]
     if source == CHAIN:
@@ -354,6 +359,9 @@ def build(root, source, extra=(), baseline=False, *, compact=False):
     if meter.shaped:
         expect("capacities=(" + ",".join(map(str, meter.caps)) + ")", text)
     layout = f"input_offset=0 scratch_offset={meter.scratch}"
+    assert meter.packed == ("--packed" in extra)
+    if meter.packed:
+        layout += " element_bytes=1"
     if meter.chain:
         if len(meter.cuts) > 1:
             offsets = ",".join(str(meter.buffers[i % 2][0]) for i in range(len(meter.cuts)-1))
@@ -409,6 +417,7 @@ def check_prices(source, sample, meter, observed):
 
 def check_access(source, sample, meter, observed, pending):
     entry, *helpers = observed.slots
+    size = meter.itemsize
     lengths = list(map(len, sample.readers))
     middle = meter.buffers[0][0]
     reserved = meter.readers + 4
@@ -468,8 +477,8 @@ def check_access(source, sample, meter, observed, pending):
         base, stop = meter.buffers[i % 2]
         buf = []
         for addr, word in observed.writes[w:w_end]:
-            j, remainder = divmod(addr - base, 4)
-            assert not remainder and 0 <= j <= len(buf) and addr + 4 <= stop
+            j, remainder = divmod(addr - base, size)
+            assert not remainder and 0 <= j <= len(buf) and addr + size <= stop
             buf[j:j+1] = [word]  # overwriting a rolled-back word is legal
         if i == len(meter.cuts)-1:
             scratch = buf
@@ -478,18 +487,18 @@ def check_access(source, sample, meter, observed, pending):
             if not i:
                 intermediate = buf
         for addr in observed.reads[r:r_end]:
-            assert addr % 4 == 0
+            assert addr % size == 0
             if addr < middle:
                 reader = bisect_right(meter.offsets, addr) - 1
                 assert (meter.cuts[i-1] if i else 0) <= reader < meter.cuts[i]
-                assert addr - meter.offsets[reader] < 4 * lengths[reader]
+                assert addr - meter.offsets[reader] < size * lengths[reader]
             elif base <= addr < stop:
                 # Talos additionally checks the live count and checkpoint.
-                assert pending and sample.reads is not None and addr < base + 4*len(buf)
+                assert pending and sample.reads is not None and addr < base + size*len(buf)
             else:
                 assert i and observed.handoff[2*i-2]
                 prev = meter.buffers[(i-1) % 2][0]
-                assert prev <= addr < prev + 4*observed.handoff[2*i-1]
+                assert prev <= addr < prev + size*observed.handoff[2*i-1]
         r, w = r_end, w_end
     if sample.intermediate is not None:
         assert intermediate == sample.intermediate
@@ -511,13 +520,16 @@ const exports = new WebAssembly.Instance(module, {lorenz: {
 }}).exports
 const {memory} = exports
 const view = new DataView(memory.buffer)
-const [offsets, scratch, seed, rows] = JSON.parse(readFileSync(0, 'utf8'))
-seed.forEach((x, i) => view.setUint32(scratch + 4*i, x, true))
+const [size, offsets, scratch, seed, rows] = JSON.parse(readFileSync(0, 'utf8'))
+const stage = (base, xs) => xs.forEach((x, i) =>
+  size === 1 ? view.setUint8(base+i, x) : view.setUint32(base+4*i, x, true))
+const stem = size === 1 ? 'runBytes' : 'run'
+stage(scratch, seed)
 for (const [sources, params, reply] of rows) {
-  sources.forEach((xs, i) => xs.forEach((x, j) => view.setUint32(offsets[i] + 4*j, x, true)))
+  sources.forEach((xs, i) => stage(offsets[i], xs))
   calls = []
   ack = reply
-  const run = exports[sources.length === 1 ? 'run' : 'run' + sources.length]
+  const run = exports[sources.length === 1 ? stem : stem + sources.length]
   const status = run(...params)
   console.log(JSON.stringify([status, calls, Buffer.from(memory.buffer).toString('base64')]))
 }
@@ -525,18 +537,19 @@ for (const [sources, params, reply] of rows) {
     rows = [(mem, s.params, s.ack) for s, mem in staged]
     cmd = [NODE, "--input-type=module", "-e", program, file]
     first = meter.buffers[0][0]
-    data = json.dumps([meter.offsets, first, seed, rows])
+    data = json.dumps([meter.itemsize, meter.offsets, first, seed, rows])
     output = subprocess.check_output(cmd, input=data, text=True, timeout=30)
     image = bytearray(meter.pages * 65536)
-    struct.pack_into(f"<{len(seed)}I", image, first, *seed)
+    fmt = "B" if meter.packed else "I"
+    struct.pack_into(f"<{len(seed)}{fmt}", image, first, *seed)
     for (s, mem), writes, line in zip(staged, stores, output.splitlines(), strict=True):
         status, calls, page = json.loads(line)
         assert status == s.status
         assert calls == ([] if s.sent is None else [[meter.scratch, len(s.sent)]])
         for i, words in enumerate(mem):
-            struct.pack_into(f"<{len(words)}I", image, meter.offsets[i], *words)
+            struct.pack_into(f"<{len(words)}{fmt}", image, meter.offsets[i], *words)
         for address, value in writes:
-            struct.pack_into("<I", image, address, value)
+            struct.pack_into("<" + fmt, image, address, value)
         assert image == b64decode(page), (file.stem, s.name)
 
 
@@ -557,11 +570,12 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
         paths = {}
     else:
         staged = list(stage(samples, meter.readers))
-    seed = [0xFEEDFACE] * (16 if owning else 8) if owning or pending else []
+    seed = [0xCE if meter.packed else 0xFEEDFACE] * (16 if owning else 8) if owning or pending else []
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores, quotes = {}, [], {}
     queries = source in (RANGES, COMPACT, TELEMETRY, BINS, SCAN)
-    snapshot = owning or pending or meter.chain or queries or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
+    snapshot = (owning or pending or meter.packed or meter.chain or queries or
+                source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT))
     def address(reader, offset):
         if reader == -1:
             return offset  # pending update
@@ -580,12 +594,17 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
         if within and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if within and (owning or queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
+        if within and (owning or meter.packed or queries or source in (TOPK_COUNT, WINDOW, CASCADE, ALARMS)):
             words = tuple(s.args[4:])
             request = (lengths, words)
             if owning:
                 q = owner_quotes[lengths[0]]
                 assert q["guest"]["ops"] == limit
+                quotes[request] = q["source"], q["guest"]
+            elif meter.packed and request not in quotes:
+                raw = ",".join(map(str, lengths))
+                q = json.loads(invoke("certify", source, file, *extra, "--lengths", raw, "--quote-json"))
+                assert q["elementBytes"] == 1 and q["guest"]["ops"] == limit
                 quotes[request] = q["source"], q["guest"]
             elif request not in quotes:
                 quotes[request] = (query_quote(source, file, lengths, limit) if queries else
@@ -629,7 +648,8 @@ def check(file, source, extra, bill, meter, samples, *, pending=False, owner_quo
                 assert actual.loads == 0, key
                 assert observed == paths.setdefault((tuple(s.params), s.ack), observed), key
             continue
-        text = trace(file, source, extra, s)
+        # The trace command identifies packed storage from the submitted module.
+        text = trace(file, source, () if meter.packed else extra, s)
         data = "none" if s.sent is None else json.dumps(s.sent, separators=(",", ":"))
         expect(f"status={s.status} sent={data} spent={spent} remaining={remaining}", text)
         expect(f"ops={actual.ops} stack={actual.stack} control={actual.control}", text)
@@ -1609,6 +1629,62 @@ def check_owners(folder):
             check_request_cap(built, (n,), quotes[n]["guest"]["ops"], options)
 
 
+def path_cases(meter):
+    for i, (data, suffix) in enumerate([
+            (b"drop.txt\0\xff.csv\0a\nb.csv\0", CSV), (b"\xff"*4 + b"\0", MASK),
+            (b"csv\0", int.from_bytes(b"\0csv", "big")), (b"", CSV), (b".csv\0\0", CSV),
+            (b"ok.csv\0unfinished", CSV), (b"\x80.txt\0", CSV)]):
+        n = len(data)
+        out = filter_paths(data, suffix)
+        # Each name is tentatively written. Only a match moves the next
+        # write past this name, even if a later malformed record fails.
+        writes = []
+        start = kept = 0
+        for j, byte in enumerate(data):
+            writes.append((meter.scratch + kept + j-start, byte))
+            if not byte:
+                if filter_paths(data[start:j+1], suffix):
+                    kept += j+1-start
+                start = j+1
+        row = Case(f"path {i}", [list(data)], [25*n+17, 2*n, 1, 1, suffix],
+                   1 if out is None else 4, None if out is None else list(out),
+                   reads=list(range(n)), writes=writes)
+        yield row
+        if not i:
+            yield from boundaries(row)
+    n = meter.input_limit
+    yield Case("full but short", [[0]*n], [25*n+16, 2*n, 1, 1, CSV], 0)
+    yield Case("over capacity", [[0]*(n+1)], [MASK]*4 + [CSV], 0)
+
+
+def check_bytes(folder, baseline):
+    flags = ("--packed", "--pages", 1)
+    built = build(folder, multi.EX / "paths32.lor", flags, baseline)
+    m = built.meter
+    assert m.pages == 1 and m.caps == [32768] and m.scratch == 32768
+    expect("Calls needs 1", invoke("certify", built.source, built.file, *flags,
+                                   "--allow", "Calls=0", reject=True))
+    invoke("certify", built.source, built.file, reject=True)  # ordinary word layout
+    rows = list(path_cases(m))
+    caps = check(*built, rows)
+    first = (len(rows[0].readers[0]),)
+    check_request_cap(built, first, caps[first], flags)
+
+    # Unequal capacities reach the last byte of a page with only two visits.
+    lib = "interleave.lorlib"
+    (folder / lib).write_bytes((PAIRS.parent / lib).read_bytes())
+    source = folder / "byte-pairs.lor"
+    source.write_text(PAIRS.read_text().replace("upto 4096", "upto (65530,2)"))
+    built = build(folder, source, flags, baseline)
+    m = built.meter
+    assert m.pages == 1 and m.offsets == [0, 65530] and m.scratch == 65532
+    out = [0, 255, 254, 3]
+    pair = Case("page end", [[0, 254, 1], [255, 3]], [19, 9, 1, 1], 4, out, out,
+                [0, 65530, 1, 65531], writes=list(enumerate(out, 65532)), reaches_cap=True)
+    over = Case("right over capacity", [[1], [2, 3, 4]], [MASK]*4, 0)
+    check(*built, [pair, *boundaries(pair), over])
+
+
 def check_builds(folder, baseline):
     for entry in (ENTRY, multi.PAYOUT, multi.LENGTHS):
         swap = SWAP if entry == ENTRY else multi.SWAP
@@ -1655,18 +1731,25 @@ if __name__ == "__main__":
         raise RuntimeError("enable Python assertions to check observations")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lorenz", type=Path, default=driver.ROOT / ".lake/build/bin/lorenz")
-    parser.add_argument("--owners-only", action="store_true", help="only replay compiled owner procedures")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--owners-only", action="store_true", help="only replay compiled owner procedures")
+    subset.add_argument("--packed-only", action="store_true", help="only replay packed byte plugins")
     args = parser.parse_args()
     driver.CLI = args.lorenz.resolve()
-    print("compiled owners, baseline and selected")
-    with TemporaryDirectory() as folder:
-        check_owners(Path(folder))
+    if not args.packed_only:
+        print("compiled owners, baseline and selected")
+        with TemporaryDirectory() as folder:
+            check_owners(Path(folder))
     if args.owners_only:
         sys.exit(0)
     for baseline in (True, False):
         print("baseline" if baseline else "selected")
         with TemporaryDirectory() as folder:
-            check_builds(Path(folder), baseline)
+            check_bytes(Path(folder), baseline)
+            if not args.packed_only:
+                check_builds(Path(folder), baseline)
+    if args.packed_only:
+        sys.exit(0)
     print("baseline and fused unpack, default and compact varint")
     with TemporaryDirectory() as folder:
         check_repeats(Path(folder))

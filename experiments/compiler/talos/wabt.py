@@ -7,14 +7,14 @@ from typing import NamedTuple
 from plugin_meter import Result
 
 
-# Log the address and count, then the index and value of each published word.
+# Log the address and count, then the index and value of each published element.
 HOST = """
 (func $publish (param i32 i32) (result i32) (local i32)
   local.get 0 local.get 1 call 0
   block loop
     local.get 2 local.get 1 i32.ge_u br_if 1
     local.get 2
-    local.get 0 local.get 2 i32.const 2 i32.shl i32.add i32.load
+    local.get 0 local.get 2 {load}
     call 0
     local.get 2 i32.const 1 i32.add local.set 2 br 0
   end end
@@ -66,18 +66,21 @@ class Observation(NamedTuple):
 
 
 def replay(code, sources, params, ack, meter, seed=()):
-    wat = code + HOST.format(ack=int(ack))
+    load = "i32.add i32.load8_u" if meter.packed else "i32.const 2 i32.shl i32.add i32.load"
+    wat = code + HOST.format(ack=int(ack), load=load)
     regions = list(zip(meter.offsets, sources, strict=True))
     assert all(len(xs) <= cap for xs, cap in zip(sources, meter.caps, strict=True))
     if seed:
         regions.append((meter.buffers[0][0], seed))
     for address, xs in regions:
-        raw = struct.pack(f"<{len(xs)}I", *xs)
+        raw = bytes(xs) if meter.packed else struct.pack(f"<{len(xs)}I", *xs)
         image = "".join(f"\\{x:02x}" for x in raw)
         wat += f'(data (i32.const {address}) "{image}")'
     binary = subprocess.check_output(["wat2wasm", "-", "--output=-"], input=(wat + ")").encode(), timeout=10)
     flags = [flag for x in params for flag in ("-a", f"i32:{x}")]
-    entry = "run" if meter.readers == 1 else f"run{meter.readers}"
+    entry = "runBytes" if meter.packed else "run"
+    if meter.readers > 1:
+        entry += str(meter.readers)
     trace = subprocess.check_output(["wasm-interp", "-", "--trace", "--host-print", "-r", entry, *flags],
                                     input=binary, timeout=20).decode()
     reply = trace.rstrip().rsplit(" => ", 1)[-1]
@@ -120,8 +123,9 @@ def replay(code, sources, params, ack, meter, seed=()):
         ops += len(visits)
         stack = max(stack, max(int(h) for h, _ in visits) - base - fn.locals)
         control = max(control, max(int(marker) for _, marker in visits))
-        reads.extend(re.findall(tag + r".*?\| i32\.load \$0:(\d+)\+\$(\d+)$", body, re.M))
-        writes.extend(re.findall(tag + r".*?\| i32\.store \$0:(\d+)\+\$(\d+), (\d+)$", body, re.M))
+        load, store = ("load8_u", "store8") if meter.packed else ("load", "store")
+        reads.extend(re.findall(tag + rf".*?\| i32\.{load} \$0:(\d+)\+\$(\d+)$", body, re.M))
+        writes.extend(re.findall(tag + rf".*?\| i32\.{store} \$0:(\d+)\+\$(\d+), (\d+)$", body, re.M))
         # WABT prints a stack-relative local index, measured before the pop.
         frame = args + [0] * (fn.locals - fn.arity)
         changes = re.findall(tag + r"\s+\d+: V:(\d+)\s*\| local\.(set|tee) \$(\d+), (\d+)$", body, re.M)
@@ -134,5 +138,7 @@ def replay(code, sources, params, ack, meter, seed=()):
         slots.append(frame)
         ends.append((len(reads), len(writes)))
     result = Result(int(reply[4:]), sent, ops, stack, control, len(reads), len(writes))
+    mask = (1 << (8*meter.itemsize)) - 1
     return Observation(result, [int(a) + int(b) for a, b in reads],
-                       [(int(a) + int(b), int(v)) for a, b, v in writes], tees, slots, handoff, ends)
+                       [(int(a) + int(b), int(v) & mask) for a, b, v in writes],
+                       tees, slots, handoff, ends)
