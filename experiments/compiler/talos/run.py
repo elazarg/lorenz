@@ -177,12 +177,17 @@ def chains(replacement):
         yield Case(f"reader {i} over capacity", inputs, [MASK, MASK, 1, 1, 0], 0)
 
 
+def shortfall(row, i):
+    args = row.args.copy()
+    args[i] -= 1
+    gate = ("steps", "cells", "frames")[i]
+    return Case(f"{row.name} short {gate}", row.readers, args, 0)
+
+
 def boundaries(row):
     """Vary one gate or the publication decision on a successful request."""
-    for i, name in enumerate(("short steps", "short cells", "short frames")):
-        args = row.args.copy()
-        args[i] -= 1
-        yield Case(name, row.readers, args, 0)
+    for i in range(3):
+        yield shortfall(row, i)
     yield replace(row, name="no calls", args=[*row.args[:3], 0, *row.args[4:]],
                   status=2, sent=None, reaches_cap=False)
     yield replace(row, name="refused", args=[*row.args[:3], 2, *row.args[4:]], status=3)
@@ -819,11 +824,53 @@ def deltas():
             yield from boundaries(row)
 
 
+def check_direct_count(folder, baseline):
+    # A length bound without a literal repeat cap or an intermediate binding.
+    source = folder / "direct-count.lor"
+    source.write_text("""stream recent(mut array dst, array history, word count) returns word steps infer {
+  let i = len(history);
+  repeat min(count, len(history)) {
+    set i = i - 1;
+    if index x = i in history { emit dst x; }
+  }
+  return 1;
+}
+plugin recent upto 4096 publish with quota(Calls);
+""")
+    built = build(folder, source, baseline=baseline)
+    data = [7, 9, 43, MASK, 3]
+    rows = []
+    for xs, count in [(data, 3), (data, 0), (data, MASK), ([], MASK), (list(range(513)), MASK)]:
+        n = len(xs)
+        steps, cells = 11*n + 15, 2*n
+        expect(f"n={n} words=[{count}] steps<={steps} cells<={cells} frames<=1 Calls<=1",
+               invoke("price", source, n, "--words", count))
+        out = xs[::-1][:count]
+        reads = [4*(n-i-1) for i in range(len(out))]
+        row = Case(f"reverse {n}/{count}", [xs], [steps, cells, 1, 1, count], 4,
+                   out, out, reads, writes=stores_at(built.meter.scratch, out))
+        rows.append(row)
+        if count == 3:
+            rows.extend(boundaries(row))
+        elif n == 513:
+            rows.append(shortfall(row, 0))
+    rows.append(Case("over capacity", [[1]*(LIMIT+1)], [MASK]*5, 0))
+    check(*built, rows)
+
+
+def scan_steps(n, cap, body):
+    # One test is included in the fixed price. At most cap-1 more can run.
+    return body*min(n, cap) + 2*min(n, cap-1)
+
+
 def handoff_price(source, n, count):
     # Keep the producer's full work even when a bad interval or count
     # returns no words. The original top-k client prices every count alike.
     m = min(n, 512) if source == TOPK else min(n, 512, count)
-    steps = 6184 + m*(10*m + 14) if source == WINDOW else 240*n + m*(11*m + 16) + 2668
+    if source == WINDOW:
+        steps = scan_steps(n, 512, 10) + 42 + m*(10*m + 14)
+    else:
+        steps = 240*n + m*(11*m + 16) + 2668
     return steps, n + 2*m, m
 
 
@@ -834,8 +881,11 @@ def cascade_price(n, words):
     for k, limit in zip((*words[:3], *words[4:]), (512, 384, 256, 160, 512), strict=True):
         size = min(size, k, limit)
         widths.append(size)
-    a, b, _, d, k = widths
-    return 22604 + 240*d + k*(11*k + 16), n + a + b, widths
+    a, b, c, d, k = widths
+    # A scan's input bound is the preceding width, before applying its own count.
+    scans = (scan_steps(n, 512, 9) + scan_steps(a, 384, 12) +
+             scan_steps(b, 256, 17) + scan_steps(c, 160, 23))
+    return 2740 + scans + 240*d + k*(11*k + 16), n + a + b, widths
 
 
 def word_quote(source, file, n, words, uniform):
@@ -869,8 +919,11 @@ def word_boundaries(row):
 def windows(meter):
     data = [4, 2, 1, 2, 5]
     base = 4*meter.input_limit
-    for xs, start, count in [(data, 1, 3), (data, 1, 4), (data, 3, 1), (data, 3, 3),
-                             (data, 5, 0), (data, MASK, 0), ([MASK, 0], 0, MASK), ([], 0, 0)]:
+    cases = [(data, 1, 3), (data, 1, 4), (data, 3, 1), (data, 3, 3),
+             (data, 5, 0), (data, MASK, 0), ([MASK, 0], 0, MASK), ([], 0, 0)]
+    # Keep the consumer at one word while the producer's scan price saturates.
+    cases.extend((list(range(n)), n-1, 1) for n in (511, 512, 513))
+    for xs, start, count in cases:
         n = len(xs)
         steps, cells, _ = handoff_price(WINDOW, n, count)
         args = [steps, cells, 1, 1, start, count]
@@ -888,6 +941,8 @@ def windows(meter):
         yield row
         if (start, count) == (1, 3):
             yield from word_boundaries(row)
+        elif n >= 511:
+            yield shortfall(row, 0)
 
 
 def selection(xs, request, origin, bins, dest):
@@ -1001,6 +1056,7 @@ def check_builds(folder, baseline):
     check_chains(folder, baseline)
     check_pipelines(folder, baseline)
     check_words(folder, baseline)
+    check_direct_count(folder, baseline)
     for entry, limit, params in ((DELTA, 5461, [0, 0]), (TOPK, 4096, [1])):
         built = build(folder, entry, baseline=baseline)
         meter = built.meter

@@ -162,37 +162,63 @@ against the same request. These measurements use the selected builds.
 | Input | Word arguments | Steps / cells | Publication | Guest ops | Ceiling with these words | Ceiling for any words |
 | --- | --- | --- | --- | ---: | ---: | ---: |
 | Top k `[8,3,9,4]` | `3` | 3,775 / 10 | `[9,8,4]` | 4,232 | 13,513 | 13,731 |
-| Window `[4,2,1,2,5]` | `1,3` | 6,316 / 11 | `[2,1]` | 392 | 16,839 | 17,273 |
+| Window `[4,2,1,2,5]` | `1,3` | 234 / 11 | `[2,1]` | 400 | 16,847 | 17,281 |
 
 Changing just the count to four on the same module denies both requests
 before any helper call or memory access. At 3,868 steps and 12 cells
-top k sends `[9,8,4,3]`. At 6,400 steps and 13 cells window sends
+top k sends `[9,8,4,3]`. At 318 steps and 13 cells window sends
 `[2,1,5]`. Swapping the original window arguments to `3,1` sends `[2]`.
 For each row, certification accepts the exact guest ceiling and rejects
 both one operation less and the original ceiling with the larger count.
 
-Each build gets 11 top-k calls and 14 window calls. These include
+Each build gets 11 top-k calls and 20 window calls. These include
 one-unit shortfalls in steps, cells and frames, exhausted credit and
 refusal. The replay checks each denial against its gate's operation
 bound. A valid empty window publishes `[]`. An out-of-range window
 returns `(0,0)` from the producer and skips the consumer.
 
+## Pricing scans by input length
+
+The window producer reserves `10*min(n,512) + 2*min(n,511) + 31` steps.
+The [fixed charge](../../../Lorenz/Stream/ScanCost.lean) includes the
+first test, leaving at most 511 more. The replay evaluates both minima.
+The [compiled gate](../../../Lorenz/Plugin/Gate.lean) uses one comparison
+to select `12*n + 31` below 512 or 6,173 from 512 onward.
+For inputs of lengths 511, 512 and 513 the replay requests just the
+last word. The whole pipeline needs 6,198, 6,208 and 6,208 steps
+respectively. Each exact grant sends the last word. With one step
+less, the guest denies the request before the first load.
+
+The [standalone reverse scan](run.py) uses `repeat min(count, len(history))`
+without a literal cap. It reserves `11*n + 15` steps and `2*n` cells,
+including publication. On `[7,9,43,4294967295,3]` with count 3 the
+selected guest takes 160 operations to send `[3,4294967295,43]`. The
+same grant covers counts of zero and 2³²−1. At 5,658 steps the maximal
+count reverses all 513 words of a longer input. At 5,657 steps the
+guest denies the request before the first load.
+Each build gets 12 calls. The selected guest ceiling remains
+137,438,953,504 operations because the [guest cost model](../../../Lorenz/Plugin/ExitCost.lean)
+uses the static countdown cap. The inferred length bound applies to
+source admission.
+
 ## Sharing prices across six passes
 
 [Cascade](../../../examples/plugins/cascade.lor) takes a sensor history
 and six arguments. For `[2,30,3,7,20,6,4294967295,9,31,7]` and
-`--words 10,10,10,2,10,4`, both builds need 25,244 steps, 30 cells and
+`--words 10,10,10,2,10,4`, both builds need 6,070 steps, 30 cells and
 one frame. The wrapper saves the five width bounds `[10,10,10,10,4]`
-before testing the step grant. Only a sufficient grant lets it compute
-the four maximum live pairs from right to left, `[14,20,20,20]`.
+before testing the step grant. It prices each scan at its input bound.
+The first four passes reserve 125, 155, 207 and 267 steps respectively.
+After the step check it saves the largest remaining sum of adjacent
+widths at each handoff, in reverse order, `[14,20,20,20]`.
 
 Talos and WABT check the saved values on every denial. An oversized
 input returns in six operations with every price slot still zero.
-A request one step short takes 84 operations and leaves the four
-pair slots zero. Computing those pairs before the test took 126
-operations. The certified step-denial ceiling fell from 146 to 104.
+A request one step short takes 116 operations and leaves the four
+pair slots zero. Computing those pairs before the test takes 158
+operations. The certified step-denial ceiling falls from 178 to 136.
 A request one cell or one frame short saves all nine values and
-takes 132 or 135 operations respectively. None of these denials
+takes 164 or 167 operations respectively. None of these denials
 reads memory.
 
 At the exact grant the first price slot receives the actual output
@@ -204,8 +230,8 @@ The two engines agree on all five returned pairs, the helper arguments,
 
 | Build | Module bytes | Guest operations | Ceiling with these words | Ceiling for any words |
 | --- | ---: | ---: | ---: | ---: |
-| Reference | 1,886 | 4,686 | 79,910 | 82,268 |
-| Selected | 1,833 | 4,297 | 67,834 | 70,192 |
+| Reference | 1,958 | 4,718 | 79,942 | 82,300 |
+| Selected | 1,905 | 4,329 | 67,866 | 70,224 |
 
 Each build runs 15 requests. The [sensor cases](../../../tests/plugin_cascade.py)
 include a higher threshold, shorter scans, empty input and an invalid
@@ -376,9 +402,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 978 calls check
+## What the 1,014 calls check
 
-The script runs 464 calls on the reference builds and repeats them on
+The script runs 482 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 
