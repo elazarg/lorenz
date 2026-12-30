@@ -139,10 +139,10 @@ handoff the same region becomes a read-only prefix of the returned length.
 | Four input words | Reference operations | Selected operations | Loads | Stores |
 | --- | ---: | ---: | ---: | ---: |
 | Delta round-trip | 322 | 322 | 8 | 8 |
-| Top three | 4,383 | 4,238 | 146 | 8 |
+| Top three | 4,383 | 4,228 | 146 | 8 |
 
 Top k reserves two buffers of up to `min(n,512)` words when pricing the
-request. The selected four-word ceiling is 13,733 guest operations.
+request. The selected four-word ceiling is 13,723 guest operations.
 The [pinned control](../../topk/README.md#pricing-only-real-samples)
 reserves both buffers at 512 and allows 6,588,761 operations. Each build
 gets 13 calls, covering duplicate maxima, a tied threshold, zero, empty
@@ -161,8 +161,8 @@ against the same request. These measurements use the selected builds.
 
 | Input | Word arguments | Steps / cells | Publication | Guest ops | Ceiling with these words | Ceiling for any words |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| Top k `[8,3,9,4]` | `3` | 3,775 / 10 | `[9,8,4]` | 4,254 | 13,547 | 13,765 |
-| Window `[4,2,1,2,5]` | `1,3` | 6,316 / 11 | `[2,1]` | 414 | 16,873 | 17,307 |
+| Top k `[8,3,9,4]` | `3` | 3,775 / 10 | `[9,8,4]` | 4,232 | 13,513 | 13,731 |
+| Window `[4,2,1,2,5]` | `1,3` | 6,316 / 11 | `[2,1]` | 392 | 16,839 | 17,273 |
 
 Changing just the count to four on the same module denies both requests
 before any helper call or memory access. At 3,868 steps and 12 cells
@@ -176,6 +176,40 @@ one-unit shortfalls in steps, cells and frames, exhausted credit and
 refusal. The replay checks each denial against its gate's operation
 bound. A valid empty window publishes `[]`. An out-of-range window
 returns `(0,0)` from the producer and skips the consumer.
+
+## Sharing prices across six passes
+
+[Cascade](../../../examples/plugins/cascade.lor) takes a sensor history
+and six arguments. For `[2,30,3,7,20,6,4294967295,9,31,7]` and
+`--words 10,10,10,2,10,4`, the wrapper saves the five width bounds
+`[10,10,10,10,4]`, then the maximum live pairs from right to left
+`[14,20,20,20]`. Both builds need 25,244 steps, 30 cells and one frame.
+The engines observe all nine saved values on a shortfall at any budget gate.
+A shortfall of one step, cell or frame takes 126, 132 or 135 guest
+operations respectively. An oversized input returns in six operations
+with every price slot still zero. None of these denials reads memory.
+
+At the exact grant the first price slot receives the actual output
+length after each handoff. The helpers reverse the ten readings, drop
+one missing reading, compute eight adjacent means, retain two rises of
+at least two units, select both and publish `[13,8]` in descending order.
+The two engines agree on all five returned pairs, the helper arguments,
+110 loads and 34 stores, including the replacement of a pending bin.
+
+| Build | Module bytes | Guest operations | Ceiling with these words | Ceiling for any words |
+| --- | ---: | ---: | ---: | ---: |
+| Reference | 1,886 | 4,686 | 79,910 | 82,268 |
+| Selected | 1,833 | 4,297 | 67,834 | 70,192 |
+
+Each build runs 15 requests. The [sensor cases](../../../tests/plugin_cascade.py)
+include a higher threshold, shorter scans, empty input and an invalid
+result count. The latter stops before the sixth pass. The replay also
+checks saturation at 65,535 and reuses the same buffers after a refusal.
+
+The host and Python meter check assignment order and which locals each
+price reads. An expression can use the wrong in-scope parameter and
+still pass those checks. Lorenz certification checks the expression
+against the source, including that parameter choice.
 
 ## Indexed reads
 
@@ -262,7 +296,7 @@ address. Every other store appends at the current count.
 requests per build. The two-reader producer gathers indexes `[1,2,1]`
 from `[10,0,7]`, returns `(1,3)` and leaves `[0,7,0]` at byte 32,768.
 The unary consumer sends `[0,0,7,0,0,0,1]` at byte 49,152. The selected
-build takes 350 operations, nine loads and ten stores.
+build takes 344 operations, nine loads and ten stores.
 
 After shortening the table to `[9]`, indexes `[0,1,0]` retain two
 valid hits. The stale entry at index 1 stays unread. The producer
@@ -336,9 +370,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 948 calls check
+## What the 978 calls check
 
-The script runs 449 calls on the reference builds and repeats them on
+The script runs 464 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 

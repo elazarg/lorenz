@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path("tests").resolve()))
+from plugin_cascade import CASCADE, readings, sensor
 from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
 import plugin_pipeline as pipeline
@@ -352,7 +353,34 @@ def trace(file, source, extra, sample):
     return invoke("trace", source, "--wasm", file, *data, *sample.args, *extra, *([] if sample.ack else ["--refuse"]))
 
 
-def check_access(sample, meter, observed, pending):
+def check_prices(source, sample, meter, observed):
+    # A length rejection precedes pricing. On all other paths the
+    # wrapper computes every shared price, even before a steps denial.
+    n = max(map(len, sample.readers))
+    words = sample.args[4:]
+    frame = observed.slots[0]
+    slots = frame[meter.arity:len(frame) - int(meter.readers > 1)]
+    expected = [0] * len(slots)
+    if n <= meter.input_limit and len(slots) > 1:
+        if source == CASCADE:
+            widths = cascade_widths(n, words)
+            # Widths decrease, so each adjacent sum dominates every
+            # later pair. The wrapper saves the maxima right to left.
+            peaks = [x+y for x, y in zip(widths, widths[1:])]
+            expected = [*widths, *reversed(peaks), 0]
+        elif source in (TOPK, TOPK_COUNT, WINDOW):
+            expected = [handoff_price(source, n, words[-1])[2], 0]
+        elif source == GATHER_FRAME:
+            expected = [n, 0]
+        else:
+            # Other schedules still require matching Talos and WABT slots.
+            expected = [*slots[:-1], 0]
+    if observed.handoff:
+        expected[0] = observed.handoff[-1]  # first price slot reused for the actual length
+    assert slots == expected, (source, sample.name, slots, expected)
+
+
+def check_access(source, sample, meter, observed, pending):
     entry, *helpers = observed.slots
     lengths = list(map(len, sample.readers))
     stride = 4 * meter.input_limit
@@ -363,12 +391,13 @@ def check_access(sample, meter, observed, pending):
         fn.locals for fn in meter.functions[:len(observed.slots)]]
     if meter.readers > 1:
         assert entry[-1] == max(lengths)
+    if meter.chain:
+        check_prices(source, sample, meter, observed)
     if not sample.status:
         assert not observed.reads and not observed.writes
-        # Only the reader maximum may have been initialized by the gates.
-        stop = len(entry) - int(meter.readers > 1)
         assert entry[:meter.arity] == sample.params
-        assert not any(entry[meter.arity:stop])
+        if not meter.chain:
+            assert not any(entry[meter.arity:len(entry) - int(meter.readers > 1)])
     if meter.chain and sample.status:
         flags, counts = observed.handoff[::2], observed.handoff[1::2]
         assert entry[:meter.arity] == sample.params  # helper writes cannot change the caller
@@ -514,7 +543,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         if snapshot and max(lengths) <= meter.input_limit and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
-        if source in (TOPK_COUNT, WINDOW):
+        if source in (TOPK_COUNT, WINDOW, CASCADE) and lengths in caps:
             request = (lengths[0], tuple(s.args[4:]))
             if request not in quotes:
                 quotes[request] = word_quote(source, file, *request, limit)
@@ -534,7 +563,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
             assert actual.ops == limit, (key, actual.ops, limit)
         observed = replay(code, mem, s.params, s.ack, meter, seed)
         assert observed == external, key
-        check_access(s, meter, observed, pending)
+        check_access(source, s, meter, observed, pending)
         if snapshot:
             stores.append(observed.writes)
         if max(lengths) > meter.input_limit:
@@ -798,8 +827,25 @@ def handoff_price(source, n, count):
     return steps, n + 2*m, m
 
 
+def cascade_widths(n, words):
+    # The fourth argument filters rises. It never bounds a length.
+    widths = []
+    for k, limit in zip((*words[:3], *words[4:]), (512, 384, 256, 160, 512), strict=True):
+        n = min(n, k, limit)
+        widths.append(n)
+    return widths
+
+
 def word_quote(source, file, n, words, uniform):
-    steps, cells, m = handoff_price(source, n, words[-1])
+    if source == CASCADE:
+        widths = cascade_widths(n, words)
+        a, b, _, d, k = widths
+        steps, cells = 22604 + 240*d + k*(11*k + 16), n + a + b
+        m = ",".join(map(str, widths))
+        tighter = k < min(n, 160)
+    else:
+        steps, cells, m = handoff_price(source, n, words[-1])
+        tighter = m < min(n, 512)
     raw = ",".join(map(str, words))
     expect(f"n={n} words=[{raw}] steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={m}",
            invoke("price", source, n, "--words", raw))
@@ -808,14 +854,14 @@ def word_quote(source, file, n, words, uniform):
     assert quote["words"] == list(words)
     assert quote["source"] == dict(steps=steps, cells=cells, frames=1, calls=1)
     assert max(quote["guest"]["denialOps"].values()) <= quote["guest"]["ops"] <= uniform
-    if m < min(n, 512):
+    if tighter:
         assert quote["guest"]["ops"] < uniform
     return quote["source"], quote["guest"]
 
 
 def word_boundaries(row):
     yield from boundaries(row)
-    # Increase just the count. The old grant must now deny before either call.
+    # Increase just the count. The old grant must now deny before the first call.
     args = [*row.args[:-1], row.args[-1]+1]
     yield Case("changed count at old grant", row.readers, args, 0)
 
@@ -844,6 +890,30 @@ def windows(meter):
             yield from word_boundaries(row)
 
 
+def selection(xs, request, origin, bins, dest):
+    """Predict the final two passes, including every pending overwrite."""
+    out = sorted(xs, reverse=True)[:request] if request <= 512 else []
+    if not out:
+        return [], [], [], [], 0
+    floor = out[-1]
+    selected = [floor]*len(out)
+    addrs = [bins + 4*j for j in range(len(out))]
+    reads = list(range(origin, origin + 4*len(xs), 4))*32
+    writes = list(zip(addrs, selected))
+    pos = 0
+    for j, x in enumerate(xs):
+        reads.append(origin + 4*j)
+        if x > floor:
+            reads.append(addrs[pos])
+            writes.append((addrs[pos], x))
+            selected[pos] = x
+            pos += 1
+    for j, x in enumerate(out):
+        reads.extend([addrs[j], *addrs])
+        writes.append((dest + 4*j, x))
+    return out, selected, reads, writes, pos
+
+
 def topk(meter, baseline, source=TOPK):
     data = [8, 3, 9, 4]
     inputs = [(data, 3), ([MASK, 0, 1 << 31, MASK, 1 << 31], 4),
@@ -857,33 +927,10 @@ def topk(meter, baseline, source=TOPK):
             expect(f"steps<={steps} cells<={cells} frames<=1 Calls<=1 intermediate<={m}",
                    invoke("price", TOPK, n))
         valid = request <= 512
-        out = sorted(xs, reverse=True)[:request] if valid else []
-        k = len(out)
-        selected, reads, writes, tees = [], [], [], []
-        if k:
-            # All 32 threshold scans precede any writes. The producer
-            # overwrites the first bins in input order, before sorting.
-            floor = out[-1]
-            selected = [floor]*k
-            first = 4*meter.input_limit
-            addrs = [first + 4*j for j in range(k)]
-            reads = list(range(0, 4*n, 4))*32
-            writes = list(zip(addrs, selected))
-            cursor = meter.functions[1].locals - 1
-            if not baseline:
-                tees = [(cursor-1, j) for j in reversed(range(k))]
-            pos = 0
-            for j, x in enumerate(xs):
-                reads.append(4*j)
-                if x > floor:
-                    tees.append((cursor, pos))
-                    reads.append(addrs[pos])
-                    writes.append((addrs[pos], x))
-                    selected[pos] = x
-                    pos += 1
-            for j, x in enumerate(out):
-                reads.extend([addrs[j], *addrs])
-                writes.append((meter.scratch + 4*j, x))
+        out, selected, reads, writes, updates = selection(xs, request, 0, 4*meter.input_limit, meter.scratch)
+        k, cursor = len(out), meter.functions[1].locals - 1
+        tees = [] if baseline else [(cursor-1, j) for j in reversed(range(k))]
+        tees.extend((cursor, j) for j in range(updates))
         row = Case(f"top {request}", [xs], [steps, cells, 1, 1, request], 4 if valid else 1,
                    out if valid else None, out, reads, tees=tees, writes=writes, intermediate=selected,
                    handoff=[int(valid), k], helper_words=[[request], []] if valid else [[request]])
@@ -892,12 +939,46 @@ def topk(meter, baseline, source=TOPK):
             yield from word_boundaries(row) if source == TOPK_COUNT else boundaries(row)
 
 
+def cascades(meter):
+    low, high = 4*LIMIT, meter.scratch
+    assert len(meter.cuts) == 6 and meter.functions[0].locals == meter.arity + 10
+    rows = list(islice(readings(), 7))
+    rows.append(sensor([MASK, 80000, 1, 2, 0, 45, 17, 0], [MASK, MASK, MASK, 2, MASK, 1]))
+    for i, (data, words, (steps, cells, _), expected) in enumerate(rows):
+        a, b, c, floor, d, request = words
+        recent = data[::-1][:min(512, a)]
+        clean = [min(x, 65535) for x in recent[:min(384, b)] if x != MASK]
+        samples = clean[:min(256, c)]
+        smooth = [(x+y)//2 for x, y in zip(samples, samples[1:])]
+        means = smooth[:min(160, d)]
+        jumps = [x-y for x, y in zip(means, means[1:]) if x > y and x-y >= floor]
+        out, bins, reads, writes, _ = selection(jumps, request, high, low, high)
+        valid = request <= 512
+        assert expected == (out if valid else None)
+        loads = [4*(len(data)-j-1) for j in range(len(recent))]
+        for base, n in [(low, min(len(recent), 384, b)), (high, len(samples)), (low, len(means))]:
+            loads.extend(base + 4*j for j in range(n))
+        stores = (stores_at(low, recent) + stores_at(high, clean) +
+                  stores_at(low, smooth) + stores_at(high, jumps))
+        pairs = [1, len(recent), 1, len(clean), 1, len(smooth), 1, len(jumps), int(valid), len(bins)]
+        params = [[a], [b], [c], [floor, d], [request]]
+        row = Case(f"sensor {i}", [data], [steps, cells, 1, 1, *words], 4 if valid else 1,
+                   expected, out, loads + reads, writes=stores + writes, intermediate=recent,
+                   handoff=pairs, helper_words=params + ([[]] if valid else []))
+        yield row
+        if not i:
+            yield from word_boundaries(row)
+    yield Case("before prices", [[1]*(LIMIT+1)], [MASK]*10, 0)
+
+
 def check_words(folder, baseline):
-    for entry in (TOPK_COUNT, WINDOW):
+    for entry in (TOPK_COUNT, WINDOW, CASCADE):
         built = build(folder, entry, baseline=baseline)
         assert (built.meter.input_limit, built.meter.scratch) == (LIMIT, 8*LIMIT)
-        rows = list(topk(built.meter, baseline, entry) if entry == TOPK_COUNT else windows(built.meter))
-        caps = check(*built, rows, pending=entry == TOPK_COUNT)
+        cases = {TOPK_COUNT: topk(built.meter, baseline, entry),
+                 WINDOW: windows(built.meter), CASCADE: cascades(built.meter)}
+        rows = list(cases[entry])
+        caps = check(*built, rows, pending=entry != WINDOW)
         n = len(rows[0].readers[0])
         words = rows[0].args[4:]
         raw = ",".join(map(str, words))
