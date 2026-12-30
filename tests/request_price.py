@@ -33,13 +33,14 @@ def write(root, name, body):
 
 def append(tmp):
     def client(name, cap):
-        text = APPEND.replace("LIMIT", str(cap))
+        text = APPEND.replace(" upto LIMIT", "" if cap is None else f" upto {cap}")
         lib = write(tmp, name + ".lorlib", text)
         path = write(tmp, name + ".lor", f'use "{lib.name}";\n' + POOL)
         return path, lib
 
     wide, lib = client("wide", 4096)
     tight, other = client("tight", 2)
+    variable, _ = client("variable", None)
     # For every split of at most two input words between dst and src,
     # the two linked procedures have the same reachable widths. Their
     # public contracts still cover different limits on larger inputs.
@@ -51,6 +52,8 @@ def append(tmp):
     assert invoke("check", wide) == invoke("check", tight)
     assert invoke("explore", wide, 0) == invoke("explore", tight, 0)
     expect("steps<=36912 cells<=12300 frames<=2", invoke("portable", wide))
+    expect("steps<=75 cells<=21 frames<=2", invoke("portable", variable))
+    assert invoke("explore", wide, 0) == invoke("explore", variable, 0)
     expect("steps<=40 cells<=12", invoke("relink", wide, lib, other))
     short = invoke("trace", wide, 40, 8, 2)
     expect("reserve 2 -> refused (short by 1)", short)
@@ -61,9 +64,10 @@ def append(tmp):
 
     # A later client may supply a larger input. Shrinking the provider
     # by hand would turn its successful append into an oversized request.
-    for path in (wide, tight):
+    for path in (wide, tight, variable):
         path.write_text(path.read_text().replace("push src 42;", "push src 42; push src 99;"))
     expect("words=[17,7,42,99]", invoke("trace", wide, 1000, 40, 2))
+    assert invoke("trace", wide, 1000, 40, 2) == invoke("trace", variable, 1000, 40, 2)
     refused = invoke("trace", tight, 1000, 40, 2)
     expect("publish length=1 capacity=1 words=[17]", refused)
     assert "reserve " not in refused

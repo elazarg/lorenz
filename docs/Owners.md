@@ -207,6 +207,27 @@ the [checkpoint proof](../Lorenz/Stream/Measured/Checkpoint.lean).
 Including the input, the reservation is `3*n + 10` words. At `n = 4096`
 that is 12,298 words.
 
+Remove the two fixed wire limits to allow a frame up to the allocator's
+32-bit width. The compiled input still has its own `--upto` limit.
+The following commands compare procedure prices and build the larger
+encoder in the same page.
+
+```sh
+cp lib/framing.lorlib "$dir/"
+sed -e 's|../../lib/framing.lorlib|framing.lorlib|' -e 's/ upto 4096//g' \
+  "$src" > "$dir/frame-open.lorlib"
+"$LORENZ" price "$src" frame 3
+"$LORENZ" price "$dir/frame-open.lorlib" frame 3
+"$LORENZ" compile "$dir/frame-open.lorlib" "$dir/open.wasm" --owner frame \
+  --upto 4096 --pages 1 --lengths 3
+```
+
+The public quote at length three falls from 352,429 steps and 24,583
+cells to 397 steps and 32 cells. The input-dependent width `2*s + 2`
+is eight at that length. A failed first attempt takes no space from
+the second. At 4,096 zeroes the new procedure can return 8,194 words,
+where the capped procedure would give back the input.
+
 ## Replace an imported stream
 
 The [second provider](../examples/owners/framing-fast.lorlib) reads the

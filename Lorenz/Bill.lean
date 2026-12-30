@@ -134,24 +134,61 @@ theorem Bill.monotone (b : Bill) {x y : Nat} (le : x ≤ y) :
 theorem Bill.refl (b : Bill) : b.covers b = true := by
   simp [covers, spaceFits, Loan.Bound.fits, Debit.covers_refl, Width.Le.refl]
 
-open Scalar.Parse (Parser pop accept expect amount)
+open Scalar.Parse (Parser accept expect amount)
+
+/-- Inspect the entire prefix so ordinary prices such as 3*n still
+reach the polynomial parser unchanged. -/
+private def widthCharge : Parser Bool := do
+  if let "3" :: "*" :: "w" :: rest ← get then
+    set rest
+    expect "+"
+    return true
+  return false
+
+private def readGrowth (charged : Bool) : Parser (Nat × Width) := do
+  let variableWidth ← accept "w"
+  unless variableWidth == charged do
+    throw "use 'growth w' together with '3*w +' in both steps and cells"
+  unless variableWidth do
+    let fixed ← amount
+    if ← accept "where" then throw "a width declaration requires 'growth w'"
+    return (fixed,.zero)
+  let fixed ← if ← accept "+" then amount else pure 0
+  expect "where"
+  expect "w"
+  expect "="
+  expect "min"
+  expect "("
+  let cap ← amount
+  expect ","
+  let rate ← if ← accept "s" then pure 1 else do
+    let r ← amount
+    expect "*"
+    expect "s"
+    pure r
+  let offset ← if ← accept "+" then amount else pure 0
+  expect ")"
+  return (fixed,.clamp cap rate offset)
 
 def Bill.parse : Parser (Option Bill) := do
   unless ← accept "budget" do return none
   expect "steps"
   expect "s"
   expect "+"
+  let charged ← widthCharge
   let steps ← Loan.Elab.ceiling
   expect "cells"
   expect "2"
   expect "*"
   expect "s"
   expect "+"
+  unless charged == (← widthCharge) do
+    throw "include '3*w +' in both steps and cells"
   let cells ← amount
   expect "frames"
   let frames ← amount
   expect "growth"
-  let growth ← amount
-  return some ⟨growth,⟨steps,⟨cells,0⟩,⟨frames,0⟩⟩,[],.zero⟩
+  let (growth,width) ← readGrowth charged
+  return some ⟨growth,⟨steps,⟨cells,0⟩,⟨frames,0⟩⟩,[],width⟩
 
 end Lorenz.Named

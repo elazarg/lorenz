@@ -614,14 +614,18 @@ private def step (ts : Types) (ps : List Procedure) (build : Build) (xs : Fields
     let p ← pickLoan key xs
     let ⟨rs⟩ ← up (readers.mapM (reader · p.rest))
     let give ← deliver xs dest
-    let (body,slots) ← match limit with
-      | some cap =>
-        let n := streamLimit f rs cap
-        pure (stream f p.rest key rs args n,n)
-      | none => pure (← StreamPrice.inferred f key rs args,0)
     let restore : Code (.pair .word (Packet p.rest)) (layout xs) := .seq (.second p.put) give
-    branches build xs l r (.seq p.take (.seq body
-      (.branch (.seq restore .inl) (.seq p.put .inr)))) slots
+    if let some cap := limit then
+      let slots := streamLimit f rs cap
+      let body := stream f p.rest key rs args slots
+      branches build xs l r (.seq p.take (.seq body
+        (.branch (.seq restore .inl) (.seq p.put .inr)))) slots
+    else
+      let yes ← build xs l
+      let no ← build xs r
+      let other ← no.to yes.ys
+      let op ← StreamPrice.inferred f key rs args (.seq restore yes.code) (.seq p.put other)
+      return ⟨yes.ys, .seq p.take op, yes.ops + no.ops + 1, max yes.growth no.growth⟩
 
 /-- Count the printed tree, stopping before unsharing a large price.
 This limit concerns symbolic size, independently of the numeric bound. -/

@@ -1,4 +1,5 @@
 import Lorenz.Delivery
+import Lorenz.Refund
 import Lorenz.Loan.Crossing
 
 /-!
@@ -68,25 +69,41 @@ private theorem paid (w : Width) (ok : ∀ s, w.eval s = min limit (f.width s))
   simpa only [costOf,Allowance.growAt,growth_eq,Width.eval_zero,Nat.add_zero,Allowance.quote,
     Offer.quote_zero,plan_eq,schedule_quote] using And.intro grow price
 
-/-- Change the portable price of this call while retaining the same
-typed body, publication semantics and source projection. -/
-def block (w : Width) (ok : ∀ s, w.eval s = min limit (f.width s)) :
-    Code (Packet xs) (.sum (.pair .word (Packet xs)) (Packet xs)) :=
-  let body := stream f xs key rs args limit
+private def net : Loan.Bound := ((Loan.Bound.lit args.cost).plus f.work.bill).plus (.lit 3)
+
+variable {k : Kind} (yes : Code (.pair .word (Packet xs)) k) (no : Code (Packet xs) k)
+
+private theorem handled (w : Width) (ok : ∀ s, w.eval s = min limit (f.width s))
+    (e : Providers) :
+    PriceBound (Packet xs).measure k.measure
+      (.seq ((stream f xs key rs args limit).link e) (.branch (yes.link e) (no.link e)))
+      ((allowance f args w).retry yes.portable no.portable (net f args)) := by
+  apply (paid f key rs args limit w ok e).retry (yes.priced e) (no.priced e)
+  rintro ⟨b,v⟩ space n z size refused
+  rw [link_eq] at refused ⊢
+  simp only [net,Loan.Bound.eval_plus,Loan.Bound.eval]
+  exact stream_declined f key rs args b v limit space n size refused
+
+/-- The implementation, path facts and projection come from the ordinary
+branch. Only the pricing proof uses the guaranteed refund on refusal. -/
+private def handle (w : Width) (ok : ∀ s, w.eval s = min limit (f.width s)) :
+    Code (Packet xs) k :=
+  let body := (stream f xs key rs args limit).seq (.branch yes no)
+  let u := (allowance f args w).retry yes.portable no.portable (net f args)
+  let proof := handled f key rs args limit yes no w ok
   { body with
-    portable := allowance f args w
-    priced := paid f key rs args limit w ok
-    stepAnalysis := .summary (u := allowance f args w) (paid f key rs args limit w ok)
-      body.flow body.linked_describes }
+    portable := u
+    priced := proof
+    stepAnalysis := .summary (u := u) proof body.flow body.linked_describes }
 
 /-- A planned width must fit the word passed to the allocator, even when
 the source imposes no smaller limit. -/
 def wordLimit : Nat := 2^32-1
 
-def inferred : Except String (Code (Packet xs) (.sum (.pair .word (Packet xs)) (Packet xs))) :=
+def inferred : Except String (Code (Packet xs) k) :=
   match h : f.output.bill.line with
   | some (rate,offset) =>
-    .ok (block f key rs args wordLimit (.clamp wordLimit rate offset) (by
+    .ok (handle f key rs args wordLimit yes no (.clamp wordLimit rate offset) (by
       intro s
       rw [Width.eval_clamp, Stream.Func.width, Loan.Bound.line_sound h, Nat.mul_comm rate]))
   | none => .error s!"stream '{f.name}' needs an explicit 'upto' for a non-affine output width"

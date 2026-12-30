@@ -59,6 +59,15 @@ the coefficients at a branch. The same rule applies to each loop visit.
 A replacement must fit the original fixed growth, cap, slope and constant
 term. This test can decline some valid pointwise comparisons.
 
+When a stream declines, its input returns intact. The first gate still
+counts toward peak demand. The [refund rule](../Lorenz/Refund.lean)
+lets the refusal branch start with the original size, after paying
+for one planning pass, dispatch and at most two reservation steps.
+For the [frame retry](Owners.md#retry-a-frame-reservation), three passes
+can run across two attempts. Only one output can be retained. The
+[explicit budget syntax](Pool.md#procedure-ceilings) can publish the
+same bound as inference or a looser one.
+
 ## Compose the whole pool
 
 For fixed growth, add it along each sequence, take the larger growth across a

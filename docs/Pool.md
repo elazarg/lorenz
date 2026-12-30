@@ -285,6 +285,20 @@ append, including its work and storage. `price` prints the published ceiling
 and, for small enough bodies, a second estimate for the linked code. See
 [Procedure.billed and replaces_sound](../Lorenz/Provider.lean).
 
+To publish the inferred price of [`appendAll`](../lib/append.lorlib)
+explicitly, put this budget before its `ensures` clauses.
+
+```v
+budget steps s + 3*w + 6*n + 6 cells 2*s + 3*w + 0 frames 2
+    growth w where w = min(4294967295,s)
+```
+
+The line after the comma can be `s` or `R*s + K` for nonnegative
+integers `R` and `K`. The constant term defaults to zero. Use
+`growth w + G` to add a fixed allowance of `G` more slots. Include
+`3*w +` in both prices. The checker verifies both the fixed and
+variable parts against the implementation.
+
 The named frontend accepts 128 live fields, 64 fields per signature list,
 32 nested block levels and 512 commands per block. A counted loop, visit
 or reservation may specify at most 4,096 iterations or slots. The compiler

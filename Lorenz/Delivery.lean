@@ -173,6 +173,50 @@ theorem stream_delivery :
     · simp only [e] at hw
       simp only [ite_eq_right hw]
 
+/-- Refusal pays for one planning pass and dispatch. A failed reservation
+also spends two steps after its refund. Its gate can still require more
+steps up front, but neither refusal touches the packet or occupies cells. -/
+theorem stream_declined (n : Nat) {z : Buffer × Value xs}
+    (size : (Packet xs).measure.size (b,v) ≤ n)
+    (declined : ((stream f xs key rs args limit).code.run sem (b,v) space).1 = .inr z) :
+    let u := ((stream f xs key rs args limit).code.run sem (b,v) space).2
+    z = (b,v) ∧ u.steps.net ≤ (↑(args.cost + f.work.bill.eval n + 3) : Int) ∧ u.cells = .zero := by
+  have delivery := stream_delivery f key rs args b v limit space
+  have no : ¬ CanAppend b limit space (emission f key rs args b v).1.length := by
+    intro ok
+    obtain ⟨out,yes,_⟩ := delivery.1 ok
+    change streamResult f key rs args b v limit space = .inr z at declined
+    rw [declined] at yes
+    contradiction
+  refine ⟨Sum.inr.inj (declined.symm.trans (delivery.2 no)),?_⟩
+  have small : (layout xs).measure.size v ≤ n := Nat.le_trans (Nat.le_add_left ..) size
+  have work : (f.pass (inputs rs v) (arguments xs key args b v)).2.steps.peak ≤
+      f.work.bill.eval n :=
+    (f.work_bounded _ _ n (fun r h => Nat.le_trans (inputs_bound rs v r h) small)).1.1
+  change ((assembled f key rs args limit).run sem (b,v) space).2.steps.net ≤ _ ∧
+    ((assembled f key rs args limit).run sem (b,v) space).2.cells = .zero
+  have hp := plan_run f key rs args b v limit space
+  simp only [assembled,Prog.run,Prog.thenRun]
+  rw [hp]
+  by_cases hw : (emission f key rs args b v).1.length ≤ limit ∧
+      (emission f key rs args b v).1.length < 2^32
+  · have low : space < b.required (emission f key rs args b v).1.length :=
+      Nat.lt_of_not_ge (fun h => no ⟨hw.1,hw.2,h⟩)
+    have refused := (b.refused_iff _ space b).mpr ⟨rfl,low⟩
+    simp only [ite_eq_left hw,attempt,Prog.run,Prog.thenRun,Usage.tick,Demand.remaining,
+      Demand.zero,Int.sub_zero,Int.toNat_natCast,Sum.elim_inl,sem,BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt hw.2,Nat.min_eq_left hw.1,refused,Sum.elim_inr]
+    simp only [Buffer.required] at low
+    split at low
+    · omega
+    · rename_i needs
+      simp [Buffer.reserveUsage,needs,Nat.not_le.mpr low,Usage.invoke,Usage.seq,
+        Usage.zero,Demand.seq,Demand.zero,Demand.ofGate]
+      omega
+  · simp [ite_eq_right hw,Usage.invoke,Usage.seq,Usage.tick,
+      Usage.zero,Demand.seq,Demand.zero,Demand.ofGate]
+    omega
+
 /-- The result selects the delivery arm exactly when the actual output fits. -/
 theorem stream_progress_iff :
     Appended b v (emission f key rs args b v) (streamResult f key rs args b v limit space) ↔

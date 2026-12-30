@@ -142,6 +142,18 @@ def default_frame(tmp):
     text = FRAME.read_text().replace("../../lib/framing.lorlib", "framing.lorlib")
     assert text.count(" upto 4096") == 2
     path.write_text(text.replace(" upto 4096", ""))
+    # A refusal returns the unchanged input. Only one attempt can retain
+    # space, and only that attempt can run a second pass.
+    fast = tmp / "fast.lorlib"
+    copyfile(FRAME.with_name("framing-fast.lorlib"), fast)
+    other = tmp / "frame-fast.lorlib"
+    other.write_text(path.read_text().replace("framing.lorlib", fast.name))
+    invoke("check", other, "--against", path)
+    for n in (0, 1, 2, 3, 4, 4096, MASK):
+        w = min(MASK, 2*n+2)
+        for client, rate, base in ((path, 30, 40), (other, 18, 34)):
+            price = invoke("price", client, "frame", n).splitlines()[0]
+            assert f"steps<={n+rate*(n+w)+base+3*w} cells<={2*n+2+3*w} frames<=2" in price
     return path
 
 
