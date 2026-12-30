@@ -19,7 +19,7 @@ theorem lookupMeasured_denied (h : lookupMeasured image ptr = .ok (none,count)) 
   · exact ⟨by assumption, (Prod.mk.inj (Except.ok.inj h)).2.symm⟩
   split at h
   · contradiction
-  cases read : Read.receipt.run ⟨image,ptr.toNat⟩ with
+  cases read : Read.receipt.run {bytes := image, pos := ptr.toNat} with
   | error => simp [read,bind,Except.bind] at h
   | ok v =>
     simp only [read,bind,Except.bind] at h
@@ -30,7 +30,7 @@ The bound includes everything from the first demand through the last event. -/
 theorem lookupMeasured_span {r : Receipt}
     (h : lookupMeasured image ptr = .ok (some r,count)) :
     image.extract 0 4 = header ∧ 4 ≤ ptr.toNat ∧
-    ∃ stop, Read.receipt.run ⟨image,ptr.toNat⟩ = .ok (r,stop) ∧
+    ∃ stop, Read.receipt.run {bytes := image, pos := ptr.toNat} = .ok (r,stop) ∧
       ptr.toNat ≤ stop.pos ∧ stop.pos ≤ image.size ∧ count = 4 + (stop.pos - ptr.toNat) := by
   unfold lookupMeasured at h
   split at h
@@ -40,7 +40,7 @@ theorem lookupMeasured_span {r : Receipt}
   rename_i good
   simp only [Bool.or_eq_true,bne_iff_ne,decide_eq_true_eq,not_or,Nat.not_lt] at good
   refine ⟨Decidable.byContradiction good.1,good.2,?_⟩
-  cases read : Read.receipt.run ⟨image,ptr.toNat⟩ with
+  cases read : Read.receipt.run {bytes := image, pos := ptr.toNat} with
   | error => simp [read,bind,Except.bind] at h
   | ok v =>
     rcases v with ⟨packet,stop⟩

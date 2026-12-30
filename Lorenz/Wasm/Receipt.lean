@@ -136,7 +136,7 @@ def lookupMeasured (image : ByteArray) (ptr : Word) :
     Except String (Option Receipt × Nat) := do
   if ptr = 0 then return (none,0)
   if image.extract 0 4 != header || ptr.toNat < 4 then throw "invalid receipt pointer or header"
-  let (r,stop) ← Read.receipt.run ⟨image,ptr.toNat⟩
+  let (r,stop) ← Read.receipt.run {bytes := image, pos := ptr.toNat}
   if stop.pos < ptr.toNat || image.size < stop.pos then throw "invalid receipt span"
   return (some r,4 + (stop.pos - ptr.toNat))
 

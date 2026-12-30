@@ -20,9 +20,27 @@ def maxExprDepth : Nat := 512
 
 namespace Read
 
+/-- Kernel reduction walks the remaining list once. The equality ties
+that suffix to the original array even for a cursor supplied by a caller.
+Keep it lazy so the compiled reader below needs no list of bytes. -/
 structure Cursor where
   bytes : ByteArray
   pos : Nat := 0
+  unread : Unit → List UInt8 := fun _ => bytes.data.toList.drop pos
+  agrees : unread () = bytes.data.toList.drop pos := by rfl
+
+private def Cursor.next (r : Cursor) : Cursor where
+  bytes := r.bytes
+  pos := r.pos + 1
+  unread := fun _ => (r.unread ()).drop 1
+  agrees := by rw [r.agrees, List.drop_drop]
+
+private theorem Cursor.next_eq (r : Cursor) :
+    r.next = {bytes := r.bytes, pos := r.pos + 1} := by
+  unfold next
+  congr 1
+  funext u
+  rw [r.agrees, List.drop_drop]
 
 abbrev Parser := StateT Cursor (Except String)
 
@@ -34,10 +52,30 @@ def need (p : Bool) (msg : String) : Parser Unit := do
 
 def byte : Parser UInt8 := do
   let r ← get
+  match (r.unread ()).head? with
+  | none => reject "unexpected end"
+  | some x =>
+    set r.next
+    return x
+
+private def indexed : Parser UInt8 := do
+  let r ← get
   if h : r.pos < r.bytes.size then
-    set {r with pos := r.pos + 1}
+    set ({bytes := r.bytes, pos := r.pos + 1} : Cursor)
     return r.bytes[r.pos]
   reject "unexpected end"
+
+/-- Direct indexing gives the same byte, cursor and error position.
+Use it in compiled code even for large modules with data segments. -/
+@[csimp] private theorem byte_eq_indexed : byte = indexed := by
+  funext r
+  simp only [byte, indexed, bind, StateT.bind, get, getThe, MonadStateOf.get,
+    StateT.get, Except.bind, pure, Except.pure, r.next_eq, r.agrees, List.head?_drop]
+  by_cases h : r.pos < r.bytes.size
+  · have ok : r.pos < r.bytes.data.toList.length := by simpa using h
+    simp only [List.getElem?_eq_getElem ok, Array.getElem_toList, h, dite_true,
+      ByteArray.getElem_eq_getElem_data]
+  · rw [List.getElem?_eq_none (by simpa using Nat.le_of_not_gt h), dite_eq_right h]
 
 def tag (b : UInt8) : Parser Unit := do
   let x ← byte
@@ -49,7 +87,7 @@ def slice (n : Nat) : Parser ByteArray := do
   let r ← get
   let stop := r.pos + n
   need (stop ≤ r.bytes.size) "truncated data"
-  set {r with pos := stop}
+  set ({bytes := r.bytes, pos := stop} : Cursor)
   return r.bytes.extract r.pos stop
 
 /-- The boolean records the sign bit of the last septet. -/
