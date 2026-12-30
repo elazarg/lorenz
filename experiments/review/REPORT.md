@@ -1,6 +1,6 @@
 # Which guarantees survive composition?
 
-Results of the [review plan](PLAN.md) through `dc926f7`. The main design
+Results of the [review plan](PLAN.md) through `4d42c64`. The main design
 change was to separate **the result a client promises** from the account
 of **everything released while producing it**. The main change in deployment
 was to admit inputs the compiler has never seen. A small binary for a
@@ -33,9 +33,11 @@ checked execution. A failed parse may still have written scratch.
 
 [Node and the independent meter](../../tests/plugins.py) agreed on 1,857
 requests per provider. [Talos and WABT](../compiler/talos/README.md)
-replayed 32 calls, including a refusal, an empty publication and a length
-above the limit. The external checks test the correspondence of the model
-to actual WebAssembly. The host can perform a file write. The proof only
+now replay 790 calls across the open programs. The first 32 cover these
+two decoders, including a refusal, an empty publication and a length above
+the limit. Later cases exercise provider swaps, two private helpers,
+counted loops, unequal input lengths and writes to earlier scratch words.
+These checks test the correspondence of the model to actual WebAssembly. The host can perform a file write. The proof only
 prices the guest and counts the attempt.
 
 A second [client](../../examples/plugins/csv-column.lor) selects a CSV
@@ -113,6 +115,41 @@ Three decisions follow from exercising the boundary.
   different costs. A source denial spends no steps, yet its guest executes
   the gate. The [three denial bounds](../../Lorenz/Plugin/Denial.lean)
   depend on which resource runs short first.
+
+## What should the checker know about data?
+
+Three comparisons changed the design. Each holds the task fixed and
+varies what the language or the compiler can express.
+
+* **Pair only the work which is actually paired.** An interleaver can
+  process no more pairs than the shorter input. The same [provider](../../examples/plugins/interleave.lorlib)
+  qualifies at 24,583 steps and 12,289 cells under a common length and
+  at 13 steps and 4,099 cells under a paired price for lengths 1 and
+  4,096. The output bound becomes constant with one length fixed.
+  Both inputs still occupy space in full. The [tighter gate](../traversal/README.md)
+  costs 25 more bytes and ten more guest operations on this request.
+* **Keep alternative loop shapes.** For [four words](../compiler/talos/README.md#counted-loops),
+  a countdown reduced the unpacker's bound from 959 to 774 guest operations
+  while removing 12 bytes. Unrolling the varint encoder reduced its bound
+  from 657 to 549 and added 135 bytes. Keep both candidates until the
+  deployment caps and objective are known. [Unpack](../../Proofs/UnpackBytes.lean)
+  connects the selected bytes to the decoded words for all admitted inputs.
+* **Allow an update where the checker already knows the owner.** A
+  [histogram](../histogram/README.md) with one bin per input position
+  can meet a million guest instructions through 222 keys by rescanning.
+  Requiring that limit at 4,096 keys ruled this approach out. Updating
+  only the pending part of the current output cut the ceiling from
+  335,695,921 to 245,813 at the same 8,192 cells. On 64 keys this doubled
+  stores but eliminated 3,968 loads. No operation reaches the input,
+  earlier committed output or unwritten capacity through the update.
+  The [proof](../../Proofs/HistogramBytes.lean) includes dirty scratch,
+  out-of-range keys and the bound that rules out counter overflow.
+  The [interpreter comparison](../histogram/replay.py) checks first
+  and last bins separately because a reversed list favored the last bin.
+
+The histogram needed no pointer type and no public read access to scratch.
+The remaining question is how much of the existing library can use the
+same private storage without asking authors to rewrite their algorithms.
 
 ## Client evidence
 
@@ -199,6 +236,8 @@ python3 -B "$review/distance.py"
 python3 -B "$review/economy.py"
 python3 -B "$review/pipeline/check.py"
 python3 -B "$review/pipeline/reservations.py"
+python3 -B experiments/histogram/compare.py
+python3 -B experiments/histogram/replay.py
 ```
 
 Pass `--baseline-only --lorenz PATH` to `scope.py` and `publication.py`
