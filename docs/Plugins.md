@@ -402,6 +402,12 @@ and is denied before any access. At 4,096 keys the
 a ceiling of 335,695,921 instructions. Indexed updates need 245,813,
 using the same 8,192 cells. The deployed limit is 8,192 keys.
 
+The [source proof](../Proofs/Histogram.lean) shows that a pass
+costs exactly `13*n + 6` steps, even when some keys miss. The
+[deployment proof](../Proofs/HistogramBytes.lean) checks the 323-byte
+module and shows that every published bin equals the number of
+occurrences of its key. An admitted batch is too short to wrap a counter.
+
 ## Zip or merge two inputs
 
 The [interleaver](../examples/plugins/interleave.lor) reads a pair of

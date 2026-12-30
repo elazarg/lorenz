@@ -83,17 +83,10 @@ theorem execute :
     go {} = expected ∧
       go (Memory.regions deployed.plan [xs.length] (decode xs).1.length) = expected ∧
       bill.toCost.Le (deployed.plan.boundAt [xs.length]) ∧ bill.Fits cap := by
-  have count : deployed.entry.provider.readers.length = 1 := by rw [deployed_entry,signature.2.1]
-  obtain ⟨plain,watched,costs⟩ := deployed.metered [xs] [] steps cells frames calls mem host
-    (by simpa [span,sizes] using len) count.symm
-    (by rw [deployed_entry,signature.2.2]; rfl) (by
-      intro gate i hi
-      rw [layout.2.1] at hi
-      have : i = 0 := by omega
-      subst i
-      rw [deployed_entry] at gate
-      rw [layout.2.2.1]
-      exact loaded ((admitted _ _).mp gate))
+  obtain ⟨plain,watched,costs⟩ := deployed.metered_single xs steps cells frames calls mem host
+    len (by rw [deployed_entry, signature.2.1]) (by rw [deployed_entry, signature.2.2]) (by
+      rw [deployed_entry, admitted]
+      exact loaded)
   rw [deployed_entry] at plain watched
   rw [peak] at watched
   exact ⟨plain,watched,costs⟩

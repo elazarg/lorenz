@@ -101,5 +101,29 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
     mem host len count arity loaded
   exact ⟨plain,watch,r.plan.tally_le_boundAt rs args steps cells frames calls,r.bounded ..⟩
 
+/-- A single-reader deployment needs only an initialized prefix at
+address zero. A denied request can start with completely arbitrary memory. -/
+theorem metered_single (xs : List Word) (steps cells frames calls : Word)
+    (mem : Memory.Words) (host : List Word → Bool)
+    (len : xs.length < 2^32) (count : r.entry.provider.readers.length = 1)
+    (arity : r.entry.provider.params = [])
+    (loaded : r.entry.admitted [xs.length] (allowance steps cells frames) = true →
+      Memory.Contains mem 0 xs) :
+    let used := (r.entry.provider.pass [xs] []).1.sink.high
+    let charge := r.bill [xs] [] steps cells frames calls
+    let expected :=
+      (some (r.entry.run [xs] [] (allowance steps cells frames) calls.toNat host),charge.toCost)
+    let go := fun a => Memory.invokeMeter r.plan bytes mem [BitVec.ofNat 32 xs.length]
+      steps cells frames calls [] host a
+    go {} = expected ∧ go (Memory.regions r.plan [xs.length] used) = expected ∧
+      charge.toCost.Le (r.plan.boundAt [xs.length]) ∧ charge.Fits cap := by
+  refine r.metered [xs] [] steps cells frames calls mem host
+    (by simpa [span,sizes] using len) count.symm (by rw [arity]; rfl) ?_
+  intro gate i hi
+  rw [r.certificate.readers,count] at hi
+  have zero : i = 0 := by omega
+  subst i
+  simpa [Plan.base,r.certificate.dense,Stream.readAt] using loaded gate
+
 end Replay
 end Lorenz.Plugin
