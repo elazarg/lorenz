@@ -13,7 +13,7 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.p
 ```
 
 Only the last command is needed for another replay. Append `--owners-only`
-to replay just the 162 compiled owner calls. The setup script
+to replay just the 294 compiled owner calls. The setup script
 fetches eleven Lean files from [Talos 33d92eb2, 21 November 2026](https://github.com/cajal-technologies/talos/tree/33d92eb2ce0c90786dfc58ee9e590e3c74079024).
 It checks each SHA256 before use and builds the execution slice in the
 scratch directory. For offline setup append `--source PATH` pointing to that
@@ -35,10 +35,14 @@ The harness compiles each [owning procedure](../../../docs/Owners.md)
 with `--owner` and `--upto 257` in both reference and selected modes.
 The [typed evaluator](../../review/owners/Run.lean) runs separately
 against the repository's existing Lean build. Its result determines
-the expected tag, capacity, peak and refund for each resource, and the
-initialized suffix. Each guest ceiling below is attained on the first
-request. Transport grants in the table use a one-word input, one frame
-and one publication credit.
+the expected data, tag, capacity, peak and refund for each resource.
+
+### Appends
+
+The `append-v1` format puts eight receipt words before the initialized
+suffix. Each guest ceiling below is attained on the first request.
+Transport grants in the table use a one-word input, one frame and
+one publication credit.
 
 | Procedure | Calls per build | Transport steps / cells | Guest ops, reference / selected |
 | --- | ---: | ---: | ---: |
@@ -60,12 +64,46 @@ return but zero credits the guest writes the receipt privately and
 returns status 2. A host refusal returns status 3 and spends one credit
 on that same receipt. Acceptance returns status 4.
 
-The ordinary Node loader gets the real input. For each raw replay the
-harness fills all 257 input slots with unrelated words and seeds 16
-scratch words at byte 1,028. Replacing the host prefix `[1]` by
+The ordinary Node loader gets the real input. For raw append replays
+the harness fills all 257 input slots with unrelated words and seeds
+16 scratch words at byte 1,028. Replacing the host prefix `[1]` by
 `[4294967295]` and changing guest memory must preserve every recorded
-machine observation. All eight guests contain zero loads. The raw
+machine observation. All eight append guests contain zero loads. The raw
 Node instance retains previous scratch writes between calls.
+
+### Rewrites
+
+The two [scan procedures](../../review/owners/cases.lorlib) use
+`rewrite-v1`. They publish the entire initialized result followed by
+eight words giving tag, capacity and step, cell and frame peak/refund
+pairs. The [independent model](../../../tests/owner_transform.py)
+checks the evaluator's result and predicts the scratch writes even if
+the procedure runs out of logical resources.
+
+| Procedure | Calls per build | Transport steps / cells at length n | Guest ops, reference / selected |
+| --- | ---: | ---: | ---: |
+| `insort_right` | 41 | `21*n+156` / `2*n+9` | `41*n+341` / `41*n+340` |
+| `encodeFrom` | 25 | `15*n+65` / `2*n+8` | `35*n+165` / `35*n+163` |
+
+Inserting zero into either `[0,1]` or `[1,2]` has the same transport
+grant of 198 steps, 13 cells, one frame and one credit. With seven
+logical cells and two frames, the first insertion takes 44 logical
+steps. The second takes 50 because of an extra exchange. At 44 or 49
+it writes `[0,1,2]` privately, leaves the footer untouched and makes no
+host call. At 50 it publishes and reaches 422 selected guest operations.
+
+At 11 logical steps and six cells the second insertion returns the
+original pair with the right footer `[2,2,11,3,3,0,1,1]`. The resize
+failed. The host can accept this return or refuse it, spending one
+credit either way. With two logical frames, increasing the grant
+from six cells to seven enables the resize and the 11 steps fall short.
+
+Starting from one, `encodeFrom` sends differences `[2,2,4]` for
+`[3,5,9]` and `[4294967295,4294967295,1]` for `[0,4294967295,0]` with
+identical grants. Empty input still needs credit for the footer.
+Both scans read each input word once after admission. Both reach
+their guest bounds on 257 words, then process one word with stale
+input and scratch left behind in the raw Node instance.
 
 ## Frame decoding
 
@@ -574,9 +612,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 1,442 calls check
+## What the 1,574 calls check
 
-The script runs 696 calls on the reference builds and repeats them on
+The script runs 762 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
@@ -610,7 +648,7 @@ and alarms requests also use the supplied word arguments for pricing.
   expose argument values in the trace without changing the guest stack.
   The wrapper's own `local.set` and `i32.eqz` expose both returned words.
 
-Node reuses one instance per binary. Outside the owner cases Talos and
+Node reuses one instance per binary. Except for `append-v1`, Talos and
 WABT stage the same reader prefixes and stale suffixes for admitted calls.
 Denied calls receive their declared lengths with no staged input words.
 
