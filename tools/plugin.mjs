@@ -1,7 +1,9 @@
 // Host for certified Lorenz plugins. Use loadCertified to check submitted
 // bytes, or load for bytes already checked by the caller.
 import { spawnSync } from 'node:child_process'
-import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs'
+import {
+  closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync, writeFileSync
+} from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 // The guest attempted publication and spent a credit without returning
@@ -151,28 +153,72 @@ function preflight(bytes, readers, arity, output) {
   return { limit, scratch, admitted: new WebAssembly.Instance(module).exports.ok }
 }
 
-function fileLength(path) {
+// The checker, admission gates and memory layout all count words. Only
+// the host's file transfers count bytes.
+function fileLength({ path, width }) {
   const info = statSync(path)
   if (!info.isFile()) throw Error('expected a regular plugin input file')
-  return word(info.size)
+  if (info.size % width) throw Error('u32le plugin input byte length must be a multiple of 4')
+  return word(info.size / width)
 }
 
-// Bound both the read and the buffer even if a file grows after stat.
-function stageFile(view, offset, path, length) {
-  const fd = openSync(path, 'r')
+const chunkSize = 65536
+
+// After admission, bound reads by the original size and probe for EOF.
+// WebAssembly memory is little endian. Copy those bytes directly, even
+// when a short read splits a word. Each single byte expands to one i32.
+function stageFile(view, offset, { path, width }, length) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
-    const buffer = Buffer.allocUnsafe(Math.min(length + 1, 65536))
-    let left = length
+    const bytes = length * width
+    const changed = 'plugin input length changed or read was incomplete'
+    const info = fstatSync(fd)
+    if (!info.isFile()) throw Error('expected a regular plugin input file')
+    if (info.size !== bytes) throw Error(changed)
+    const buffer = Buffer.allocUnsafe(Math.min(bytes + 1, chunkSize))
+    let left = bytes
     while (true) {
       const n = readSync(fd, buffer, 0, Math.min(left + 1, buffer.length), null)
-      if (n === 0 && left === 0) return
-      if (n === 0 || n > left) throw Error('plugin input length changed or read was incomplete')
-      for (let i = 0; i < n; i++) view.setUint32(offset + 4 * i, buffer[i], true)
-      offset += 4 * n
+      if (n === 0 && left === 0 && fstatSync(fd).size === bytes) return
+      if (n === 0 || n > left) throw Error(changed)
+      if (width === 4) {
+        new Uint8Array(view.buffer, view.byteOffset + offset, n).set(buffer.subarray(0, n))
+        offset += n
+      } else {
+        for (let i = 0; i < n; i++) view.setUint32(offset + 4 * i, buffer[i], true)
+        offset += 4 * n
+      }
       left -= n
     }
   } finally {
     closeSync(fd)
+  }
+}
+
+// One publication attempts one exclusive create, even for an empty
+// payload. A range error or an I/O failure refuses that same attempt.
+function writePayload(path, width, payload) {
+  if (width === 1 && payload.some(x => x > 255)) return false
+  try {
+    const buffer = Buffer.allocUnsafe(Math.min(payload.length * width, chunkSize))
+    const fd = openSync(path, 'wx')
+    try {
+      let pos = 0
+      while (pos < payload.length) {
+        const count = Math.min(payload.length - pos, buffer.length / width)
+        for (let i = 0; i < count; i++) {
+          if (width === 4) buffer.writeUInt32LE(payload[pos + i], 4 * i)
+          else buffer[i] = payload[pos + i]
+        }
+        writeFileSync(fd, buffer.subarray(0, count * width))
+        pos += count
+      }
+      return true
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return false
   }
 }
 
@@ -326,33 +372,29 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       args.pop()
       if (!check.length) throw Error('expected --certify SOURCE [CAPS]')
     }
-    const files = args[0] === '--bytes'
-    if (files) args.shift()
+    const files = args[0] === '--bytes' || args[0] === '--u32le'
+    const widths = files ? [args.shift() === '--bytes' ? 1 : 4] : []
     const inputs = [args.shift()]
-    while (args[0] === '--reader' || args[0] === '--reader-bytes') {
-      if ((args.shift() === '--reader-bytes') !== files) throw Error('cannot mix byte and CSV readers')
+    while (['--reader', '--reader-bytes', '--reader-u32le'].includes(args[0])) {
+      const flag = args.shift()
+      if ((flag !== '--reader') !== files) throw Error('cannot mix file and CSV readers')
+      if (files) widths.push(flag === '--reader-bytes' ? 1 : 4)
       inputs.push(args.shift())
     }
     if (!path || inputs.some(x => !x) || args.length < 4) {
-      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | --bytes PATH [--reader-bytes PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH] [--certify SOURCE [CAPS]]')
+      throw Error('usage: node tools/plugin.mjs MODULE (CSV [--reader CSV]... | (--bytes|--u32le) PATH [(--reader-bytes|--reader-u32le) PATH]...) STEPS CELLS FRAMES CALLS [WORD ...] [--refuse | --write PATH | --write-u32le PATH] [--certify SOURCE [CAPS]]')
     }
     let publish
     if (args.at(-1) === '--refuse') {
       args.pop()
       publish = () => false
-    } else if (args.at(-2) === '--write') {
-      const [_, destination] = args.splice(-2)
-      publish = payload => {
-        if (payload.some(x => x > 255)) return false
-        try {
-          writeFileSync(destination, Buffer.from(payload), { flag: 'wx' })
-          return true
-        } catch {
-          return false
-        }
-      }
+    } else if (args.at(-2) === '--write' || args.at(-2) === '--write-u32le') {
+      const [flag, destination] = args.splice(-2)
+      const width = flag === '--write' ? 1 : 4
+      publish = payload => writePayload(destination, width, payload)
     }
-    const sources = files ? inputs : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))
+    const sources = files ? inputs.map((path, i) => ({ path, width: widths[i] }))
+      : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))
     const { invoke } = instantiate(readFileSync(path), check && {
       source: check[0], lengths: sources.map(s => files ? fileLength(s) : s.length), options: check.slice(1)
     })

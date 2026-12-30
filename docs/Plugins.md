@@ -274,10 +274,19 @@ Run `lake build Proofs.Payout` and `lake env lean --run tests/Plugin.lean`
 to check the proofs, compare fresh bytes and test that difference.
 
 For `run` and `trace`, supply arrays in signature order with `--reader CSV`
-for each additional input. Use `-` for an empty array. To supply files
-use `--bytes PATH` and then `--reader-bytes PATH` for each additional
-file. Use a single input format per request. The host checks all file
-lengths and budgets before reading any payload.
+for each additional input. Use `-` for an empty array. Each CSV may
+contain up to the larger of 4,096 words and the plugin input limit.
+Use files when a list would exceed your shell's argument limit.
+
+With files, choose `--bytes PATH` or `--u32le PATH` for the first input.
+Each subsequent file can independently use `--reader-bytes PATH` or
+`--reader-u32le PATH`. Keep CSV and file readers in separate requests.
+A byte file supplies one unsigned word per byte. A u32le file supplies
+one word per four bytes, least significant byte first. A partial word
+is a file error. Admission and certification use word counts. The
+host checks every file length and the grant before reading payloads.
+Keep the files stable throughout a request. A size check cannot detect
+every concurrent edit.
 
 ## Pass a decoded batch directly to a validator
 
@@ -407,6 +416,25 @@ costs exactly `13*n + 6` steps, even when some keys miss. The
 [deployment proof](../Proofs/HistogramBytes.lean) checks the 323-byte
 module and shows that every published bin equals the number of
 occurrences of its key. An admitted batch is too short to wrap a counter.
+
+### Save counts larger than 255
+
+A bin count can exceed one byte. `--write-u32le` saves every unsigned
+word without narrowing. Here 300 zero keys produce a first bin of 300,
+whose four bytes in hexadecimal are `2c 01 00 00`.
+
+```sh
+python3 -c 'import sys; sys.stdout.buffer.write(bytes(4*300))' > "$dir/keys"
+"$l" trace "$hist" --wasm "$dir/hist.wasm" --u32le "$dir/keys" 3910 600 1 1
+LORENZ="$l" node tools/plugin.mjs "$dir/hist.wasm" --u32le "$dir/keys" 3910 600 1 1 \
+  --write-u32le "$dir/counts" --certify "$hist" --pages 1
+od -An -tx1 -N4 "$dir/counts"
+```
+
+The Node host creates a new file. An existing destination refuses
+the publication and consumes the call credit. `--write` continues
+to accept only byte values. Both output modes keep the full payload
+in the JSON receipt. A failed write can leave a partial file.
 
 ## Zip or merge two inputs
 
@@ -833,11 +861,13 @@ each back edge and exit test actually reached and proves agreement with `trace`.
 The correspondence between that model and a real
 Wasm implementation is tested separately. Run
 `python3 -B tests/plugins.py`, `python3 -B tests/plugin_readers.py`
-and `python3 -B tests/plugin_update.py`
+`python3 -B tests/plugin_update.py`
+and `python3 -B tests/plugin_files.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
-checks both decoders, all four framed payout combinations, nested
-indexed reads and counted loops.
+checks 790 requests, including both decoders, all four framed payout
+combinations, nested indexed reads, counted loops and updates to
+pending output.
 The external interpreters agree on final locals, ordered memory accesses
 and path costs. They share WABT's disassembly step. Node runs the original
 binaries and also checks the entire memory page after each framed payout.

@@ -155,59 +155,145 @@ private def denied (trace : Option Build) (ns : List Nat) (q : Request) : Except
   let (some false,m) := Memory.gateMeter p.gate env | throw "source and guest admission gates disagree"
   return details first .zero m
 
+inductive FileFormat where
+  | bytes
+  | u32le
+
+namespace FileFormat
+
+def flag : String → Option FileFormat
+  | "--bytes" => some .bytes
+  | "--u32le" => some .u32le
+  | _ => none
+
+private def reader : String → Option FileFormat
+  | "--reader-bytes" => some .bytes
+  | "--reader-u32le" => some .u32le
+  | _ => none
+
+def width : FileFormat → Nat
+  | .bytes => 1
+  | .u32le => 4
+
+private def little (a b c d : UInt8) : Word :=
+  BitVec.ofNat 32 (a.toNat + 256*(b.toNat + 256*(c.toNat + 256*d.toNat)))
+
+private theorem little_toNat (a b c d : UInt8) :
+    (little a b c d).toNat = a.toNat + 256*b.toNat + 65536*c.toNat + 16777216*d.toNat := by
+  have := a.toNat_lt
+  have := b.toNat_lt
+  have := c.toNat_lt
+  have := d.toNat_lt
+  rw [little, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- Read a chunk of complete words directly from its bytes. -/
+def decode (f : FileFormat) (data : ByteArray) : List Word :=
+  match f with
+  | .bytes => List.ofFn fun i : Fin data.size => BitVec.ofNat 32 data[i.val].toNat
+  | .u32le => List.ofFn fun i : Fin (data.size / 4) =>
+    little (data[4*i.val]'(by omega)) (data[4*i.val+1]'(by omega))
+      (data[4*i.val+2]'(by omega)) (data[4*i.val+3]'(by omega))
+
+@[simp] theorem length_decode (f : FileFormat) (data : ByteArray) :
+    (f.decode data).length = data.size / f.width := by cases f <;> simp [decode, width]
+
+theorem decode_u32le (data : ByteArray) (i : Nat) (h : i < data.size / 4) :
+    ((u32le.decode data)[i]'(by simpa [width] using h)).toNat =
+      (data[4*i]'(by omega)).toNat + 256*(data[4*i+1]'(by omega)).toNat +
+      65536*(data[4*i+2]'(by omega)).toNat + 16777216*(data[4*i+3]'(by omega)).toNat := by
+  simp only [decode, List.getElem_ofFn, little_toNat]
+
+end FileFormat
+
 /-- The ABI fixes the number and order of arrays. Require an explicit
 marker for each additional one so lengths and grants cannot trade places. -/
-private def inputs (e : Host) (first flag : String) (options : List String)
-    (caps : Option Store.Spending) : Except String (List String × Request) := do
+private def inputs {α : Type} (e : Host) (first : α) (expected : String)
+    (reader : String → String → Option α) (options : List String)
+    (caps : Option Store.Spending) : Except String (List α × Request) := do
   let mut raw := [first]
   let mut rest := options
   for _ in [1:e.readers] do
-    let marker :: value :: more := rest | throw s!"expected {flag} for each additional input"
-    unless marker == flag do throw s!"expected {flag} for each additional input"
-    raw := value :: raw
+    let msg := s!"expected {expected} for each additional input"
+    let marker :: value :: more := rest | throw msg
+    let some next := reader marker value | throw msg
+    raw := next :: raw
     rest := more
-  if rest.contains "--reader" || rest.contains "--reader-bytes" then
-    throw s!"expected {e.readers} input arrays of the same format"
+  if rest.any (fun s => s == "--reader" || (FileFormat.reader s).isSome) then
+    throw s!"expected {e.readers} input arrays"
   return (raw.reverse, ← request e rest caps)
 
-/-- Check all file sizes and the complete budget before reading the first
-payload. A changed file size invalidates the admission decision. -/
-private def files (e : Host) (trace : Option Build) (paths : List String) (q : Request) :
-    IO (Except String String) := do
+private structure InputFile where
+  path : System.FilePath
+  format : FileFormat
+  stat : IO.FS.Metadata
+
+private def InputFile.length (f : InputFile) := f.stat.byteSize.toNat / f.format.width
+
+private def InputFile.unchanged (f : InputFile) : IO Bool := do
+  let now ← f.path.metadata
+  return now.type == .file && now.byteSize == f.stat.byteSize && now.modified == f.stat.modified
+
+/-- The chunk size is a multiple of both word widths. Read the declared
+bytes, check for growth, then join the decoded chunks in linear time. -/
+private def InputFile.read (f : InputFile) : IO (Option (List Word)) := do
+  -- Earlier readers may take time to stage. Recheck this path before opening it.
+  unless ← f.unchanged do return none
+  IO.FS.withFile f.path .read fun h => do
+    let size := f.stat.byteSize.toNat
+    let block := 65536
+    let mut chunks := []
+    for pos in [:size:block] do
+      let n := min (size - pos) block
+      let data ← h.read n.toUSize
+      if data.size != n then return none
+      chunks := f.format.decode data :: chunks
+    if (← h.read 1).size != 0 then return none
+    unless ← f.unchanged do return none
+    return some (chunks.foldl (fun out xs => xs ++ out) [])
+
+/-- Check every file and the complete budget in words before reading
+any payload. One incomplete word invalidates even a denied request. -/
+private def files (e : Host) (trace : Option Build)
+    (paths : List (System.FilePath × FileFormat)) (q : Request) : IO (Except String String) := do
   let mut files := []
-  for name in paths do
-    let path := System.FilePath.mk name
+  for (path,format) in paths do
     try
       let stat ← path.metadata
       if stat.type != .file then return .error "expected a regular plugin input file"
-      let n := stat.byteSize.toNat
-      if n ≥ 2^32 then return .error "plugin input length must fit in 32 bits"
-      files := (path,n) :: files
+      if stat.byteSize.toNat % format.width != 0 then
+        return .error "u32le plugin input byte length must be a multiple of 4"
+      let f : InputFile := ⟨path,format,stat⟩
+      if f.length ≥ 2^32 then return .error "plugin input length must fit in 32 bits"
+      files := f :: files
     catch _ => return .error s!"cannot read plugin input '{path}'"
   files := files.reverse
-  let ns := files.map Prod.snd
+  let ns := files.map InputFile.length
   unless e.admitted ns (allowance q.steps q.cells q.frames) do
     return denied trace ns q
   let mut rs := []
-  for (path,n) in files do
+  for f in files do
     try
-      let data ← IO.FS.withFile path .read fun h => h.read (n+1).toUSize
-      if data.size != n then return .error "plugin input length changed or read was incomplete"
-      rs := (data.data.toList.map fun x => BitVec.ofNat 32 x.toNat) :: rs
-    catch _ => return .error s!"cannot read plugin input '{path}'"
+      let some words ← f.read | return .error "plugin input length changed or read was incomplete"
+      rs := words :: rs
+    catch _ => return .error s!"cannot read plugin input '{f.path}'"
   return simulate e trace rs.reverse q
 
 def fileAny (client : Entry ⊕ Chain) (trace : Bool) (first : System.FilePath) (args : List String)
-    (caps : Option Store.Spending) (input : Option ByteArray := none) : IO (Except String String) :=
+    (caps : Option Store.Spending) (input : Option ByteArray := none) (format : FileFormat := .bytes) :
+    IO (Except String String) :=
   let e := host client
-  match inputs e first.toString "--reader-bytes" args caps, tracePlan client trace input with
+  let parse := fun flag path => (FileFormat.reader flag).map (System.FilePath.mk path, ·)
+  let paths := inputs e (first,format) "--reader-bytes or --reader-u32le" parse args caps
+  match paths, tracePlan client trace input with
   | .error msg, _ | _, .error msg => pure (.error msg)
-  | .ok (paths,q), .ok plan => files e plan paths q
+  | .ok (raw,q), .ok plan => files e plan raw q
 
 /-- Single-stream callers can keep supplying a parsed entry. -/
 def file (e : Entry) (trace : Bool) (first : System.FilePath) (args : List String)
-    (caps : Option Store.Spending) (input : Option ByteArray := none) : IO (Except String String) :=
-  fileAny (.inl e) trace first args caps input
+    (caps : Option Store.Spending) (input : Option ByteArray := none) (format : FileFormat := .bytes) :
+    IO (Except String String) :=
+  fileAny (.inl e) trace first args caps input format
 
 private def quoteAt (e : Host) (ns : List Nat) : Except String String := do
   unless ns.length == e.readers do
@@ -222,8 +308,9 @@ def source (root : Modules.Project) (mode : String) (args : List String)
   let client ← parseAny root
   let e := host client
   if mode == "run" || mode == "trace" then
-    let csv :: rest := args | throw "expected INPUT_CSV or --bytes FILE"
-    let (raw,q) ← inputs e csv "--reader" rest caps
+    let csv :: rest := args | throw "expected INPUT_CSV, --bytes FILE or --u32le FILE"
+    let parse := fun flag text => if flag == "--reader" then some text else none
+    let (raw,q) ← inputs e csv "--reader" parse rest caps
     -- Preserve short over-limit examples for tracing denial. A larger
     -- deployment can exercise its entire input range from the CLI.
     let rs ← raw.mapM fun item => return (← CLI.parseArrayUpTo (max 4096 e.limit) item).data

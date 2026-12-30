@@ -32,9 +32,9 @@ private def usage : String := String.intercalate "\n" [
   "lorenz trace FILE [STEPS CELLS FRAMES]     show reservations, quota transfers and drops",
   "lorenz run FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   run a plugin",
   "lorenz trace FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   include work and Wasm costs",
-  "For plugin run and trace, replace CSV with --bytes PATH to supply a byte file.",
+  "For plugin run and trace, replace CSV with --bytes PATH or --u32le PATH (little-endian words).",
   "For trace, put --wasm MODULE before the plugin inputs to meter those checked bytes.",
-  "Use --reader CSV or --reader-bytes PATH for each additional input.",
+  "Use --reader CSV for additional CSVs. For files, mix --reader-bytes PATH and --reader-u32le PATH.",
   "For two streams, give readers and words in stage order. Omit the second stream's first reader.",
   "lorenz price FILE N [N ...]                quote a plugin at the given input lengths",
   "lorenz verify FILE STEPS MIN_CELLS FRAMES [FIRST_PREFIX_CSV]",
@@ -646,14 +646,15 @@ private def sourceCommand (mode path : String) (args : List String) (limits : Li
       | .error msg => return .error msg
       | .ok bytes => pure (rest,some bytes)
     | _ => pure (args,none)
-  if let "--bytes" :: more := rest then
-    unless mode == "run" || mode == "trace" do return .error "--bytes input requires run or trace"
-    let file :: options := more | return .error "expected --bytes PATH"
-    let need := Except.error "--bytes input requires a plugin"
-    match ← withProvider path swap (fun _ => need)
-        (fun root => if root.tail.head? == some "plugin" then Plugin.parseAny root else need) with
-    | .error msg => return .error msg
-    | .ok e => return ← Plugin.Command.fileAny e (mode == "trace") file options limits bytes
+  if let flag :: more := rest then
+    if let some format := Plugin.Command.FileFormat.flag flag then
+      unless mode == "run" || mode == "trace" do return .error s!"{flag} input requires run or trace"
+      let file :: options := more | return .error s!"expected {flag} PATH"
+      let need := Except.error s!"{flag} input requires a plugin"
+      match ← withProvider path swap (fun _ => need)
+          (fun root => if root.tail.head? == some "plugin" then Plugin.parseAny root else need) with
+      | .error msg => return .error msg
+      | .ok e => return ← Plugin.Command.fileAny e (mode == "trace") file options limits bytes format
   if bytes.isSome then
     let need := Except.error "--wasm requires a plugin"
     return ← withProvider path swap (fun _ => need) fun root =>
