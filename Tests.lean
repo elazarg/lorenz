@@ -50,7 +50,7 @@ def main : IO Unit := do
     let report ← IO.Process.output {cmd := "lean", args := #[s!"examples/{file}.lean"]}
     unless report.exitCode == 0 do
       throw (IO.userError s!"{file} example failed\n{report.stdout}{report.stderr}")
-  for file in ["Gates", "Cut", "Timing", "Plugin", "Wasm", "Affine", "Algebra", "CompilerProof", "GpuModel", "GpuElf", "GpuNative", "GpuProof", "Scalar", "Loan", "Search", "Stream", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
+  for file in ["Gates", "Cut", "Timing", "Plugin", "Wasm", "Affine", "Algebra", "CompilerProof", "GpuModel", "GpuElf", "GpuNative", "GpuProof", "Scalar", "Loan", "Transition", "Search", "Stream", "Meter", "Amounts", "Measures", "Modules", "Replace", "Imports", "Proof"] do
     let result ← IO.Process.output {cmd := "lean", args := #["--run", s!"tests/{file}.lean"]}
     IO.print result.stdout
     IO.eprint result.stderr
@@ -61,6 +61,7 @@ def main : IO Unit := do
       "plugin_csv.py", "plugin_records.py", "plugin_width.py", "plugin_readers.py", "plugin_lookup.py",
       "plugin_search.py", "plugin_chain.py", "plugin_quote.py", "plugin_accept.py", "plugin_traversal.py",
       "plugin_repeat.py", "plugin_update.py", "plugin_files.py", "plugin_delta.py", "plugin_topk.py", "plugin_cap.py",
+      "plugin_same.py",
       "branches.py", "iteration.py", "stock.py", "scalar_review.py", "loan_review.py", "quote_review.py", "review.py", "project_review.py", "laws.py", "comptime.py", "gpu.py", "wasm.py", "wasm_limits.py", "deployment.py", "receipt_budget.py", "feedback.py"] do
     let result ← IO.Process.output {cmd := "python3", args := #["-B", s!"tests/{file}"]}
     IO.print result.stdout

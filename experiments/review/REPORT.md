@@ -181,6 +181,29 @@ The [control](../topk/README.md#pricing-only-real-samples) pins the
 old budget and recovers the old bytes. A full-size request pays 16
 more guest instructions to compute the new gate.
 
+## Is a compatible replacement interchangeable?
+
+Take the [delta round trip](../../examples/plugins/delta-roundtrip.lor)
+and change the decoder's state update to `set previous = previous;`.
+The provider still exports the same four operations and passes the
+price and relinking checks. With `[1,8,4]` and both initial samples
+set to 2, the original sends `[1,8,4]` and the replacement sends
+`[1,9,4294967294]`. Both calls cost 72 steps, nine cells and one credit.
+
+Replay all arrays of length zero through four over `{0,1,8,4294967295}`,
+with a common initial sample from that set. The [test](../../tests/plugin_same.py)
+finds zero differences among the 20 shortest calls and 1,296 among
+the other 1,344. It also checks a positive control with renamed slots
+and the two additions reversed. The compiled bytes differ, and all
+1,364 responses match.
+
+The [optional check](../../docs/Plugins.md#require-identical-behavior-on-every-input)
+proves the positive control for all inputs, even with unequal seeds,
+and refuses to certify the stale state. It compares the next state as
+well as the emitted word. Clients can still buy a cheaper gate or
+deliberately change a policy with ordinary replacement. Each accepted
+build needs its own target certificate.
+
 ## Client evidence
 
 The same 28 named pools and imports from `68d08a0` went through both
@@ -270,6 +293,7 @@ python3 -B experiments/histogram/compare.py
 python3 -B experiments/histogram/replay.py
 python3 -B experiments/topk/study.py
 python3 -B experiments/topk/bounds.py
+python3 -B tests/plugin_same.py
 ```
 
 Pass `--baseline-only --lorenz PATH` to `scope.py` and `publication.py`

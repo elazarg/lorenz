@@ -117,9 +117,12 @@ theorem stream_apply (e : Edit) (rs : Stream.Readers) (f : Stream.Frame) (k : Na
     · exact ha f _
     · exact hb f _
 
-def step (e : Edit) (key : String) (env : Env) (x : Word) : Word × Env :=
+def stepBy (e : Edit) (key : String) (result : Expr) (env : Env) (x : Word) : Word × Env :=
   let next := e.apply (put env key x)
-  (next key,next)
+  (result.eval next,next)
+
+/-- A loan writes back the last value of the loop variable. -/
+def step (e : Edit) (key : String) := e.stepBy key (.var key)
 
 theorem visit (e : Edit) (key : String) :
     Each.Visit key e.loan (e.step key) Eq := by
@@ -129,19 +132,19 @@ theorem visit (e : Edit) (key : String) :
   rw [loan_put] at v
   exact ⟨a,b,c,d,congrFun v key,v⟩
 
-def send (e : Edit) (key : String) : Stream.Block :=
-  .seq e.stream (.step (.emit (.var key)))
+def send (e : Edit) (result : Expr) : Stream.Block :=
+  .seq e.stream (.step (.emit result))
 
-def pass (e : Edit) (key : String) := Stream.Block.scan (.each 0 key) (e.send key)
+def pass (e : Edit) (key : String) := Stream.Block.scan (.each 0 key) (e.send (.var key))
 
-private def collect (e : Edit) (key : String) (r : Env × List Word) (x : Word) :
+private def collect (e : Edit) (key : String) (result : Expr) (r : Env × List Word) (x : Word) :
     Env × List Word :=
-  let (w,t) := e.step key r.1 x
+  let (w,t) := e.stepBy key result r.1 x
   (t, w :: r.2)
 
-private theorem collect_eq (e : Edit) (key : String) (xs : List Word) (env : Env) (out : List Word) :
-    (xs.foldl (e.collect key) (env,out)).2.reverse =
-    out.reverse ++ Each.scan (e.step key) env xs := by
+private theorem collect_eq (e : Edit) (key : String) (result : Expr) (xs : List Word) (env : Env) (out : List Word) :
+    (xs.foldl (e.collect key result) (env,out)).2.reverse =
+    out.reverse ++ Each.scan (e.stepBy key result) env xs := by
   induction xs generalizing env out with
   | nil => simp [Each.scan]
   | cons x xs ih =>
@@ -149,24 +152,29 @@ private theorem collect_eq (e : Edit) (key : String) (xs : List Word) (env : Env
     rw [ih]
     simp
 
-private theorem transition (e : Edit) (key : String) (rs : Stream.Readers) :
-    Stream.Fold.Implements rs key (e.send key) Prod.mk (e.collect key) := by
+private theorem transition (e : Edit) (key : String) (result : Expr) (rs : Stream.Readers) :
+    Stream.Fold.Implements rs key (e.send result) Prod.mk (e.collect key result) := by
   intro f x k
   obtain ⟨v,o,c⟩ := e.stream_apply rs (f.write key x) k
   rw [frame_put] at v
   simp only [send, Stream.Block.code, noBreak, Stream.guardRunning, Bool.false_eq_true,
     ite_false, Prog.run, Prog.thenRun, Stream.sem, Stream.Act.apply, Stream.Fold.observe,
     Stream.Fold.output_push, Stream.Fold.env_mk, v,o,c,Stream.Fold.output_write,
-    Stream.Fold.cursors_write,collect,step]
-  exact ⟨rfl,trivial⟩
+    Stream.Fold.cursors_write,collect,stepBy]
+  exact ⟨trivial,trivial⟩
+
+theorem runBy (e : Edit) (key : String) (result : Expr) (xs : List Word) (f : Stream.Frame) (k : Nat) :
+    (((Stream.Block.scan (.each 0 key) (e.send result)).code [xs]).run Stream.sem f k).1.output.reverse =
+      f.output.reverse ++ Each.scan (e.stepBy key result) f.env xs := by
+  have eq := Stream.Fold.scanned (e.transition key result [xs])
+    (by simp [send,Stream.Block.exits,noBreak]) 0 f k
+  exact (congrArg (fun p : Env × List Word => p.2.reverse) eq).trans
+    (e.collect_eq key result xs f.env f.output)
 
 theorem run (e : Edit) (key : String) (xs : List Word) (f : Stream.Frame) (k : Nat) :
     (((e.pass key).code [xs]).run Stream.sem f k).1.output.reverse =
-      f.output.reverse ++ Each.scan (e.step key) f.env xs := by
-  have eq := Stream.Fold.scanned (e.transition key [xs])
-    (by simp [send,Stream.Block.exits,noBreak]) 0 f k
-  exact (congrArg (fun p : Env × List Word => p.2.reverse) eq).trans
-    (e.collect_eq key xs f.env f.output)
+      f.output.reverse ++ Each.scan (e.step key) f.env xs :=
+  e.runBy key (.var key) xs f k
 
 theorem work (e : Edit) (n : Nat) :
     (e.stream.bound true).eval n = e.loan.bound.eval n := by

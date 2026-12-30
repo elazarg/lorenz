@@ -353,6 +353,10 @@ can require exact consumption or an inclusive range, even with no array drops.
 Without a header,
 relinking checks elaboration and reports the new inferred budget.
 
+For a plugin with one forward scan per stage, [`--same`](Plugins.md#require-identical-behavior-on-every-input)
+can also require a proof of unchanged denial and publication for
+all input words. Ordinary replacement permits a change in payload.
+
 Relinking redirects every import of the old canonical path before
 elaborating the replacement graph. Shared files have one binding
 regardless of import order. A replacement which depends directly or

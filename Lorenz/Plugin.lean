@@ -3,6 +3,8 @@ import Lorenz.Plugin.Publication
 import Lorenz.Plugin.MemoryMeter
 import Lorenz.Plugin.Locals
 import Lorenz.Plugin.Relink
+import Lorenz.Plugin.Compare
+import Lorenz.Plugin.Substitution
 import Lorenz.Plugin.Search
 import Lorenz.Plugin.Chain.Relink
 import Lorenz.Plugin.Chain.Replay

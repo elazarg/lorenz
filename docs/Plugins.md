@@ -866,6 +866,54 @@ Run `lake build Proofs.Receive` to check the proof and
 `lake env lean --run tests/Plugin.lean` to compare fresh compiler output
 with the checked bytes.
 
+### Require identical behavior on every input
+
+Use `relink CLIENT OLD NEW --same` when the client needs both admission
+and publication to stay the same. For example, commute both sums in
+the [codec library](../lib/codec.lorlib) and rename its state variable.
+Compile, certify and run the original two-stage client.
+
+```sh
+both=examples/plugins/delta-roundtrip.lor
+codec=lib/codec.lorlib
+other="$dir/reordered.lorlib"
+sed -e 's/previous + sample/sample + previous/' \
+    -e 's/previous + delta/delta + previous/' \
+    -e 's/previous/last/g' "$codec" > "$other"
+"$l" relink "$both" "$codec" "$other" --same
+"$l" compile "$both" "$dir/same.wasm" --replace "$codec" "$other" --same
+"$l" certify "$both" "$dir/same.wasm" --replace "$codec" "$other" --same
+LORENZ="$l" node tools/plugin.mjs "$dir/same.wasm" 1,8,4 72 9 1 1 2 2 \
+  --certify "$both" --replace "$codec" "$other" --same
+```
+
+Expect `[1,8,4]` and one credit spent. One `--same` requires a proof
+for **each** `--replace`, in order. It compares admission in both
+directions. A cheaper provider may need the client to pin its original
+budget. The [agreement proof](../Lorenz/Plugin/Agreement.lean) then
+covers every input of the declared arity, budget, credit count and host
+reply. A denial, an invalid result and an offer of an empty list remain
+distinct. [Separate compilation](../Lorenz/Plugin/Substitution.lean)
+preserves status and attempted payload. Each build has its own guest
+costs, scratch contents and target limits.
+
+The [visit checker](../Lorenz/Loan/Transition.lean) handles one forward
+scan per stage with register assignments, word tests and one final
+emission per visit. The stage must finish with a literal validity word,
+as a loan does with `accept 1`. Corresponding word arguments and reader
+lengths start equal. The checked word solver proves equality of the
+emission and of every carried register after one visit. Induction
+extends the proof to the entire input. Temporaries must be assigned
+before use on all paths. Unsupported shapes, exhausted analysis limits
+and unproved equalities all stop `--same`. Failure alone does not show
+that the providers disagree.
+
+For a concrete failure, replace `set previous = delta;` in the decoder
+with `set previous = previous;`. Every empty and one-word test still
+agrees. [The regression](../tests/plugin_same.py) finds 1,296 different
+results in 1,364 short round trips. Both providers have the same price.
+The checker cannot establish equal state for the next visit.
+
 ## Boundary and current limits
 
 All parameters and results use unsigned 32-bit words. One reader
@@ -959,7 +1007,8 @@ Wasm implementation is tested separately. Run
 `python3 -B tests/plugin_files.py`
 `python3 -B tests/plugin_delta.py`
 `python3 -B tests/plugin_topk.py`
-and `python3 -B tests/plugin_cap.py`
+`python3 -B tests/plugin_cap.py`
+and `python3 -B tests/plugin_same.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
 checks 838 requests including both decoders, all four framed payout
