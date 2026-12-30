@@ -2,7 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from source import expect, invoke
+from source import ROOT, expect, invoke
 
 
 SOURCE = """fn bump(word x) returns word budget steps 11 { return x + 1; }
@@ -25,6 +25,14 @@ stream copy(mut array dst, array src) budget steps 3*n + 1 + n*n width n + 3 {
   for item in src { emit dst item; }
 }
 stream silent(mut array dst) steps infer {}
+stream choose(mut array dst, array a, array b, word side)
+    budget steps 6*n + bits(n) + 5 width n {
+  if side { for x in a { emit dst x; } }
+  else { for y in b { emit dst y; } }
+}
+stream mixed(mut array dst, array a, array b) budget steps 3*len(a) + 1 width n {
+  for x in a { emit dst x; }
+}
 proc own(array a) budget steps s + n*n + 4 cells 2*s + 3 frames 2 growth 2 {}
 proc pass(array a) {}
 proc layered(array a) budget steps s + n*bits(n)*bits(n) + 2 cells 2*s + 3 frames 1 growth 3 {}
@@ -86,10 +94,66 @@ def bounds(path):
     expect("steps<=s+q(s+3) growth=Theta(s*bits(s)^2) s=4 value=69", show("layered", "--at", 4))
 
 
+def streams(path):
+    examples = ROOT / "examples/plugins"
+    gather = examples / "gather.lor"
+    table = invoke("growth", gather, "gatherValid", "--fixed", "table", 4096, "--at", 4)
+    keys = invoke("growth", gather, "gatherValid", "--fixed", "indexes", 4, "--at", 4096)
+    empty = invoke("growth", gather, "gatherValid", "--fixed", "indexes", 0, "--at", 4096)
+    expect("n bounds unfixed reader lengths, fixed=[table=4096]", table)
+    for label in ["public", "expanded"]:
+        expect(f"{label} pass_steps<=6*n+7 growth=Theta(n) n=4 value=31", table)
+        expect(f"{label} width<=n growth=Theta(n) n=4 value=4", table)
+        expect(f"{label} pass_steps<=31 growth=Theta(1) n=4096 value=31", keys)
+        expect(f"{label} width<=4 growth=Theta(1) n=4096 value=4", keys)
+        expect(f"{label} pass_steps<=7 growth=Theta(1) n=4096 value=7", empty)
+        expect(f"{label} width<=0 growth=zero n=4096 value=0", empty)
+
+    # The batch is the outer scan. Pinning it leaves only a linear policy scan.
+    payout = examples / "payout.lor"
+    batch = invoke("growth", payout, "payout", "--fixed", "batch", 4, "--at", 10)
+    expect("public pass_steps<=40*n+511 growth=Theta(n) n=10 value=911", batch)
+    expect("expanded pass_steps<=(10*n+121)*4+27 growth=Theta(n) n=10 value=911", batch)
+    expect("public width<=4 growth=Theta(1) n=10 value=4", batch)
+    policy = invoke("growth", payout, "payout", "--fixed", "policy", 10, "--at", 4)
+    expect("public pass_steps<=21*n*n+137*n+27 growth=Theta(n^2) n=4 value=911", policy)
+    both = invoke("growth", payout, "payout", "--fixed", "batch", 4, "--fixed", "policy", 10)
+    expect("public pass_steps<=911 growth=Theta(1)", both)
+    expect("expanded pass_steps<=911 growth=Theta(1)", both)
+    zero = invoke("growth", payout, "payout", "--fixed", "batch", 0, "--at", 100)
+    for label in ["public", "expanded"]:
+        expect(f"{label} pass_steps<=27 growth=Theta(1) n=100 value=27", zero)
+        expect(f"{label} width<=0 growth=zero n=100 value=0", zero)
+
+    # Common prices use the longest input. The two branches are alternatives.
+    choose = invoke("growth", path, "choose", "--fixed", "a", 8, "--at", 2)
+    expect("public pass_steps<=6*max(n,8)+max(bits(n),4)+5 growth=Theta(n) n=2 value=57", choose)
+    expect("expanded width<=max(8,n) growth=Theta(n) n=2 value=8", choose)
+    fixed = invoke("growth", path, "choose", "--fixed", "a", 8, "--at", 20, "--fixed", "b", 3)
+    expect("fixed=[a=8,b=3]", fixed)
+    expect("public pass_steps<=57 growth=Theta(1) n=20 value=57", fixed)
+    expect("expanded width<=8 growth=Theta(1) n=20 value=8", fixed)
+    mixed = invoke("growth", path, "mixed", "--fixed", "a", 8, "--at", 20)
+    expect("public pass_steps<=25 growth=Theta(1) n=20 value=25", mixed)
+    expect("public width<=max(n,8) growth=Theta(n) n=20 value=20", mixed)
+    expect("expanded width<=8 growth=Theta(1) n=20 value=8", mixed)
+
+    merge = invoke("growth", ROOT / "lib/merge.lorlib", "mergeSorted", "--fixed", "b", 8, "--at", 2)
+    expect("public width<=2*max(n,8) growth=Theta(n) n=2 value=16", merge)
+    expect("expanded width<=n+8 growth=Theta(n) n=2 value=10", merge)
+
+    unpack = invoke("growth", examples / "unpack.lor", "unpack", "--fixed", "pairs", 10, "--at", 1)
+    expect("public width<=40 growth=Theta(1) n=1 value=40", unpack)
+    expect("expanded width<=80 growth=Theta(1) n=1 value=80", unpack)
+    expect("proved width<=40 growth=Theta(1) n=1 value=40", unpack)
+
+
 def refusals(path):
     for args in [
             (), ("missing",), ("idle", "--fixed", "a"), ("idle", "--at"),
-            ("bump", "--fixed", "x", 1), ("copy", "--fixed", "src", 1),
+            ("bump", "--fixed", "x", 1), ("copy", "--fixed", "dst", 1),
+            ("copy", "--fixed", "src", 1, "--fixed", "src", 2),
+            ("choose", "--fixed", "unknown", 1), ("choose", "--fixed", "side", 1),
             ("own", "--fixed", "a", 1), ("locate", "--fixed", "key", 4),
             ("locate", "--fixed", "a", 1, "--fixed", "a", 2),
             ("scan", "--at", 1, "--at", 2), ("scan", "--at", -1),
@@ -104,11 +168,16 @@ def refusals(path):
         path.write_text("fn big(array a) budget steps " + formula + " {}")
         expect(f"growth {reason} too large", invoke("growth", path, "big", "--at", 0, reject=True))
 
+    # A common formula must fit the work limit before constant folding.
+    path.write_text("stream big(mut array d, array a) budget steps " + formula + " width 0 {}")
+    expect("growth formula too large", invoke("growth", path, "big", "--fixed", "a", 2, reject=True))
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         src = Path(tmp) / "growth.lorlib"
         src.write_text(SOURCE)
         bounds(src)
+        streams(src)
         refusals(src)
     print("growth reports passed")

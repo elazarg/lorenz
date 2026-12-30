@@ -1,6 +1,7 @@
 import Lorenz.Project
 import Lorenz.Loan.Fixed
 import Lorenz.Loan.Asymptotic
+import Lorenz.Stream.Fixed
 import Lorenz.CLI
 
 /-! Classify the bounds used by `price`. Only an exact charge certificate
@@ -41,8 +42,8 @@ private def parse (arrays : List String) (o : Options) : List String → Except 
     if o.point.isSome then throw "duplicate --at"
     parse arrays {o with point := some (← CLI.natural "size" n)} rest
   | "--fixed" :: key :: n :: rest => do
-    if arrays.isEmpty then throw "--fixed requires a loan"
-    unless arrays.contains key do throw "unknown loan array for --fixed"
+    if arrays.isEmpty then throw "--fixed requires a loan array or a stream reader"
+    unless arrays.contains key do throw s!"unknown array or reader '{key}' for --fixed"
     if (o.fixed.lookup key).isSome then throw s!"duplicate --fixed for '{key}'"
     let len ← CLI.natural "array length" n
     parse arrays {o with fixed := (key,len) :: o.fixed} rest
@@ -88,8 +89,11 @@ private def room : Bound → Nat → Option Nat
     guard (cost ≤ fuel)
     return fuel - cost
 
-private def formula (b : Bound) : Except String String := do
+private def checkSize (b : Bound) : Except String Unit := do
   if (room b 16384).isNone then throw "inconclusive: growth formula too large"
+
+private def formula (b : Bound) : Except String String := do
+  checkSize b
   return (toString b).replace " " ""
 
 private def row (o : Options) (label expr x : String) (g : Growth) (value : Nat → Nat) :
@@ -104,18 +108,43 @@ private def metric (o : Options) (label : String) (b : Bound) (x := "n") : Excep
   let expr ← formula b
   row o label (expr.replace "n" x) x b.growth (fun n => b.eval n)
 
+private def Options.pins (o : Options) : String :=
+  let items := o.fixed.reverse.map fun (key,n) => s!"{key}={n}"
+  "fixed=[" ++ String.intercalate "," items ++ "]"
+
 private def loan (f : Loan.Func) (o : Options) : Except String (List String) := do
-  let pins := o.fixed.reverse.map fun (key,n) => s!"{key}={n}"
   let largest := o.fixed.foldl (fun n pair => max n pair.2) 0
   let uniform := {o with point := o.point.map (max largest)}
-  let scope := if pins.isEmpty then [] else
-    ["expanded n bounds unfixed array lengths, fixed=[" ++ String.intercalate "," pins ++ "]"]
+  let scope := if o.fixed.isEmpty then [] else
+    ["expanded n bounds unfixed array lengths, " ++ o.pins]
   let exact := if f.body.fixedCost false then
     ["expanded steps are exact when each array has its indicated length"] else []
-  return [s!"loan {f.name}", if pins.isEmpty then "n bounds all array lengths"
+  return [s!"loan {f.name}", if o.fixed.isEmpty then "n bounds all array lengths"
     else "public n bounds every array, including fixed lengths",
     ← metric uniform "public steps" f.quote.bill] ++ scope ++
     [← metric o "expanded steps" (f.body.boundFor (sizes f o))] ++ exact
+
+private def stream (f : Stream.Func) (o : Options) : Except String (List String) := do
+  let pins := f.readers.map fun key => o.fixed.lookup key
+  let allFixed := !pins.any Option.isNone
+  let scope := if o.fixed.isEmpty then "n bounds all reader lengths"
+    else if allFixed then "all reader lengths " ++ o.pins
+    else "n bounds unfixed reader lengths, " ++ o.pins
+  let charge := fun label bill detail => do
+    if o.fixed.isEmpty then return ← metric o label bill
+    -- A fully fixed common formula is evaluated before rendering.
+    if detail.isNone && allFixed then checkSize bill
+    metric o label (Stream.Fixed.publicBound pins bill detail)
+  let expanded := fun work => if o.fixed.isEmpty then (f.body.bound work).bound
+    else Stream.Fixed.expanded pins work f.body
+  let proved ← if f.output.witness.isSome then do
+      pure [← charge "proved width" f.output.inferred none]
+    else pure []
+  return [s!"stream {f.name}", scope,
+    ← charge "public pass_steps" f.work.bill f.stepRates,
+    ← charge "public width" f.output.bill f.widthRates,
+    ← metric o "expanded pass_steps" (expanded true),
+    ← metric o "expanded width" (expanded false)] ++ proved
 
 private def proc (p : Named.Procedure) (o : Options) : Except String (List String) := do
   let b := p.bill
@@ -132,14 +161,7 @@ private def describe (d : Definition) (o : Options) : Except String (List String
   | .word f =>
     return [s!"word {f.name}", ← metric o "public steps" (.lit f.cost),
       ← metric o "expanded steps" (.lit f.inferred)]
-  | .stream f =>
-    let proved ← if f.output.witness.isSome then do
-        pure [← metric o "proved width" f.output.inferred]
-      else pure []
-    return [s!"stream {f.name}", "n bounds all reader lengths",
-      ← metric o "public pass_steps" f.work.bill, ← metric o "public width" f.output.bill,
-      ← metric o "expanded pass_steps" (f.body.bound true).bound,
-      ← metric o "expanded width" (f.body.bound false).bound] ++ proved
+  | .stream f => stream f o
   | .owner .. => throw "expected a function or procedure"
 
 end GrowthReport
@@ -150,6 +172,7 @@ def growth (root : Project) (args : List String) : Except String String := do
   let some entry := root.find? fn | throw "unknown function or procedure"
   let arrays := match entry.decl with
     | .loan f => f.target :: f.readers
+    | .stream f => f.readers
     | _ => []
   let rows ← describe entry.decl (← GrowthReport.parse arrays {} rest)
   let report := String.intercalate "\n" (rows ++ ["ceiling growth alone gives no execution lower bound"])

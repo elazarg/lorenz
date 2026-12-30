@@ -240,6 +240,8 @@ lorenz=.lake/build/bin/lorenz
 "$lorenz" growth lib/distance.lorlib editDistance --fixed pattern 1 --at 512
 "$lorenz" growth lib/search.lorlib bisect_left --at 8
 "$lorenz" growth lib/framing.lorlib stuffFrame
+"$lorenz" growth examples/plugins/payout.lor payout --fixed batch 4 --at 10
+"$lorenz" growth examples/plugins/payout.lor payout --fixed policy 10 --at 4
 "$lorenz" growth examples/quotas/failover.lorlib failover
 ```
 
@@ -251,6 +253,19 @@ the text length too makes the quote constant even if the row grows.
 aliases through inline calls. The remaining lengths are bounded by `n`.
 At a sample point, the public quote uses the larger of `n` and any fixed
 length. The public growth class still describes its uniform formula.
+
+For a stream, `--fixed` names an input reader. Each unfixed length
+varies with `n`. [Specialization](../Lorenz/Stream/Fixed.lean)
+substitutes lengths in both the public and structural prices. A common
+price still uses the longest reader, including any fixed lengths.
+Pinning every reader gives constant prices.
+
+For `payout` with four batch words, the public pass price is
+`40*n + 511`, linear in the policy length. Fix the policy at ten words
+instead and the price is `21*n² + 137*n + 27`, quadratic in the batch
+length. Both commands give 911 at the indicated lengths. This is the
+provider's pass price. A [plugin](Plugins.md#set-a-portable-price)
+can reserve more and adds four steps for dispatch and publication.
 
 [The classifier](../Lorenz/Loan/Asymptotic.lean) distinguishes a zero
 function from a positive constant. For a nonzero formula it computes

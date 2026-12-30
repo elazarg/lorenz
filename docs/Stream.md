@@ -76,6 +76,11 @@ record. Loops take their iteration counts from reader lengths.
 
 ## Reading prices
 
+To see which reader causes a term to grow, try
+`lorenz growth examples/plugins/payout.lor payout --fixed batch 4 --at 10`.
+It keeps the batch length fixed and varies the policy length. See
+[growth and execution](Loan.md#growth-and-execution).
+
 Let `n` bound every reader length. A sequence adds bounds and a branch
 takes their maximum after charging its test. A scan costs one step to open.
 Each visit adds one step for a single reader, two for a zip, or two plus
