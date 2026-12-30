@@ -86,6 +86,14 @@ name = "rangesClient"
 path = "examples/plugins/ranges.lor"
 
 [[input_file]]
+name = "rangesSource"
+path = "examples/plugins/ranges.lorlib"
+
+[[input_file]]
+name = "compactClient"
+path = "examples/plugins/ranges-compact.lor"
+
+[[input_file]]
 name = "frameEncoder"
 path = "lib/framing.lorlib"
 
@@ -145,6 +153,6 @@ path = "examples/plugins/summarize-once.lorlib"
 name = "Proofs"
 needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoderSource",
   "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
-  "pairClient", "stockSource", "receiptSource", "searchSource", "rangesClient",
+  "pairClient", "stockSource", "receiptSource", "searchSource", "rangesClient", "rangesSource", "compactClient",
   "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource",
   "histogramClient", "unpackClient", "mergeClient", "gatherCount", "gatherFrame", "payoutClient", "payoutSource", "payoutReplacement", "framedPayout"]

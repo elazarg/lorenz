@@ -1,0 +1,3 @@
+use "ranges.lorlib";
+
+plugin countInRanges upto (16000, 128, 128) publish with quota(Calls);

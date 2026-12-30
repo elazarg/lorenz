@@ -61,8 +61,9 @@ abbrev Funded (n : Nat) (b : Budget) : Prop :=
   n ≤ 3276 ∧ 41*n + 13 ≤ b.steps ∧ n + 4*n ≤ b.cells ∧ 1 ≤ b.frames
 
 theorem admitted (n : Nat) (b : Budget) : entry.admitted [n] b = true ↔ Funded n b := by
-  rw [Entry.admitted,signature.1,price]
-  by_cases h : n ≤ 3276 <;> simp [Funded,span,h]
+  have uniform : entry.caps = [] := by kernel_rfl
+  rw [Entry.admitted,signature.1,uniform,price]
+  by_cases h : n ≤ 3276 <;> simp [Within,Funded,span,h]
 
 section
 variable (xs : List Word) (steps cells frames calls : Word)

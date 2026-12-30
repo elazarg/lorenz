@@ -52,20 +52,22 @@ structure Decoder {src bytes cap} (r : Replay src bytes cap) : Prop where
   params : r.entry.provider.params = []
   quote : ∀ n, r.entry.quote [n] = ⟨8*n+11,n+n,1⟩
   size : r.entry.limit = 4096
+  uniform : r.entry.caps = []
   decode_eq : ∀ xs, r.entry.provider.run [xs] [] = decode xs
   peak_eq : ∀ xs, (r.entry.provider.pass [xs] []).1.sink.high = (decode xs).1.length
 
-theorem original_ok : Decoder original := ⟨count,arity,price,limit,run,peak⟩
+theorem original_ok : Decoder original := ⟨count,arity,price,limit,by kernel_rfl,run,peak⟩
 theorem replacement_ok : Decoder replacement :=
-  ⟨fast_count,fast_arity,fast_price,fast_limit,fun xs => (fast_run xs).trans (fast_eq xs),fast_high⟩
+  ⟨fast_count,fast_arity,fast_price,fast_limit,by kernel_rfl,
+    fun xs => (fast_run xs).trans (fast_eq xs),fast_high⟩
 
 namespace Decoder
 variable {src bytes cap} {r : Replay src bytes cap} (d : Decoder r)
 include d
 
 theorem admitted (n : Nat) (b : Budget) : r.entry.admitted [n] b = true ↔ Funded n b := by
-  rw [Entry.admitted,d.size,d.quote]
-  by_cases size : n ≤ 4096 <;> simp [Funded,size,Nat.two_mul,span]
+  rw [Entry.admitted,d.size,d.uniform,d.quote]
+  by_cases size : n ≤ 4096 <;> simp [Within,Funded,size,Nat.two_mul,span]
 
 theorem outcome (wire : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :
     r.entry.run [wire] [] b calls host = result wire b calls host := by

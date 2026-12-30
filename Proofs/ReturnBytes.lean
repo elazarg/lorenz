@@ -101,7 +101,7 @@ def program (fast once : Bool) : Pipeline :=
     (by cases fast <;> cases once <;> decide +kernel)).parsed
 
 def encoder : Entry :=
-  ⟨Frames.encoder.provider.accept (.lit 1),512,by decide +kernel,by decide +kernel,none⟩
+  ⟨Frames.encoder.provider.accept (.lit 1),512,by decide +kernel,by decide +kernel,none,[]⟩
 
 theorem shape (fast once : Bool) :
     let c := FramedPayout.chain fast once

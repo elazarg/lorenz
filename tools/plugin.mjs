@@ -172,8 +172,28 @@ function preflight(bytes, readers, arity, output) {
   get(top)
   expect(0x41)
   const limit = leb(true)
-  require(limit >= 0 && readers * limit < 2 ** 30)
+  require(limit >= 0)
   expect(0x4b)
+  // A shaped entry folds one comparison per reader into this same
+  // denial. Scalar entries and pipeline wrappers use a uniform stride.
+  // Prefix sums count words, so an empty region needs no padding.
+  const shaped = bytes[pos] === 0x20
+  require(!shaped || !stages)
+  const offsets = [0]
+  let largest = 0
+  for (let i = 0; i < readers; i++) {
+    let cap = limit
+    if (shaped) {
+      get(i === 0 ? 0 : 4 + i)
+      expect(0x41)
+      cap = leb(true)
+      require(cap >= 0)
+      expect(0x4b, 0x72)
+    }
+    largest = Math.max(largest, cap)
+    offsets.push(offsets[i] + cap)
+  }
+  require(largest === limit && offsets[readers] < 2 ** 30)
   exitIf(0)
 
   // The two groups share one sequence of fresh slots. A direct entry
@@ -231,7 +251,7 @@ function preflight(bytes, readers, arity, output) {
   }
   // Odd stages write immediately after the inputs. Even stages write
   // beyond that first buffer, which reserves at least one input stride.
-  const base = 4 * readers * limit
+  const base = 4 * offsets[readers]
   const scratch = stages ? output.value >>> 0 : base
   if (stages && stages % 2 === 0) require(scratch % 4 === 0 && scratch >= base + 4 * limit)
   else require(scratch === base)
@@ -252,7 +272,7 @@ function preflight(bytes, readers, arity, output) {
   packed.set(gates, header.length)
   packed.set(success, header.length + gates.length)
   const module = new WebAssembly.Module(packed)
-  return { limit, scratch, admitted: new WebAssembly.Instance(module).exports.ok }
+  return { offsets, scratch, admitted: new WebAssembly.Instance(module).exports.ok }
 }
 
 // The checker, admission gates and memory layout all count words. Only
@@ -424,7 +444,7 @@ function instantiate(bytes, check) {
   if (quote?.words && quote.words.length !== run.length - readers - 4) {
     throw Error('certified word count differs from the plugin signature')
   }
-  const { limit, scratch, admitted } = preflight(binary, readers, run.length, instance.exports.scratch)
+  const { offsets, scratch, admitted } = preflight(binary, readers, run.length, instance.exports.scratch)
   if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
 
   function invoke(inputs, args, publish = () => true, files = false) {
@@ -452,7 +472,7 @@ function instantiate(bytes, check) {
       }
       const view = new DataView(memory.buffer)
       for (let i = 0; i < readers; i++) {
-        const offset = 4 * i * limit
+        const offset = 4 * offsets[i]
         if (files) stageFile(view, offset, sources[i], lengths[i])
         else {
           const xs = sources[i]

@@ -47,6 +47,8 @@ def deployed : Replay source bytes cap :=
 
 abbrev entry : Entry := deployed.entry
 
+private theorem uniform : entry.caps = [] := by kernel_rfl
+
 theorem signature :
     entry.limit = 4096 ∧ entry.provider.readers.length = 2 ∧ entry.provider.params = [] ∧
     entry.provider = Merge.stream.provider.accept (.lit 1) := by
@@ -82,8 +84,8 @@ abbrev Funded (a b : Nat) (grant : Budget) : Prop :=
 
 theorem admitted (a b : Nat) (grant : Budget) :
     entry.admitted [a,b] grant = true ↔ Funded a b grant := by
-  rw [Entry.admitted, signature.1, price]
-  simp [Funded, span, Nat.max_le, and_assoc]
+  rw [Entry.admitted, signature.1, uniform, price]
+  simp [Within, Funded, span, Nat.max_le, and_assoc]
 
 /-- The actual peak counts the emitted words even without a call credit.
 The live inputs and scratch are both released after the invocation. -/
@@ -157,12 +159,13 @@ theorem execute :
       run (Memory.regions deployed.plan ns (xs.length + ys.length)) = expected ∧
       bill.toCost.Le (deployed.plan.boundAt ns) ∧ bill.Fits cap := by
   obtain ⟨limit,count,arity,_⟩ := signature
-  unfold entry at limit count arity
+  have flat := uniform
+  unfold entry at limit count arity flat
   obtain ⟨plain,watched,bounds⟩ := deployed.metered [xs,ys] [] steps cells frames calls mem host
     (by simp [sizes,span]; omega) (by rw [count]; rfl) (by rw [arity]; rfl) (by
       intro gate
       obtain ⟨hx,hy⟩ := loaded ((admitted xs.length ys.length _).mp gate)
-      exact deployed.staged_pair count limit hx hy)
+      exact deployed.staged_pair count limit flat hx hy)
   rw [outcome] at plain
   rw [outcome, peak] at watched
   exact ⟨plain,watched,bounds⟩

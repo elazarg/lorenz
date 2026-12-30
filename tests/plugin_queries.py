@@ -121,7 +121,8 @@ def scopes(tmp):
 
 
 def named_prices(tmp):
-    text = RANGES.read_text().replace("../../lib/search.lorlib", "search.lorlib")
+    stream = RANGES.with_suffix(".lorlib").read_text().replace("../../lib/search.lorlib", "search.lorlib")
+    text = RANGES.read_text().replace('use "ranges.lorlib";', stream)
     (tmp / "search.lorlib").write_text(SEARCH.read_text())
     src = tmp / "priced.lor"
     for term in ("bits(len(lows))", "bits(len(highs))", "bits(len(missing))", "bits(n)"):

@@ -53,7 +53,7 @@ the actual scratch footprint, even when a checkpoint shrinks the payload. -/
 theorem prepared_access {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words)
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
-    (arity : args.length = e.provider.params.length) (size : span (sizes rs) ≤ e.limit)
+    (arity : args.length = e.provider.params.length) (size : Within (sizes rs) e.limit e.caps)
     (loaded : Staged c.plan mem rs) :
     let s := initial rs args steps cells frames calls
     let m := start rs args steps cells frames calls mem
@@ -63,9 +63,9 @@ theorem prepared_access {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args
         meter c.plan m a = (some out, c.plan.body.spent rs s)) ∧
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
       ∀ host, finish c.plan out host = c.plan.finish r calls host := by
-  obtain ⟨r,src,_,_,buffer,width⟩ := c.pass rs args steps cells frames calls count arity len
+  obtain ⟨r,src,_,_,buffer,_⟩ := c.pass rs args steps cells frames calls count arity len
   obtain ⟨out,_,ok,flag,quota,payload⟩ := prepared_sound c rs args steps cells frames calls mem
-    len count arity size loaded src width
+    len count arity size loaded src buffer
   dsimp only
   rw [← buffer]
   refine ⟨r,out,src,ok.charged,flag,quota,?_⟩

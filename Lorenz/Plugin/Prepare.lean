@@ -41,6 +41,9 @@ structure Prepared (e : Entry) where
   readers : plan.readers = e.provider.readers.length
   arity : plan.arity = 4 + e.provider.readers.length + e.provider.params.length
   limit : plan.limit = e.limit
+  caps : plan.caps = e.caps
+  shape : e.caps = [] ∨ e.caps.length = plan.readers ∧ span e.caps = e.limit
+  limit_fits : e.limit < 2^32
   slots : (names e.provider).length + 4 ≤ plan.slots
   regs : plan.arity ≤ plan.slots ∧ plan.locals ≤ Wasm.maxLocals
   result : slot (names e.provider) "$result" = some plan.result
@@ -52,16 +55,10 @@ structure Prepared (e : Entry) where
   distinct : (e.provider.readers.map lengthToken ++ e.provider.params).Nodup
   time : workPrice plan e = some plan.steps
   space : roomPrice plan e = some plan.cells
-  clock : e.work.eval e.limit < 2^32
+  clock : Caps.maxCost e.provider e.caps e.limit + 4 < 2^32
   address : plan.scratch < 2^30
   memory : 0 < plan.pages ∧ plan.pages ≤ 65536 ∧
-    plan.scratch + e.provider.width e.limit ≤ plan.pages * 16384
-
-theorem Prepared.limit_fits {e : Entry} (a : Prepared e) : e.limit < 2^32 := by
-  have bound := a.plan.reader_end (r := 0) (by rw [a.readers]; exact e.positive) a.dense
-  rw [a.limit] at bound
-  have := a.address
-  omega
+    plan.scratch + Caps.maxWidth e.provider e.caps e.limit ≤ plan.pages * 16384
 
 private def requireProof (p : Prop) [Decidable p] (msg : String) : Except String (PLift p) :=
   if h : p then .ok ⟨h⟩ else .error msg
@@ -79,10 +76,13 @@ private def prepareWith (e : Entry) (transform : Code → Code)
   let f := e.provider
   let keys := names f
   let ⟨valid⟩ ← requireProof ((f.readers.map lengthToken ++ f.params).Nodup) "duplicate parameter"
-  let scratch := f.readers.length * e.limit
+  let ⟨shape⟩ ← requireProof (e.caps = [] ∨ e.caps.length = f.readers.length ∧ span e.caps = e.limit)
+    "invalid reader capacities"
+  let ⟨fits⟩ ← requireProof (e.limit < 2^32) "input limit exceeds a 32-bit word"
+  let scratch := Caps.base e.caps e.limit f.readers.length
   let ⟨length⟩ ← requireProof (scratch < 2^30) "input region exceeds the 32-bit address space"
-  let ⟨clock⟩ ← requireProof (e.work.eval e.limit < 2^32) "step budget exceeds a 32-bit word"
-  let total := scratch + f.width e.limit
+  let ⟨clock⟩ ← requireProof (Caps.maxCost f e.caps e.limit + 4 < 2^32) "step budget exceeds a 32-bit word"
+  let total := scratch + Caps.maxWidth f e.caps e.limit
   let pages := max 1 ((total + 16383) / 16384)
   let ⟨space⟩ ← requireProof (0 < pages ∧ pages ≤ 65536 ∧ total ≤ pages * 16384)
     "input and scratch exceed the 32-bit address space"
@@ -93,7 +93,7 @@ private def prepareWith (e : Entry) (transform : Code → Code)
   let layout : Plan :=
     ⟨f.readers.length,4+f.readers.length+f.params.length,max (keys.length+4) body.val.extent,
      result,e.limit,pages,
-     .const 0,.const 0,transform body.val,.dense⟩
+     .const 0,.const 0,transform body.val,.dense,e.caps⟩
   let ⟨steps,ts⟩ ← requireValue (workPrice layout e)
     "plugin step gate exceeds the expression size or depth limit"
   let ⟨cells,cs⟩ ← requireValue (roomPrice layout e)
@@ -103,7 +103,7 @@ private def prepareWith (e : Entry) (transform : Code → Code)
     s!"plugin requires {p.locals} locals (maximum {Wasm.maxLocals})"
   let ⟨safe⟩ ← requireProof (p.body.scoped p.readers p.slots = true) "invalid plugin local access"
   let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
-  return ⟨p,rfl,rfl,rfl,rfl,Nat.le_max_left ..,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
+  return ⟨p,rfl,rfl,rfl,rfl,rfl,shape,fits,Nat.le_max_left ..,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
     valid,ts,cs,clock,length,space⟩
 
 def prepare (e : Entry) : Except String (Prepared e) :=

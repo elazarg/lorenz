@@ -149,7 +149,10 @@ private def save : List Expr → Nat → ByteArray → ByteArray
   | e :: rest, slot, out => save rest (slot+1) (localSet (e.encode out) slot)
 
 def gates (p : Plan) (saves : Batches := {}) :=
-  let input := exitIf ((lit (getLocal (prelude p) p.top) p.limit).push 0x4b) 0
+  let maxTest := (lit (getLocal (prelude p) p.top) p.limit).push 0x4b
+  let failed := p.caps.zipIdx.foldl (fun out (cap, i) =>
+    lit (getLocal out (lenSlot i)) cap ++ ByteArray.mk #[0x4b,0x72]) maxTest
+  let input := exitIf failed 0
   let prices := save saves.early p.arity input
   let steps := exitIf ((p.steps.encode (getLocal prices 1)).push 0x49) 0
   let room := save saves.late (p.arity+saves.early.length) steps

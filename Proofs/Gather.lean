@@ -105,6 +105,7 @@ structure Verified {src code bound} (r : Replay src code bound) : Prop where
   readers : r.entry.provider.readers.length = 2
   params : r.entry.provider.params = []
   size : r.entry.limit = 4096
+  uniform : r.entry.caps = []
   quote : ∀ t n, r.entry.quote [t,n] = ⟨6*n+11,t+n+n,1⟩
   pass : ∀ table keys, r.entry.provider.run [table,keys] [] =
     (values table keys, flag (valid table keys))
@@ -113,7 +114,7 @@ structure Verified {src code bound} (r : Replay src code bound) : Prop where
 
 /-- `verified.gather` and `verified.scratch` specialize the two deployment
 theorems below to the submitted bytes and the included gather source. -/
-theorem verified : Verified deployed := ⟨count, arity, limit, price, run, peak⟩
+theorem verified : Verified deployed := ⟨count, arity, limit, by kernel_rfl, price, run, peak⟩
 
 namespace Verified
 variable {src bytes cap} {r : Replay src bytes cap} (d : Verified r)
@@ -121,8 +122,8 @@ include d
 
 theorem admitted (t n : Nat) (b : Budget) :
     r.entry.admitted [t,n] b = true ↔ Funded t n b := by
-  rw [Entry.admitted, d.size, d.quote]
-  simp [Funded, span, Nat.max_le, and_assoc]
+  rw [Entry.admitted, d.size, d.uniform, d.quote]
+  simp [Within, Funded, span, Nat.max_le, and_assoc]
 
 theorem outcome (table keys : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :
     r.entry.run [table,keys] [] b calls host = result table keys b calls host := by
@@ -159,7 +160,7 @@ theorem gather (table keys : List Word) (steps cells frames calls : Word)
     (by simp [sizes, span]; omega) (by simp [d.readers]) (by simp [d.params]) (by
       intro ok
       obtain ⟨ht,hk⟩ := loaded ((d.admitted table.length keys.length _).mp ok)
-      exact r.staged_pair d.readers d.size ht hk)
+      exact r.staged_pair d.readers d.size d.uniform ht hk)
   rw [d.outcome] at plain
   rw [d.outcome, d.high] at watched
   exact ⟨plain, watched, fits⟩
@@ -179,18 +180,21 @@ theorem scratch (table keys : List Word) (steps cells frames calls : Word) (mem 
   have fit := ((r.entry.admitted_iff _ _).mp gate).1
   have len : span (sizes [table,keys]) < 2^32 := by
     rw [d.size] at fit
-    exact Nat.lt_of_le_of_lt fit (by decide)
+    exact Nat.lt_of_le_of_lt fit.1 (by decide)
   have readers : [table,keys].length = r.entry.provider.readers.length := d.readers.symm
   have params : ([] : List Word).length = r.entry.provider.params.length := by simp [d.params]
   have offset : r.plan.scratch = 8192 := by
     unfold Plan.scratch
-    rw [show r.plan.placement = .dense from r.certificate.dense, show r.plan.readers = 2 from r.certificate.readers.trans d.readers,
+    rw [show r.plan.placement = .dense from r.certificate.dense,
+      show r.plan.caps = [] from r.certificate.caps.trans d.uniform,
+      show r.plan.readers = 2 from r.certificate.readers.trans d.readers,
       show r.plan.limit = 4096 from r.certificate.limit.trans d.size]
-  obtain ⟨state, src, output, _, buffer, width⟩ := r.certificate.pass
+    rfl
+  obtain ⟨state, src, output, _, buffer, _⟩ := r.certificate.pass
     [table,keys] [] steps cells frames calls readers params len
   obtain ⟨out, exec, ok, _⟩ := Memory.prepared_sound r.certificate.toPrepared
     [table,keys] [] steps cells frames calls mem len readers params fit
-    (r.staged_pair d.readers d.size ht hk) src width
+    (r.staged_pair d.readers d.size d.uniform ht hk) src buffer
   refine ⟨(r.certificate.gates [table,keys] [] steps cells frames calls len readers).trans
     (congrArg some gate), out, exec, ?_, ?_⟩
   · simpa only [offset, output, d.pass] using ok.scratch

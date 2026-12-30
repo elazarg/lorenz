@@ -18,14 +18,14 @@ abbrev Client (src : Source) := src.Program (P := fun _ => Entry) parse
 structure Replay (src : Source) (bytes : ByteArray) (cap : Bill) where
   client : Client src
   certificate : Certificate client.parsed bytes
-  within : certificate.bill.Fits cap
+  within : certificate.deployment.Fits cap
 
 def client? (src : Source) : Option (Client src) := src.program? (P := fun _ => Entry) parse
 
 def validate? (e : Entry) (bytes : ByteArray) (cap : Bill) :
-    Option {c : Certificate e bytes // c.bill.Fits cap} := do
+    Option {c : Certificate e bytes // c.deployment.Fits cap} := do
   let .ok c := validate e bytes | none
-  if h : c.bill.Fits cap then return ⟨c,h⟩ else none
+  if h : c.deployment.Fits cap then return ⟨c,h⟩ else none
 
 /-- Keep source projections independent of binary validation. In
 particular, reducing `entry` never needs to recheck the binary. -/
@@ -47,9 +47,11 @@ abbrev plan : Plan := r.certificate.plan
 def bill (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word) : Bill :=
   ⟨r.plan.tally rs args steps cells frames calls,r.plan.locals,r.plan.pages,bytes.size⟩
 
-theorem bounded (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word) :
+/-- Use the same fixed-arity ceiling as the deployment checker. -/
+theorem bounded (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
+    (count : rs.length = r.entry.provider.readers.length) :
     (r.bill rs args steps cells frames calls).Fits cap := by
-  have small := r.plan.tally_le rs args steps cells frames calls (n := r.plan.limit) (by omega)
+  have small := r.certificate.tally_le_deployment rs args steps cells frames calls count
   obtain ⟨ops,stack,control,rest⟩ := r.within
   exact ⟨Nat.le_trans small.1 ops,Nat.le_trans small.2.1 stack,Nat.le_trans small.2.2 control,rest⟩
 
@@ -76,10 +78,10 @@ theorem run (rs : Stream.Readers) (args : List Word) (steps cells frames calls :
 when only a short prefix of that region is initialized. -/
 theorem staged_pair {xs ys : List Word} {mem : Memory.Words} {stride : Nat}
     (count : r.entry.provider.readers.length = 2) (limit : r.entry.limit = stride)
-    (left : Memory.Contains mem 0 xs) (right : Memory.Contains mem stride ys) :
+    (uniform : r.entry.caps = []) (left : Memory.Contains mem 0 xs) (right : Memory.Contains mem stride ys) :
     Memory.Staged r.plan mem [xs,ys] :=
   Memory.staged_pair (r.certificate.readers.trans count) (r.certificate.limit.trans limit)
-    r.certificate.dense left right
+    r.certificate.dense (r.certificate.caps.trans uniform) left right
 
 /-- A request has the same outcome and charge with a watch on every
 access. The path fits both the request's ceiling and the module caps. -/
@@ -99,7 +101,7 @@ theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames cal
       charge.toCost.Le (r.plan.boundAt (sizes rs)) ∧ charge.Fits cap := by
   obtain ⟨plain,watch,_⟩ := r.certificate.deployed_meter rs args steps cells frames calls
     mem host len count arity loaded
-  exact ⟨plain,watch,r.plan.tally_le_boundAt rs args steps cells frames calls,r.bounded ..⟩
+  exact ⟨plain,watch,r.plan.tally_le_boundAt rs args steps cells frames calls,r.bounded rs args steps cells frames calls count⟩
 
 /-- A single-reader deployment needs only an initialized prefix at
 address zero. A denied request can start with completely arbitrary memory. -/

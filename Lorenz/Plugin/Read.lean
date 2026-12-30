@@ -297,6 +297,11 @@ def gates (p : Plan) (saves : Batches := {}) : Parser Unit := do
   localGet p.top
   constant p.limit
   tag 0x4b
+  for (cap, i) in p.caps.zipIdx do
+    localGet (lenSlot i)
+    constant cap
+    tag 0x4b
+    tag 0x72
   returnIf 0
   save saves.early p.arity
   localGet 1

@@ -33,7 +33,7 @@ def DenialOps.forBudget (d : DenialOps) (q grant : Budget) : Nat :=
 
 private theorem denied_gate (p : Plan) (w : Env) (q : Budget)
     {saves : Batches} {u v : Env}
-    (size : ((p.gateEnv w) p.top).toNat ≤ p.limit)
+    (size : p.accepts w)
     (early : Saves.run (p.gateEnv w) p.arity saves.early = some u)
     (late : Saves.run u (p.arity + saves.early.length) saves.late = some v)
     (steps : ∃ t, p.steps.eval u = some t ∧ t.toNat = q.steps)
@@ -52,7 +52,7 @@ private theorem denied_gate (p : Plan) (w : Env) (q : Budget)
   have ht := (p.steps.spent_le u).1
   have hl := (Saves.spent_le u (p.arity + saves.early.length) saves.late).1
   have hc := (p.cells.spent_le v).1
-  simp only [Memory.gateMeter, Nat.not_lt.mpr size, ite_false, early, late, ha, hb,
+  simp only [Memory.gateMeter, ite_eq_right (not_not_intro size), early, late, ha, hb,
     BitVec.lt_def, va, vb, DenialOps.forBudget, allowance]
   repeat' split
   all_goals
@@ -72,7 +72,7 @@ initial memory and access policy, including one forbidding every access. -/
 theorem Certificate.denial_ops {e : Entry} {bytes : ByteArray} (c : Certificate e bytes)
     (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : List Word → Bool) (access : Memory.Access)
-    (valid : span ns ≤ e.limit) (count : ns.length = e.provider.readers.length)
+    (valid : Within ns e.limit e.caps) (count : ns.length = e.provider.readers.length)
     (_arity : args.length = e.provider.params.length)
     (denied : e.admitted ns (allowance steps cells frames) = false) :
     let r := Memory.invokeMeter c.plan bytes mem (ns.map (BitVec.ofNat 32))
@@ -80,21 +80,11 @@ theorem Certificate.denial_ops {e : Entry} {bytes : ByteArray} (c : Certificate 
     r.1 = some ⟨0,none⟩ ∧ r.2.ops ≤
       c.plan.denialOps.forBudget (e.quote ns) (allowance steps cells frames) := by
   let w := Scalar.values (arguments ns args steps cells frames calls)
-  have len : span ns < 2^32 := by
-    have h := c.plan.reader_end (r := 0) (by rw [c.readers]; exact e.positive) c.dense
-    rw [c.limit] at h
-    have := c.address
-    omega
-  have room : c.plan.readers * c.plan.limit + e.provider.width e.limit ≤ 2^30 := by
-    rw [show c.plan.readers * c.plan.limit = c.plan.scratch by rw [Plan.scratch, c.dense]]
-    have := c.memory
-    omega
-  have quote : Prices c.plan e ns (c.plan.gateEnv w) :=
-    prices ns args steps cells frames calls len count c.readers c.arity c.regs.1 c.limit
-      c.time c.space c.clock room
+  have len := Nat.lt_of_le_of_lt valid.1 c.limit_fits
+  obtain ⟨quote,gate⟩ := c.priced args steps cells frames calls ns len count
   rw [Entry.admitted, ite_eq_left valid] at denied
   obtain ⟨stop,cost⟩ := denied_gate c.plan w (e.quote ns)
-    (saves := {}) (by rw [quote.size,c.limit]; exact valid)
+    (saves := {}) (gate.mpr valid)
     rfl rfl (quote.steps valid) (quote.cells valid) rfl denied
   refine stopped cost ?_
   rw [Memory.invokeMeter,c.decoded]
@@ -125,7 +115,7 @@ theorem Pipeline.Certificate.denial_ops {c : Pipeline} {bytes : ByteArray} (a : 
   obtain ⟨_,_,early,late,work,space⟩ := a.priced ns args steps cells frames calls valid count arity
   rw [Pipeline.admitted, ite_eq_left valid] at denied
   obtain ⟨stop,cost⟩ := denied_gate p w (c.quote ns args) (saves := a.image.saves)
-    (by rw [top]; exact valid) early late work space rfl denied
+    ⟨by rw [top]; exact valid,rfl⟩ early late work space rfl denied
   refine stopped cost ?_
   rw [Pipeline.invokeMeter,a.decoded]
   conv =>

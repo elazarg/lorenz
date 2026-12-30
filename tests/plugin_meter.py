@@ -8,9 +8,11 @@ Each private call can read its own external prefixes and the retained output
 of its predecessor. Scratch alternates between two regions and is initially
 unwritten on every visit. Only the last helper can publish.
 """
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import accumulate
 import operator
 import re
 import struct
@@ -56,10 +58,10 @@ def _instruction(line):
     raise ValueError(f"unsupported plugin instruction {line}")
 
 
-def _input_limit(code, readers, locals_):
-    """Return the bound and first instruction after the length guard."""
+def _input_caps(code, readers, locals_, chain):
+    """Recover each capacity in words and the first instruction after the guard."""
     if readers == 1 and not any(op in ("i32.load", "i32.store", "call") for op, _ in code):
-        return 0, 0  # no instruction can access linear memory
+        return [0], False, 0  # no instruction can access linear memory
     top = 0 if readers == 1 else locals_ - 1
     pc = 0
     if readers > 1:
@@ -73,11 +75,30 @@ def _input_limit(code, readers, locals_):
             if code[pc:pc+len(update)] != update:
                 raise ValueError("invalid reader maximum")
             pc += len(update)
-    guard = [("i32.gt_u", 0), ("if", 0), ("i32.const", 0), ("return", 0), ("end", 0)]
-    if (code[pc:pc+1] != [("local.get", top)] or code[pc+2:pc+7] != guard or
-            code[pc+1][0] != "i32.const" or code[pc+1][1] < 0):
+
+    def bound(slot):
+        nonlocal pc
+        if (pc+3 > len(code) or code[pc] != ("local.get", slot) or
+                code[pc+1][0] != "i32.const" or code[pc+1][1] < 0 or
+                code[pc+2] != ("i32.gt_u", 0)):
+            raise ValueError("missing reader length guard")
+        pc += 3
+        return code[pc-2][1]
+
+    limit = bound(top)
+    caps = [limit] * readers
+    shaped = not chain and pc < len(code) and code[pc][0] == "local.get"
+    if shaped:
+        for i in range(readers):
+            caps[i] = bound(0 if i == 0 else 4+i)
+            if code[pc:pc+1] != [("i32.or", 0)]:
+                raise ValueError("invalid reader capacity guard")
+            pc += 1
+        if max(caps) != limit:
+            raise ValueError("inconsistent reader maximum")
+    if code[pc:pc+4] != [("if", 0), ("i32.const", 0), ("return", 0), ("end", 0)]:
         raise ValueError("missing reader length guard")
-    return code[pc+1][1], pc + 7
+    return caps, shaped, pc + 4
 
 
 class _Memory:
@@ -86,10 +107,10 @@ class _Memory:
         if len(self.sources) != module.readers:
             raise ValueError("wrong number of input arrays")
         self.lengths = [args[0], *args[5:4+module.readers]]
-        self.stride = 4 * module.input_limit
+        self.caps, self.offsets = module.caps, module.offsets
         self.cuts = module.cuts
         self.index = 0
-        self.middle = module.readers * self.stride
+        self.middle = module.buffers[0][0]
         self.scratch = module.scratch
         self.buffers = module.buffers
         self.base, self.store_end = self.buffers[0]
@@ -102,8 +123,8 @@ class _Memory:
         # Denied runs need no input data, even for a length of 2^32 - 1.
         if self.inputs is None:
             self.inputs = []
-            for xs, n in zip(self.sources, self.lengths):
-                if not isinstance(xs, Sequence) or 4*n > self.stride or n > len(xs):
+            for xs, n, cap in zip(self.sources, self.lengths, self.caps):
+                if not isinstance(xs, Sequence) or n > cap or n > len(xs):
                     raise ValueError("uninitialized reader prefix")
                 self.inputs.append(struct.pack(f"<{n}I", *xs[:n]))
 
@@ -126,7 +147,9 @@ class _Memory:
             raise struct.error("load outside linear memory")
         self.stage()
         if offset < self.middle:
-            reader, disp = divmod(offset, self.stride)
+            # A run of empty readers shares the next nonempty base.
+            reader = bisect_right(self.offsets, offset) - 1
+            disp = offset - self.offsets[reader]
             first = self.cuts[self.index-1] if self.index else 0
             if not first <= reader < self.cuts[self.index]:
                 raise ValueError("reader belongs to the other pass")
@@ -398,9 +421,10 @@ class Module:
             raise ValueError("too few parameters for reader lengths and grants")
         if self.readers > 1 and gate.locals == self.arity:
             raise ValueError("missing local for reader maximum")
-        self.input_limit, prices = _input_limit(self.code, self.readers, gate.locals)
-        stride = 4 * self.input_limit
-        low = self.readers * stride
+        self.caps, self.shaped, prices = _input_caps(self.code, self.readers, gate.locals, self.chain)
+        self.input_limit = max(self.caps)
+        self.offsets = list(accumulate((4*n for n in self.caps), initial=0))
+        low = self.offsets.pop()
         end = 65536 * self.pages
         self.scratch = scratch if self.chain else low
         if max(low, self.scratch) > min(MASK, end):
@@ -412,7 +436,7 @@ class Module:
                 raise ValueError("unexpected helper call")
             self.cuts = (self.readers,)
         self.cut = self.cuts[0]
-        self.buffers = _buffers(funcs[1:], low, stride, self.scratch, end)
+        self.buffers = _buffers(funcs[1:], low, 4*self.input_limit, self.scratch, end)
 
     def run(self, words, args, accept=True, *, limit=None, reads=None, writes=None, pending=False):
         """Use one flat vector or N vectors. Supply the raw guest arguments

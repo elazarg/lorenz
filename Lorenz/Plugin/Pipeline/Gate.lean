@@ -63,8 +63,10 @@ theorem gates (ns : List Nat) (args : List Word) (steps cells frames calls : Wor
   by_cases valid : span ns ≤ c.limit
   · obtain ⟨_,_,early,late,time,space⟩ := a.priced ns args steps cells frames calls valid count arity
     rw [admitted, ite_eq_left valid]
-    exact p.gates_after w (c.quote ns args) (by rwa [top,limit]) early late time space rfl
-  · simp [Plan.gates,top,limit,Nat.lt_of_not_ge valid,admitted,valid]
+    exact p.gates_after w (c.quote ns args) ⟨by rwa [top,limit],rfl⟩ early late time space rfl
+  · have fail : ¬ p.accepts w := fun h => valid (by rw [←top,←limit]; exact h.1)
+    rw [admitted,ite_eq_right valid]
+    simp only [Plan.gates,ite_eq_left fail,pure]
 
 variable (rs : Stream.Readers) (args : List Word)
   (steps cells frames calls : Word)

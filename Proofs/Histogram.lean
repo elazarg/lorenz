@@ -232,8 +232,9 @@ abbrev Funded (n : Nat) (b : Budget) : Prop :=
   n ≤ 8192 ∧ 13*n + 10 ≤ b.steps ∧ n+n ≤ b.cells ∧ 1 ≤ b.frames
 
 theorem admitted (n : Nat) (b : Budget) : entry.admitted [n] b = true ↔ Funded n b := by
-  rw [Plugin.Entry.admitted,signature.1,price]
-  by_cases h : n ≤ 8192 <;> simp [Funded,Plugin.span,h]
+  have uniform : entry.caps = [] := by kernel_rfl
+  rw [Plugin.Entry.admitted,signature.1,uniform,price]
+  by_cases h : n ≤ 8192 <;> simp [Plugin.Within,Funded,Plugin.span,h]
 
 /-- A refused attempt offers the same counts as an acknowledged attempt. -/
 theorem sent_iff (xs ys : List Word) (b : Budget) (calls : Nat) (host : List Word → Bool) :

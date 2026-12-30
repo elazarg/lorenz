@@ -101,18 +101,18 @@ theorem sum_le_regions {ns : List Nat} {n : Nat} (ok : span ns ≤ n) :
 cannot depend on an unproved interpretation of an overflowing price. -/
 structure Prices (p : Plan) (e : Entry) (ns : List Nat) (v : Env) : Prop where
   size : (v p.top).toNat = span ns
-  steps : span ns ≤ e.limit → ∃ t, p.steps.eval v = some t ∧ t.toNat = (e.quote ns).steps
-  cells : span ns ≤ e.limit → ∃ c, p.cells.eval v = some c ∧ c.toNat = (e.quote ns).cells
+  steps : Within ns e.limit e.caps → ∃ t, p.steps.eval v = some t ∧ t.toNat = (e.quote ns).steps
+  cells : Within ns e.limit e.caps → ∃ c, p.cells.eval v = some c ∧ c.toNat = (e.quote ns).cells
 
 theorem prices {p : Plan} {e : Entry} (ns : List Nat) (args : List Word)
     (steps cells frames calls : Word) (len : span ns < 2^32)
     (count : ns.length = e.provider.readers.length)
     (readers : p.readers = e.provider.readers.length)
     (arity : p.arity = 4 + e.provider.readers.length + e.provider.params.length)
-    (regs : p.arity ≤ p.slots) (limit : p.limit = e.limit)
+    (regs : p.arity ≤ p.slots)
     (time : workPrice p e = some p.steps) (space : roomPrice p e = some p.cells)
-    (clock : e.work.eval e.limit < 2^32)
-    (room : p.readers * p.limit + e.provider.width e.limit ≤ 2^30) :
+    (clock : Caps.maxCost e.provider e.caps e.limit + 4 < 2^32)
+    (room : Caps.base e.caps e.limit p.readers + Caps.maxWidth e.provider e.caps e.limit ≤ 2^30) :
     Prices p e ns (p.gateEnv (Scalar.values (arguments ns args steps cells frames calls))) := by
   let w := Scalar.values (arguments ns args steps cells frames calls)
   have positive : 0 < p.readers := readers.symm ▸ e.positive
@@ -127,16 +127,14 @@ theorem prices {p : Plan} {e : Entry} (ns : List Nat) (args : List Word)
     have ok := workPrice_sound time readers (p.gateEnv w) top
     rw [lengths] at ok
     obtain ⟨t,ev,exactValue⟩ := ok
-    rw [Entry.work_eval] at clock
-    have fits := Nat.add_le_add (e.provider.costAt_le ns (span_le.mp le)) (Nat.le_refl 4)
+    have fits := Nat.add_le_add (Caps.cost_le e.provider le) (Nat.le_refl 4)
     exact ⟨t,ev,exactValue (Nat.lt_of_le_of_lt fits clock)⟩
   · intro le
     have ok := roomPrice_sound space readers (p.gateEnv w) top
     rw [lengths] at ok
-    have total : ns.sum ≤ p.readers * p.limit := by
-      rw [readers,← count,limit]
-      exact sum_le_regions le
-    have fits := Nat.le_trans (Nat.add_le_add total (e.provider.widthAt_le ns (span_le.mp le))) room
+    have total := Caps.sum_le le
+    rw [count,←readers] at total
+    have fits := Nat.le_trans (Nat.add_le_add total (Caps.width_le e.provider le)) room
     obtain ⟨c,ev,exactValue⟩ := ok
     exact ⟨c,ev,exactValue (Nat.lt_of_le_of_lt fits (by decide))⟩
 

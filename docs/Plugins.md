@@ -378,8 +378,10 @@ Run `lake build Proofs.Payout` and `lake env lean --run tests/Plugin.lean`
 to check the proofs, compare fresh bytes and test that difference.
 
 For `run` and `trace`, supply arrays in signature order with `--reader CSV`
-for each additional input. Use `-` for an empty array. Each CSV may
-contain up to the larger of 4,096 words and the plugin input limit.
+for each additional input. Use `-` for an empty array. With a scalar
+limit each CSV may contain up to the larger of 4,096 words and that
+limit. With a tuple, the CLI checks all words in the CSV before it
+reports an over-capacity denial.
 Use files when a list would exceed your shell's argument limit.
 
 With files, choose `--bytes PATH` or `--u32le PATH` for the first input.
@@ -555,7 +557,7 @@ with a scan that breaks at the requested position.
 
 ## Call a read-only array function
 
-The [interval counter](../examples/plugins/ranges.lor) uses the
+The [interval counter](../examples/plugins/ranges.lorlib) uses the
 [search library](../lib/search.lorlib) for every pair of endpoints.
 The first reader holds unsigned timestamps in ascending order.
 The next two hold lower and upper bounds in query order.
@@ -613,6 +615,44 @@ full-array calls of the same form and a final word return. It inlines
 them with private locals. The [search proof](../Lorenz/Plugin/Seek.lean)
 covers arbitrary input order. Sortedness is needed for the answer
 to count timestamps, so the client checks it before publication.
+
+### Give each reader its own capacity
+
+A [compact client](../examples/plugins/ranges-compact.lor) can use
+the same counter for a large table with small query batches.
+
+```lorenz
+use "ranges.lorlib";
+
+plugin countInRanges upto (16000, 128, 128) publish with quota(Calls);
+```
+
+Supply one unsigned word count per immutable reader, in signature
+order. Zero is allowed. Scalar arguments and the destination take no
+position in the tuple. For a single limit `upto 4096`, each reader
+can hold up to 4,096 words. Pipelines with `then` require a scalar
+limit for their common input stride.
+
+```sh
+compact=examples/plugins/ranges-compact.lor
+"$l" compile "$compact" "$dir/compact.wasm" --pages 1 --ops 1000000
+"$l" certify "$compact" "$dir/compact.wasm" --lengths 16000,128,128 --quote-json
+node tools/plugin.mjs "$dir/compact.wasm" 0,1,2,2,2,9 --reader 2,0,5 --reader 3,0,4 256 15 1 1
+```
+
+The table, both query arrays and the result fill exactly 16,384 words.
+At full capacity the source grant is 178,960 steps and 16,384 cells.
+The module has a ceiling of 650,252 guest instructions. Changing only
+the declaration to `upto 16000` reserves four pages and 41,584,128
+instructions. Both modules price the same valid request identically
+in source units. The tighter deployment refuses 129 lower endpoints,
+even with space left over in the table. An over-capacity invocation
+returns status 0 before staging or guest data access and keeps every
+credit. A `price` or `--lengths` query reports the offending reader.
+
+The [proof](../Proofs/RangesBytes.lean) covers both the 4,096-word
+and compact layouts. The [tests](../tests/plugin_caps.py) exercise
+each region at capacity and reuse the instance with shorter data.
 
 ## Update pending output
 
@@ -1266,9 +1306,10 @@ a flat vector for one reader and an array of vectors for more than one.
 Use `load(bytes)([batch, policy], [1369, 16, 1, 1, 4400], publish)` for
 the payout example.
 
-Reader `i` starts at byte `4 * i * limit` of the fixed, exported
-`memory`, counting from zero. Scratch starts at `4 * k * limit`. With
-multiple passes, the immutable i32 global `scratch` gives the byte
+Each reader starts at four times the sum of all preceding capacities
+in the fixed, exported `memory`. Scratch follows the last reservation.
+For a common limit, reader `i` starts at byte `4 * i * limit`, counting
+from zero, and scratch starts at `4 * k * limit`. With multiple passes, the immutable i32 global `scratch` gives the byte
 offset of final output. Interpret it as unsigned. The first buffer
 accommodates the input stride and the largest odd-numbered output.
 The second buffer fits the largest even-numbered output. Only the initialized reader prefixes

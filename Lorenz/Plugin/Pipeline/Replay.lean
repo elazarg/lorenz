@@ -135,7 +135,7 @@ theorem execute_pair {stride : Nat} {funded : Prop} {expected : Outcome}
     (by simp [sizes,span]; omega) count.symm arity.symm (by
       intro yes
       obtain ⟨x,y⟩ := loaded (gate.mp yes)
-      exact Memory.staged_pair count limit rfl x y)
+      exact Memory.staged_pair count limit rfl rfl x y)
   rw [ran] at proof
   exact ⟨congrArg Prod.fst proof.1,proof⟩
 

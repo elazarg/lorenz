@@ -19,7 +19,7 @@ def allowance (steps cells frames : Word) : Budget :=
 
 def Plan.gates (p : Plan) (w : Env) (saves : Batches := {}) : Option Bool := do
   let initial := p.gateEnv w
-  if p.limit < (initial p.top).toNat then return false
+  if ¬ p.accepts w then return false
   let u ← Saves.run initial p.arity saves.early
   let work ← p.steps.eval u
   if (w 1).toNat < work.toNat then return false
@@ -32,7 +32,7 @@ def Plan.gates (p : Plan) (w : Env) (saves : Batches := {}) : Option Bool := do
 need only be representable inside the tested length range. -/
 theorem Plan.gates_after (p : Plan) (w : Env) (q : Budget)
     {saves : Batches} {u v : Env}
-    (size : ((p.gateEnv w) p.top).toNat ≤ p.limit)
+    (size : p.accepts w)
     (early : Saves.run (p.gateEnv w) p.arity saves.early = some u)
     (late : Saves.run u (p.arity + saves.early.length) saves.late = some v)
     (steps : ∃ t, p.steps.eval u = some t ∧ t.toNat = q.steps)
@@ -42,14 +42,14 @@ theorem Plan.gates_after (p : Plan) (w : Env) (q : Budget)
       q.cells ≤ (w 2).toNat ∧ q.frames ≤ (w 3).toNat)) := by
   obtain ⟨a,hu,vu⟩ := steps
   obtain ⟨b,hv,vv⟩ := cells
-  simp only [gates,Nat.not_lt.mpr size,ite_false,early,late,hu,hv,bind,
+  simp only [gates,ite_eq_right (not_not_intro size),early,late,hu,hv,bind,
     Option.bind_some,vu,vv,frames,pure]
   split <;> (try split) <;>
     simp only [Option.some.injEq] <;> apply Bool.eq_iff_iff.mpr <;>
     simp only [decide_eq_true_eq, Bool.false_eq_true, false_iff] <;> omega
 
 theorem Plan.gates_quote (p : Plan) (w : Env) (q : Budget)
-    (size : ((p.gateEnv w) p.top).toNat ≤ p.limit)
+    (size : p.accepts w)
     (steps : ∃ t, p.steps.eval (p.gateEnv w) = some t ∧ t.toNat = q.steps)
     (cells : ∃ t, p.cells.eval (p.gateEnv w) = some t ∧ t.toNat = q.cells)
     (frames : q.frames = 1) :
@@ -75,24 +75,37 @@ def Plan.execute (p : Plan) (rs : Stream.Readers) (args : List Word) (steps cell
 namespace Prepared
 variable {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
 
+theorem priced (ns : List Nat) (len : span ns < 2^32)
+    (count : ns.length = e.provider.readers.length) :
+    let w := Scalar.values (arguments ns args steps cells frames calls)
+    Prices c.plan e ns (c.plan.gateEnv w) ∧
+      (c.plan.accepts w ↔ Within ns e.limit e.caps) := by
+  have room : Caps.base e.caps e.limit c.plan.readers +
+      Caps.maxWidth e.provider e.caps e.limit ≤ 2^30 := by
+    have h := c.memory
+    rw [Plan.scratch,c.dense,c.caps,c.limit] at h
+    simp only at h
+    omega
+  have quote := prices ns args steps cells frames calls len count c.readers c.arity
+    c.regs.1 c.time c.space c.clock room
+  refine ⟨quote,?_⟩
+  simp only [Plan.accepts,quote.size,c.limit,c.caps,
+    c.plan.lengths_arguments ns args steps cells frames calls len (count.trans c.readers.symm),Within]
+
 theorem gates (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length) :
     c.plan.gates (initial rs args steps cells frames calls).env =
       some (e.admitted (sizes rs) (allowance steps cells frames)) := by
   rw [initial_env]
   let w := Scalar.values (arguments (sizes rs) args steps cells frames calls)
-  have room : c.plan.readers * c.plan.limit + e.provider.width e.limit ≤ 2^30 := by
-    rw [show c.plan.readers * c.plan.limit = c.plan.scratch by rw [Plan.scratch, c.dense]]
-    have := c.memory
-    omega
-  have quote : Prices c.plan e (sizes rs) (c.plan.gateEnv w) :=
-    prices _ _ _ _ _ _ len (by simpa using count) c.readers c.arity c.regs.1 c.limit
-      c.time c.space c.clock room
+  obtain ⟨quote,gate⟩ := c.priced args steps cells frames calls (sizes rs) len (by simpa using count)
   change c.plan.gates w = _
-  by_cases le : span (sizes rs) ≤ e.limit
+  by_cases le : Within (sizes rs) e.limit e.caps
   · rw [Entry.admitted, ite_eq_left le]
     exact c.plan.gates_quote w (e.quote (sizes rs))
-      (by rw [quote.size,c.limit]; exact le) (quote.steps le) (quote.cells le) rfl
-  · simp [Plan.gates,quote.size,c.limit,Nat.lt_of_not_ge le,Entry.admitted,le]
+      (gate.mpr le) (quote.steps le) (quote.cells le) rfl
+  · rw [Entry.admitted, ite_eq_right le]
+    have fail : ¬ c.plan.accepts w := mt gate.mp le
+    simp only [Plan.gates,ite_eq_left fail,pure]
 
 theorem pass (count : rs.length = e.provider.readers.length)
     (arity : args.length = e.provider.params.length) (len : span (sizes rs) < 2^32) :

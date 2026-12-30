@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Input
+import Lorenz.Plugin.Caps
 import Lorenz.Stream.Fast
 import Lorenz.Stream.BySize
 import Lorenz.Store
@@ -23,6 +23,9 @@ structure Entry where
   implementation. Only a handoff to another stage may opt in. -/
   handoff : Option {i : Nat // Stream.Width.ByWord.check provider.readers provider.params
     provider.body i = true} := none
+  /-- A scalar limit reserves equal regions. A tuple sets the capacity
+  of each reader in signature order. -/
+  caps : List Nat := []
 
 /-- The argument position is part of a client's admission contract. -/
 def Entry.wordIndex (e : Entry) : Option Nat := e.handoff.map Subtype.val
@@ -68,16 +71,21 @@ theorem Entry.quote_singleton (e : Entry) (n : Nat) :
     simp [Stream.amount, Stream.Func.cost, Stream.Func.width]
 
 def Entry.admitted (e : Entry) (ns : List Nat) (b : Budget) : Bool :=
-  if span ns ≤ e.limit then
+  if Within ns e.limit e.caps then
     let q := e.quote ns
     decide (q.steps ≤ b.steps ∧ q.cells ≤ b.cells ∧ q.frames ≤ b.frames)
   else false
 
 theorem Entry.admitted_iff (e : Entry) (ns : List Nat) (b : Budget) :
-    e.admitted ns b = true ↔ span ns ≤ e.limit ∧ e.provider.costAt ns + 4 ≤ b.steps ∧
+    e.admitted ns b = true ↔ Within ns e.limit e.caps ∧ e.provider.costAt ns + 4 ≤ b.steps ∧
       ns.sum + e.provider.widthAt ns ≤ b.cells ∧ 1 ≤ b.frames := by
-  by_cases h : span ns ≤ e.limit <;> simp [admitted, quote, h]
-  exact ⟨of_decide_eq_true, decide_eq_true⟩
+  unfold admitted
+  split
+  · rename_i h
+    rw [decide_eq_true_eq, and_iff_right h]
+    rfl
+  · rename_i h
+    exact iff_of_false (by decide) (fun v => h v.1)
 
 def settle (out : List Word) (flag : Word) (calls : Nat) (host : List Word → Bool) : Outcome :=
   if flag = 0 then ⟨1, none⟩
@@ -241,13 +249,13 @@ theorem usage_bounded :
 
 /-- `Modules.Replacement.streamFitsAt_sound` supplies these pointwise inequalities.
 Changing the provider can still change the validation flag or payload. -/
-theorem admitted_of_replacement (old : Entry) (limit : old.limit ≤ e.limit)
+theorem admitted_of_replacement (old : Entry) (limit : old.limit ≤ e.limit) (same : e.caps = old.caps)
     (bounds : ∀ ns, e.provider.costAt ns ≤ old.provider.costAt ns ∧
       e.provider.widthAt ns ≤ old.provider.widthAt ns) {ns : List Nat}
     (ok : old.admitted ns b = true) : e.admitted ns b = true := by
   obtain ⟨length, work, cells, frame⟩ := (old.admitted_iff ns b).mp ok
   obtain ⟨cost, width⟩ := bounds ns
-  exact (e.admitted_iff ns b).mpr ⟨Nat.le_trans length limit,
+  exact (e.admitted_iff ns b).mpr ⟨same.symm ▸ Caps.within_mono length limit,
     Nat.le_trans (Nat.add_le_add_right cost 4) work,
     Nat.le_trans (Nat.add_le_add_left width ns.sum) cells, frame⟩
 

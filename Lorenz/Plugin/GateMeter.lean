@@ -5,17 +5,17 @@ on length denials and only the prices reached by the invocation. -/
 namespace Lorenz.Plugin.Memory
 open Wasm (Env Cost Expr)
 
-/- Compute the maximum length even on a denial. Its stack and control
-depth fit within the two operands, comparison and conditional of the
-first test. Each price test keeps one operand below the expression. -/
-def inputTest (p : Plan) : Cost := ⟨p.overhead + 4,2,1⟩
+/- Compute the maximum length even on a denial. An individual cap test
+keeps the accumulated rejection bit below the two comparison operands.
+Each price test keeps one operand below the expression. -/
+def inputTest (p : Plan) : Cost := ⟨p.overhead + 4,p.inputStack,1⟩
 def wordTest : Cost := ⟨3,1,1⟩
 def ret : Cost := ⟨2,1,1⟩
 def priceTest (e : Cost) : Cost := ⟨3+e.ops,e.stack+1,max 1 e.control⟩
 
 def gateMeter (p : Plan) (w : Env) (saves : Batches := {}) : Option Bool × Cost :=
   let init := p.gateEnv w
-  if p.limit < (init p.top).toNat then (some false,appendCost (inputTest p) ret)
+  if ¬ p.accepts w then (some false,appendCost (inputTest p) ret)
   else
     let early := appendCost (inputTest p) (Saves.spent init p.arity saves.early)
     match Saves.run init p.arity saves.early with

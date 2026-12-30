@@ -1,9 +1,11 @@
 import Lorenz.Plugin.Traversal
+import Lorenz.Plugin.Caps
 
 /-!
 # The open module's ABI
 
-In a dense plan reader `r` starts at byte `4 * r * limit`, followed by scratch.
+A dense plan packs the input reservations in signature order, followed by scratch.
+With a common capacity, reader `r` starts at byte `4 * r * limit`.
 A pipeline can place the intermediate and scratch in either order.
 Local 0 is the number of initialized input words. Locals 1 through 4
 are step, cell, frame and call allowances. Further input lengths
@@ -40,6 +42,7 @@ structure Plan where
   cells : Wasm.Expr
   body : Code
   placement : Placement := .dense
+  caps : List Nat := []
   deriving DecidableEq, Repr
 
 /-- Index of the first scan cursor, after the output length and optional mark. -/
@@ -52,18 +55,19 @@ def Plan.atSite (p : Plan) (place : Placement) (pages : Nat) : Plan :=
 /-- Word offsets in the fixed-size linear memory. -/
 def Plan.base (p : Plan) (r : Nat) :=
   match p.placement with
-  | .dense => r * p.limit
+  | .dense => Caps.base p.caps p.limit r
   | .routed origin prior stride _ =>
     if r = 0 then origin else (prior + (r - 1)) * stride
 
 def Plan.scratch (p : Plan) :=
   match p.placement with
-  | .dense => p.readers * p.limit
+  | .dense => Caps.base p.caps p.limit p.readers
   | .routed _ _ _ dest => dest
 
 theorem Plan.reader_end (p : Plan) {r : Nat} (ok : r < p.readers)
-    (dense : p.placement = .dense) : p.base r + p.limit ≤ p.scratch := by
-  simpa [base,scratch,dense,Nat.succ_mul] using
+    (dense : p.placement = .dense) (uniform : p.caps = []) :
+    p.base r + p.limit ≤ p.scratch := by
+  simpa [base,scratch,dense,uniform,Nat.succ_mul] using
     Nat.mul_le_mul_right p.limit (show r+1 ≤ p.readers from ok)
 
 /-- Multiple inputs need a temporary for the maximum length before admission. -/
@@ -72,13 +76,26 @@ def Plan.top (p : Plan) := if p.readers ≤ 1 then 0 else p.first + p.body.temps
 def Plan.locals (p : Plan) :=
   p.first + p.body.temps + (if p.readers ≤ 1 then 0 else 1)
 
-def Plan.overhead (p : Plan) := if p.readers ≤ 1 then 0 else 2 + 6 * (p.readers-1)
+/-- Each individual limit contributes a read, a literal, a comparison
+and an OR with the previous failure flag. All lengths are tested even
+when a prior one fails. -/
+def Plan.overhead (p : Plan) :=
+  (if p.readers ≤ 1 then 0 else 2 + 6 * (p.readers-1)) + 4 * p.caps.length
+
+def Plan.inputStack (p : Plan) : Nat := if p.caps = [] then 2 else 3
+
+theorem Plan.inputStack_ge (p : Plan) : 2 ≤ p.inputStack := by
+  unfold inputStack
+  split <;> decide
 
 def Plan.lengths (p : Plan) (w : Wasm.Env) :=
   (List.range p.readers).map fun i => (w (lenSlot i)).toNat
 
 def Plan.gateEnv (p : Plan) (w : Wasm.Env) :=
   if p.readers ≤ 1 then w else Wasm.store w p.top (BitVec.ofNat 32 (span (p.lengths w)))
+
+abbrev Plan.accepts (p : Plan) (w : Wasm.Env) : Prop :=
+  ((p.gateEnv w) p.top).toNat ≤ p.limit ∧ Caps.allows p.caps (p.lengths w) = true
 
 def Plan.exportName (p : Plan) := if p.readers ≤ 1 then "run" else s!"run{p.readers}"
 

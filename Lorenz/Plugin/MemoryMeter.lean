@@ -17,7 +17,7 @@ initialized prefix and the largest scratch prefix written. -/
 theorem prepared_meter {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words)
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
-    (arity : args.length = e.provider.params.length) (size : span (sizes rs) ≤ e.limit)
+    (arity : args.length = e.provider.params.length) (size : Within (sizes rs) e.limit e.caps)
     (loaded : Staged c.plan mem rs) :
     let s := initial rs args steps cells frames calls
     let m := start rs args steps cells frames calls mem
@@ -83,29 +83,41 @@ theorem invokeMeter_invoke (p : Plan) (bytes : ByteArray) (mem : Words)
       · rfl
       · cases run p m a <;> rfl
 
+private theorem input_return (p : Plan) :
+    appendCost (inputTest p) ret =
+      totalCost zero zero zero (p.overhead + 6) p.inputStack := by
+  have := p.inputStack_ge
+  simp only [appendCost,inputTest,ret,totalCost,zero]
+  congr 1 <;> omega
+
 private theorem work_return (p : Plan) (a : Cost) :
     appendCost (appendCost (inputTest p) (priceTest a)) ret =
-      totalCost a zero zero (p.overhead + 9) := by
+      totalCost a zero zero (p.overhead + 9) p.inputStack := by
+  have := p.inputStack_ge
   simp only [appendCost,inputTest,priceTest,ret,totalCost,zero]
   congr 1 <;> omega
 
 private theorem space_return (p : Plan) (a b : Cost) :
     appendCost (appendCost (appendCost (inputTest p) (priceTest a)) (priceTest b)) ret =
-      totalCost a b zero (p.overhead + 12) := by
+      totalCost a b zero (p.overhead + 12) p.inputStack := by
+  have := p.inputStack_ge
   simp only [appendCost,inputTest,priceTest,ret,totalCost,zero]
   congr 1 <;> omega
 
 private theorem frame_return (p : Plan) (a b : Cost) :
     let prices := appendCost (appendCost (inputTest p) (priceTest a)) (priceTest b)
     appendCost (appendCost prices wordTest) ret =
-      totalCost a b zero (p.overhead + 15) := by
+      totalCost a b zero (p.overhead + 15) p.inputStack := by
+  have := p.inputStack_ge
   simp only [appendCost,inputTest,priceTest,wordTest,ret,totalCost,zero]
   congr 1 <;> omega
 
 private theorem pass_return (p : Plan) (a b body : Cost) (flag calls : Word) :
     let prices := appendCost (appendCost (inputTest p) (priceTest a)) (priceTest b)
     appendCost (appendCost (appendCost prices wordTest) body) (terminal flag calls) =
-      totalCost a b body (p.overhead + 13 + (if flag = 0 then 5 else if calls = 0 then 8 else 12)) := by
+      totalCost a b body (p.overhead + 13 + (if flag = 0 then 5 else if calls = 0 then 8 else 12))
+        p.inputStack := by
+  have := p.inputStack_ge
   unfold terminal
   split <;> (try split) <;>
     simp only [appendCost,inputTest,priceTest,wordTest,ret,totalCost] <;>
@@ -126,18 +138,18 @@ private theorem billed_tally (p : Plan) (rs : Stream.Readers) (args : List Word)
     billed (gateMeter p s.env) pass.2 ((pass.1.getD s).env p.result) calls =
       p.tally rs args steps cells frames calls := by
   let s := initial rs args steps cells frames calls
-  have n : (p.gateEnv s.env p.top).toNat = span (sizes rs) := by
-    rw [p.gateEnv_top s.env positive]
+  have accepted : p.accepts s.env ↔ Within (sizes rs) p.limit p.caps := by
+    rw [Plan.accepts,Within,p.gateEnv_top s.env positive]
     simp only [s, initial_env]
     rw [p.lengths_arguments _ _ _ _ _ _ len (by simpa using count)]
   have w : s.env 1 = steps := by simp only [s,initial_env]; rfl
   have c : s.env 2 = cells := by simp only [s,initial_env]; rfl
   have f : s.env 3 = frames := by simp only [s,initial_env]; rfl
-  dsimp only [s] at n w c f
-  simp only [Plan.tally,gateMeter,Saves.run,Saves.spent,append_zero,n,w,c,f] at ok ⊢
-  by_cases size : p.limit < span (sizes rs)
-  · rw [ite_eq_left size,ite_eq_left size]
-    rfl
+  dsimp only [s] at accepted w c f
+  simp only [Plan.tally,gateMeter,Saves.run,Saves.spent,append_zero,accepted,w,c,f] at ok ⊢
+  by_cases size : ¬ Within (sizes rs) p.limit p.caps
+  · simp only [ite_eq_left size]
+    exact input_return p
   simp only [ite_eq_right size] at ok ⊢
   cases h : p.steps.eval (p.gateEnv (initial rs args steps cells frames calls).env) with
   | none => rw [h] at ok; contradiction

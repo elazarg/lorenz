@@ -15,6 +15,8 @@ private def authorize (caps : Option Store.Spending) (grant : Nat) : Except Stri
   let allowed := (limits.lookup "Calls").getD 0
   unless grant ≤ allowed do throw s!"Calls needs {grant}, --allow supplies {allowed}"
 
+private def csv (ns : List Nat) := String.intercalate "," (ns.map toString)
+
 private def single (e : Entry) :=
   let k := e.provider.readers.length
   let inputs := if k == 1 then "" else s!"readers={k} "
@@ -25,8 +27,9 @@ private def single (e : Entry) :=
     then "" else " n=max(lengths)"
   let labels := if e.provider.stepRates.isSome || e.provider.widthRates.isSome then
     s!" lengths=({String.intercalate "," e.provider.readers})" else ""
+  let capacities := if e.caps.isEmpty then "" else s!" capacities=({csv e.caps})"
   s!"plugin {e.provider.name} {inputs}input<={e.limit} words={e.provider.params.length} " ++
-    s!"steps<={work} cells<={room} frames<=1 Calls<=1{key}{labels}"
+    s!"steps<={work} cells<={room} frames<=1 Calls<=1{key}{labels}{capacities}"
 
 private def stages : Pipeline → List Entry
   | .last e => [e]
@@ -41,8 +44,6 @@ private def widths : Pipeline → List Nat → List Word → List Nat
     let w := e.handoffWidth (ns.take n) args
     w :: widths t (w :: ns.drop n) (args.drop e.provider.params.length)
 
-private def csv (ns : List Nat) := String.intercalate "," (ns.map toString)
-
 /-- A host supplies just the external readers and words in stage order.
 Each later stage receives its first reader from the preceding stage. -/
 private structure Host where
@@ -50,6 +51,7 @@ private structure Host where
   readers : Nat
   params : Nat
   limit : Nat
+  capacities : List (String × Nat)
   usesWords : Bool
   quote : List Nat → List Word → Budget
   admitted : List Nat → List Word → Budget → Bool
@@ -59,9 +61,10 @@ private structure Host where
 
 private def host : Entry ⊕ Pipeline → Host
   | .inl e => ⟨e.provider.name, e.provider.readers.length, e.provider.params.length, e.limit,
-      false, (fun ns _ => e.quote ns), (fun ns _ => e.admitted ns), e.run, e.usage, fun _ _ => []⟩
+      e.provider.readers.zip e.caps, false, (fun ns _ => e.quote ns), (fun ns _ => e.admitted ns),
+      e.run, e.usage, fun _ _ => []⟩
   | .inr c => ⟨String.intercalate " then " ((stages c).map (·.provider.name)), c.readers, c.params,
-      c.limit, (stages c).any (·.wordIndex.isSome), c.quote, c.admitted, c.run, c.usage, widths c⟩
+      c.limit, [], (stages c).any (·.wordIndex.isSome), c.quote, c.admitted, c.run, c.usage, widths c⟩
 
 private def price (e : Host) (ns : List Nat) (args : List Word) :=
   let b := e.quote ns args
@@ -326,6 +329,8 @@ private def quoteAt (e : Host) (ns : List Nat) (values : Option (List Word)) :
     Except String String := do
   unless ns.length == e.readers do
     throw s!"expected {e.readers} plugin input lengths"
+  for size in ns, (name,cap) in e.capacities do
+    unless size ≤ cap do throw s!"reader '{name}' length {size} exceeds plugin limit {cap}"
   let n := span ns
   unless n ≤ e.limit do throw s!"length exceeds plugin limit {e.limit}"
   let detail := if ns.length == 1 then "" else s!"lengths={ns} "
@@ -345,9 +350,10 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     let csv :: rest := args | throw "expected INPUT_CSV, --bytes FILE or --u32le FILE"
     let parse := fun flag text => if flag == "--reader" then some text else none
     let (raw,q) ← inputs e csv "--reader" parse rest caps
-    -- Preserve short over-limit examples for tracing denial. A larger
-    -- deployment can exercise its entire input range from the CLI.
-    let rs ← raw.mapM fun item => return (← CLI.parseArrayUpTo (max 4096 e.limit) item).data
+    -- Preserve the scalar CSV limit. With positional capacities, validate
+    -- every word and let the same gate as file input deny oversized readers.
+    let limit := if e.capacities.isEmpty then max 4096 e.limit else 2^32 - 1
+    let rs ← raw.mapM fun item => return (← CLI.parseArrayUpTo limit item).data
     return ← simulate e (← tracePlan client (mode == "trace") input) rs q
   authorize caps 1
   if mode == "price" then

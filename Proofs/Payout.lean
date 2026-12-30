@@ -50,13 +50,15 @@ structure Verified {src code bound} (r : Replay src code bound) : Prop where
   count : r.entry.provider.readers.length = 2
   arity : r.entry.provider.params.length = 1
   limit : r.entry.limit = 512
+  uniform : r.entry.caps = []
   quote : ∀ n p, r.entry.quote [n,p] = ⟨21*n*n + 10*n*p + 37*n + 31, n+p+n, 1⟩
   offer : ∀ batch policy control, batch.length < 2^32 →
     r.entry.offer [batch,policy] [control] = Natural.expected batch policy control
 
 theorem verified (fast : Bool) : Verified (deployed fast) := by
   obtain ⟨size,rd,ps,body,_⟩ := signature fast
-  refine ⟨congrArg List.length rd,congrArg List.length ps,size,price fast,?_⟩
+  refine ⟨congrArg List.length rd,congrArg List.length ps,size,?_,price fast,?_⟩
+  · cases fast <;> kernel_rfl
   intro batch policy control small
   exact (run fast _ rd ps body batch policy control).trans
     (Natural.payout_eq_expected fast batch policy control small)
@@ -67,8 +69,8 @@ include d
 
 theorem admitted (n p : Nat) (b : Budget) :
     r.entry.admitted [n,p] b = true ↔ Funded n p b := by
-  rw [Entry.admitted, d.limit, d.quote]
-  simp [Funded, span, Nat.max_le, and_assoc]
+  rw [Entry.admitted, d.limit, d.uniform, d.quote]
+  simp [Within, Funded, span, Nat.max_le, and_assoc]
 
 theorem publication (batch policy : List Word) (control : Word) (b : Budget) :
     r.entry.publication [batch,policy] [control] b = decision batch policy control b := by
@@ -106,7 +108,7 @@ theorem execute (batch policy : List Word) (control steps cells frames calls : W
     (by simp [sizes,span]; omega) d.count.symm d.arity.symm (by
       intro gate
       obtain ⟨input,caps⟩ := loaded ((d.admitted _ _ _).mp gate)
-      exact r.staged_pair d.count d.limit input caps)
+      exact r.staged_pair d.count d.limit d.uniform input caps)
   rw [d.outcome] at proof
   exact proof
 

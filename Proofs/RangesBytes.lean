@@ -3,72 +3,137 @@ import Proofs.RangeReplay
 import Lorenz.Plugin.Publication
 
 /-!
-# Published counts from the submitted interval counter
+# One range-counting algorithm with two memory layouts
 
-The host stages three prefixes at offsets measured in words. The gate
-can deny a request before any reader is loaded. An admitted request
-writes one scratch word per pair, even if a validation check failed.
+A caller reserves a region for each reader and initializes a prefix
+of each. A denied call needs no initialized data. When admitted, the
+stream writes one word per complete pair, even on a validation failure.
 -/
 namespace Lorenz.Library.Ranges
-open Plugin Scalar
+open Plugin Scalar Lorenz.Stream
 
-/-- The deployed body calls the checked search export inside the zip. -/
-theorem checked : deployed.entry.provider.body = body := by kernel_rfl
+structure Limits where
+  timestamps : Nat
+  lower : Nat
+  upper : Nat
 
-abbrev Funded (t l h : Nat) (b : Budget) : Prop :=
-  max t (max l h) ≤ 4096 ∧ 10*t + min l h*(8*Loan.bits t + 36) + 16 ≤ b.steps ∧
+def equal : Limits := ⟨4096,4096,4096⟩
+def compact : Limits := ⟨16000,128,128⟩
+
+abbrev Funded (c : Limits) (t l h : Nat) (b : Budget) : Prop :=
+  (t ≤ c.timestamps ∧ l ≤ c.lower ∧ h ≤ c.upper) ∧
+    10*t + min l h*(8*Loan.bits t + 36) + 16 ≤ b.steps ∧
     t+l+h+min l h ≤ b.cells ∧ 1 ≤ b.frames
 
-theorem admitted (t l h : Nat) (b : Budget) :
-    deployed.entry.admitted [t,l,h] b = true ↔ Funded t l h b := by
-  rw [Entry.admitted,signature.1,price]
-  simp [Funded,span]
+open Rates in
+def stepRates : Rates :=
+  plus (plus (times (lit 10) (reader 0))
+    (times (pair 1 2) (plus (times (lit 8) (bits 0)) (lit 36)))) (lit 12)
 
-/-- The quoted cell count is exact for every admitted request. The
-plugin writes a word per complete pair even if validation fails. -/
-theorem cells (times lows highs : List Word) (b : Budget) (calls : Nat)
-    (paid : Funded times.length lows.length highs.length b) :
-    let q := deployed.entry.quote [times.length,lows.length,highs.length]
-    (deployed.entry.usage [times,lows,highs] [] b calls).cells = .ofGate q.cells q.cells := by
-  obtain ⟨_,readers,params,_⟩ := signature
-  have gate : deployed.entry.admitted (sizes [times,lows,highs]) b = true :=
-    (admitted _ _ _ b).mpr paid
-  rw [Entry.cells_eq _ _ _ _ _ gate, peak _ checked readers params,price]
-  simp [sizes,Nat.add_assoc]
+/-- The entry's reader order, prices, algorithm and physical offsets
+are checked against the actual source graph and submitted bytes. -/
+structure Verified (c : Limits) {src code ceiling} (r : Replay src code ceiling) : Prop where
+  shape : ∀ t l h, Within [t,l,h] r.entry.limit r.entry.caps ↔
+    t ≤ c.timestamps ∧ l ≤ c.lower ∧ h ≤ c.upper
+  readers : r.entry.provider.readers = ["times","lows","highs"]
+  params : r.entry.provider.params = []
+  checked : r.entry.provider.body = body
+  steps : r.entry.provider.stepRates = some stepRates
+  width : r.entry.provider.widthRates = some (Rates.pair 1 2)
+  left : r.plan.base 1 = c.timestamps
+  right : r.plan.base 2 = c.timestamps + c.lower
+  scratch : r.plan.scratch = c.timestamps + c.lower + c.upper
+  bound : r.certificate.deployment = ceiling
+
+theorem verified : Verified equal deployed := by
+  constructor
+  · intro t l h
+    have flat : deployed.entry.limit = 4096 ∧ deployed.entry.caps = [] := by
+      rw [← Prod.mk.injEq]
+      kernel_rfl
+    rw [flat.1,flat.2]
+    simp [Within,span,equal,Nat.max_le]
+  all_goals kernel_rfl
+
+theorem Compact.verified : Verified compact Compact.deployed := by
+  constructor
+  · intro t l h
+    have sizes : Compact.deployed.entry.limit = 16000 ∧
+        Compact.deployed.entry.caps = [16000,128,128] := by
+      rw [← Prod.mk.injEq]
+      kernel_rfl
+    rw [sizes.1,sizes.2]
+    change span [t,l,h] ≤ 16000 ∧
+        (decide (t ≤ 16000) && (decide (l ≤ 128) && (decide (h ≤ 128) && true))) = true ↔
+      t ≤ 16000 ∧ l ≤ 128 ∧ h ≤ 128
+    simp [span]
+    omega
+  all_goals kernel_rfl
 
 private instance validDecidable (times lows highs : List Word) :
     Decidable (Valid times lows highs) := by
   unfold Valid Search.Sorted
   infer_instance
 
-def decision (times lows highs : List Word) (b : Budget) : Publication :=
-  if Funded times.length lows.length highs.length b then
+def decision (c : Limits) (times lows highs : List Word) (b : Budget) : Publication :=
+  if Funded c times.length lows.length highs.length b then
     if Valid times lows highs then .offer (payload times lows highs) else .invalid
   else .denied
 
+namespace Verified
+variable {c : Limits} {src code ceiling} {r : Replay src code ceiling} (d : Verified c r)
+include d
+
+/-- Search depth depends on the timestamp count. Only complete pairs
+contribute to the search count and output width. -/
+theorem price (t l h : Nat) :
+    r.entry.quote [t,l,h] =
+      ⟨10*t + min l h*(8*Loan.bits t + 36) + 16, t+l+h+min l h, 1⟩ := by
+  simp [Entry.quote,Func.costAt,Func.widthAt,d.steps,d.width,amount,Rates.atLengths,stepRates,
+    Rates.eval_plus,Rates.eval_times,Rates.eval_lit,Rates.eval_reader,Rates.eval_pair,
+    Rates.eval_bits,Nat.add_assoc]
+
+theorem admitted (t l h : Nat) (b : Budget) :
+    r.entry.admitted [t,l,h] b = true ↔ Funded c t l h b := by
+  rw [Entry.admitted_iff,d.shape]
+  have amounts := d.price t l h
+  simp only [Entry.quote,Budget.mk.injEq] at amounts
+  rw [amounts.1,amounts.2.1]
+
+theorem cells (times lows highs : List Word) (b : Budget) (calls : Nat)
+    (paid : Funded c times.length lows.length highs.length b) :
+    let q := r.entry.quote [times.length,lows.length,highs.length]
+    (r.entry.usage [times,lows,highs] [] b calls).cells = .ofGate q.cells q.cells := by
+  have gate : r.entry.admitted (sizes [times,lows,highs]) b = true :=
+    (d.admitted _ _ _ b).mpr paid
+  rw [Entry.cells_eq _ _ _ _ _ gate, peak _ d.checked d.readers d.params,d.price]
+  simp [sizes,Nat.add_assoc]
+
 theorem outcome (times lows highs : List Word) (b : Budget) (calls : Nat)
     (host : List Word → Bool) :
-    deployed.entry.run [times,lows,highs] [] b calls host =
-      (decision times lows highs b).finish calls host := by
+    r.entry.run [times,lows,highs] [] b calls host =
+      (decision c times lows highs b).finish calls host := by
   rw [Entry.run_publication]
-  simp only [Entry.publication,sizes,List.map_cons,List.map_nil,admitted,decision]
-  by_cases h : Funded times.length lows.length highs.length b
-  · have small := h.1
-    obtain ⟨_,readers,params,_⟩ := signature
-    obtain ⟨good,bad⟩ := run _ checked readers params times lows highs
+  simp only [Entry.publication,sizes,List.map_cons,List.map_nil,d.admitted,decision]
+  by_cases h : Funded c times.length lows.length highs.length b
+  · have small : span [times.length,lows.length,highs.length] < 2^32 :=
+      Nat.lt_of_le_of_lt ((d.shape _ _ _).mpr h.1).1 r.certificate.limit_fits
+    simp only [span,List.foldr_cons,List.foldr_nil] at small
+    obtain ⟨good,bad⟩ := run _ d.checked d.readers d.params times lows highs
       (by omega) (by omega) (by omega)
     by_cases valid : Valid times lows highs
     · simp [Entry.offer,valid,good valid]
     · simp [Entry.offer,valid,bad valid]
   · simp [h]
 
+omit d in
 theorem sent_iff (times lows highs out : List Word) (b : Budget) (calls : Nat)
     (host : List Word → Bool) :
-    ((decision times lows highs b).finish calls host).sent = some out ↔
-      Funded times.length lows.length highs.length b ∧ Valid times lows highs ∧
+    ((decision c times lows highs b).finish calls host).sent = some out ↔
+      Funded c times.length lows.length highs.length b ∧ Valid times lows highs ∧
       0 < calls ∧ out = payload times lows highs := by
   rw [decision]
-  by_cases h : Funded times.length lows.length highs.length b
+  by_cases h : Funded c times.length lows.length highs.length b
   · rw [ite_eq_left h,and_iff_right h]
     by_cases valid : Valid times lows highs
     · rw [ite_eq_left valid,and_iff_right valid]
@@ -77,33 +142,24 @@ theorem sent_iff (times lows highs out : List Word) (b : Budget) (calls : Nat)
     · simp [valid,Publication.finish]
   · simp [h,Publication.finish]
 
-private theorem staged {p : Plan} {mem : Memory.Words} {times lows highs : List Word}
-    (readers : p.readers = 3) (lim : p.limit = 4096) (layout : p.placement = .dense)
-    (loaded : Memory.Contains mem 0 times ∧ Memory.Contains mem 4096 lows ∧
-      Memory.Contains mem 8192 highs) : Memory.Staged p mem [times,lows,highs] := by
+private theorem staged {mem : Memory.Words} {times lows highs : List Word}
+    (loaded : Memory.Contains mem 0 times ∧ Memory.Contains mem c.timestamps lows ∧
+      Memory.Contains mem (c.timestamps+c.lower) highs) :
+    Memory.Staged r.plan mem [times,lows,highs] := by
   intro i hi
-  rw [readers] at hi
+  have n : r.plan.readers = 3 := by rw [r.certificate.readers,d.readers]; rfl
   have cases : i = 0 ∨ i = 1 ∨ i = 2 := by omega
   rcases cases with rfl | rfl | rfl
-  · simpa [Plan.base,layout,Stream.readAt] using loaded.1
-  · simpa [Plan.base,layout,Stream.readAt,lim] using loaded.2.1
-  · simpa [Plan.base,layout,Stream.readAt,lim] using loaded.2.2
-
-/-- One page holds three equal reservations and the result. The scratch
-offset and reader stride are measured in words. -/
-theorem layout :
-    deployed.certificate.bill = cap ∧ deployed.plan.readers = 3 ∧
-    deployed.plan.limit = 4096 ∧ deployed.plan.placement = .dense ∧
-    deployed.plan.scratch = 12288 := by
-  simp only [← Prod.mk.injEq]
-  kernel_rfl
+  · simpa [Plan.base,r.certificate.dense,Stream.readAt] using loaded.1
+  · simpa [d.left,Stream.readAt] using loaded.2.1
+  · simpa [d.right,Stream.readAt] using loaded.2.2
 
 section
 variable (times lows highs : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : List Word → Bool)
     (ht : times.length < 2^32) (hl : lows.length < 2^32) (hh : highs.length < 2^32)
-    (loaded : Funded times.length lows.length highs.length (allowance steps cells frames) →
-      Memory.Contains mem 0 times ∧ Memory.Contains mem 4096 lows ∧ Memory.Contains mem 8192 highs)
+    (loaded : Funded c times.length lows.length highs.length (allowance steps cells frames) →
+      Memory.Contains mem 0 times ∧ Memory.Contains mem c.timestamps lows ∧ Memory.Contains mem (c.timestamps+c.lower) highs)
 include ht hl hh loaded
 
 /-- The ordinary guest and the guest restricted to exactly the initialized
@@ -111,38 +167,37 @@ inputs and the used output prefix give the same answer and instruction bill.
 A host refusal still counts as a publication attempt. -/
 theorem execute :
     let ns := [times.length,lows.length,highs.length]
-    let charge := deployed.bill [times,lows,highs] [] steps cells frames calls
-    let result := (decision times lows highs (allowance steps cells frames)).finish calls.toNat host
+    let charge := r.bill [times,lows,highs] [] steps cells frames calls
+    let result := (decision c times lows highs (allowance steps cells frames)).finish calls.toNat host
     let expected := (some result,charge.toCost)
-    let go := fun a => Memory.invokeMeter deployed.plan bytes mem (ns.map (BitVec.ofNat 32))
+    let go := fun a => Memory.invokeMeter r.plan code mem (ns.map (BitVec.ofNat 32))
       steps cells frames calls [] host a
     go {} = expected ∧
-      go (Memory.regions deployed.plan ns (min lows.length highs.length)) = expected ∧
-      charge.toCost.Le (deployed.plan.boundAt ns) ∧ charge.Fits cap := by
-  obtain ⟨_,readers,params,_⟩ := signature
-  obtain ⟨_,n,size,dense,_⟩ := layout
-  obtain ⟨plain,watch,bound,fits⟩ := deployed.metered [times,lows,highs] [] steps cells frames
-    calls mem host (by simp [sizes,span]; omega) (by rw [readers]; rfl) (by rw [params]; rfl) (by
+      go (Memory.regions r.plan ns (min lows.length highs.length)) = expected ∧
+      charge.toCost.Le (r.plan.boundAt ns) ∧ charge.Fits ceiling := by
+  obtain ⟨plain,watch,bound,fits⟩ := r.metered [times,lows,highs] [] steps cells frames
+    calls mem host (by simp [sizes,span]; omega) (by rw [d.readers]; rfl) (by rw [d.params]; rfl) (by
       intro ok
-      exact staged n size dense
-        (loaded ((admitted _ _ _ _).mp ok)))
-  rw [outcome] at plain
-  rw [outcome,peak _ checked readers params] at watch
+      exact d.staged
+        (loaded ((d.admitted _ _ _ _).mp ok)))
+  rw [d.outcome] at plain
+  rw [d.outcome,peak _ d.checked d.readers d.params] at watch
   exact ⟨plain,watch,bound,fits⟩
 
 /-- The only possible offer is the ordered list of inclusive interval
 counts. A valid empty batch still requires one call token. -/
 theorem offered (out : List Word) :
     let ns := [times.length,lows.length,highs.length]
-    let allowed := Funded times.length lows.length highs.length (allowance steps cells frames) ∧
+    let allowed := Funded c times.length lows.length highs.length (allowance steps cells frames) ∧
       Valid times lows highs ∧ 0 < calls.toNat ∧ out = payload times lows highs
-    let sent := fun a => (deployed.invoke mem (ns.map (BitVec.ofNat 32)) steps cells frames calls
+    let sent := fun a => (r.invoke mem (ns.map (BitVec.ofNat 32)) steps cells frames calls
         [] host a).bind Outcome.sent
     (sent {} = some out ↔ allowed) ∧
-      (sent (Memory.regions deployed.plan ns (min lows.length highs.length)) = some out ↔ allowed) := by
-  obtain ⟨plain,watch,_⟩ := execute times lows highs steps cells frames calls mem host ht hl hh loaded
+      (sent (Memory.regions r.plan ns (min lows.length highs.length)) = some out ↔ allowed) := by
+  obtain ⟨plain,watch,_⟩ := d.execute times lows highs steps cells frames calls mem host ht hl hh loaded
   simp only [Replay.invoke,← Memory.invokeMeter_invoke,plain,watch,Option.bind_some,sent_iff,and_self]
 
 end
 
+end Verified
 end Lorenz.Library.Ranges

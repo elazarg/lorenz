@@ -152,13 +152,31 @@ private def narrow (f : Stream.Func) :
     return some ⟨i,h⟩
   throw s!"cannot prove '{f.name}' scratch width <= arg({i}) for every input"
 
+/-- A scalar gives every reader the same limit. In a tuple each capacity
+belongs to one reader position, including positions of capacity zero. -/
+private def capacities (readers : List String) : Parser (Nat × List Nat) := do
+  unless ← accept "(" do
+    let some bound := Scalar.word? (← pop) | throw "expected a 32-bit input word count"
+    return (bound.toNat, [])
+  let arity := s!"expected {readers.length} reader capacities after 'upto'"
+  let mut caps := []
+  for reader in readers do
+    if !caps.isEmpty then
+      unless ← accept "," do throw arity
+    if (← get).head? == some ")" then throw arity
+    let some bound := Scalar.word? (← pop)
+      | throw s!"expected a 32-bit input word count for reader '{reader}'"
+    caps := bound.toNat :: caps
+  unless ← accept ")" do throw arity
+  return (span caps, caps.reverse)
+
 /-- The stage's limit comes from the client, independently of its prices. -/
-def stage (f : Stream.Func) (readers : List String) (limit : Nat) :
+def stage (f : Stream.Func) (readers : List String) (limit : Nat) (caps : List Nat := []) :
     Parser {e : Entry // e.limit = limit} := do
   let provider ← predicate (← contract f readers)
   if positive : 0 < provider.readers.length then
     if flag : provider.returnsWord = true then
-      return ⟨⟨provider,limit,positive,flag,← narrow provider⟩,rfl⟩
+      return ⟨⟨provider,limit,positive,flag,← narrow provider,caps⟩,rfl⟩
     else throw s!"'{f.name}' must return a validity word or use 'accept 1'"
   else throw s!"'{f.name}' must have at least one input array"
 
@@ -166,9 +184,8 @@ private def source (lib : Modules.Library) (next : Entry → Parser α) : Parser
   expect "plugin"
   let (f,readers) ← header lib
   expect "upto"
-  let raw ← pop
-  let some bound := Scalar.word? raw | throw "expected a 32-bit input word count"
-  let first ← stage f readers bound.toNat
+  let (limit,caps) ← capacities (if readers.isEmpty then f.readers else readers)
+  let first ← stage f readers limit caps
   let client ← next first.val
   expect "publish"
   expect "with"
@@ -194,7 +211,8 @@ def parse (root : Modules.Project) : Except String Entry :=
 second test covers the effective client prices as well as the stream
 signature. The library check still applies to all exports. -/
 def Entry.covers (a b : Entry) : Bool :=
-  decide (b.limit ≤ a.limit) && Modules.Replacement.streamFits a.provider b.provider
+  decide (b.limit ≤ a.limit ∧ a.caps = b.caps) &&
+    Modules.Replacement.streamFits a.provider b.provider
 
 theorem Entry.covers_sound {a b : Entry} (h : a.covers b = true) :
     a.provider.readers.length = b.provider.readers.length ∧
@@ -205,7 +223,7 @@ theorem Entry.covers_sound {a b : Entry} (h : a.covers b = true) :
   have le := Modules.Replacement.streamFitsAt_sound h.2
   exact ⟨congrArg Modules.Replacement.Signature.readers sig,
     congrArg Modules.Replacement.Signature.words sig, fun _ budget =>
-    a.admitted_of_replacement budget b h.1 le⟩
+    a.admitted_of_replacement budget b h.1.1 h.1.2 le⟩
 
 theorem Entry.same_gates {a b : Entry} (ab : a.covers b = true) (ba : b.covers a = true)
     (ns : List Nat) (budget : Budget) : a.admitted ns budget = b.admitted ns budget :=

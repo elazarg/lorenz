@@ -21,6 +21,8 @@ The two-stage form retains its original source pricing domain. -/
 private def stagesFrom (lib : Modules.Library) (e : Entry) (fuel : Nat) :
     Parser {c : Pipeline // c.first = e ∧ c.Sized} := do
   unless ← accept "then" do return ⟨.last e,rfl,trivial⟩
+  unless e.caps.isEmpty do
+    throw "per-reader capacities require a single stage, use one 'upto' limit with 'then'"
   match fuel with
   | 0 => throw s!"a plugin accepts at most {stageLimit} stages"
   | fuel + 1 =>
@@ -80,9 +82,10 @@ theorem parse_sized {root : Modules.Project} {c : Pipeline} (h : parse root = .o
 used to cap each handoff. The final stage has no handoff. A lower width
 can lower the next stage's limit, so only the external limit is compared. -/
 private def fits : Pipeline → Pipeline → Bool
-  | .last e, .last f => streamFits e.provider f.provider
+  | .last e, .last f => e.caps == f.caps && streamFits e.provider f.provider
   | .more e a, .more f b =>
-    e.wordIndex == f.wordIndex && (streamFits e.provider f.provider && fits a b)
+    (e.caps == f.caps && e.wordIndex == f.wordIndex) &&
+      (streamFits e.provider f.provider && fits a b)
   | _, _ => false
 
 def covers (a b : Pipeline) : Bool :=
@@ -103,16 +106,18 @@ private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
     cases b with
     | more => contradiction
     | last f =>
-      have sig := (streamFits_sound h).1
+      have head := (Bool.and_eq_true_iff.mp h).2
+      have sig := (streamFits_sound head).1
       refine ⟨congrArg Signature.readers sig,congrArg Signature.words sig,rfl,?_⟩
       intro ns args
-      obtain ⟨time,room⟩ := streamFitsAt_sound h ns
+      obtain ⟨time,room⟩ := streamFitsAt_sound head ns
       exact ⟨time,Scratch.single_mono room⟩
   | more e a ih =>
     cases b with
     | last => contradiction
     | more f b =>
-      obtain ⟨index,h⟩ := Bool.and_eq_true_iff.mp h
+      obtain ⟨same,h⟩ := Bool.and_eq_true_iff.mp h
+      have index := (Bool.and_eq_true_iff.mp same).2
       obtain ⟨head,tail⟩ := Bool.and_eq_true_iff.mp h
       have sig := (streamFits_sound head).1
       have cut : e.provider.readers.length = f.provider.readers.length := congrArg Signature.readers sig

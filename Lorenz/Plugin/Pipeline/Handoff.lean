@@ -47,13 +47,13 @@ theorem Prepared.ready {c : Pipeline} (a : Prepared c) {mem : Words} {rs : Reade
     Nat.le_trans first (Nat.le_trans (Nat.le_add_right ..) fit)
   have len (r : Nat) := Nat.le_trans (Stream.length_readAt rs r _ (bounded rs)) size
   have region (r : Nat) (h : r < c.readers) : r*c.limit + c.limit ≤ c.intermediate :=
-    a.image.gate.reader_end h rfl
+    a.image.gate.reader_end h rfl rfl
   have low : (readAt rs 0).length ≤ c.intermediate :=
     Nat.le_trans (len 0) (by simpa using region 0 c.readers_pos)
   refine ⟨count,a.memory.1,?_,small,room,fit,.inl first,?_,?_,.inl ?_,?_⟩
   · change c.intermediate < 2^30
     omega
-  · simpa only [Prepared.image,Prepared.gate,Plan.base,Nat.zero_mul,buffers]
+  · simpa only [Prepared.image,Prepared.gate,Plan.base,Caps.base_nil,Nat.zero_mul,buffers]
       using loaded 0 c.readers_pos
   · change 0 + _ ≤ _
     omega

@@ -194,7 +194,7 @@ Use `call f(a, x, y) into count;` to apply a read-only loan function
 to the whole reader `a` and two word arguments. Its return value
 replaces the existing writable word `count`. The call charges the
 argument expressions and one dispatch step, plus the published price
-of `f` at `len(a)`. The [interval example](../examples/plugins/ranges.lor)
+of `f` at `len(a)`. The [interval example](../examples/plugins/ranges.lorlib)
 uses the result in the next emission.
 
 A local write, return, emission or `finish` costs the expression price plus one.
