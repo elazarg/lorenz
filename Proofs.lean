@@ -10,6 +10,7 @@ import Proofs.GatherFrame
 import Proofs.FramedPayout
 import Proofs.Merge
 import Proofs.MergePlugin
+import Proofs.UnpackBytes
 import Proofs.Unpack
 import Proofs.Interfaces
 import Proofs.Encoder

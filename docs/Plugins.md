@@ -181,7 +181,11 @@ eight emission sites with `repeat min(count, 8) { emit out x; }`.
 It validates the count before reading the following value. One pass
 now costs at most `41*n + 9` steps, with the same `4*n` scratch bound.
 The [source proof](../Proofs/Unpack.lean) characterizes all successful
-decodings and the prefix left in scratch on malformed input.
+decodings and the prefix left in scratch on malformed input. The
+[deployment proof](../Proofs/UnpackBytes.lean) covers the 319-byte
+module through 3,276 input words. It checks the same publication
+condition with every guest memory access watched, including partial
+writes before a refusal.
 
 ```sh
 rle=examples/plugins/unpack-repeat.lor
