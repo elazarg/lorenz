@@ -68,16 +68,14 @@ function preflight(bytes, readers, arity, output) {
     expect(0x0f, 0x0b)
   }
 
-  // A price produces exactly one value, using parameters and earlier
-  // assignments. Keep the same per-expression limits as Kernel.fitsExpr.
-  // The engine has already validated the control structure. Keep the
-  // test and both arms on this depth stack until the result-i32 end.
-  function price(slots) {
+  // A saved price and the comparison can both start with local.get.
+  // Walk to the first local.set or the unsigned test followed by a void
+  // if. For the latter, the first operand must still be the grant itself.
+  function assignment(slots, grant) {
     const depths = []
-    let nodes = 0, branches = 0
+    let nodes = 0, branches = 0, firstGet
     while (pos < end) {
       const op = bytes[pos]
-      // The caller consumes either local.set or the outer comparison.
       if (op === 0x21 || (op === 0x49 && bytes[pos + 1] === 0x04 && bytes[pos + 2] === 0x40)) break
       pos++
       if (op === 0x05) {
@@ -85,18 +83,22 @@ function preflight(bytes, readers, arity, output) {
         continue
       }
       if (op === 0x0b) {
+        // Keep the test and both arms on the stack until the result-i32 end.
         require(branches > 0 && depths.length >= 3)
         branches--
         depths.push(1 + Math.max(depths.pop(), depths.pop(), depths.pop()))
       } else {
-        require(++nodes <= 32768)
+        require(++nodes <= 32768 + 1)  // Kernel.fitsExpr plus a possible grant
         if (op === 0x04) {
           expect(0x7f)
           branches++
           require(depths.length > 0 && branches < 512)
         } else if (op === 0x20 || op === 0x41) {
-          if (op === 0x20) require(leb() < slots)
-          else leb(true)
+          if (op === 0x20) {
+            const slot = leb()
+            require(slot < slots)
+            if (nodes === 1) firstGet = slot
+          } else leb(true)
           depths.push(1)
         } else {
           require((op === 0x49 || op === 0x6a || op === 0x6c) && depths.length >= 2)
@@ -105,7 +107,11 @@ function preflight(bytes, readers, arity, output) {
       }
       require(depths.at(-1) <= 512)
     }
-    require(!branches && depths.length === 1)
+    const save = bytes[pos] === 0x21
+    require(!branches && depths.length === (save ? 1 : 2))
+    if (save) require(nodes <= 32768)
+    else require(firstGet === grant && depths[0] === 1)
+    return save
   }
 
   function section(id) {
@@ -170,25 +176,22 @@ function preflight(bytes, readers, arity, output) {
   expect(0x4b)
   exitIf(0)
 
-  let slots = arity + locals
-  if (stages) {
-    // After pricing, the wrapper reuses local arity for the handoff
-    // length. The reader maximum, when needed, remains the last local.
-    const shared = locals - (readers === 1 ? 1 : 2)
-    require(stages >= 2 && shared >= 0 && 4 * shared <= end - pos)
-    slots = arity
-    for (let i = 0; i < shared; i++) {
-      price(slots)
+  // The two groups share one sequence of fresh slots. A direct entry
+  // has no assignments and may read the precomputed reader maximum.
+  const shared = stages ? locals - (readers === 1 ? 1 : 2) : 0
+  require(stages !== 1 && shared >= 0 && 4 * shared <= end - pos)
+  let slots = stages ? arity : arity + locals
+  const stop = slots + shared
+  for (const grant of [1, 2]) {
+    while (assignment(slots, grant)) {
+      require(slots < stop)
       set(slots)
       slots++
     }
-  }
-  for (const slot of [1, 2]) {
-    get(slot)
-    price(slots)
     expect(0x49)
     exitIf(0)
   }
+  require(slots === stop)
   get(3)
   expect(0x45)
   exitIf(0)

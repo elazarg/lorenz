@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Plan
+import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Encode
 
 /-!
@@ -147,11 +148,12 @@ private def save : List Expr → Nat → ByteArray → ByteArray
   | [], _, out => out
   | e :: rest, slot, out => save rest (slot+1) (localSet (e.encode out) slot)
 
-def gates (p : Plan) (saves : List Expr := []) :=
+def gates (p : Plan) (saves : Batches := {}) :=
   let input := exitIf ((lit (getLocal (prelude p) p.top) p.limit).push 0x4b) 0
-  let prices := save saves p.arity input
+  let prices := save saves.early p.arity input
   let steps := exitIf ((p.steps.encode (getLocal prices 1)).push 0x49) 0
-  let cells := exitIf ((p.cells.encode (getLocal steps 2)).push 0x49) 0
+  let room := save saves.late (p.arity+saves.early.length) steps
+  let cells := exitIf ((p.cells.encode (getLocal room 2)).push 0x49) 0
   exitIf ((getLocal cells 3).push 0x45) 0
 
 def runBody (p : Plan) (out : ByteArray) := body p 0 p.body p.first out

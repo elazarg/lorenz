@@ -83,7 +83,7 @@ def Image.dispatch (m : Image) (before : Machine) (host : List Word → Bool) (w
   | none => (none,g.2)
   | some false => (some ⟨0,none⟩,g.2)
   | some true =>
-    let v := Saves.values (m.gate.gateEnv before.env) m.gate.arity m.saves
+    let v := Saves.values (m.gate.gateEnv before.env) m.gate.arity m.saves.all
     let r := m.route.execute m.middle host v before.mem w
     (r.1,appendCost g.2 r.2)
 

@@ -114,6 +114,9 @@ private theorem pass_return (p : Plan) (a b body : Cost) (flag calls : Word) :
 private def billed (g : Option Bool × Cost) (body : Cost) (flag calls : Word) : Cost :=
   if g.1 = some true then appendCost (appendCost g.2 body) (terminal flag calls) else g.2
 
+private theorem append_zero (c : Cost) : appendCost c ⟨0,0,0⟩ = c := by
+  simp [appendCost]
+
 private theorem billed_tally (p : Plan) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (len : span (sizes rs) < 2^32)
     (count : rs.length = p.readers) (positive : 0 < p.readers)
@@ -131,7 +134,7 @@ private theorem billed_tally (p : Plan) (rs : Stream.Readers) (args : List Word)
   have c : s.env 2 = cells := by simp only [s,initial_env]; rfl
   have f : s.env 3 = frames := by simp only [s,initial_env]; rfl
   dsimp only [s] at n w c f
-  simp only [Plan.tally,gateMeter,Saves.run,Saves.spent,n,w,c,f] at ok ⊢
+  simp only [Plan.tally,gateMeter,Saves.run,Saves.spent,append_zero,n,w,c,f] at ok ⊢
   by_cases size : p.limit < span (sizes rs)
   · rw [ite_eq_left size,ite_eq_left size]
     rfl

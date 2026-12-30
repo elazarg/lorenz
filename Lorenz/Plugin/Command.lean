@@ -97,7 +97,7 @@ private def offsets : Pipeline.Route → List Nat
 can account for a denial before staging any payload. -/
 private structure Build where
   gate : Plan
-  saves : List Wasm.Expr
+  saves : Batches
   tally : Stream.Readers → List Word → Word → Word → Word → Word → Cost
   bytes : ByteArray
   bill : Bill
@@ -111,7 +111,7 @@ private def select (client : Entry ⊕ Pipeline) (req : Wasm.Request) (ns : List
   | .inl e =>
     let a ← Plugin.select e req ns ops input extra
     let p := a.checked.plan
-    return ⟨p, [], p.tally, a.bytes, a.bill, a.opsAt, s!"scratch_offset={4 * p.scratch}"⟩
+    return ⟨p, {}, p.tally, a.bytes, a.bill, a.opsAt, s!"scratch_offset={4 * p.scratch}"⟩
   | .inr c =>
     let a ← Pipeline.select c req ns ops input extra priced
     let m := a.checked.image

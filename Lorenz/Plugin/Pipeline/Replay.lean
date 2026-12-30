@@ -36,7 +36,8 @@ def check? (c : Pipeline) (bytes : ByteArray) (bill : Wasm.Bill) (hints : List S
     let p ← (prepareWith pr code).toOption
     let x ← (certify p bytes).toOption
     if h : x.bill = bill then return (⟨x,h⟩ : {x : Certificate c bytes // x.bill = bill}) else none
-  tryGate (pricing c false) <|> tryGate (pricing c true)
+  tryGate (pricing c false) <|> tryGate (pricing c true) <|>
+    tryGate {pricing c true with delay := false}
 
 def replay (src : Named.Source) (bytes : ByteArray) (bill : Wasm.Bill) (hints : List Strategy)
     (loaded : (client? src).isSome)

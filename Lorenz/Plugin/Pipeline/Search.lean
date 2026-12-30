@@ -24,15 +24,18 @@ structure Selection (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : O
   within : toArtifact.bill.Fits (req.limit toArtifact.bill)
   request : toArtifact.opsAt ns priced ≤ ops.getD (toArtifact.opsAt ns priced)
 
-private def plans (c : Pipeline) (baseline : Bool) : List (List (Except String (Prepared c))) :=
+private def plans (c : Pipeline) (baseline : Bool) (replay : Bool := false) : List (List (Except String (Prepared c))) :=
   let helpers := choices c baseline
-  (schedules c baseline).map fun pr => helpers.map (·.bind (prepareWith pr))
+  let rates := schedules c baseline
+  -- Files from the first shared compiler computed every price up front.
+  let legacy := if replay then (rates.filter (·.share)).map ({· with delay := false}) else []
+  (rates ++ legacy).map fun pr => helpers.map (·.bind (prepareWith pr))
 
 /-- Keep one diagnosis per gate layout. A mismatch in the number of
 locals on one layout must not obscure a bad instruction on the other. -/
 def validate (c : Pipeline) (bytes : ByteArray) : Except String (Certificate c bytes) := do
   let mut failures := []
-  for group in plans c false do
+  for group in plans c false true do
     let mut failure := none
     for plan in group do
       match plan.bind (certify · bytes) with

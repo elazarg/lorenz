@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Plan
+import Lorenz.Plugin.Saves
 
 /-! A nonempty sequence of private calls. Each helper reads a specified
 list of wrapper locals. All but the final helper return a flag and length.
@@ -30,7 +31,7 @@ def Route.locals : Route → Nat
 
 structure Image where
   gate : Plan
-  saves : List Wasm.Expr
+  saves : Batches
   route : Route
   deriving DecidableEq, Repr
 

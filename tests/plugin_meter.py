@@ -248,23 +248,29 @@ def _chain_prices(gate, readers, pc, stop):
         raise ValueError("invalid chain gate locals")
     code = gate.code
 
-    def find(marker):
-        try:
-            return code.index(marker, pc, stop)
-        except ValueError:
-            raise ValueError(f"missing or out-of-order admission instruction {marker}") from None
-
-    for slot in range(gate.arity, slots):
-        end = find(("local.set", slot))
-        _price(gate, pc, end, slot)
-        pc = end + 1
+    written = gate.arity
     deny = [("if", 0), ("i32.const", 0), ("return", 0), ("end", 0)]
     for grant in (1, 2):
-        end = find(("if", 0)) - 1
+        # Nested price comparisons return i32. The first void if ends
+        # this group, even when it contains no assignments.
+        try:
+            end = code.index(("if", 0), pc, stop) - 1
+        except ValueError:
+            raise ValueError("missing chain admission guard") from None
+        for i in range(pc, end):
+            op, slot = code[i]
+            if op == "local.set":
+                if slot != written or written >= slots:
+                    raise ValueError("out-of-order admission assignment")
+                _price(gate, pc, i, written)
+                pc = i + 1
+                written += 1
         if code[pc] != ("local.get", grant) or code[end:end+5] != [("i32.lt_u", 0), *deny]:
             raise ValueError("invalid chain budget guard")
-        _price(gate, pc+1, end, slots)
+        _price(gate, pc+1, end, written)
         pc = end + 5
+    if written != slots:
+        raise ValueError("missing admission assignment")
     if code[pc:stop] != [("local.get", 3), ("i32.eqz", 0), *deny]:
         raise ValueError("invalid chain frame guard")
 

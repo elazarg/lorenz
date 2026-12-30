@@ -354,8 +354,8 @@ def trace(file, source, extra, sample):
 
 
 def check_prices(source, sample, meter, observed):
-    # A length rejection precedes pricing. On all other paths the
-    # wrapper computes every shared price, even before a steps denial.
+    # A length rejection precedes pricing. A steps denial skips every
+    # assignment reserved for the subsequent cell check.
     n = max(map(len, sample.readers))
     words = sample.args[4:]
     frame = observed.slots[0]
@@ -363,10 +363,10 @@ def check_prices(source, sample, meter, observed):
     expected = [0] * len(slots)
     if n <= meter.input_limit and len(slots) > 1:
         if source == CASCADE:
-            widths = cascade_widths(n, words)
-            # Widths decrease, so each adjacent sum dominates every
-            # later pair. The wrapper saves the maxima right to left.
-            peaks = [x+y for x, y in zip(widths, widths[1:])]
+            steps, _, widths = cascade_price(n, words)
+            # The widths never grow. Each adjacent sum dominates every
+            # later pair. The cell check saves those maxima right to left.
+            peaks = [x+y if sample.args[0] >= steps else 0 for x, y in zip(widths, widths[1:])]
             expected = [*widths, *reversed(peaks), 0]
         elif source in (TOPK, TOPK_COUNT, WINDOW):
             expected = [handoff_price(source, n, words[-1])[2], 0]
@@ -827,22 +827,22 @@ def handoff_price(source, n, count):
     return steps, n + 2*m, m
 
 
-def cascade_widths(n, words):
+def cascade_price(n, words):
     # The fourth argument filters rises. It never bounds a length.
+    size = n
     widths = []
     for k, limit in zip((*words[:3], *words[4:]), (512, 384, 256, 160, 512), strict=True):
-        n = min(n, k, limit)
-        widths.append(n)
-    return widths
+        size = min(size, k, limit)
+        widths.append(size)
+    a, b, _, d, k = widths
+    return 22604 + 240*d + k*(11*k + 16), n + a + b, widths
 
 
 def word_quote(source, file, n, words, uniform):
     if source == CASCADE:
-        widths = cascade_widths(n, words)
-        a, b, _, d, k = widths
-        steps, cells = 22604 + 240*d + k*(11*k + 16), n + a + b
+        steps, cells, widths = cascade_price(n, words)
         m = ",".join(map(str, widths))
-        tighter = k < min(n, 160)
+        tighter = widths[-1] < min(n, 160)
     else:
         steps, cells, m = handoff_price(source, n, words[-1])
         tighter = m < min(n, 512)

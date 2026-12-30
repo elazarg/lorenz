@@ -15,8 +15,9 @@ theorem priced (ns : List Nat) (args : List Word) (steps cells frames calls : Wo
     let p := a.image.gate
     let w := Scalar.values (arguments ns args steps cells frames calls)
     let q := c.quote ns args
-    ∃ v, Saves.run (p.gateEnv w) p.arity a.saves = some v ∧
-      (∃ t, p.steps.eval v = some t ∧ t.toNat = q.steps) ∧
+    ∃ u v, Saves.run (p.gateEnv w) p.arity a.saves.early = some u ∧
+      Saves.run u (p.arity + a.saves.early.length) a.saves.late = some v ∧
+      (∃ t, p.steps.eval u = some t ∧ t.toNat = q.steps) ∧
       (∃ t, p.cells.eval v = some t ∧ t.toNat = q.cells) := by
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
@@ -36,8 +37,16 @@ theorem priced (ns : List Nat) (args : List Word) (steps cells frames calls : Wo
   have priced := prices_ok a.fees (p := p) rfl (p.gateEnv w) arity words a.sized
     (by rwa [lengths]) a.room
   rw [lengths] at priced
-  obtain ⟨v,saved,⟨u,hu,vu⟩,r,hr,vr⟩ := priced
-  exact ⟨v,saved,⟨u,hu,vu (Nat.lt_of_le_of_lt work a.clock)⟩,r,hr,vr capacity⟩
+  obtain ⟨v,saved,⟨t,ht,vt⟩,r,hr,vr⟩ := priced
+  rw [Batches.all,Saves.append,Option.bind_eq_some_iff] at saved
+  obtain ⟨u,early,late⟩ := saved
+  have stable : a.steps.eval v = a.steps.eval u := by
+    rcases a.early with empty | safe
+    · rw [empty,Saves.run,Option.some.injEq] at late
+      rw [late]
+    · exact Memory.eval_eq safe fun i hi => Saves.earlier late hi
+  rw [stable] at ht
+  exact ⟨u,v,early,late,⟨t,ht,vt (Nat.lt_of_le_of_lt work a.clock)⟩,r,hr,vr capacity⟩
 
 theorem gates (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
     (len : span ns < 2^32) (count : ns.length = c.readers)
@@ -52,9 +61,9 @@ theorem gates (ns : List Nat) (args : List Word) (steps cells frames calls : Wor
       show p.lengths w = ns from p.lengths_arguments ns args steps cells frames calls len count]
   have limit : p.limit = c.limit := rfl
   by_cases valid : span ns ≤ c.limit
-  · obtain ⟨_,saved,time,space⟩ := a.priced ns args steps cells frames calls valid count arity
+  · obtain ⟨_,_,early,late,time,space⟩ := a.priced ns args steps cells frames calls valid count arity
     rw [admitted, ite_eq_left valid]
-    exact p.gates_after w (c.quote ns args) (by rwa [top,limit]) saved time space rfl
+    exact p.gates_after w (c.quote ns args) (by rwa [top,limit]) early late time space rfl
   · simp [Plan.gates,top,limit,Nat.lt_of_not_ge valid,admitted,valid]
 
 variable (rs : Stream.Readers) (args : List Word)

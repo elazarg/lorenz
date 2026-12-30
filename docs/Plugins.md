@@ -1178,7 +1178,11 @@ The guest checks length before evaluating either price. A pipeline can
 reuse it in later calculations. It can also save the maximum space used
 by adjacent stages. Each expression still has limits of 32,768 nodes
 and depth 512. The assignments count toward the local and guest
-instruction limits. The reader checks their order and operands.
+instruction limits. A step refusal skips assignments needed only by
+the cell check when they follow the last local used by the step price.
+The reader checks the order and operands in the submitted bytes. It
+also accepts the earlier layout that computes both groups up front.
+The denial ceilings reflect the actual layout.
 The input, scratch and 32-bit step ceiling must fit at the declared
 limit. General owning pools are outside this open target. A closed pool still uses its
 [receipt ABI](Compiler.md). A comma-separated list of decimal words

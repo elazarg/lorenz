@@ -12,13 +12,32 @@ namespace Lorenz.Plugin.Pipeline
 private def need (p : Prop) [Decidable p] (why : String) : Except String (PLift p) :=
   if h : p then .ok ⟨h⟩ else .error why
 
+/-- Keep the shortest assignment prefix covering every local mentioned
+by the step price. Later assignments can wait for a successful test. -/
+private def inputs : Wasm.Expr → Nat
+  | .const _ => 0
+  | .get i => i+1
+  | .eqz x => inputs x
+  | .bin _ x y => max (inputs x) (inputs y)
+  | .select x y z | .branch x y z => max (inputs x) (max (inputs y) (inputs z))
+
+private def schedule (delay : Bool) (arity : Nat) (xs : List Wasm.Expr) (steps : Wasm.Expr) :
+    {b : Batches // b.all = xs ∧
+      (b.late = [] ∨ readsBelow (arity + b.early.length) steps = true)} :=
+  if !delay || xs.isEmpty then ⟨⟨xs,[]⟩,by simp [Batches.all],Or.inl rfl⟩ else
+  let k := inputs steps - arity
+  if ok : readsBelow (arity + (xs.take k).length) steps = true then
+    ⟨⟨xs.take k,xs.drop k⟩,List.take_append_drop k xs,Or.inr ok⟩
+  else ⟨⟨xs,[]⟩,by simp [Batches.all],Or.inl rfl⟩
+
 /-- Compute each schedule once for all the helper combinations. -/
 structure Pricing (c : Pipeline) where
   share : Bool
+  delay : Bool
   schedule : Option Schedule
   ran : c.prices share = schedule
 
-def pricing (c : Pipeline) (share : Bool) : Pricing c := ⟨share,c.prices share,rfl⟩
+def pricing (c : Pipeline) (share : Bool) : Pricing c := ⟨share,true,c.prices share,rfl⟩
 
 /-- Preserve the inline reference when possible. A route whose expanded
 price exceeds the expression limit can still use the shared reference. -/
@@ -43,7 +62,9 @@ def prepareWith {c : Pipeline} (pr : Pricing c) (code : Lowered c) :
   | some ⟨saves,time,cells⟩ =>
     let ⟨limit⟩ ← need (c.arity + saves.length + 2 ≤ Wasm.maxLocals)
       "too many combined plugin price locals"
-    return ⟨code,saves,time,cells,pr.share,pr.ran.trans fees,sized,clock,address,space,limit⟩
+    let ⟨batches,eq,ready⟩ := schedule pr.delay c.arity saves time
+    return ⟨code,batches,time,cells,pr.share,by rw [eq]; exact pr.ran.trans fees,ready,
+      sized,clock,address,space,by rw [eq]; exact limit⟩
 
 def prepare {c : Pipeline} (code : Lowered c) : Except String (Prepared c) :=
   let first := pricing c false

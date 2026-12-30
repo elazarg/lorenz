@@ -181,13 +181,19 @@ returns `(0,0)` from the producer and skips the consumer.
 
 [Cascade](../../../examples/plugins/cascade.lor) takes a sensor history
 and six arguments. For `[2,30,3,7,20,6,4294967295,9,31,7]` and
-`--words 10,10,10,2,10,4`, the wrapper saves the five width bounds
-`[10,10,10,10,4]`, then the maximum live pairs from right to left
-`[14,20,20,20]`. Both builds need 25,244 steps, 30 cells and one frame.
-The engines observe all nine saved values on a shortfall at any budget gate.
-A shortfall of one step, cell or frame takes 126, 132 or 135 guest
-operations respectively. An oversized input returns in six operations
-with every price slot still zero. None of these denials reads memory.
+`--words 10,10,10,2,10,4`, both builds need 25,244 steps, 30 cells and
+one frame. The wrapper saves the five width bounds `[10,10,10,10,4]`
+before testing the step grant. Only a sufficient grant lets it compute
+the four maximum live pairs from right to left, `[14,20,20,20]`.
+
+Talos and WABT check the saved values on every denial. An oversized
+input returns in six operations with every price slot still zero.
+A request one step short takes 84 operations and leaves the four
+pair slots zero. Computing those pairs before the test took 126
+operations. The certified step-denial ceiling fell from 146 to 104.
+A request one cell or one frame short saves all nine values and
+takes 132 or 135 operations respectively. None of these denials
+reads memory.
 
 At the exact grant the first price slot receives the actual output
 length after each handoff. The helpers reverse the ten readings, drop

@@ -42,22 +42,23 @@ def Lowered.route {c} (g : Plan) (s : Slots) (b : Buffers) : Lowered c → Route
 address limits of the selected physical layout. -/
 structure Prepared (c : Pipeline) where
   code : Lowered c
-  saves : List Wasm.Expr
+  saves : Batches
   steps : Wasm.Expr
   cells : Wasm.Expr
   share : Bool
-  fees : c.prices share = some ⟨saves,steps,cells⟩
+  fees : c.prices share = some ⟨saves.all,steps,cells⟩
+  early : saves.late = [] ∨ readsBelow (c.arity + saves.early.length) steps = true
   sized : c.Sized
   clock : c.work < 2^32
   address : c.second < 2^30
   memory : c.pages ≤ 65536 ∧ c.footprint ≤ c.pages * 16384
-  locals : c.arity + saves.length + 2 ≤ Wasm.maxLocals
+  locals : c.arity + saves.all.length + 2 ≤ Wasm.maxLocals
 
 namespace Prepared
 variable {c : Pipeline} (a : Prepared c)
 
 def gate : Plan :=
-  ⟨c.readers,c.arity,c.arity+a.saves.length,0,c.limit,c.pages,a.steps,a.cells,.skip,.dense⟩
+  ⟨c.readers,c.arity,c.arity+a.saves.all.length,0,c.limit,c.pages,a.steps,a.cells,.skip,.dense⟩
 
 def image : Image :=
   ⟨a.gate,a.saves,a.code.route a.gate (Slots.start a.gate) c.buffers⟩

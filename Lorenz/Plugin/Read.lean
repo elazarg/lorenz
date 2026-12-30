@@ -1,4 +1,5 @@
 import Lorenz.Plugin.Plan
+import Lorenz.Plugin.Saves
 import Lorenz.Wasm.Decode
 
 /-!
@@ -291,17 +292,18 @@ private def save : List Wasm.Expr → Nat → Parser Unit
     localSet slot
     save rest (slot+1)
 
-def gates (p : Plan) (saves : List Wasm.Expr := []) : Parser Unit := do
+def gates (p : Plan) (saves : Batches := {}) : Parser Unit := do
   prelude p
   localGet p.top
   constant p.limit
   tag 0x4b
   returnIf 0
-  save saves p.arity
+  save saves.early p.arity
   localGet 1
   expression p.steps
   tag 0x49
   returnIf 0
+  save saves.late (p.arity+saves.early.length)
   localGet 2
   expression p.cells
   tag 0x49

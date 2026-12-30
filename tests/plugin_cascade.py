@@ -116,6 +116,45 @@ def mutations(tmp, wasm):
                 raise AssertionError("invalid price assignment accepted")
 
 
+def delay(tmp, wasm, case):
+    # Reconstruct the original gate by moving the assignments before
+    # the step check. The body and section lengths stay the same.
+    b = wasm.read_bytes()
+    start = b.index(bytes.fromhex("21 0f 20 01")) + 2
+    split = b.index(bytes.fromhex("49 04 40 41 00 0f 0b"), start) + 7
+    end = b.index(bytes.fromhex("21 13 20 02"), split) + 2
+    eager = tmp / "eager.wasm"
+    eager.write_bytes(b[:start] + b[split:end] + b[start:split] + b[end:])
+    data, words, (steps, cells, _), payload = case
+    quotes = []
+    for image, missing, limit in ((eager, 126, 146), (wasm, 84, 104)):
+        q = json.loads(invoke("certify", CASCADE, image, "--lengths", len(data),
+                              "--words", csv(words), "--quote-json"))
+        assert q["guest"]["denialOps"].pop("steps") == limit
+        quotes.append(q)
+        meter = Module(image.read_bytes()) if WABT else None
+        for grant, ops in ((steps-1, missing), (steps, 4297)):
+            args = [grant, cells, 1, 1, *words]
+            tag = 4 if grant == steps else 0
+            run = invoke("trace", CASCADE, "--wasm", image, csv(data), *args)
+            expect(f"status={tag} ", run)
+            assert report(run)["ops"] == ops
+            if meter:
+                r = meter.run(data, [len(data), *args], pending=True)
+                assert (r.status, r.ops) == (tag, ops)
+            if NODE:
+                assert node(image, csv(data), *args)["sent"] == (payload if tag else None)
+    assert quotes[0] == quotes[1]
+    # A well-typed local.get cannot read an assignment moved past it.
+    target = b.index(bytes.fromhex("20 0f 41 0b"), start, split)
+    late = tmp / "too-early.wasm"
+    late.write_bytes(b[:target+1] + b"\x13" + b[target+2:])
+    expect("invalid Lorenz WebAssembly", invoke("certify", CASCADE, late, reject=True))
+    if NODE:
+        expect("unexpected Lorenz plugin header",
+               node(late, csv(data), steps, cells, 1, 1, *words, reject=True))
+
+
 def limits(src, wasm, meter, case):
     data, words, (steps, cells, _), _ = case
     req = ["certify", src, wasm, "--lengths", len(data), "--words", csv(words)]
@@ -160,8 +199,17 @@ def run(tmp, src, requests, *, shared=True):
     for i, case in enumerate(requests):
         if not i and src == CASCADE:
             mutations(tmp, wasm)
+            delay(tmp, wasm, case)
             limits(src, wasm, meter, case)
         data, words, price, payload = case
+        if not i and src.stem == "independent":
+            # This budget is constant. No scratch calculation belongs
+            # on the step-refusal path, even for a 64-stage pipeline.
+            q = json.loads(invoke("certify", src, wasm, "--lengths", len(data),
+                                  "--words", csv(words), "--quote-json"))
+            assert q["guest"]["denialOps"]["steps"] == 138
+            trace = invoke("trace", src, "--wasm", wasm, csv(data), 0, 0, 0, 0, *words)
+            assert report(trace)["ops"] == 138
         for _ in compare(src, wasm, (), meter, bill, rows, replies, [data], words, price, payload,
                          priced=True, pending=src == CASCADE, trace=not i or not (NODE or meter)):
             pass

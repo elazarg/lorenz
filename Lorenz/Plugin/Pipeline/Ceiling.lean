@@ -13,10 +13,11 @@ namespace Lorenz.Plugin.Pipeline
 open Wasm (Cost Word)
 
 /-- All admission tests on the path that enters the first helper. -/
-def checks (p : Plan) (saves : List Wasm.Expr := []) : Cost :=
-  let saved := appendCost (Memory.inputTest p) (Saves.cost saves)
-  let time := appendCost saved (Memory.priceTest p.steps.cost)
-  appendCost (appendCost time (Memory.priceTest p.cells.cost)) Memory.wordTest
+def checks (p : Plan) (saves : Batches := {}) : Cost :=
+  let early := appendCost (Memory.inputTest p) (Saves.cost saves.early)
+  let work := appendCost early (Memory.priceTest p.steps.cost)
+  let late := appendCost work (Saves.cost saves.late)
+  appendCost (appendCost late (Memory.priceTest p.cells.cost)) Memory.wordTest
 
 def bodyCeiling (p : Code) (limit stride : Nat) (prior : Option Nat)
     (shape : Option (List Nat)) : Cost :=

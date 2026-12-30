@@ -37,24 +37,23 @@ private theorem terminal_le (flag calls : Word) : (terminal flag calls).Le (term
   unfold terminal Cost.Le
   split <;> (try split) <;> decide
 
-private theorem gate_path (p : Plan) (w : Env) (saves : List Wasm.Expr) :
+private theorem gate_path (p : Plan) (w : Env) (saves : Batches) :
     let path := gateMeter p w saves
     path.2.Le (if path.1 = some true then checks p saves else appendCost (checks p saves) ret) := by
-  have saved := append_mono (.refl (inputTest p)) (Saves.spent_le (p.gateEnv w) p.arity saves)
-  have prep : (appendCost (inputTest p) (Saves.cost saves)).Le (checks p saves) :=
-    (before ..).trans ((before ..).trans (before ..))
+  have early := append_mono (.refl (inputTest p)) (Saves.spent_le (p.gateEnv w) p.arity saves.early)
+  have prep : (appendCost (inputTest p) (Saves.cost saves.early)).Le (checks p saves) :=
+    (before ..).trans ((before ..).trans ((before ..).trans (before ..)))
   unfold gateMeter
   dsimp only
   split
   · exact append_mono ((before ..).trans prep) (.refl ret)
   split
-  · exact (saved.trans prep).trans (before ..)
-  rename_i v _
-  have time := append_mono saved (price_mono (p.steps.spent_le v))
-  have room := append_mono time (price_mono (p.cells.spent_le v))
-  have depth := append_mono room (.refl wordTest)
-  have space := (before ..).trans depth
-  have work := (before ..).trans space
+  · exact (early.trans prep).trans (before ..)
+  rename_i u _
+  have time := append_mono early (price_mono (p.steps.spent_le u))
+  have late := append_mono time (Saves.spent_le u (p.arity + saves.early.length) saves.late)
+  have ready := late.trans ((before _ (priceTest p.cells.cost)).trans (before _ wordTest))
+  have work := (before ..).trans ready
   by_cases final : w 3 = 0
   all_goals
     simp only [final, ite_true, ite_false]
@@ -63,7 +62,16 @@ private theorem gate_path (p : Plan) (w : Env) (saves : List Wasm.Expr) :
     split
     · exact append_mono work (.refl ret)
     split
-    · exact space.trans (before ..)
+    · exact ready.trans (before ..)
+    rename_i v _
+    have room := append_mono late (price_mono (p.cells.spent_le v))
+    have depth := append_mono room (.refl wordTest)
+    have space := (before ..).trans depth
+    by_cases trap : p.cells.eval v = none
+    · simp only [trap]
+      exact space.trans (before ..)
+    obtain ⟨b,ok⟩ := Option.ne_none_iff_exists'.mp trap
+    simp only [ok]
     split
     · exact append_mono space (.refl ret)
   · exact append_mono depth (.refl ret)

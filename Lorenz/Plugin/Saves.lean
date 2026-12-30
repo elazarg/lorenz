@@ -7,8 +7,19 @@ Each assignment initializes the next fresh local. Both pricing tests
 read the same locals. A failed expression traps before either test.
 The meter counts each expression on its actual path and one `local.set`.
 -/
-namespace Lorenz.Plugin.Saves
+namespace Lorenz.Plugin
 open Wasm
+
+/-- Each price can have a prefix of assignments. A step refusal
+skips the assignments reserved for the cell price. -/
+structure Batches where
+  early : List Expr := []
+  late : List Expr := []
+  deriving DecidableEq, Repr
+
+def Batches.all (b : Batches) := b.early ++ b.late
+
+namespace Saves
 
 def run (env : Env) (slot : Nat) : List Expr → Option Env
   | [] => some env
@@ -60,4 +71,5 @@ theorem append (w : Env) (slot : Nat) (xs ys : List Expr) :
   | cons e xs ih =>
     cases h : e.eval w <;> simp [run,h,ih,show slot+1+xs.length = slot+(xs.length+1) by omega]
 
-end Lorenz.Plugin.Saves
+end Saves
+end Lorenz.Plugin

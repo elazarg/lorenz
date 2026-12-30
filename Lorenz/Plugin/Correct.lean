@@ -17,12 +17,13 @@ open Wasm
 def allowance (steps cells frames : Word) : Budget :=
   ⟨steps.toNat,cells.toNat,frames.toNat⟩
 
-def Plan.gates (p : Plan) (w : Env) (saves : List Expr := []) : Option Bool := do
+def Plan.gates (p : Plan) (w : Env) (saves : Batches := {}) : Option Bool := do
   let initial := p.gateEnv w
   if p.limit < (initial p.top).toNat then return false
-  let v ← Saves.run initial p.arity saves
-  let work ← p.steps.eval v
+  let u ← Saves.run initial p.arity saves.early
+  let work ← p.steps.eval u
   if (w 1).toNat < work.toNat then return false
+  let v ← Saves.run u (p.arity + saves.early.length) saves.late
   let room ← p.cells.eval v
   if (w 2).toNat < room.toNat then return false
   return decide (0 < (w 3).toNat)
@@ -30,17 +31,19 @@ def Plan.gates (p : Plan) (w : Env) (saves : List Expr := []) : Option Bool := d
 /-- Both single-pass entries and composed wrappers use this gate. Prices
 need only be representable inside the tested length range. -/
 theorem Plan.gates_after (p : Plan) (w : Env) (q : Budget)
-    {saves : List Expr} {env : Env}
+    {saves : Batches} {u v : Env}
     (size : ((p.gateEnv w) p.top).toNat ≤ p.limit)
-    (ready : Saves.run (p.gateEnv w) p.arity saves = some env)
-    (steps : ∃ t, p.steps.eval env = some t ∧ t.toNat = q.steps)
-    (cells : ∃ t, p.cells.eval env = some t ∧ t.toNat = q.cells)
+    (early : Saves.run (p.gateEnv w) p.arity saves.early = some u)
+    (late : Saves.run u (p.arity + saves.early.length) saves.late = some v)
+    (steps : ∃ t, p.steps.eval u = some t ∧ t.toNat = q.steps)
+    (cells : ∃ t, p.cells.eval v = some t ∧ t.toNat = q.cells)
     (frames : q.frames = 1) :
     p.gates w saves = some (decide (q.steps ≤ (w 1).toNat ∧
       q.cells ≤ (w 2).toNat ∧ q.frames ≤ (w 3).toNat)) := by
-  obtain ⟨u,hu,vu⟩ := steps
-  obtain ⟨v,hv,vv⟩ := cells
-  simp only [gates,Nat.not_lt.mpr size,ite_false,ready,hu,hv,bind,Option.bind_some,vu,vv,frames,pure]
+  obtain ⟨a,hu,vu⟩ := steps
+  obtain ⟨b,hv,vv⟩ := cells
+  simp only [gates,Nat.not_lt.mpr size,ite_false,early,late,hu,hv,bind,
+    Option.bind_some,vu,vv,frames,pure]
   split <;> (try split) <;>
     simp only [Option.some.injEq] <;> apply Bool.eq_iff_iff.mpr <;>
     simp only [decide_eq_true_eq, Bool.false_eq_true, false_iff] <;> omega
@@ -52,7 +55,7 @@ theorem Plan.gates_quote (p : Plan) (w : Env) (q : Budget)
     (frames : q.frames = 1) :
     p.gates w = some (decide (q.steps ≤ (w 1).toNat ∧
       q.cells ≤ (w 2).toNat ∧ q.frames ≤ (w 3).toNat)) :=
-  p.gates_after w q size (saves := []) rfl steps cells frames
+  p.gates_after w q size (saves := {}) rfl rfl steps cells frames
 
 def Plan.finish (p : Plan) (r : State) (calls : Word) (host : List Word → Bool) : Outcome :=
   if r.env p.result = 0 then ⟨1,none⟩
