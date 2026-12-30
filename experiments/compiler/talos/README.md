@@ -243,6 +243,38 @@ valid hits. The stale entry at index 1 stays unread. The producer
 returns `(0,2)`, so the consumer never runs. Empty selections succeed
 and send the two-word terminator `[0,1]`.
 
+## Reusing scratch across three passes
+
+[Return payout](../../../examples/plugins/return-payout.lor) and
+[framed histogram](../../../examples/plugins/framed-histogram.lor) decode
+the wire, compute a report, then frame it for one publication. The first
+and third helpers write at the same address. The middle helper writes in
+a separate region. All three run under one wrapper, with at most two
+guest activations live. The first request in each selected build gives
+the following measurements.
+
+| Client | Input lengths | Steps / cells | Scratch addresses in bytes | Loads / stores | Guest ops / request ceiling |
+| --- | --- | --- | --- | --- | --- |
+| Return payout | 8, 4 | 2,157 / 46 | 4,096 → 8,200 → 4,096 | 44 / 16 | 1,514 / 4,201 |
+| Framed histogram | 7 | 249 / 37 | 16,380 → 49,148 → 16,380 | 22 / 19 | 694 / 1,066 |
+
+The reference builds use 1,561 operations under a ceiling of 4,259
+and 729 under 1,108 respectively, with the same loads and stores.
+
+The payout uses the same first batch as above. The wrapper receives
+`(1,6)`, then `(1,4)`, and offers `[501,3200,733,1200,0,1]`.
+Lowering the first cap by one changes the second pair to `(0,4)`.
+The four provisional words remain private and the last helper never runs.
+Another case groups eight words into two and publishes four, leaving a
+stale suffix in the shared region. The histogram decodes `[2,0,2,9]`,
+allocates four bins and updates three times before framing `[1,0,2,0]`.
+
+Each build gets 17 payout calls and 13 histogram calls. Both clients
+accept the empty frame and offer `[0,1]`. Both reject malformed wires
+at capacity and deny oversized readers before staging. The tests vary
+each admission gate, exhaust credit, refuse a publication and check
+certification at the first request's operation ceiling and one below.
+
 ## Counted loops
 
 [Unpack](../../../examples/plugins/unpack-repeat.lor) decodes count and
@@ -278,9 +310,9 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 838 calls check
+## What the 898 calls check
 
-The script runs 394 calls on the reference builds and repeats them on
+The script runs 424 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
 
@@ -297,7 +329,7 @@ Each `trace --wasm` uses the actual file handed to the other engines.
   Its host reads live memory and returns the requested acknowledgement.
   Charge the explicit [return](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1060-L1064)
   and [host call](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1199-L1218)
-  once each. Talos executes both [private calls](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1266-L1289)
+  once each. Talos executes all [private calls](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L1266-L1289)
   itself, including the multi-result [return to the wrapper](https://github.com/cajal-technologies/talos/blob/33d92eb2ce0c90786dfc58ee9e590e3c74079024/interpreter/Interpreter/Wasm/SmallStep.lean#L250-L266).
   The probe charges one operation for each direct call. Label exits
   and implicit function ends are free.
@@ -316,12 +348,15 @@ receive their declared lengths with no staged input words in these two engines.
 
 Talos, WABT and the Python meter must agree on status, attempted payload,
 operations, operand and control peaks, and ordered load and store
-addresses. Talos and WABT also compare every store value, both
-words returned by the producer and the final parameter and local slots
+addresses. Talos and WABT also compare every store value, the read
+and write counts per helper, both words returned by every producer,
+and the final parameter and local slots
 of each executed function. For multiple readers the
 last temporary must hold the maximum length even on denial. Each read
-must fall inside an initialized prefix. The second helper can read only
-the retained prefix of the intermediate and its own external readers.
+must fall inside an initialized prefix. Helpers can read their assigned
+external readers, the previous helper's retained prefix and their own
+pending words during updates. Every pass starts with an empty logical
+output even when reusing a physical region.
 Each store must extend its own scratch prefix by one word or overwrite
 an existing word. Talos checks the inputs and both scratch regions
 again at return and stops after 310,000 transitions per call.
@@ -334,9 +369,10 @@ the four grants before any word parameters. The harness selects `run`
 or `runN` and stages the vectors at the compiled stride. Optional
 `reads`, `stores`, `scratch` and `tees` expectations check ordered load
 addresses, store count, final scratch contents and `local.tee` slots and values.
-For updates in the first pass, use `pending=True` with expected `reads`,
+For updates in any pass, use `pending=True` with expected `reads`,
 `writes` and final scratch or intermediate contents. Each write gives
 an absolute byte address and word value.
 For chains, `intermediate` specifies the words left by the first helper
-and `handoff` specifies its validity flag and retained length. Use
+and `handoff` lists each reached producer's validity flag and retained
+length in order, for example `[1,6,0,4]`. Use
 `helper_words` for the final word parameters of each executed helper.

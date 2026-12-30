@@ -61,7 +61,8 @@ class Observation(NamedTuple):
     writes: list[tuple[int, int]]
     tees: list[tuple[int, int]]
     slots: list[list[int]]  # entry, then each private activation in order
-    handoff: list[int]  # returned validity flag and retained length, if reached
+    handoff: list[int]  # validity flag and retained length per producer reached
+    ends: list[tuple[int, int]]  # cumulative reads and writes after each frame
 
 
 def replay(code, sources, params, ack, meter, seed=()):
@@ -91,22 +92,22 @@ def replay(code, sources, params, ack, meter, seed=()):
     # Split on actual call sites. The reporting host is never a guest frame.
     frames, handoff = [(trace, params)], []
     if meter.chain:
-        parts = re.split(r"^#0\..*?\| call \$([23])$", trace, flags=re.M)
+        parts = re.split(r"^#0\..*?\| call \$(\d+)$", trace, flags=re.M)
         for index, body in zip(parts[1::2], parts[2::2], strict=True):
-            assert int(index) == len(frames) + 1
+            assert int(index) == len(frames) + 1 <= len(meter.functions)
             probe = body.partition("| i64.const ")[0]
             args = re.findall(r"^#1\..*?\| i32\.eqz (\d+)$", probe, re.M)
             frames.append((body, list(map(int, args))))
-            if index == "2":
+            if int(index) < len(meter.functions):
                 # The wrapper consumes the returned length first, then
                 # tests the flag. Both instructions print their operands.
                 saved = re.findall(r"^#0\..*?\| local\.set \$\d+, (\d+)$", body, re.M)
                 flags = re.findall(r"^#0\..*?\| i32\.eqz (\d+)$", body, re.M)
                 assert len(saved) == len(flags) == 1
-                handoff = [int(flags[0]), int(saved[0])]
+                handoff.extend([int(flags[0]), int(saved[0])])
 
     ops = stack = control = 0
-    reads, writes, tees, slots = [], [], [], []
+    reads, writes, tees, slots, ends = [], [], [], [], []
     for i, (body, args) in enumerate(frames):
         fn = meter.functions[i]
         assert len(args) == fn.arity
@@ -131,6 +132,7 @@ def replay(code, sources, params, ack, meter, seed=()):
             if op == "tee":
                 tees.append((slot, int(value)))
         slots.append(frame)
+        ends.append((len(reads), len(writes)))
     result = Result(int(reply[4:]), sent, ops, stack, control, len(reads), len(writes))
     return Observation(result, [int(a) + int(b) for a, b in reads],
-                       [(int(a) + int(b), int(v)) for a, b, v in writes], tees, slots, handoff)
+                       [(int(a) + int(b), int(v)) for a, b, v in writes], tees, slots, handoff, ends)

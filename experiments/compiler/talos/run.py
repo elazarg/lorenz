@@ -13,6 +13,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path("tests").resolve()))
 from plugin_meter import MASK, Module, Result
 import plugin_lookup as lookup
+import plugin_pipeline as pipeline
 import plugin_readers as multi
 from plugin_repeat import REPEAT, VARINT, leb128
 import plugin_traversal as traversal
@@ -282,12 +283,13 @@ def talos(path, staged, meter, seed):
     manifest = path.with_suffix(".inputs")
     tests = [f"{';'.join(map(csv, mem))}|{csv(s.params)}|{int(s.ack)}" for s, mem in staged]
     manifest.write_text("\n".join(tests))
-    cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), str(meter.input_limit)]
+    cmd = ["lean", "-j1", "--run", PROBE, path, manifest, str(meter.readers), str(meter.input_limit),
+           str(meter.buffers[0][1])]
     if seed:
         cmd.append(csv(seed))
     output = subprocess.check_output(cmd, text=True, timeout=120)
     for line in output.splitlines():
-        status, ops, stack, control, pages, reads, writes, tees, frames, pair, log = line.split()
+        status, ops, stack, control, pages, reads, writes, tees, frames, pairs_out, ends, log = line.split()
         assert int(pages) == meter.pages
         sent = None
         if log != "-":
@@ -297,7 +299,7 @@ def talos(path, staged, meter, seed):
         loads, stores = numbers(reads), pairs(writes)
         result = Result(int(status), sent, int(ops), int(stack), int(control), len(loads), len(stores))
         slots = [numbers(frame) for frame in frames.split(";")]
-        yield Observation(result, loads, stores, pairs(tees), slots, numbers(pair))
+        yield Observation(result, loads, stores, pairs(tees), slots, numbers(pairs_out), pairs(ends))
 
 
 class Build(NamedTuple):
@@ -326,7 +328,8 @@ def build(root, source, extra=(), baseline=False, *, compact=False):
     expect(f"input<={meter.input_limit} words={meter.arity - meter.readers - 4}", text)
     layout = f"input_offset=0 scratch_offset={meter.scratch}"
     if meter.chain:
-        layout += f" intermediate_offset={4 * meter.readers * meter.input_limit} guest_frames=2"
+        offsets = ",".join(str(meter.buffers[i % 2][0]) for i in range(len(meter.cuts)-1))
+        layout += f" intermediate_offset={offsets} guest_frames=2"
     expect(layout + " import=lorenz.publish", text)
     bill = report(text)
     assert (file.stat().st_size, meter.locals, meter.pages) == (bill["bytes"], bill["locals"], bill["pages"])
@@ -363,23 +366,24 @@ def check_access(sample, meter, observed, pending):
         assert entry[:meter.arity] == sample.params
         assert not any(entry[meter.arity:stop])
     if meter.chain and sample.status:
-        flag, count = observed.handoff
+        flags, counts = observed.handoff[::2], observed.handoff[1::2]
         assert entry[:meter.arity] == sample.params  # helper writes cannot change the caller
-        assert len(helpers) == 1 + int(bool(flag))
-        assert entry[meter.arity] == count
-        cut = meter.cut
-        assert helpers[0][:4+cut] == sample.params[:4+cut]
+        assert len(flags) == len(counts) == min(len(helpers), len(meter.cuts)-1)
+        assert all(flags[:-1]) and len(helpers) == len(flags) + int(bool(flags[-1]))
+        assert entry[meter.arity] == counts[-1]
+        words = []
+        for i, frame in enumerate(helpers):
+            start = meter.cuts[i-1] if i else 0
+            inputs = lengths[start:meter.cuts[i]]
+            if i:
+                inputs.insert(0, counts[i-1])
+            header = [inputs[0], *sample.args[:4], *inputs[1:]]
+            assert frame[:len(header)] == header
+            if len(inputs) > 1:
+                assert frame[-1] == max(inputs)
+            words.append(frame[len(header):meter.functions[i+1].arity])
         if sample.helper_words is not None:
-            starts = (4 + cut, 5 + meter.readers - cut)
-            final = [frame[lo:fn.arity] for frame, lo, fn in zip(helpers, starts, meter.functions[1:])]
-            assert final == sample.helper_words
-        if cut > 1:
-            assert helpers[0][-1] == max(lengths[:cut])
-        if flag:
-            expected = [count, *sample.args[:4], *lengths[cut:]]
-            assert helpers[1][:len(expected)] == expected
-            if cut < meter.readers:
-                assert helpers[1][-1] == max(count, *lengths[cut:])
+            assert words == sample.helper_words
     else:
         assert not helpers and not observed.handoff
     if sample.handoff is not None:
@@ -392,28 +396,41 @@ def check_access(sample, meter, observed, pending):
         assert observed.writes == sample.writes
     if sample.tees is not None:
         assert observed.tees == sample.tees
-    for addr in observed.reads:
-        if addr < middle:
-            i, offset = divmod(addr, stride)
-            assert offset % 4 == 0 and offset < 4 * lengths[i]
-        elif pending:
-            # The probe checks live bounds before handoff and the retained count afterwards.
-            words = sample.intermediate if meter.chain else sample.scratch
-            assert sample.reads is not None and words is not None
-            assert addr % 4 == 0 and addr < middle + 4*len(words)
+    # A third pass can overwrite the first. Delimit accesses by the calls
+    # themselves, then require a newly initialized prefix at every pass.
+    assert len(observed.ends) == len(observed.slots)
+    assert observed.ends[-1] == (len(observed.reads), len(observed.writes))
+    if meter.chain:
+        assert observed.ends[0] == (0, 0)
+    r = w = 0
+    intermediate, scratch = [], []
+    for i, (r_end, w_end) in enumerate(observed.ends[int(meter.chain):]):
+        base, stop = meter.buffers[i % 2]
+        buf = []
+        for addr, word in observed.writes[w:w_end]:
+            j, remainder = divmod(addr - base, 4)
+            assert not remainder and 0 <= j <= len(buf) and addr + 4 <= stop
+            buf[j:j+1] = [word]  # overwriting a rolled-back word is legal
+        if i == len(meter.cuts)-1:
+            scratch = buf
         else:
-            assert observed.handoff and observed.handoff[0]
-            assert addr % 4 == 0 and addr < middle + 4 * observed.handoff[1]
-    scratch, intermediate = [], []
-    for addr, word in observed.writes:
-        if addr < meter.scratch:
-            buf, base = intermediate, middle
-            assert meter.chain and not scratch
-        else:
-            buf, base = scratch, meter.scratch
-        i, remainder = divmod(addr - base, 4)
-        assert not remainder and 0 <= i <= len(buf) and addr + 4 <= meter.pages * 65536
-        buf[i:i+1] = [word]  # overwriting a rolled-back word is legal
+            assert observed.handoff[2*i+1] <= len(buf)
+            if not i:
+                intermediate = buf
+        for addr in observed.reads[r:r_end]:
+            assert addr % 4 == 0
+            if addr < middle:
+                reader, offset = divmod(addr, stride)
+                assert (meter.cuts[i-1] if i else 0) <= reader < meter.cuts[i]
+                assert offset < 4 * lengths[reader]
+            elif base <= addr < stop:
+                # Talos additionally checks the live count and checkpoint.
+                assert pending and sample.reads is not None and addr < base + 4*len(buf)
+            else:
+                assert i and observed.handoff[2*i-2]
+                prev = meter.buffers[(i-1) % 2][0]
+                assert prev <= addr < prev + 4*observed.handoff[2*i-1]
+        r, w = r_end, w_end
     if sample.intermediate is not None:
         assert intermediate == sample.intermediate
     if sample.scratch is not None:
@@ -476,6 +493,13 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
     matches = zip(staged, native, talos(path, staged, meter, seed), strict=True)
     caps, stores = {}, []
     snapshot = pending or meter.chain or source in (INTERLEAVE, PAIRS, MERGE, REPEAT, VARINT)
+    def address(reader, offset):
+        if reader == -1:
+            return offset  # pending update
+        if reader < meter.readers:
+            return 4 * reader * meter.input_limit + offset
+        return meter.buffers[(reader-meter.readers) % 2][0] + offset
+
     for i, ((s, mem), node, external) in enumerate(matches):
         key = (file.stem, s.name)
         spent = int(s.sent is not None)
@@ -488,7 +512,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         limit = caps.get(lengths, bill["ops"])
         actual = meter.run(host_input(mem), s.params, s.ack, limit=limit, reads=reads,
                            writes=writes, pending=pending)
-        assert external.reads == [off if r == -1 else 4*r*meter.input_limit + off for r, off in reads], key
+        assert external.reads == [address(r, off) for r, off in reads], key
         assert writes == [addr for addr, _ in external.writes], key
         assert (actual.status, actual.sent) == (s.status, s.sent), key
         assert actual.stack <= bill["stack"] and actual.control <= bill["control"], key
@@ -554,6 +578,13 @@ def counted(source, meter, fused=False):
     yield Case("over capacity", [[1]*(meter.input_limit+1)], [MASK, MASK, 1, 1], 0)
 
 
+def check_request_cap(built, lengths, cap):
+    options = ["--lengths", ",".join(map(str, lengths)), "--request-ops"]
+    invoke("certify", built.source, built.file, *options, cap)
+    expect("--request-ops allows", invoke("certify", built.source, built.file,
+                                         *options, cap-1, reject=True))
+
+
 def check_repeats(folder):
     ref = folder / "baseline"
     ref.mkdir()
@@ -569,10 +600,7 @@ def check_repeats(folder):
         rows = list(counted(built.source, built.meter, built is fused))
         caps = check(*built, rows)
         cap = caps[(4,)]
-        options = ["--lengths", 4, "--request-ops"]
-        invoke("certify", built.source, built.file, *options, cap)
-        expect("--request-ops allows", invoke("certify", built.source, built.file,
-                                             *options, cap-1, reject=True))
+        check_request_cap(built, (4,), cap)
         prices.append(cap)
     old, new, fast, small = prices
     assert new < old and fast < small
@@ -591,6 +619,106 @@ def check_chains(folder, baseline):
         check(*built, list(chains(replacement)))
 
 
+def stores_at(base, xs):
+    return [(base + 4*j, x) for j, x in enumerate(xs)]
+
+
+def histogram_access(xs, base, dest):
+    bins = [0] * len(xs)
+    reads = list(range(base, base + 4*len(xs), 4))
+    writes = stores_at(dest, bins)
+    for j, x in enumerate(xs):
+        reads.append(base + 4*j)
+        if x < len(xs):
+            addr = dest + 4*x
+            reads.append(addr)
+            bins[x] += 1
+            writes.append((addr, bins[x]))
+    return reads, writes
+
+
+def pipeline_cases(source, meter):
+    hist = source == pipeline.HIST
+    limit, count = (4095, 1) if hist else (512, 2)
+    low = 4 * count * limit
+    high = low + 4*(2*limit + 2)
+    assert (meter.cuts, meter.input_limit, meter.pages) == ((1, count, count), limit, 1)
+    assert meter.scratch == low and meter.buffers[0] == (low, high)
+
+    if hist:
+        cases = [(keys, [], 0) for keys in ([2, 0, 2, 9], [0, 0], [MASK, 1, 0, 0], [1], [])]
+    else:
+        # Two rejections after provisional writes. In the fourth case the
+        # previous matching policy row is still in memory beyond the prefix.
+        cases = list(islice(multi.batches(), 4))
+        cases += [([0, 3, 0, 7], [0, 10], 10), ([7, 1]*4, [7, 4], 4),
+                  ([7, 1], [0, 0]*255 + [7, 1], 1), ([], [], 0)]
+    for i, (xs, policy, total) in enumerate(cases):
+        raw = wire(xs)
+        n, p = len(raw), len(policy)
+        reads = list(range(0, 4*n, 4))
+        writes = stores_at(low, xs)
+        if hist:
+            inputs, words = [raw], []
+            args = [31*n+32, 5*n+2, 1, 1]
+            result = mid = update.histogram(xs)
+            loads, updates = histogram_access(xs, low, high)
+            reads.extend(loads)
+            writes.extend(updates)
+        else:
+            inputs, words = [raw, policy], [total]
+            args = [21*n*n + 10*n*p + 55*n + 53, 5*n+p+2, 1, 1, total]
+            result = multi.payout(xs, policy, total)
+            # Payout writes the grouped amounts even when a cap rejects them.
+            sums = {}
+            for j in range(0, len(xs), 2):
+                key = xs[j]
+                sums[key] = (sums.get(key, 0) + xs[j+1]) & MASK
+                reads.append(low + 4*j)
+                reads.extend(range(low, low + 4*len(xs), 4))
+                for k in range(0, p, 2):
+                    reads.extend([4*(limit+k), 4*(limit+k+1)])
+                    if policy[k] == key:
+                        break
+                reads.append(low + 4*(j+1))
+            mid = [x for pair in sums.items() for x in pair]
+            writes.extend(stores_at(high, mid))
+        ok = result is not None
+        out = wire(result) if ok else []
+        if ok:
+            reads.extend(range(high, high + 4*len(mid), 4))
+            writes.extend(stores_at(low, out))
+        row = Case(f"pass three {i}", inputs, args, 4 if ok else 1, out if ok else None,
+                   out, reads, intermediate=xs, handoff=[1, len(xs), int(ok), len(mid)],
+                   writes=writes, helper_words=[[], words] + ([[]] if ok else []))
+        yield row
+        if not i:
+            yield from boundaries(row)
+
+    # An invalid escape returns before the second pass, even at capacity.
+    args = [MASK, MASK, 1, 1] + ([] if hist else [0])
+    for n in (3, limit):
+        raw = [9, 0, 3] + [7]*(n-3)
+        yield Case("bad frame", [raw] if hist else [raw, [7, 1]], args, 1,
+                   scratch=[], reads=list(range(0, 4*n, 4)), intermediate=[9],
+                   handoff=[0, 1], writes=[(low, 9)], helper_words=[[]])
+    for i in range(count):
+        inputs = [[0, 1]] if hist else [[0, 1], []]
+        inputs[i] = [7]*(limit+1)
+        yield Case(f"reader {i} over capacity", inputs, args, 0)
+
+
+def check_pipelines(folder, baseline):
+    for source in (pipeline.PAYOUT, pipeline.HIST):
+        built = build(folder, source, baseline=baseline)
+        rows = list(pipeline_cases(source, built.meter))
+        caps = check(*built, rows, pending=source == pipeline.HIST)
+        lengths = tuple(map(len, rows[0].readers))
+        cap = caps[lengths]
+        check_request_cap(built, lengths, cap)
+        print(f"{source.stem}: {lengths} ceiling {cap}")
+
+
 def histograms(meter):
     assert meter.input_limit == 8192 and meter.scratch == 32768
     for i, xs in enumerate(([0, 0, 0, 3], [2, 0, 2, 9], [1 << 30, MASK, 2], [1], [0], [])):
@@ -598,16 +726,7 @@ def histograms(meter):
         steps, cells = 13*n + 10, 2*n
         expect(f"steps<={steps} cells<={cells} frames<=1", invoke("price", update.HIST, n))
         out = update.histogram(xs)
-        reads = list(range(0, 4*n, 4))
-        writes = [(meter.scratch + 4*j, 0) for j in range(n)]
-        bins = [0] * n
-        for j, x in enumerate(xs):
-            reads.append(4*j)
-            if x < n:
-                addr = meter.scratch + 4*x
-                reads.append(addr)
-                bins[x] += 1
-                writes.append((addr, bins[x]))
+        reads, writes = histogram_access(xs, 0, meter.scratch)
         tees = [(meter.locals-1, x) for x in xs]
         row = Case(f"histogram {i}", [xs], [steps, cells, 1, 1], 4, out, out, reads,
                    tees=tees, writes=writes, reaches_cap=all(x < n for x in xs))
@@ -712,6 +831,7 @@ def check_builds(folder, baseline):
             samples = frames() if entry == ENTRY else payouts(entry, replacement)
             check(*built, list(samples))
     check_chains(folder, baseline)
+    check_pipelines(folder, baseline)
     for entry, limit, params in ((DELTA, 5461, [0, 0]), (TOPK, 4096, [1])):
         built = build(folder, entry, baseline=baseline)
         meter = built.meter
