@@ -1,0 +1,59 @@
+// Decode a single terminated frame and summarize without a batch array.
+// Phase 0 starts an ID, 1 follows a zero, 2 expects an amount, 3 is done.
+// A zero amount already invalidates a payout, so no valid amount is escaped.
+stream fused(mut array dst, array wire, array policy, word control) returns word
+    budget steps 19*len(wire)*len(wire) + 8*len(wire)*len(policy) + 65*len(wire) + 27
+    width len(wire) {
+  let valid = (len(policy) & 1) == 0;
+  let phase = 0;
+  let position = 0;
+  let left = control;
+  let first = 0;
+  let sum = 0;
+  for x in wire {
+    if phase == 2 {
+      if (x == 0) | (x > left) { set valid = 0; break; }
+      set left = left - x;
+      if first { emit dst sum; }
+      set phase = 0;
+    } else if phase == 3 { set valid = 0; break; }
+    else if (phase == 0) & (x == 0) { set phase = 1; }
+    else if (phase == 1) & (x == 1) { set phase = 3; }
+    else {
+      if (phase == 1) & (x > 1) { set valid = 0; break; }
+      set phase = 2;
+      set first = 1;
+      set sum = 0;
+      // Find all amounts for x, stopping at an earlier match.
+      // The final 0,1 has no following amount and contributes nothing.
+      let cursor = 0;
+      let scan = 0;
+      for y in wire {
+        if scan == 3 {
+          if cursor < position { set first = 0; break; }
+          set sum = sum + y;
+          set scan = 0;
+        } else if scan == 2 { set scan = 0; }
+        else if scan == 1 { set scan = 2 + (x == y); }
+        else if y == 0 { set scan = 1; }
+        else { set scan = 2 + (x == y); }
+        set cursor = cursor + 1;
+      }
+      if first {
+        let field = 0;
+        let cap = 0;
+        for y in policy {
+          if field == 0 { set field = 1 + (x == y); }
+          else if field == 2 { set cap = y; break; }
+          else { set field = 0; }
+        }
+        if (cap == 0) | (sum > cap) { set valid = 0; break; }
+        emit dst x;
+      }
+    }
+    set position = position + 1;
+  }
+  return valid & (phase == 3) & (left == 0);
+}
+
+plugin fused upto 512 publish with quota(Calls);
