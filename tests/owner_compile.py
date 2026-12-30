@@ -216,7 +216,7 @@ def reject_unsupported(tmp):
         ((*base, *bound), "duplicate --upto"),
         ((*base, "--from-header"), "--owner requires a procedure library"),
         ((*base, "--word", "appendSamples"), "--owner requires a procedure library"),
-        ((*base, "--replace", path, path), "--replace requires a plugin"),
+        ((*base, "--replace", path, path), "cannot replace the client itself"),
         ((*base, "--ops", 1), "exceeds target limits"),
         ((*base, "--allow", "Calls=0"), "Calls needs 1"),
     ):

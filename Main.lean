@@ -2,7 +2,7 @@ import Lorenz
 import Lorenz.Demo
 import Lorenz.Growth
 import Lorenz.Plugin.Command
-import Lorenz.Owner.Export
+import Lorenz.Owner.Relink
 import Lorenz.Plugin.Pipeline.Compare
 import Lorenz.Wasm.Command
 import Lorenz.Wasm.Source
@@ -19,8 +19,8 @@ private def usage : String := String.intercalate "\n" [
   "lorenz portable FILE [STEPS CELLS FRAMES]  cover all conforming procedure providers",
   "lorenz portable FILE --header              prove the entire pool header for every provider",
   "lorenz relink CLIENT OLD NEW [--same]      check a replacement and replay client promises",
-  "Repeat --replace OLD NEW on plugin commands to check provider swaps in order.",
-  "Add --same to prove matching admission and offers for every plugin swap.",
+  "Repeat --replace OLD NEW on plugin and --owner commands to check provider swaps in order.",
+  "Add --same to prove matching admission and offers for every swap.",
   "lorenz comptime FILE                       show staged values and interpreter steps",
   "lorenz next FILE HANDLE N                  quote resume and cancel at handle size N",
   "lorenz price FILE FN N                     quote a library function at length N",
@@ -503,7 +503,7 @@ private abbrev UseRebuilt (α : Type) := ∀ {files provider key},
   Named.Rebuilt files provider key → List Modules.SourceFile → String → Except String α
 
 private def relinkGraphs {α : Type} (files provider : List Modules.SourceFile) (key : System.FilePath)
-    (visit : UseRebuilt α) : Except String α := do
+    (library : Bool) (visit : UseRebuilt α) : Except String α := do
   match orig : Modules.registry files with
   | .error e => throw e
   | .ok [] => throw "empty dependency graph"
@@ -512,7 +512,9 @@ private def relinkGraphs {α : Type} (files provider : List Modules.SourceFile) 
     match found : imports.lookup key with
     | none => throw "reference library is not an import of the client"
     | some spec =>
-      unless client.tail.head? == some "pool" || client.tail.head? == some "plugin" do
+      if library then
+        unless client.tail.isEmpty do throw "--owner requires a library"
+      else unless client.tail.head? == some "pool" || client.tail.head? == some "plugin" do
         throw "expected a pool client or plugin"
       match swap : Modules.rewire files provider key with
       | .error e => throw e
@@ -531,17 +533,17 @@ private def relinkGraphs {α : Type} (files provider : List Modules.SourceFile) 
         | .error e => throw e
 
 private def swapGraph {α : Type} (files : List Modules.SourceFile) (old new : String)
-    (visit : UseRebuilt α) : IO (Except String α) := do
+    (library : Bool) (visit : UseRebuilt α) : IO (Except String α) := do
   let key ← try IO.FS.realPath old catch _ => return .error "cannot resolve reference library"
   match ← Modules.graph new with
   | .error e => return .error e
-  | .ok provider => return relinkGraphs files provider key visit
+  | .ok provider => return relinkGraphs files provider key library visit
 
 private def withSwap {α : Type} (client old new : String) (visit : UseRebuilt α) :
     IO (Except String α) := do
   match ← Modules.graph client with
   | .error e => return .error e
-  | .ok files => swapGraph files old new visit
+  | .ok files => swapGraph files old new false visit
 
 private def relinkPool {files provider key} (s : Named.Rebuilt files provider key)
     (limits : Limits) : Except String { _msg : String // Named.Relinked files provider key } := do
@@ -632,26 +634,35 @@ private def replacement (opts : List String) : Except String (List String × Swa
   if args.count "--same" > 1 then throw "duplicate --same"
   return (args.erase "--same",⟨changes,strict⟩)
 
+private def checkSwap {files provider key} (s : Named.Rebuilt files provider key)
+    (owner : Option (String × Nat)) (strict : Bool) : Except String Unit := do
+  match owner with
+  | none =>
+    unless s.client.tail.head? == some "plugin" do throw "--replace requires a plugin"
+    discard <| relinkPlugin s strict
+  | some (name,limit) =>
+    match Owner.relink s name limit strict with
+    | .ok _ => pure ()
+    | .error msg => throw msg
+
 /-- Recheck each step against the graph of the previous step. Never
 reload an earlier client or silently drop a failed substitution. -/
 private def withProvider {α : Type} (path : String) (swaps : Swaps)
-    (structural : Named.Program → Except String α) (named : Modules.Project → Except String α) :
-    IO (Except String α) := do
+    (structural : Named.Program → Except String α) (named : Modules.Project → Except String α)
+    (owner : Option (String × Nat) := none) : IO (Except String α) := do
   let ((last,target) :: earlier) := swaps.changes.reverse | return ← withSource path structural named
   let mut files ← match ← Modules.graph path with
     | .error e => return .error e
     | .ok sources => pure sources
   for (old,new) in earlier.reverse do
-    let updated ← swapGraph files old new fun s next _ => do
-      unless s.client.tail.head? == some "plugin" do throw "--replace requires a plugin"
-      let _ ← relinkPlugin s swaps.strict
+    let updated ← swapGraph files old new owner.isSome fun s next _ => do
+      checkSwap s owner swaps.strict
       return next
     match updated with
     | .error e => return .error e
     | .ok next => files := next
-  swapGraph files last target fun s _ _ => do
-    unless s.client.tail.head? == some "plugin" do throw "--replace requires a plugin"
-    let _ ← relinkPlugin s swaps.strict
+  swapGraph files last target owner.isSome fun s _ _ => do
+    checkSwap s owner swaps.strict
     named s.candidate
 
 private def sourceCommand (mode path : String) (args : List String) (limits : Limits) :
@@ -757,8 +768,8 @@ private def target (op path : String) (args : List String) (limits : Limits) :
     Wasm.Command.pool block.code req (op == "target") bytes extra
   let result ← match req.owner,req.word with
   | some (key,limit), _ =>
-    if !swap.changes.isEmpty then return .error "--replace requires a plugin target"
-    withSource path (fun _ => .error "--owner requires a procedure library") fun root => do
+    withProvider path swap (owner := req.owner)
+        (fun _ => .error "--owner requires a procedure library") fun root => do
       Owner.withTarget root key limit fun a => Plugin.Command.owner a req limits bytes extra
   | none,none => withProvider path swap compile fun root =>
     if root.tail.head? == some "plugin" then Plugin.Command.target root req limits bytes extra else

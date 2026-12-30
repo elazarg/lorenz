@@ -160,6 +160,9 @@ prefix or to stage it for a scan or allocating stream. Both return a
 tagged receipt. The [owning frame example](Owners.md#retry-a-frame-reservation)
 compiles directly from its procedure library. Lean connects the
 compiled bytes to the source owner, including a retry and step refund.
+[Replacing an import](Owners.md#replace-an-imported-stream) also checks
+the transport price and wire format. Add `--same` for identical admission
+and offers.
 
 A closed linked pool has no input arrays or external services. The only
 open values are its three allowances. Lorenz specializes the program on

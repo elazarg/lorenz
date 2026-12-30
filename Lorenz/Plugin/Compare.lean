@@ -72,11 +72,11 @@ def Entry.compare (a b : Entry) : Except String (PLift (a.service.Same b.service
 private def changedGate :=
   "cannot prove identical admission gates, pin the client budget to keep the original thresholds"
 
-def Entry.compareGates {a b : Entry} (ok : b.covers a = true) :
+def Entry.compareGates {a b : Entry} (ok : b.covers a = true) (message := changedGate) :
     Except String (PLift (a.Agrees b)) := do
   if rev : a.covers b then
     let law ← a.compare b
     return ⟨⟨law.down,by funext ns budget; exact same_gates rev ok ns budget⟩⟩
-  else throw changedGate
+  else throw message
 
 end Lorenz.Plugin

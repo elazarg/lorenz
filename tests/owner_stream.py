@@ -171,7 +171,7 @@ def publication(xs, packet):
     return packet
 
 
-def replay(wasm, meter, quotes, cases, upto):
+def replay(wasm, meter, quotes, cases, upto, original=None):
     rows, replies, tried = [], [], set()
 
     def offer(xs, args, outer, packet, ack=True, short=None):
@@ -206,6 +206,10 @@ def replay(wasm, meter, quotes, cases, upto):
     for xs, args, packet in cases:
         outer = [quotes[len(xs)]["source"][key] for key in axes]
         offer(xs, args, outer, packet)
+        if original is not None:
+            inherited = [original[len(xs)]["source"][axis] for axis in axes]
+            assert all(a <= b for a, b in zip(outer, inherited, strict=True))
+            offer(xs, args, inherited, packet)
         key = None if packet is None else (packet[-8], len(packet) == 8)
         if key not in tried:
             tried.add(key)

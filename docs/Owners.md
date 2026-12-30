@@ -202,6 +202,49 @@ the [checkpoint proof](../Lorenz/Stream/Measured/Checkpoint.lean).
 Including the input, the reservation is `3*n + 10` words. At `n = 4096`
 that is 12,298 words.
 
+## Replace an imported stream
+
+The [second provider](../examples/owners/framing-fast.lorlib) reads the
+length of the immutable payload in place of counting words as it scans.
+Keep the client, its export and the host call unchanged. Pass the same
+replacement to the compiler and to the host that checks the binary.
+
+```sh
+old=lib/framing.lorlib
+fast=examples/owners/framing-fast.lorlib
+"$LORENZ" compile "$src" "$dir/fast.wasm" --owner frame \
+  --upto 4096 --pages 1 --lengths 3 --replace "$old" "$fast"
+node --input-type=module - "$dir" "$src" "$old" "$fast" <<'JS'
+import {readFileSync} from 'node:fs'
+import {dense, loadOwner} from './tools/owner.mjs'
+
+const [dir, src, old, fast] = process.argv.slice(2)
+const run = loadOwner(readFileSync(dir + '/fast.wasm'), src, {
+  name: 'frame', upto: 4096, length: 3, replace: [[old, fast]]
+})
+const r = run(dense([42,0,7]), [93,11,2])
+console.log(run.quote.source.steps, r.offer.tag, r.owner.read())
+JS
+```
+
+Expect `219 left [42,0,0,7,0,1]`. The original transport price was
+233 steps. The logical retry now needs 88 steps, so the 93-step grant
+that used to fail at eleven cells succeeds.
+
+Each `--replace OLD NEW` acts on the graph produced by the previous
+swap. Lorenz [rechecks](../Lorenz/Owner/Relink.lean) the provider, the
+owning procedure's contract and the wire format. Every funded **transport**
+grant stays funded. This matters because an implementation with a
+cheaper library price can cost more to compile and run. Check the guest
+limits on the resulting build separately.
+
+Ordinary replacement can change the data, logical denials and charges
+within the public contract. Add `--same` (and `same: true` for
+`loadOwner`) to require a proof of identical transport admission and
+offers, including the exact logical receipt. The faster version fails
+that test. The comparison is conservative. Even renaming the reader
+of a stream that emits several words per visit can exceed its scope.
+
 ## Check an optimization across lengths
 
 A loop without an early exit can charge its fixed work and output count
@@ -326,4 +369,6 @@ python3 -B tests/owner_transform.py
 python3 -B tests/owner_transform_host.py
 python3 -B tests/owner_stream.py
 python3 -B tests/owner_stream_host.py
+python3 -B tests/owner_swap.py
+python3 -B tests/owner_swap_host.py
 ```

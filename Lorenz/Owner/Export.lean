@@ -95,11 +95,30 @@ def generate (p : Procedure) (limit : Nat) : Except String (Artifact p limit) :=
       throw "duplicate owner input names"
     throw "--owner expects one array or (array | array) result"
 
+/-- Retain the selected export and the connection to the generated entry.
+A provider comparison must check the same name on each side. -/
+structure Selected (root : Modules.Project) (name : String) (limit : Nat) where
+  proc : Procedure
+  build : Artifact proc limit
+  library : root.tail = []
+  found : root.procs.find? (·.key == name) = some proc
+  generated : generate proc limit = .ok build
+
+def target (root : Modules.Project) (name : String) (limit : Nat) :
+    Except String (Selected root name limit) :=
+  if empty : root.tail = [] then
+    match found : root.procs.find? (·.key == name) with
+    | none => .error s!"unknown exported procedure '{name}'"
+    | some p =>
+      match made : generate p limit with
+      | .error msg => .error msg
+      | .ok a => .ok ⟨p,a,empty,found,made⟩
+  else .error "--owner requires a library"
+
 def withTarget {α : Type} (root : Modules.Project) (name : String) (limit : Nat)
-    (use : {p : Procedure} → Artifact p limit → Except String α) : Except String α := do
-  unless root.tail.isEmpty do throw "--owner requires a library"
-  let some p := root.procs.find? (·.key == name)
-    | throw s!"unknown exported procedure '{name}'"
-  use (← generate p limit)
+    (use : {p : Procedure} → Artifact p limit → Except String α) : Except String α :=
+  match target root name limit with
+  | .ok a => use a.build
+  | .error msg => .error msg
 
 end Lorenz.Owner

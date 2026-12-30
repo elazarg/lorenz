@@ -71,11 +71,28 @@ function decode(packet, prefix, abi) {
   return Object.freeze({tag, capacity, usage, [rewrite ? 'data' : 'suffix']: words})
 }
 
-// Certify once for a fixed input length. The logical request is
-// [fuel, space, depth, ...procedureWords]. Each run takes a fresh outer
-// grant {steps, cells, frames, calls}, defaulting to the certified quote.
-export function loadOwner(bytes, source, {name, upto, length}) {
+function replacementPath(path) {
+  if (typeof path !== 'string' || !path.trim() ||
+      path.includes('\0') || path.trimStart().startsWith('-')) {
+    throw TypeError('expected a nonempty replacement path without a leading dash')
+  }
+  return path
+}
+
+// Certify once at a fixed input length, applying replacements in order.
+// The logical request is [fuel, space, depth, ...procedureWords]. Each run
+// takes a fresh outer grant {steps, cells, frames, calls}, defaulting to the quote.
+export function loadOwner(bytes, source, {name, upto, length, replace = [], same = false}) {
   const flags = ['--owner', name, '--upto', String(u32(upto))]
+  if (!Array.isArray(replace)) throw TypeError('expected an array of replacement pairs')
+  if (typeof same !== 'boolean') throw TypeError('expected a boolean for same')
+  if (same && !replace.length) throw TypeError('same requires replacements')
+  for (let i = 0; i < replace.length; i++) {
+    const pair = replace[i]
+    if (!Array.isArray(pair) || pair.length !== 2) throw TypeError('expected a replacement pair')
+    flags.push('--replace', replacementPath(pair[0]), replacementPath(pair[1]))
+  }
+  if (same) flags.push('--same')
   const execute = loadCertified(bytes, source, [length], flags)
   const {quote} = execute
   // loadCertified validates the ABI name when present.
