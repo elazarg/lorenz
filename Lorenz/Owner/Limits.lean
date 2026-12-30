@@ -22,7 +22,7 @@ private def expansion (p : Plan) (width : Nat) : Check Nat := do
   | .first a | .call a => expansion a width
   | .branch a b => return max (← expansion a width) (← expansion b width)
   | .guard | .push => return 2 * width
-  | .reserve _ => return 3 * width
+  | .reserve _ | .stream .. => return 3 * width
   | .request _ => return 4 * width
   | _ => return width
 

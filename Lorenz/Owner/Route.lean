@@ -68,7 +68,7 @@ theorem OutputPass.complete_ok (a : OutputPass) (prior : Charges) (out : Symbol)
 theorem Paths.route_ok (paths : Paths) (prior : Charges) {b : Stream.Block}
     (ok : paths.route n prior = some b) : Routed xs s prior paths b := by
   induction paths generalizing b with
-  | unsupported => contradiction
+  | unsupported | measure => contradiction
   | done out u => exact OutputPass.complete_ok len empty input live start .unchanged prior out u ok
   | observe q next _ =>
     cases next with

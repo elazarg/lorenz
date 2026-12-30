@@ -1,7 +1,8 @@
 # Return a live owner on fresh input
 
 [Automatic compilation](../../../docs/Owners.md) now handles `preallocate`,
-`appendPair`, `insort_right`, `encodeFrom` and both log providers. Use this evaluator as an independent
+`appendPair`, `insort_right`, `encodeFrom`, `frame` and both log providers.
+Use this evaluator as an independent
 source reference. The frame experiment below also covers a stream
 transformation and a retry.
 
@@ -66,12 +67,27 @@ fit the CLI array limit, and each new request starts without spare cells.
 ## The same call in WebAssembly
 
 The [exported procedure](../../../examples/owners/frame.lorlib) allows
-4,096 words on the wire. The [candidate implementation](../../../examples/owners/frame-target.lor)
+4,096 words on the wire. [Compile the procedure directly](../../../docs/Owners.md#retry-a-frame-reservation)
+to receive the whole result and its eight-word footer. The compiler
+can share a single measured pass across all attempts. The logical
+grant still pays for each plan and write.
+
+Use `python3 -B experiments/review/owners/compare.py` with `wasm2wat`
+installed to compare both binaries on 32 identical input and procedure
+grants, each with its own funded transport. The comparison reconstructs
+the final owner from each report and checks both against the typed
+evaluator. It counts guest operations, loads and stores. The fitted
+per-word costs are observations over these samples. Only the certified
+ceilings apply to every input. Host work is excluded.
+
+## A hand-written comparison
+
+The [candidate implementation](../../../examples/owners/frame-target.lor)
 is a hand-written stream compiled by the plugin compiler. One 665-byte
 module counts zeros, decides which reservations would succeed and writes
 the result for fresh inputs. It has a one-page deployment and a ceiling
-of 221,410 guest operations. This proves one translation. Automatic
-lowering of arbitrary owning procedures remains open.
+of 221,410 guest operations. Its report gives the reservation history.
+The automatic compiler returns the final owner and gate receipt.
 
 Run the retry case from the repository root.
 

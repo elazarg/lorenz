@@ -20,7 +20,7 @@ private def finish (n : Quantity) (u : Charges) : Symbol → Option Script
 
 def Paths.lower (n : Quantity) (prior : Charges) : Paths → Option Script
   | .done out u => finish n (prior.seq u) out
-  | .observe .. | .unsupported => none
+  | .observe .. | .measure .. | .unsupported => none
   | .fork x y yes no => do
     if !(x.safe && y.safe) then none else
       return .branch (cmp x y) (← lower n prior yes) (← lower n prior no)
@@ -52,7 +52,7 @@ theorem Paths.lower_ok (paths : Paths) (prior : Charges) {p : Script}
     have obs := finish_ok len (prior.seq u) out ok
     rw [Charges.eval_seq] at obs
     exact ⟨⟨out,u⟩,rfl,obs⟩
-  | observe | unsupported => contradiction
+  | observe | measure | unsupported => contradiction
   | fork x y yes no hy hn =>
     rw [lower] at ok
     split at ok

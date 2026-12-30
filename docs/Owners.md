@@ -144,6 +144,58 @@ input condition belongs to the algorithm's specification. Execution on
 other words still follows the exact source, so inserting 4 into `[6,1]`
 produces `[4,1,6]`.
 
+## Retry a frame reservation
+
+[`frame`](../examples/owners/frame.lorlib) doubles each zero and terminates
+the wire with `0,1`. It tries to allocate the wire while a temporary count
+is live. If that fails, it releases the count and tries again. A second
+failure returns the original payload.
+
+```sh
+src=examples/owners/frame.lorlib
+"$LORENZ" compile "$src" "$dir/frame.wasm" --owner frame \
+  --upto 4096 --pages 1 --lengths 3
+node --input-type=module - "$dir" "$src" <<'JS'
+import {readFileSync} from 'node:fs'
+import {dense, loadOwner} from './tools/owner.mjs'
+
+const frame = loadOwner(readFileSync(process.argv[2] + '/frame.wasm'),
+  process.argv[3], {name: 'frame', upto: 4096, length: 3})
+for (const [steps, cells] of [[93,10], [93,11], [130,11], [93,12]]) {
+  const input = dense([42,0,7])
+  const r = frame(input, [steps,cells,2])
+  console.log(cells, r.offer?.tag ?? 'denied', (r.owner ?? input).read(), r.spent)
+}
+JS
+```
+
+| Procedure steps | Cells | Result | Step peak | Credits spent |
+|---:|---:|---|---:|---:|
+| 93 | 10 | right `[42,0,7]` | 93 | 1 |
+| 93 | 11 | Denied, original retained | 130 needed | 0 |
+| 130 | 11 | left `[42,0,0,7,0,1]` | 130 | 1 |
+| 93 | 12 | left `[42,0,0,7,0,1]` | 93 | 1 |
+
+Eleven cells allow a retry to succeed. That requires paying for the
+first plan, a second plan and the final write. Twelve allow the first
+attempt to succeed, saving one plan. The ten-cell return refunds five
+steps and two cells. The input is still owned at return.
+
+The compiler [measures one pass](../Lorenz/Owner/Speculate.lean) in
+private scratch. [Reusing it](../Lorenz/Owner/Retry.lean) requires matching
+the reader, arguments, output, scalar result and work. Every attempt
+still pays its source price. A right return [discards the tentative
+output](../Lorenz/Owner/Rollback.lean) and copies the original before
+attaching its receipt. A denied call publishes neither.
+
+The source caps the wire at 4,096 words. The transport must still fit
+the largest *tentative* output, including a width refusal. With `n`
+input words it needs `2*n + 2` tentative words and eight receipt words,
+or `n + 8` for the original and receipt. The [checkpoint
+proof](../Lorenz/Stream/Measured/Checkpoint.lean) allows those two paths
+to share scratch. Including the input, the page holds `3*n + 10` words
+at the worst case. At `n = 4096` that is 12,298 words.
+
 ## Inspect the wire
 
 ```sh
@@ -194,11 +246,17 @@ typed operations, including supported nested procedure calls. The
 translation. It also supports a path that ends in one forward mutable
 scan with scalar assignments and conditions, optionally preceded by a
 scalar prelude and up to 64 appended literal words. Other paths may
-return the original array unchanged. Nested loops, multiple scans and
-loans with additional readers remain outside this translation. The
-[owning frame encoder](../experiments/review/owners/README.md) still uses
-a separately proved implementation. Symbolic expansion and expanded
-script size have independent limits of 32,768 visits and nodes.
+return the original array unchanged. Multiple mutable scans and loans
+with nested loops or additional readers remain outside this translation.
+
+An allocating stream can target a fresh array and read the unchanged
+dense input. Its body can use assignments, emits, conditions, forward
+visits, fixed repeats and loop breaks. Retries must agree on a single
+pass. Different stream bodies or arguments can prevent reuse even when
+a test input happens to produce identical data. The [owner
+experiment](../experiments/review/owners/README.md) includes a separate
+hand-written implementation for comparison. Symbolic expansion and
+expanded script size have independent limits of 32,768 visits and nodes.
 
 The [sharing pass](../Lorenz/Owner/Share.lean) proposes local bindings,
 substitutes their definitions back and checks equality. It [keeps the
@@ -224,4 +282,6 @@ python3 -B tests/owner_compile.py
 python3 -B tests/owner_host.py
 python3 -B tests/owner_transform.py
 python3 -B tests/owner_transform_host.py
+python3 -B tests/owner_stream.py
+python3 -B tests/owner_stream_host.py
 ```

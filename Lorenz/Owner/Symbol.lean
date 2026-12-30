@@ -40,13 +40,23 @@ A selected path must separately justify the replacement and its charge. -/
 structure Rewrite where
   apply : List Word → List Word
   size : ∀ ws, (apply ws).length = ws.length
+  /-- Words supplied to an allocating stream's prepaid write. -/
+  read : Nat → Word := fun _ => 0
 
-def Rewrite.keep : Rewrite := ⟨id,fun _ => rfl⟩
+def Rewrite.keep : Rewrite := { apply := id, size := fun _ => rfl }
+
+def Rewrite.output (μ : Rewrite) (v : Env) : List Word :=
+  (List.range (v "$width").toNat).map μ.read
+
+@[simp] theorem Rewrite.output_length (μ : Rewrite) (v : Env) :
+    (μ.output v).length = (v "$width").toNat := by simp [output]
 
 inductive Symbol where
   | atom (x : Quantity)
   | words (runs : Runs)
   | changed (tail : List Word)
+  | empty
+  | emitted
   | pair (x y : Symbol)
   | inl (x : Symbol)
   | inr (x : Symbol)
@@ -58,6 +68,8 @@ def eval (xs : List Word) (v : Env) (a : Symbol) (μ : Rewrite := .keep) : Fact.
   | .atom x => .atom (x.eval v)
   | .words rs => .words (xs ++ Runs.eval rs v)
   | .changed tail => .words (μ.apply (xs ++ tail))
+  | .empty => .words []
+  | .emitted => .words (μ.output v)
   | .pair a b => .pair (eval xs v a μ) (eval xs v b μ)
   | .inl x => .inl (eval xs v x μ)
   | .inr x => .inr (eval xs v x μ)
@@ -66,6 +78,7 @@ def amount (n : Quantity) : Symbol → Quantity
   | .atom x => x
   | .words rs => Runs.size n rs
   | .changed tail => n.add (.lit tail.length)
+  | .emitted => .read (.var "$width")
   | _ => .lit 0
 
 def first : Symbol → Symbol
@@ -80,7 +93,7 @@ variable {xs : List Word} {v : Env} {n : Quantity} {μ : Rewrite}
 
 theorem amount_eval (len : n.eval v = xs.length) (a : Symbol) :
     (a.amount n).eval v = (a.eval xs v μ).get [] := by
-  cases a <;> simp [amount,eval,Fact.Tree.get,Runs.size_eval,len,μ.size]
+  cases a <;> simp [amount,eval,Fact.Tree.get,Runs.size_eval,len,μ.size,Expr.eval,Expr.run]
 
 private theorem first_get (a : Symbol) :
     (a.first.eval xs v μ).get [] = (a.eval xs v μ).get [.fst] := by

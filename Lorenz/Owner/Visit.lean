@@ -27,7 +27,9 @@ theorem block_exec (xs : List Word) (s : Stream.Frame)
       t.output.reverse = s.output.reverse ++ μ.apply (xs ++ q.tail) ∧
       (∀ k, safeName k → t.env k = s.env k) ∧ t.stopped = false := by
   let args := q.words s.env
-  let μ : Rewrite := ⟨fun ws => (q.func.run ws [] args).1, fun ws => q.func.length ws [] args⟩
+  let μ : Rewrite := {
+    apply := fun ws => (q.func.run ws [] args).1
+    size := fun ws => q.func.length ws [] args }
   let u := exec [xs] (init q.func q.tail q.args) s
   let t := exec [xs] (q.block p) s
   have visit : t = exec [xs] (p.stream q.tail true) u := by

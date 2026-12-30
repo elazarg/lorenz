@@ -258,10 +258,9 @@ def check(tmp):
     # Reuse the same name and signature, but alter the allocation policy.
     invoke("certify", LOG / "buffered.lorlib", tmp / "direct-appendSamples.wasm",
            "--owner", "appendSamples", "--upto", LIMIT, reject=True)
-    for name in ("sortWords", "frame"):
-        error = invoke("target", DRIVER / "cases.lorlib", "--owner", name, "--upto", LIMIT,
-                       reject=True)
-        expect("unsupported", error)
+    error = invoke("target", DRIVER / "cases.lorlib", "--owner", "sortWords", "--upto", LIMIT,
+                   reject=True)
+    expect("unsupported", error)
     print(f"Checked {count} owner calls (Node={bool(NODE)}, WABT meter={bool(WABT)})")
 
 

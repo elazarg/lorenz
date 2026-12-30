@@ -1,4 +1,4 @@
-import Lorenz.Owner.Scan
+import Lorenz.Owner.Emission
 import Lorenz.Owner.Charges
 
 /-!
@@ -23,6 +23,7 @@ inductive Paths where
   | done (out : Symbol) (cost : Charges)
   | fork (x y : Quantity) (yes no : Paths)
   | observe (q : Scan) (next : Paths)
+  | measure (q : Emission) (next : Paths)
   | unsupported
 
 namespace Paths
@@ -30,6 +31,7 @@ namespace Paths
 def pick (v : Env) (xs : List Word) (μ : Rewrite) : Paths → Option Leaf
   | .done a u => some ⟨a,u⟩
   | .fork x y yes no => if x.eval v ≤ y.eval v then pick v xs μ yes else pick v xs μ no
+  | .measure q k => if q.Agrees xs v μ then pick v xs μ k else none
   | .observe q k => if q.Agrees xs v μ then pick v xs μ k else none
   | .unsupported => none
 
@@ -48,6 +50,7 @@ def choose : Quantity → Quantity → Paths → Paths → Paths
 def follow (next : Symbol → Charges → Paths) : Paths → Paths
   | .done a u => next a u
   | .fork x y yes no => .fork x y (follow next yes) (follow next no)
+  | .measure q k => .measure q (follow next k)
   | .observe q k => .observe q (follow next k)
   | .unsupported => .unsupported
 
@@ -56,7 +59,7 @@ def follow (next : Symbol → Charges → Paths) : Paths → Paths
       (p.pick v xs μ).bind (fun a => (k a.out a.cost).pick v xs μ) := by
   induction p with
   | done | unsupported => rfl
-  | observe q k ih =>
+  | observe q k ih | measure q k ih =>
     simp only [follow,pick,ih]
     split <;> rfl
   | fork x y yes no ih jh =>
@@ -84,6 +87,21 @@ def push (n spare x : Quantity) (rs : Runs) : Paths :=
     (.done (.pair (.atom (spare.sub (.lit 1))) out) (.tick (.lit 1)))
     (.done (.pair (.atom (c.sub (len.add (.lit 1)))) out)
       ⟨⟨(Quantity.lit 2).add len,.lit 0⟩,⟨c,len⟩,.zero⟩)
+
+/-- A fresh stream destination has no spare capacity. The source pays
+once to plan, then again to write only if the reservation succeeds. -/
+def produce (q : Emission) (rest : Symbol) (argsCost limit : Nat) (s : Space) : Paths :=
+  let old := Symbol.pair (.pair (.atom (.lit 0)) .empty) rest
+  let out := Symbol.pair (.atom Emission.value) (.pair (.pair (.atom (.lit 0)) .emitted) rest)
+  let pass := (Charges.tick (.lit argsCost)).seq (.tick q.steps)
+  let draw := (Quantity.lit 2).add q.width
+  let reserve : Charges := ⟨⟨draw,.lit 0⟩,⟨q.width,.lit 0⟩,.zero⟩
+  let decline : Charges := ⟨⟨draw,q.width⟩,.zero,.zero⟩
+  choose q.width (.lit limit)
+    (choose (s.threshold q.width) s.grant
+      (.done (.inl out) (pass.seq (reserve.seq pass)).invoke)
+      (.done (.inr old) (pass.seq decline).invoke))
+    (.done (.inr old) pass.invoke)
 
 end Paths
 
@@ -146,6 +164,18 @@ def Plan.paths (n : Quantity) : Plan → Symbol → Space → Paths
       let out := Symbol.pair (.atom (.lit 0)) (.pair (.pair (.atom spare) (.changed q.tail)) a)
       let call := (Charges.tick q.steps).invoke
       .observe q (.done out ((Charges.tick (.lit args.cost)).seq call))
+  | .newBuffer, .atom (.lit 0), _ => .done (.pair (.atom (.lit 0)) .empty)
+      ⟨⟨.lit 1,.lit 0⟩,⟨.lit 1,.lit 0⟩,.zero⟩
+  | .drop, .pair (.atom spare) (.words rs), _ => .done (.atom (.lit 0))
+      ⟨⟨.lit 1,.lit 0⟩,⟨.lit 0,(Quantity.lit 1).add ((Runs.size n rs).add spare)⟩,.zero⟩
+  | .drop, .pair (.atom spare) .empty, _ => .done (.atom (.lit 0))
+      ⟨⟨.lit 1,.lit 0⟩,⟨.lit 0,(Quantity.lit 1).add spare⟩,.zero⟩
+  | .snapshot, .pair (.atom (.lit 0)) .empty, _ =>
+    .done (.pair (.pair (.atom (.lit 0)) .empty) (.atom (.lit 0))) .zero
+  | .stream f fs key pos args limit, .pair (.pair (.atom (.lit 0)) .empty) a, s =>
+    match Emission.prepare n fs key pos args a f with
+    | none => .unsupported
+    | some q => .measure q (.produce q a args.cost limit s)
   | _, _, _ => .unsupported
 
 end Lorenz.Owner

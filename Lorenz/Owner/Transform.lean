@@ -1,32 +1,66 @@
-import Lorenz.Owner.Route
+import Lorenz.Owner.Retry
 import Lorenz.Owner.Apply
 
 /-!
 # A typed call that reads the owner's existing words
 
-The source plan fixes a path using only the public registers and cells.
-The path explains the delivered data and the complete gate receipt using
-the work measured by the stream. The transport's own price is structural.
+A pass can replace an input in place or produce a tentative new owner.
+Keep the checkpoint visible to the width proof. The source path explains
+the delivered data and the complete gate receipt, including retries.
 -/
 namespace Lorenz.Owner
 open Scalar Static Store Loan.Measured
 
-def changes (p : Plan) (keys : List String) (limit : Nat) : Option Stream.Block :=
+inductive Change where
+  | direct (b : Stream.Block)
+  | speculative (pass post : Stream.Block)
+
+def Change.body : Change → Stream.Block
+  | .direct b => b
+  | .speculative a b => .seq a b
+
+def Change.width (readers params : List String) (c : Change) :
+    Stream.Width readers params c.body :=
+  match c with
+  | .direct b => .structural _ _ b
+  | .speculative a b => Stream.checkpointWidth readers params a b
+
+def Paths.change (n : Quantity) (prior : Charges) (paths : Paths) : Option Change :=
+  match paths.route n prior with
+  | some b => some (.direct b)
+  | none => (paths.retry n prior).map (fun (a,b) => .speculative a b)
+
+theorem Paths.change_ok {xs : List Scalar.Word} {s : Stream.Frame} {n : Quantity}
+    (len : ∀ v : Env, (∀ k, safeName k → v k = s.env k) → n.eval v = xs.length)
+    (empty : fetch s.env = fun _ => 0)
+    (input : s.env "len(input)" = BitVec.ofNat 32 xs.length)
+    (live : s.stopped = false) (start : s.output = []) (mark : s.sink.mark = 0)
+    (paths : Paths) (prior : Charges) {c : Change} (ok : paths.change n prior = some c) :
+    Routed xs s prior paths c.body := by
+  unfold change at ok
+  split at ok
+  · rename_i h
+    cases ok
+    exact paths.route_ok len empty input live start prior h
+  · obtain ⟨⟨a,b⟩,h,rfl⟩ := Option.map_eq_some_iff.mp ok
+    exact paths.retry_ok len empty input live start mark prior h
+
+def changes (p : Plan) (keys : List String) (limit : Nat) : Option Change :=
   let n := size limit
   let prior := staging n
   let space := (Space.start (.read (.var "$space"))).after prior.cells
-  (p.paths n (initial keys) space).route n prior
+  (p.paths n (initial keys) space).change n prior
 
-def transform (b : Stream.Block) (keys : List String) (limit : Nat) : Plugin.Entry where
+def transform (b : Change) (keys : List String) (limit : Nat) : Plugin.Entry where
   provider := {
     name := "owner"
     target := "$out"
     readers := ["input"]
     params := params keys
     returnsWord := true
-    body := b
+    body := b.body
     work := .structural _ _ _
-    output := .structural _ _ _ }
+    output := Change.width _ _ b }
   limit := limit
   positive := Nat.zero_lt_one
   returns := rfl
@@ -71,7 +105,7 @@ private theorem initial_eq (xs : List Scalar.Word) {v w : Env}
 
 theorem Witness.offer_transform {α β : Type} {i : Account α} {j : Account β}
     {code : Prog Op α β} (w : Witness i j code)
-    {keys : List String} {limit : Nat} {b : Stream.Block}
+    {keys : List String} {limit : Nat} {b : Change}
     (generated : changes w.plan keys limit = some b) (unique : Distinct keys)
     (safe : keys.all safeName)
     (xs : List Scalar.Word) (limit_ok : xs.length ≤ limit) (fits : xs.length < 2^32)
@@ -89,7 +123,7 @@ theorem Witness.offer_transform {α β : Type} {i : Account α} {j : Account β}
   unfold changes at generated
   dsimp only at generated
   obtain ⟨v,μ,r,same,pick,wire⟩ :=
-    Paths.route_ok len clear input rfl rfl _ _ generated
+    Paths.change_ok len clear input rfl rfl rfl _ _ generated
   have view := ((initial_eq xs same μ keys safe).trans data).trans packed.symm
   have budget : grant v = ⟨fuel.toNat,space.toNat,depth.toNat⟩ := by
     rw [← money]

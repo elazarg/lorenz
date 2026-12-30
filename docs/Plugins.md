@@ -1573,7 +1573,8 @@ Wasm implementation is tested separately. Run
 `python3 -B tests/plugin_frequencies.py` and `python3 -B tests/plugin_same.py`
 with Node and WABT installed to repeat
 the external checks. A separate [Talos and WABT replay](../experiments/compiler/talos/README.md)
-checks 1,280 requests across 70 builds. These include both decoders,
+checks 1,280 plugin requests across 70 builds, plus 294 [owning
+calls](Owners.md) across 12 more. These include both decoders,
 all four framed payout combinations, nested indexed reads, counted
 loops, updates to pending output, delta coding, top-k selection,
 interval searches, packed telemetry reports, alarm packets and both

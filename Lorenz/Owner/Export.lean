@@ -39,7 +39,7 @@ def Format.read : Format → List Word → List Word → Option Observation
 determines which input words the host has to place in guest memory. -/
 inductive Lowering (p : Plan) (keys : List String) (limit : Nat) where
   | append (s : Script) (generated : planScript p keys limit = some s)
-  | rewrite (b : Stream.Block) (safe : keys.all Loan.Measured.safeName)
+  | rewrite (b : Change) (safe : keys.all Loan.Measured.safeName)
       (generated : changes p keys limit = some b)
 
 namespace Lowering

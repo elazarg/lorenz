@@ -156,11 +156,10 @@ submission breaks exact ties. Use `certify` to examine just one file.
 metered host calls. For a [supported owning procedure](Owners.md),
 `--owner PROC --upto N` generates a plugin from the original typed
 procedure. The certificate tells the host whether to keep the initialized
-prefix or to stage it for a forward scan. Both return a tagged receipt. The [owning frame example](../experiments/review/owners/README.md)
-uses that path for a hand-written implementation of one exported
-procedure. Lean connects the compiled bytes to the source owner,
-including a retry and step refund. Its stream transformation still needs
-a separate proof.
+prefix or to stage it for a scan or allocating stream. Both return a
+tagged receipt. The [owning frame example](Owners.md#retry-a-frame-reservation)
+compiles directly from its procedure library. Lean connects the
+compiled bytes to the source owner, including a retry and step refund.
 
 A closed linked pool has no input arrays or external services. The only
 open values are its three allowances. Lorenz specializes the program on

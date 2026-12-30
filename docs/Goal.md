@@ -69,5 +69,7 @@ of the implementation, and the host's decision to accept the result.
 [Automatic compilation](Owners.md) now derives the translation from the
 typed procedure for a dense array, including an insertion that grows
 the array and rewrites old words. The same length can give different
-admission decisions. A remaining test is to compile the frame encoder
-automatically, including its second reservation after a refusal.
+admission decisions. [The frame encoder](Owners.md#retry-a-frame-reservation)
+also compiles directly. One measured pass covers retries without
+changing their source charges. The [comparison](../experiments/review/owners/compare.py)
+checks the result and measures what each implementation does on the same grants.

@@ -49,6 +49,24 @@ private theorem header_length {n spare : Quantity} {tag : Tag} {u : Charges} {p 
     · contradiction
   · contradiction
 
+theorem receipt_ok {ys : List Word} {v : Env} {n : Quantity}
+    (len : n.eval v = ys.length) (spare : Quantity) (tag : Tag)
+    (u : Charges) {p : Script} (ok : record n spare [] tag u = some p) :
+    Returns ((p.eval v).map (ys ++ ·))
+      (if (u.eval v).Fits (grant v) then
+        some (tag.pack (.pair (.atom (spare.eval v)) (.words ys)), u.eval v)
+       else none) := by
+  have agreement := record_ok len spare [] tag u ok
+  unfold Returns
+  unfold Reports at agreement
+  rw [show Runs.eval [] v = [] from rfl,List.append_nil] at agreement
+  cases wire : p.eval v with
+  | none => rwa [wire] at agreement
+  | some head =>
+    rw [wire,Option.map_some] at agreement
+    rw [Option.map_some,Option.map_some,readFooter_append _ _ (header_length ok _ wire)]
+    exact agreement
+
 theorem footer_ok {xs ys : List Word} (s : Stream.Frame)
     (h : s.stopped = false) (data : s.output.reverse = ys)
     {n : Quantity} (len : n.eval s.env = ys.length) (spare : Quantity) (tag : Tag)
@@ -57,16 +75,7 @@ theorem footer_ok {xs ys : List Word} (s : Stream.Frame)
       (if (u.eval s.env).Fits (grant s.env) then
         some (tag.pack (.pair (.atom (spare.eval s.env)) (.words ys)), u.eval s.env)
        else none) := by
-  have agreement := record_ok len spare [] tag u ok
   rw [Script.append_packet _ _ _ h,Script.improve_ok,data]
-  unfold Returns
-  unfold Reports at agreement
-  rw [show Runs.eval [] s.env = [] from rfl,List.append_nil] at agreement
-  cases wire : p.eval s.env with
-  | none => rwa [wire] at agreement
-  | some head =>
-    rw [wire,Option.map_some] at agreement
-    rw [Option.map_some,Option.map_some,readFooter_append _ _ (header_length ok _ wire)]
-    exact agreement
+  exact receipt_ok len spare tag u ok
 
 end Lorenz.Owner

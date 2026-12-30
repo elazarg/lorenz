@@ -1,4 +1,4 @@
-import Lorenz.Owner.Paths
+import Lorenz.Owner.ProducePaths
 
 /-!
 # Symbolic execution preserves data and prices
@@ -122,7 +122,30 @@ theorem Plan.paths_ok (p : Plan) (a : Symbol) (s : Space) {r : Leaf}
         Charges.eval_seq,Charges.eval_invoke,Charges.eval_tick,Quantity.eval_lit]
       rfl
     · contradiction
-  | case33 => simp only [paths, *, Paths.pick,reduceCtorEq] at ok
+  | case34 | case35 =>
+    cases ok
+    simp [Symbol.eval,Plan.eval,Leaf.eval,Runs.size_eval,len,Store.release]
+  | case37 => simp [paths, *, Paths.pick] at ok
+  | case38 f fs key pos args limit a s q h =>
+    simp only [paths, h, Paths.pick] at ok
+    split at ok
+    · rename_i paid
+      have proof := Paths.produce_ok paid a args.cost limit s
+      rw [ok] at proof
+      unfold Emission.prepare at h
+      split at h
+      · contradiction
+      rename_i original
+      simp only [Bool.not_eq_true',Bool.not_eq_false] at original
+      simp only [Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at h
+      obtain ⟨es,he,rfl⟩ := h
+      have hw := Symbol.arguments_ok _ v _ he
+      rw [Symbol.values_put,Symbol.names_eval (μ := μ) len,Quantity.eval_lit] at hw
+      simp only [Symbol.eval,Plan.eval,List.length_nil,Quantity.eval_lit,
+        Symbol.original_ok xs v μ pos a original,hw]
+      exact proof.symm
+    · contradiction
+  | case39 => simp only [paths, *, Paths.pick,reduceCtorEq] at ok
   | _ => cases ok; rfl
 
 end Lorenz.Owner
