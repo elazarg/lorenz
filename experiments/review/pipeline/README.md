@@ -84,3 +84,8 @@ takes 40 words to 62. Pricing payout at 62 accounts for 48,378 extra steps.
 The host chain reserves 84,796 up front. Quoting after decoding would need
 only 36,418, but could deny the request after the first paid callback.
 Fusion reserves 78,089.
+
+The [reservation experiment](RESERVATIONS.md) tests whether a smaller
+grant would actually deliver more reports. An exact count helps when
+steps alone are scarce. With both steps and cells constrained, even
+a perfect count recovered only 5 of 96 valid payout requests.
