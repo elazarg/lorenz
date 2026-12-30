@@ -1,0 +1,7 @@
+use "bins.lorlib";
+
+// Freeze admission at the public ceilings even for a cheaper replacement.
+plugin restock(bins, holds) upto (9600, 128)
+  budget steps rows(len(bins),3)*(56 + 12*len(holds)) + 24*len(holds) + 64
+  width 2*rows(len(bins),3)
+  publish with quota(Calls);

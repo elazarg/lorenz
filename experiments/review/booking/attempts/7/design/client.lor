@@ -1,0 +1,7 @@
+use "bins.lorlib";
+
+// Hold admission fixed even when a replacement publishes a lower price.
+plugin restock(bins, holds) upto (9600, 128)
+  budget steps 11*rows(len(bins),3)*len(holds) + 64*rows(len(bins),3) + 24*len(holds) + 32
+  width 2*rows(len(bins),3)
+  publish with quota(Calls);

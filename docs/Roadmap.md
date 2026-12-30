@@ -53,11 +53,14 @@ an algorithm changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 
-1. **Can someone else design the contract?** Four fresh AI sessions
-   [passed two guided tasks](../experiments/review/reproduction/RESULTS.md)
-   on the pinned download, including 22 predictions. Both pairs wrote
-   almost identical programs. Try a new application where authors must
-   choose the contract and handle a replacement on their own.
+1. **Can the compiler justify a tighter installation price?** Eight
+   independent [warehouse handoffs](../experiments/review/booking/RESULTS.md)
+   passed. Only one supplier changed the scan structure. Crossing
+   suppliers with all clients admitted 12 of 64 advertised contracts,
+   or 61 when inferring a price for the same code. Try proving the
+   stronger bound at installation without changing the public promise.
+   Also check which suppliers preserve outputs on every input. The
+   pinned compiler proved this for just two of the eight pairs.
 2. **Can admission itself be cheap and predictable?** The worker now
    runs [compiled prices](../Proofs/BatchQuote.lean) and checks the
    [deployment](../experiments/review/batch/README.md#try-a-cheaper-incorrect-policy).

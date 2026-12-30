@@ -1,0 +1,37 @@
+export restock;
+
+stream restock(mut array out, array bins {sku,onHand,reserved}, array holds, word level) returns word
+    budget steps 11*rows(len(bins),3)*len(holds) + 64*rows(len(bins),3) + 24*len(holds) + 32
+    width 2*rows(len(bins),3) {
+  let valid = level <= 65535;
+
+  // Validate even the suffix skipped by a successful membership search.
+  for sku in holds {
+    if (sku == 0) | (sku > 65535) { set valid = 0; break; }
+  }
+
+  if valid {
+    for bin in bins {
+      // The record reader checks alignment. Validate before filtering.
+      if (bin.sku == 0) | (bin.sku > 65535) | (bin.onHand > 65535) | (bin.reserved > bin.onHand) {
+        set valid = 0;
+        break;
+      }
+      let available = bin.onHand - bin.reserved;
+      if available < level {
+        let blocked = 0;
+        for held in holds {
+          if held == bin.sku { set blocked = 1; break; }
+        }
+        if blocked == 0 {
+          emit out bin.sku;
+          emit out level - available;
+        }
+      }
+    }
+  }
+
+  // A late invalid bin discards all provisional pairs.
+  finish out valid;
+  return valid;
+}

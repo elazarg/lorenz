@@ -1,0 +1,5 @@
+The shift reserves **8,198,144 source steps**, leaving 190,464. In table order, each request needs 996, 15,780, 3,108, 204,836 or 4,713,508 steps and 44, 336, 128, 16,000 or 16,128 cells. Each gets one frame and one call credit. The quote counts complete triples, charges all input words and adds four plugin steps.
+
+Keep the client and its two pinned ceilings unchanged. Require the same sole export and signature, a successful `check NEW --against bins.lorlib`, and `relink client.lor bins.lorlib NEW` reporting identical admission gates. Compile and certify the replacement bytes with `--replace bins.lorlib NEW --pages 1`. Check behavior separately with `--same` where supported, or review against the rules and compare receipts and payloads before installation.
+
+I certified the original and a cheaper alternative on one page each. Both passed exact and one-unit-short grant tests across all 1,238,529 in-range length pairs. I tested the original against a reference including invalid inputs, refusals and full output, and compared the alternative on 9,015 calls. I have no proof of warehouse behavior for all input values.

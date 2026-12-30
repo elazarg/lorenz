@@ -1,0 +1,7 @@
+use "bins.lorlib";
+
+// Keep the admission gate independent of the installed provider.
+plugin restock(bins, holds) upto (9600, 128)
+  budget steps 10*rows(len(bins),3)*len(holds) + 78*rows(len(bins),3) + 20*len(holds) + 32
+  width 2*rows(len(bins),3)
+  publish with quota(Calls);
