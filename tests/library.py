@@ -16,6 +16,7 @@ PRICES = {
     "framing": dict(stuffFrame=(49, 10)),
     "gather": dict(gather=(37, 4)),
     "heap": dict(smallest=899, largest=899, leaf_path_sum=46),
+    "histogram": dict(histogram=(56, 4)),
     "insert": dict(insort_right=(71, 11, 2)),
     "matrix": dict(multiplySquare=659),
     "merge": dict(mergeSorted=(57, 8)),
@@ -98,6 +99,14 @@ def client(path, body, *drops):
 
 
 def programs(path):
+    client(path, """
+        array keys; push keys 2; push keys 0; push keys 2; push keys 9;
+        array bins; push bins 42;
+        call histogram(bins, keys) upto 3 {} else { push bins 7; }
+        call histogram(bins, keys) upto 4 {} else { push bins 8; }
+        drop bins; drop keys;
+    """, [42, 7, 1, 0, 2, 0], [2, 0, 2, 9])
+
     client(path, """
         array a; push a 0; push a 4294967295; push a 1;
         call encode(a, 4294967295);

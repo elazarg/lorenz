@@ -145,7 +145,12 @@ destination keeps its previous contents and capacity.
 | --- | --- | --- | --- |
 | [framing](framing.lorlib) | `stuffFrame` doubles zeros, appends `0,1` and returns the payload length | `10n+9` | `2n+2` |
 | [gather](gather.lorlib) | `gather` appends the words at valid indices in request order and returns the miss count | `8n+5` | `n` |
+| [histogram](histogram.lorlib) | `histogram` appends one bin per key and counts keys in range | `13n+4` | `n` |
 | [merge](merge.lorlib) | `mergeSorted` merges two ascending readers, choosing the left on ties | `14n+1` | `2n` |
+
+The [histogram proof](../Proofs/Histogram.lean) identifies each bin with
+the number of occurrences of its index. Updates count only within the
+new bins. The caller's existing prefix stays intact.
 
 The checker proves the declared resource and owner contracts. The
 [library tests](../tests/library.py) check prices and concrete data.

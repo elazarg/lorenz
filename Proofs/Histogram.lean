@@ -15,7 +15,12 @@ plugin accepts all inputs that pass its length and resource gates.
 namespace Lorenz.Library.Histogram
 open Lorenz.Stream Lorenz.Stream.Fold Scalar
 
-def source : Named.Source := .single (include_str "../examples/plugins/histogram.lor")
+def library := include_str "../lib/histogram.lorlib"
+
+def source : Named.Source :=
+  ⟨"histogram.lor", [
+    ("../../lib/histogram.lorlib",library),
+    ("histogram.lor",include_str "../examples/plugins/histogram.lor")]⟩
 
 def client := (source.program? (P := fun _ => Plugin.Entry) Plugin.parse).get (by decide +kernel)
 

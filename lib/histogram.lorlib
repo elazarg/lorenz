@@ -1,0 +1,10 @@
+export histogram;
+
+// Allocate one bin per key. Ignore keys outside the range of bin indices.
+stream histogram(mut array bins, array keys) steps infer {
+  for x in keys { emit bins 0; }
+  let hit = 0;
+  for x in keys {
+    update bins[x] as count = count + 1 into hit;
+  }
+}
