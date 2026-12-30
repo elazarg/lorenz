@@ -3,7 +3,8 @@ import Lorenz.Loan.Bound
 /-!
 # Asymptotic growth of a symbolic bound
 
-Nonnegative coefficients prevent cancellation. A nonzero formula therefore
+Capped lengths eventually become constants. Nonnegative coefficients prevent
+cancellation. A nonzero formula therefore
 has the order of its largest monomial, comparing the power of n first.
 This classification concerns the formula itself. A program it bounds may
 use less work. At n = 0 the formula 1+n is positive while its leading term
@@ -151,8 +152,8 @@ namespace Bound
 /-- One traversal, without expanding products into polynomials.
 A zero factor annihilates the entire product. -/
 def growth : Bound → Growth
-  | .lit 0 => .zero
-  | .lit (_ + 1) => .term 0 0
+  | .lit 0 | .capped 0 => .zero
+  | .lit (_ + 1) | .capped (_ + 1) => .term 0 0
   | .size => .term 1 0
   | .depth => .term 0 1
   | .add a b | .join a b => a.growth.join b.growth
@@ -162,10 +163,11 @@ def growth : Bound → Growth
 theorem growth_spec (b : Bound) :
     ∃ C N : Nat, 0 < C ∧ ∀ n ≥ N, b.growth.eval n ≤ b.eval n ∧ b.eval n ≤ C * b.growth.eval n := by
   induction b with
-  | lit k =>
+  | lit k | capped k =>
     cases k with
     | zero => exact ⟨1,0,by decide,fun _ _ => by simp [growth, Growth.eval, eval]⟩
-    | succ k => exact ⟨k+1,0,Nat.succ_pos _,fun _ _ => by simp [growth, Growth.eval, eval]⟩
+    | succ k => exact ⟨k+1,k+1,Nat.succ_pos _,fun _ h => by
+        simp [growth, Growth.eval, eval, Nat.min_eq_right h]⟩
   | size | depth => exact ⟨1,0,by decide,fun _ _ => by simp [growth, Growth.eval, eval]⟩
   | mul a b ha hb =>
     obtain ⟨A,M,posA,ha⟩ := ha

@@ -14,7 +14,7 @@ any formula. A join stays affine when one line dominates the other. -/
 private def line : Bound → Option (Nat × Nat)
   | .lit k => some (0,k)
   | .size => some (1,0)
-  | .depth => none
+  | .depth | .capped _ => none
   | .add a b => do
     let x ← line a
     let y ← line b
@@ -35,7 +35,7 @@ private theorem line_sound {b : Bound} {r : Nat × Nat} (h : line b = some r) (n
     b.eval n = n * r.1 + r.2 := by
   induction b generalizing r
   case lit | size => cases h; simp [eval]
-  case depth => contradiction
+  case depth | capped => contradiction
   case mul a b ha hb =>
     rw [line] at h
     rw [eval]
@@ -98,6 +98,7 @@ private def shift (k : Nat) : Bound → Option Bound
   | .lit c => some (.lit c)
   | .size => some (.add .size (.lit k))
   | .depth => none
+  | .capped c => some (if c ≤ k then .lit c else .add (.lit k) (.capped (c-k)))
   | .add a b => do return .add (← shift k a) (← shift k b)
   | .mul a b => do return .mul (← shift k a) (← shift k b)
   | .join a b => do return .join (← shift k a) (← shift k b)
@@ -107,6 +108,7 @@ private theorem shift_eval {k : Nat} {a x : Bound} (h : shift k a = some x) (n :
   induction a generalizing x with
   | lit | size => cases h; rfl
   | depth => contradiction
+  | capped c => cases h; split <;> simp only [eval] <;> omega
   | add a b ha hb | mul a b ha hb | join a b ha hb =>
     simp only [shift, bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
     obtain ⟨u,hu,v,hv,rfl⟩ := h

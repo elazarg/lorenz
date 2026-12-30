@@ -26,6 +26,7 @@ private def capped (ceiling n : Nat) : Loan.Bound → Nat
   | .lit k => min k ceiling
   | .size => min n ceiling
   | .depth => min (Loan.bits n) ceiling
+  | .capped k => min (min n k) ceiling
   | .add x y => min (capped ceiling n x + capped ceiling n y) ceiling
   | .mul x y => min (capped ceiling n x * capped ceiling n y) ceiling
   | .join x y => max (capped ceiling n x) (capped ceiling n y)
@@ -33,7 +34,7 @@ private def capped (ceiling n : Nat) : Loan.Bound → Nat
 private theorem capped_eq (ceiling n : Nat) (p : Loan.Bound) :
     capped ceiling n p = min (p.eval n) ceiling := by
   induction p with
-  | lit | size | depth => rfl
+  | lit | size | depth | capped => rfl
   | add _ _ a b | join _ _ a b => simp only [capped, Loan.Bound.eval, a, b]; omega
   | mul x y a b =>
     simp only [capped, Loan.Bound.eval, a, b]

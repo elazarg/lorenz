@@ -57,11 +57,13 @@ theorem le_sound {xs ys : Poly} (ok : le xs ys = true) (n d : Nat) :
   Polynomial.le_sound ok (weight n d)
 
 /-- A lower estimate only needs one arm of a join. Parsed annotations
-use sums and products, so their lower estimate is exact. -/
+use sums and products, so their lower estimate is exact. Across the
+tail a capped length lies between its value at the cut and its cap. -/
 def poly (cut : Nat) (upper : Bool) : Bound → Poly
   | .lit c => [((0,0),c)]
   | .size => [((1,0),1), ((0,0),cut)]
   | .depth => [((0,1),1)]
+  | .capped k => [((0,0),if upper then k else min cut k)]
   | .add a b => merge (·+·) (poly cut upper a) (poly cut upper b)
   | .mul a b => times (poly cut upper a) (poly cut upper b)
   | .join a b =>
@@ -71,6 +73,7 @@ private def subst (x y : Bound) : Bound → Bound
   | .lit c => .lit c
   | .size => x
   | .depth => y
+  | .capped k => .capped k
   | .add a b => .add (subst x y a) (subst x y b)
   | .mul a b => .mul (subst x y a) (subst x y b)
   | .join a b => .join (subst x y a) (subst x y b)
@@ -79,14 +82,18 @@ private def Encloses (n d cut : Nat) (p : Bound) (v : Nat) : Prop :=
   eval n d (poly cut false p) ≤ v ∧ v ≤ eval n d (poly cut true p)
 
 /-- Use the same polynomial certificate for any proved change of
-variables, including a shift or a joint constraint on length and depth. -/
+variables, including a shift or a joint constraint on length and depth.
+Capped terms need only the lower bound on the original length. -/
 private theorem encloses_subst (p : Bound) {n d cut m : Nat} {x y : Bound}
-    (hx : Encloses n d cut x m) (hy : Encloses n d cut y (bits m)) :
+    (tail : cut ≤ m) (hx : Encloses n d cut x m) (hy : Encloses n d cut y (bits m)) :
     Encloses n d cut (subst x y p) (p.eval m) := by
   unfold Encloses at *
   induction p with
   | size => exact hx
   | depth => exact hy
+  | capped k =>
+    simp [subst, poly, Bound.eval, eval, Polynomial.eval, weight]
+    omega
   | lit => simp [subst, poly, Bound.eval, eval, Polynomial.eval, weight]
   | add a b h k =>
     simp only [subst, poly, Bound.eval, eval_add]
@@ -107,7 +114,7 @@ theorem bounds (p : Bound) (n cut : Nat) :
     simp [Encloses, poly, eval, Polynomial.eval, weight]
   have hy : Encloses n (bits (n+cut)) cut .depth (bits (n+cut)) := by
     simp [Encloses, poly, eval, Polynomial.eval, weight]
-  simpa only [same, Encloses] using encloses_subst p hx hy
+  simpa only [same, Encloses] using encloses_subst p (Nat.le_add_left _ _) hx hy
 
 -- The specification above is unbounded. The checker charges both
 -- expansions and their final comparison to the same budget.
@@ -117,6 +124,7 @@ private def expand (cut : Nat) (upper : Bool) : Bound → Polynomial.Expand Key
   | .lit c => fun f => some ([((0,0),c)], f)
   | .size => fun f => some ([((1,0),1), ((0,0),cut)], f)
   | .depth => fun f => some ([((0,1),1)], f)
+  | .capped k => fun f => some (poly cut upper (.capped k), f)
   | .add a b => Polynomial.combine (merge (·+·)) false (expand cut upper a) (expand cut upper b)
   | .mul a b => Polynomial.combine times true (expand cut upper a) (expand cut upper b)
   | .join a b =>
@@ -126,7 +134,7 @@ private def expand (cut : Nat) (upper : Bool) : Bound → Polynomial.Expand Key
 private theorem expand_exact (cut : Nat) (b : Bound) (upper : Bool) :
     Polynomial.Exact (expand cut upper b) (poly cut upper b) := by
   induction b generalizing upper with
-  | lit | size | depth => intro f r ok; cases ok; rfl
+  | lit | size | depth | capped => intro f r ok; cases ok; rfl
   | add _ _ l r | mul _ _ l r => exact Polynomial.combine_exact _ _ (l _) (r _)
   | join _ _ l r =>
     cases upper
@@ -197,7 +205,7 @@ private theorem coordinates {k n : Nat} (h : 2^k ≤ n) :
       _ = 2^n.log2 := by rw [← Nat.pow_add, Nat.add_comm, sum]
       _ ≤ n := Nat.log2_self_le nz
   let r := n - (2^k + 2^k * d)
-  refine ⟨r,d,fun p => encloses_subst p ?_ ?_⟩
+  refine ⟨r,d,fun p => encloses_subst p h ?_ ?_⟩
   · simp only [Encloses, poly, eval_add, eval_times, eval, Polynomial.eval, weight,
       Nat.pow_one, Nat.pow_zero, Nat.mul_one, Nat.one_mul, Nat.add_zero]
     unfold r
@@ -229,7 +237,8 @@ private def usesDepth : Bound → Bool
 /-- Compare corresponding arms in either order before expanding a maximum. -/
 def aligned : Bound → Bound → Bool
   | .lit a, .lit b => decide (a ≤ b)
-  | .size, .size | .depth, .depth => true
+  | .size, .size | .depth, .depth | .capped _, .size => true
+  | .capped k, .capped j | .capped k, .lit j => decide (k ≤ j)
   | .add a b, .add c d | .mul a b, .mul c d => aligned a c && aligned b d
   | .join a b, .join c d =>
     (aligned a c && aligned b d) || (aligned a d && aligned b c)
@@ -245,6 +254,7 @@ theorem aligned_sound {x y : Bound} (h : aligned x y = true) (n : Nat) :
     <;> try contradiction
   case lit.lit => exact h
   case size.size | depth.depth => exact Nat.le_refl _
+  case capped.size | capped.capped | capped.lit => simp only [Bound.eval]; omega
   case add.add a b p q c d => exact Nat.add_le_add (p h.1) (q h.2)
   case mul.mul a b p q c d => exact Nat.mul_le_mul (p h.1) (q h.2)
   case join.join a b p q c d =>

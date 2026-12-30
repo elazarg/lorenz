@@ -17,6 +17,7 @@ PROGRAMS = [
     ("Probe heads", HERE / "merge-probe.lor", ()),
     ("Cache heads", HERE / "merge-cached.lor", ()),
     ("Interleave", EX / "interleave.lor", ()),
+    ("Per-pair interleave", EX / "interleave-lengths.lor", ()),
     ("Probe partner", HERE / "interleave-probe.lor", ()),
 ]
 

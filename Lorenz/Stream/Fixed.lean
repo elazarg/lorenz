@@ -10,18 +10,29 @@ variable (pins : List (Option Nat))
 
 def lengths (n : Nat) := pins.map (·.getD n)
 
-private def reader (i : Nat) : Bound :=
-  match pins[i]? with
-  | some none => .size
-  | some (some k) => .lit k
-  | none => .lit 0
+private def pin (i : Nat) : Option Nat := pins[i]?.getD (some 0)
 
-private theorem reader_eval (i n : Nat) :
-    (reader pins i).eval n = (lengths pins n)[i]?.getD 0 := by
-  simp only [reader, lengths, List.getElem?_map]
+private theorem pin_eval (i n : Nat) :
+    (pin pins i).getD n = (lengths pins n)[i]?.getD 0 := by
+  simp only [pin, lengths, List.getElem?_map]
   cases pins[i]? with
   | none => rfl
   | some x => cases x <;> rfl
+
+/-- An unpinned reader in a zip can be shorter than its fixed partner.
+Keep that minimum for concrete prices, including when n is zero. -/
+private def factor (f : Factor) : Bound :=
+  match pin pins f.1, pin pins f.2 with
+  | some 0, _ | _, some 0 => .lit 0
+  | some a, some b => .lit (min a b)
+  | some k, none | none, some k => .capped k
+  | none, none => .size
+
+private theorem factor_eval (f : Factor) (n : Nat) :
+    (factor pins f).eval n = Factor.eval (fun i => (lengths pins n)[i]?.getD 0) f := by
+  rw [Factor.eval, ← pin_eval, ← pin_eval]
+  unfold factor
+  split <;> simp [Bound.eval, Nat.min_comm, *]
 
 private def product : Bound → Bound → Bound
   | .lit 0, _ | _, .lit 0 => .lit 0
@@ -35,13 +46,14 @@ private theorem product_eval (x y : Bound) (n : Nat) :
   split <;> simp [Bound.eval]
 
 private def visits : Scan → Bound
-  | .each i _ | .zip i .. => reader pins i
-  | .merge i j .. => (reader pins i).plus (reader pins j)
+  | .each i _ => factor pins (i,i)
+  | .zip i j .. => factor pins (i,j)
+  | .merge i j .. => (factor pins (i,i)).plus (factor pins (j,j))
   | .times k => .lit k
 
 private theorem visits_eval (s : Scan) (n : Nat) :
     (visits pins s).eval n = s.allowance (fun i => (lengths pins n)[i]?.getD 0) := by
-  cases s <;> simp only [visits, Scan.allowance, reader_eval, Bound.eval_plus, Bound.eval]
+  cases s <;> simp [visits, Scan.allowance, factor_eval, Factor.eval, Bound.eval]
 
 /-- Specialize the structural price directly so a branch scanning
 different readers in its two arms still pays for only the larger arm. -/
@@ -62,21 +74,21 @@ theorem expanded_eval (work : Bool) (b : Block) (n : Nat) :
     Bound.eval, product_eval, visits_eval, Nat.mul_comm, Nat.add_comm]
 
 /-- Absorb fixed factors into the coefficient regardless of reader order. -/
-private def term : List Nat → Nat → Bound
+private def term : List Factor → Nat → Bound
   | [], c => .lit c
   | i::is, c =>
-    match reader pins i with
+    match factor pins i with
     | .lit k => term is (c*k)
     | x => product (term is c) x
 
-private theorem term_eval (is : List Nat) (c n : Nat) :
+private theorem term_eval (is : List Factor) (c n : Nat) :
     (term pins is c).eval n =
       Rates.weight (fun i => (lengths pins n)[i]?.getD 0) is * c := by
   induction is generalizing c with
   | nil => simp [term, Rates.weight, Bound.eval]
   | cons i is ih =>
     simp only [term, Rates.weight, List.map_cons, List.prod_cons] at *
-    rw [← reader_eval]
+    rw [← factor_eval]
     split <;> simp_all only [product_eval, Bound.eval, Nat.mul_assoc, Nat.mul_left_comm, Nat.mul_comm]
 
 private theorem longest (n : Nat) :
@@ -94,6 +106,7 @@ private def atLeast (m : Nat) : Bound → Bound
   | .lit c => .lit c
   | .size => Bound.size.choice (.lit m)
   | .depth => Bound.depth.choice (.lit (Loan.bits m))
+  | .capped k => if k ≤ m then .lit k else (Bound.capped k).choice (.lit m)
   | .add a b => .add (atLeast m a) (atLeast m b)
   | .mul a b => .mul (atLeast m a) (atLeast m b)
   | .join a b => .join (atLeast m a) (atLeast m b)
@@ -101,9 +114,10 @@ private def atLeast (m : Nat) : Bound → Bound
 private theorem atLeast_eval (m : Nat) (b : Bound) (n : Nat) :
     (atLeast m b).eval n = b.eval (max n m) := by
   induction b <;> simp_all only [atLeast, Bound.eval, Bound.eval_choice]
-  rcases Nat.le_total n m with le|le
-  · rw [Nat.max_eq_right le, Nat.max_eq_right (Loan.bits_mono le)]
-  · rw [Nat.max_eq_left le, Nat.max_eq_left (Loan.bits_mono le)]
+  · rcases Nat.le_total n m with le|le
+    · rw [Nat.max_eq_right le, Nat.max_eq_right (Loan.bits_mono le)]
+    · rw [Nat.max_eq_left le, Nat.max_eq_left (Loan.bits_mono le)]
+  · split <;> simp only [Bound.eval_choice, Bound.eval] <;> omega
 
 def publicBound (bill : Bound) : Option Rates → Bound
   | none =>

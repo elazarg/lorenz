@@ -1,0 +1,10 @@
+export interleave;
+
+// Interleave the available pairs of mono sample words, dropping unpaired tails.
+stream interleave(mut array dst, array left, array right)
+    budget steps 6*min(len(left),len(right)) + 1 width 2*min(len(left),len(right)) {
+  for l in left, r in right {
+    emit dst l;
+    emit dst r;
+  }
+}

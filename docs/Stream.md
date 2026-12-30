@@ -127,8 +127,20 @@ budget steps 21*len(batch)*len(batch) + 10*len(batch)*len(policy)
 Use nonnegative coefficients, addition, multiplication and parentheses.
 Each ceiling can use reader lengths or the existing `n` and `bits(n)`,
 separately. Only array readers are eligible. An ordinary scan charges
-its own length, a zip charges the first reader, and a merge charges
-the sum. For a branch the checker takes the larger coefficient of
+its own length and a merge charges the sum. A zip can price exactly
+the visits to the shorter prefix using `min(len(a),len(b))`. The order
+of the names makes no difference. This factor can occur in products
+and sums, including nested scans. Only two reader lengths can occur
+inside this minimum.
+
+A zip can still charge either reader alone. The checker tries paired
+lengths and the two consistent choices of side across a body. It can
+also prove that a published paired price fits a more generous one-sided
+price. It can miss comparisons that require different projections within
+one product. Fixing one reader at `k` gives `min(n,k)` in the growth
+report, which eventually stays constant.
+
+For a branch the checker takes the larger coefficient of
 each product separately. This is conservative when the arms use
 different readers. The checker also limits expansion work and can
 decline a large expression.

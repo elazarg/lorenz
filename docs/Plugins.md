@@ -402,10 +402,24 @@ when the submitted binary calls the host and proves the proposed words
 equal Lean's `List.merge` even if the host refuses.
 
 For input lengths `a` and `b`, the compiler bounds visits by `min(a,b)`
-for zip and `a+b` for merge. These examples reserve source budgets
-using `max(a,b)`. With lengths 1 and 4,096 the zip checks out at 99
-guest operations but reserves 24,583 source steps. The
-[comparison](../experiments/traversal/README.md) shows both prices
+for zip and `a+b` for merge. The examples above reserve source budgets
+using `max(a,b)`. A [second client](../examples/plugins/interleave-lengths.lor)
+of the [same provider](../examples/plugins/interleave.lorlib) prices
+only complete pairs with `min(len(left),len(right))`.
+
+```sh
+paired=examples/plugins/interleave-lengths.lor
+"$l" compile "$paired" "$dir/paired.wasm" --pages 1
+"$l" certify "$paired" "$dir/paired.wasm" --lengths 1,4096
+node tools/plugin.mjs "$dir/paired.wasm" 1,5,8 --reader 2,5 19 9 1 1
+"$l" growth "$paired" interleave --fixed right 2 --at 1000
+```
+
+For lengths 1 and 4,096, the grant falls from 24,583 steps to 13
+and from 12,289 cells to 4,099. Every input word still needs storage.
+The paired gate adds 25 bytes and ten guest instructions. Its width
+stops growing when either side is fixed. The
+[comparison](../experiments/traversal/README.md) includes both prices
 and a replacement merge provider that charges by the sum.
 
 ## Choose what a return word means

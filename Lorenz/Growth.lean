@@ -85,6 +85,7 @@ private def room : Bound → Nat → Option Nat
   | b, fuel => do
     let cost := match b with
       | .lit n => n.log2 / 3 + 1
+      | .capped k => k.log2 / 3 + 9
       | _ => 7
     guard (cost ≤ fuel)
     return fuel - cost
@@ -92,9 +93,9 @@ private def room : Bound → Nat → Option Nat
 private def checkSize (b : Bound) : Except String Unit := do
   if (room b 16384).isNone then throw "inconclusive: growth formula too large"
 
-private def formula (b : Bound) : Except String String := do
+private def formula (b : Bound) (x := "n") : Except String String := do
   checkSize b
-  return (toString b).replace " " ""
+  return (b.renderAs x 0).replace " " ""
 
 private def row (o : Options) (label expr x : String) (g : Growth) (value : Nat → Nat) :
     Except String String := do
@@ -105,8 +106,8 @@ private def row (o : Options) (label expr x : String) (g : Growth) (value : Nat 
   return line ++ s!" {x}={n} value={v}"
 
 private def metric (o : Options) (label : String) (b : Bound) (x := "n") : Except String String := do
-  let expr ← formula b
-  row o label (expr.replace "n" x) x b.growth (fun n => b.eval n)
+  let expr ← formula b x
+  row o label expr x b.growth (fun n => b.eval n)
 
 private def Options.pins (o : Options) : String :=
   let items := o.fixed.reverse.map fun (key,n) => s!"{key}={n}"

@@ -21,7 +21,7 @@ private theorem sink (body : Block) (e : Expr) (rs : Readers) (f : Frame) (k : N
   simp only [appendTest, Block.code, Prog.run, Prog.thenRun, guardRunning_run]
   split <;> rfl
 
-private theorem take_scope {arity : Nat} (key : List Nat) (p : Rates)
+private theorem take_scope {arity : Nat} (key : List Factor) (p : Rates)
     (ok : Rates.scoped arity p = true) :
     Rates.scoped arity (Polynomial.take key p).2 = true := by
   induction p with

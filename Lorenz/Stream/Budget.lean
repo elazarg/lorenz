@@ -6,9 +6,9 @@ import Lorenz.Stream.ExitWidth
 /-!
 # Public prices by reader
 
-A bound using `len(a)` is resolved against the stream's own formal readers.
-It is saved by position, so a substitute may rename them. The existing
-single-variable price is the special case when all lengths equal `n`.
+A bound using `len(a)` or `min(len(a),len(b))` is resolved against the
+stream's own formal readers. It is saved by position, so a substitute may
+rename them. The uniform price sets every reader length to `n`.
 -/
 namespace Lorenz.Stream.Budget
 open Scalar Scalar.Parse
@@ -21,15 +21,28 @@ private structure Part where
   value : Loan.Bound
   named : Bool
   common : Bool
-  expand : Polynomial.Expand (List Nat)
+  expand : Polynomial.Expand (List Factor)
+
+private def reader (readers : List String) : Parser Nat := do
+  expect "("
+  let k ← name
+  let some i := readers.idxOf? k | throw s!"expected a reader in stream price, found '{k}'"
+  expect ")"
+  return i
 
 private def atom (readers : List String) (t : String) : Parser Part := do
   if t == "len" then
-    expect "("
-    let k ← name
-    let some i := readers.idxOf? k | throw s!"expected a reader in stream price, found '{k}'"
-    expect ")"
+    let i ← reader readers
     return ⟨.size,true,false,fun f => some (Rates.reader i, f)⟩
+  if t == "min" then
+    expect "("
+    expect "len"
+    let i ← reader readers
+    expect ","
+    expect "len"
+    let j ← reader readers
+    expect ")"
+    return ⟨.size,true,false,fun f => some (Rates.pair i j, f)⟩
   let term ← Loan.Elab.term t
   match term with
   | .lit k => return ⟨term,false,false,fun f => some (Rates.lit k, f)⟩
@@ -67,11 +80,19 @@ private def check (fn : String) (names : List String) (b : Block) (work : Bool) 
     | none => throw s!"cannot bound '{fn}' {metric} within the reader analysis work limit"
     | some a => pure (⟨a, Block.rates_eq h⟩ : {x // b.rates work = x})
   if keys : Rates.scoped names.length p = true then
-    if fits : Rates.fits actual.val p = true then
-      return ⟨keys, fun len => by
-        have priced := b.rates_ok work len
-        rw [actual.property] at priced
-        exact Nat.le_trans priced (Rates.fits_sound fits len)⟩
+    let offer (zip : ZipPrice) (a : Rates) (eq : b.rates work zip = a) :
+        Option (Checked b work names.length p) :=
+      if fits : Rates.fits a p = true then
+        some ⟨keys, fun len => by
+          have priced := b.rates_ok work len zip
+          rw [eq] at priced
+          exact Nat.le_trans priced (Rates.fits_sound fits len)⟩
+      else none
+    if let some q := offer .shorter actual.val actual.property then return q
+    -- Project at each original zip, before commutative products lose its order.
+    if actual.val.any (fun t => t.1.any fun i => i.1 != i.2) then
+      if let some q := offer .first _ rfl then return q
+      if let some q := offer .second _ rfl then return q
     throw s!"cannot prove '{fn}' {metric} estimate {Rates.render names actual.val} ≤ {Rates.render names p}"
   throw "reader index outside stream signature"
 

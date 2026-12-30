@@ -43,6 +43,7 @@ private def lowerPrice : Loan.Bound → Expr
   | .lit n => .const (BitVec.ofNat 32 n)
   | .size => .get 0
   | .depth => bitLength
+  | .capped k => Price.threshold k (.get 0) (.const (BitVec.ofNat 32 k))
   | .add a b => .bin .add (lowerPrice a) (lowerPrice b)
   | .mul a b => .bin .mul (lowerPrice a) (lowerPrice b)
   | .join a b => choose a b (lowerPrice a) (lowerPrice b)
@@ -54,6 +55,11 @@ private theorem lowerPrice_ok (b : Loan.Bound) (w : Env) :
   | size => exact ⟨_,rfl,fun _ => rfl⟩
   | depth =>
     exact ⟨_,bitLength_eval w,fun h => by rw [BitVec.toNat_ofNat,Nat.mod_eq_of_lt h]⟩
+  | capped k =>
+    have early : Price.Computes w (.get 0) (w 0).toNat := ⟨_,rfl,fun _ => rfl⟩
+    have h := Price.threshold_ok k early (Price.literal k)
+    rw [show (if (w 0).toNat < k then (w 0).toNat else k) = min (w 0).toNat k by split <;> omega] at h
+    exact h
   | add a b ha hb => exact Price.add ha hb
   | mul a b ha hb => exact Price.mul ha hb
   | join a b ha hb => exact choose_ok ha hb
@@ -95,7 +101,7 @@ def Entry.room (e : Entry) : Loan.Bound := Loan.Bound.size.plus e.provider.outpu
   simp [room, Stream.Func.width, Loan.Bound.eval]
 
 -- Transport a checked unary expression to the local containing the
--- longest length. In particular, tests inside `bits` and maxima move too.
+-- longest length. In particular, tests inside `bits`, caps and maxima move too.
 private def atLength (i : Nat) : Expr → Expr
   | .const n => .const n
   | .get j => .get (if j = 0 then i else j)

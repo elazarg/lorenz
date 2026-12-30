@@ -23,6 +23,8 @@ inductive Bound where
   | lit (k : Nat)
   | size
   | depth
+  /-- A zip with one reader fixed at length `k`. -/
+  | capped (k : Nat)
   | add (a b : Bound)
   | mul (a b : Bound)
   | join (a b : Bound)
@@ -34,6 +36,7 @@ def eval (n : Nat) : Bound → Nat
   | .lit k => k
   | .size => n
   | .depth => bits n
+  | .capped k => min n k
   | .add a b => a.eval n + b.eval n
   | .mul a b => a.eval n * b.eval n
   | .join a b => max (a.eval n) (b.eval n)
@@ -43,6 +46,7 @@ theorem mono (b : Bound) {n m : Nat} (h : n ≤ m) : b.eval n ≤ b.eval m := by
   | lit => exact Nat.le_refl _
   | size => exact h
   | depth => exact bits_mono h
+  | capped => simp only [eval]; omega
   | add _ _ a b => exact Nat.add_le_add a b
   | mul _ _ a b => exact Nat.mul_le_mul a b
   | join _ _ a b =>
@@ -95,15 +99,19 @@ def choice : Bound → Bound → Bound
   unfold choice
   split <;> (try split) <;> simp only [eval] at * <;> omega
 
-def render (p : Nat) : Bound → String
+/-- Render with the given length variable, leaving function names intact. -/
+def renderAs (x : String) (p : Nat) : Bound → String
   | .lit k => toString k
-  | .size => "n"
-  | .depth => "bits(n)"
+  | .size => x
+  | .depth => s!"bits({x})"
+  | .capped k => s!"min({x},{k})"
   | .add a b =>
-    let s := a.render 0 ++ " + " ++ b.render 0
+    let s := a.renderAs x 0 ++ " + " ++ b.renderAs x 0
     if p > 0 then "(" ++ s ++ ")" else s
-  | .mul a b => a.render 1 ++ "*" ++ b.render 1
-  | .join a b => "max(" ++ a.render 0 ++ ", " ++ b.render 0 ++ ")"
+  | .mul a b => a.renderAs x 1 ++ "*" ++ b.renderAs x 1
+  | .join a b => "max(" ++ a.renderAs x 0 ++ ", " ++ b.renderAs x 0 ++ ")"
+
+def render (p : Nat) : Bound → String := renderAs "n" p
 
 instance : ToString Bound := ⟨render 0⟩
 

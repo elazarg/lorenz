@@ -107,8 +107,8 @@ theorem signature (fast : Bool) :
     let e := (deployed fast).entry
     e.limit = 512 ∧ e.provider.readers = ["batch","policy"] ∧
       e.provider.params = ["control"] ∧ e.provider.body = (if fast then once else original) ∧
-      e.provider.stepRates = some [([0,0],21),([0,1],10),([0],37),([],27)] ∧
-      e.provider.widthRates = some [([0],1)] := by
+      e.provider.stepRates = some [([(0,0),(0,0)],21),([(0,0),(1,1)],10),([(0,0)],37),([],27)] ∧
+      e.provider.widthRates = some [([(0,0)],1)] := by
   dsimp only
   simp only [← Prod.mk.injEq]
   cases fast <;> kernel_rfl
@@ -118,7 +118,7 @@ theorem price (fast : Bool) (n p : Nat) :
       ⟨21*n*n + 10*n*p + 37*n + 31, n+p+n, 1⟩ := by
   obtain ⟨_,_,_,_,work,room⟩ := signature fast
   simp [Entry.quote, Func.costAt, Func.widthAt, work, room, amount, Rates.atLengths,
-    Rates.eval, Polynomial.eval, Rates.weight, Nat.mul_assoc, Nat.mul_comm, Nat.mul_left_comm,
+    Rates.eval, Polynomial.eval, Rates.weight, Factor.eval, Nat.mul_assoc, Nat.mul_comm, Nat.mul_left_comm,
     Nat.add_assoc]
 
 end Lorenz.Library.Payout

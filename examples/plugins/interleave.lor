@@ -1,8 +1,5 @@
-// Interleave the available pairs of mono sample words, dropping unpaired tails.
-stream interleave(mut array dst, array left, array right) steps infer {
-  for l in left, r in right {
-    emit dst l;
-    emit dst r;
-  }
-}
-plugin interleave upto 4096 accept 1 publish with quota(Calls);
+use "interleave.lorlib";
+
+// Keep the common-size grant for the original client.
+plugin interleave upto 4096 budget steps 6*n + 1 width 2*n
+  accept 1 publish with quota(Calls);

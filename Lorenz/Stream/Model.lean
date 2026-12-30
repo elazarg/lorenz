@@ -68,12 +68,17 @@ def Scan.visits (rs : Readers) : Scan → Nat
   | .zip i j .. => min (readAt rs i).length (readAt rs j).length
   | .merge i j .. => (readAt rs i).length + (readAt rs j).length
 
-/-- A zip never visits more items than its first reader. A merge may
-consume every item of both. A counted loop is independent of reader sizes. -/
+/-- A zip can pair only the shorter prefix. A merge may consume every
+item of both readers. A counted loop is independent of reader sizes. -/
 def Scan.allowance (len : Nat → Nat) : Scan → Nat
   | .times n => n
-  | .each i _ | .zip i .. => len i
+  | .each i _ => len i
+  | .zip i j .. => min (len i) (len j)
   | .merge i j .. => len i + len j
+
+theorem Scan.allowance_lengths (s : Scan) (rs : Readers) :
+    s.allowance (fun i => (readAt rs i).length) = s.visits rs := by
+  cases s <;> rfl
 
 def Scan.factor : Scan → Nat
   | .merge .. => 2
@@ -103,7 +108,9 @@ theorem Scan.visits_allowance (s : Scan) (rs : Readers) (len : Nat → Nat)
   cases s with
   | times _ => exact Nat.le_refl _
   | each i _ => exact h i
-  | zip i _ _ _ => exact Nat.le_trans (Nat.min_le_left ..) (h i)
+  | zip i j _ _ =>
+    exact Nat.le_min.mpr ⟨Nat.le_trans (Nat.min_le_left ..) (h i),
+      Nat.le_trans (Nat.min_le_right ..) (h j)⟩
   | merge i j _ _ _ _ => exact Nat.add_le_add (h i) (h j)
 
 theorem Scan.visits_le (scan : Scan) (rs : Readers) (n : Nat)

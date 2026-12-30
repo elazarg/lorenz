@@ -1,0 +1,7 @@
+use "interleave.lorlib";
+
+// Charge for complete sample pairs. Both input buffers still occupy space.
+plugin interleave(left, right) upto 4096
+  budget steps 6*min(len(left),len(right)) + 1
+  width 2*min(len(left),len(right))
+  accept 1 publish with quota(Calls);
