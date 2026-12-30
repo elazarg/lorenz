@@ -1,5 +1,5 @@
 import Proofs.VarintBytes
-import Proofs.AllowanceBytes
+import Proofs.AllowanceFastBytes
 import Proofs.BatchAppendBytes
 
 /-!
@@ -16,11 +16,13 @@ open Plugin Scalar
 
 def decode (n : Nat) := 58*n + 49
 def policy (n : Nat) := 34*n*n + 123*n + 148 + 31*min 256 (2*n / 3)
+def fastPolicy (n : Nat) := 30*n*n + 123*n + 148 + 31*min 256 (2*n / 3)
 def audit (n : Nat) := 23*n + 362
 
 theorem decode_mono {m n : Nat} (h : m ≤ n) : decode m ≤ decode n := by
   unfold decode
   omega
+
 theorem audit_mono {m n : Nat} (h : m ≤ n) : audit m ≤ audit n := by
   unfold audit
   omega
@@ -28,6 +30,17 @@ theorem audit_mono {m n : Nat} (h : m ≤ n) : audit m ≤ audit n := by
 theorem policy_mono {m n : Nat} (h : m ≤ n) : policy m ≤ policy n := by
   have := Nat.mul_le_mul (Nat.mul_le_mul_left 34 h) h
   unfold policy
+  omega
+
+theorem fastPolicy_mono {m n : Nat} (h : m ≤ n) : fastPolicy m ≤ fastPolicy n := by
+  have := Nat.mul_le_mul (Nat.mul_le_mul_left 30 h) h
+  unfold fastPolicy
+  omega
+
+/-- Savings in the certified ceiling at the same input length. -/
+theorem policy_saving (n : Nat) : policy n = fastPolicy n + 4*n*n := by
+  unfold policy fastPolicy
+  rw [show 34 = 30+4 by rfl,Nat.add_mul,Nat.add_mul]
   omega
 
 /- The checker keeps separate maxima for all exits and for the paths
@@ -81,35 +94,46 @@ theorem audit_eq (n : Nat) (h : n ≤ 4096) :
   simp only [scan_flat,seq_flat,peak_flat,audit]
   omega
 
-private def visit (n : Nat) : Paths :=
-  let group := seq (seq (flat 8) (scan n (flat 20))) (flat 11)
+private def visit (step n : Nat) : Paths :=
+  let group := seq (seq (flat 8) (scan n (flat step))) (flat 11)
   seq (seq (flat 0) (test 4 (flat 31) group)) (flat 4)
 
-private def producer (n : Nat) : Paths :=
-  seq (seq (flat 13) (scan n (visit n))) (flat 5)
+private def producer (step n : Nat) : Paths :=
+  seq (seq (flat 13) (scan n (visit step n))) (flat 5)
 
 private def consumer (n : Nat) : Paths :=
   seq (seq (flat 6) (scan n (flat 23))) (flat 5)
 
 /-- The checks take 55 operations. The wrapper calls both helpers and
-their body ceilings use the input and handoff lengths respectively. -/
-private theorem helpers : ∀ (n : Nat) (args : List Word),
-    (Allowance.certificate.boundAt [n] args).ops =
-      let k := Pipeline.requestWidth Allowance.pricedFirst [n] args
-      55 + ((7 + min 8938010 (peak (producer n)) + 5) +
-        (6 + min 37907 (peak (consumer k)) + 12)) := by
+their body ceilings use the input and handoff lengths respectively.
+Both producers have the same width. Only the inner scan's price changes. -/
+private def metered (step n : Nat) (args : List Word) : Nat :=
+  let limit := (14 + step)*512*512 + 49*512 + 26
+  let k := Pipeline.requestWidth Allowance.pricedFirst [n] args
+  let bound := 55 + ((7 + min limit (peak (producer step n)) + 5) +
+    (6 + min 37907 (peak (consumer k)) + 12))
+  18 + 31 * min 256 (Allowance.pricedFirst.handoffWidth [n] args / 3) + bound
+
+private theorem ceilings : ∀ (n : Nat) (args : List Word),
+    ((Allowance.spec.forRequest Allowance.pipeline [n] args).meter {}
+      (Allowance.certificate.boundAt [n] args)).ops = metered 20 n args ∧
+    ((Allowance.spec.forRequest Allowance.Fast.pipeline [n] args).meter {}
+      (Allowance.Fast.certificate.boundAt [n] args)).ops = metered 16 n args := by
+  simp only [← Prod.mk.injEq]
   kernel_rfl
 
 /-- Whenever the outer scan can run, the branch that scans the batch
 again determines the larger per-visit cost. -/
-private theorem producer_peak (n : Nat) :
-    peak (producer n) = 34*n*n + 49*n + 26 := by
+private theorem producer_peak (step n : Nat) :
+    peak (producer step n) = (14 + step)*n*n + 49*n + 26 := by
   by_cases nz : n = 0
   · subst n
     rfl
-  have visit_cost : visit n = flat (35 + 34*n) := by
+  have visit_cost : visit step n = flat (35 + (14 + step)*n) := by
     simp only [visit,scan_flat,seq_flat,test_flat]
     congr 1
+    rw [Nat.mul_comm n (14 + step)]
+    have := Nat.mul_le_mul_right n (Nat.le_add_right 14 step)
     omega
   simp only [producer,visit_cost,scan_flat,seq_flat,peak_flat]
   rw [Nat.mul_comm n (14 + _),Nat.add_mul,Nat.add_mul]
@@ -130,20 +154,18 @@ private theorem handoff (n : Nat) (args : List Word) :
   simp [Allowance.producerBody,Stream.Block.priceAt,Stream.Scan.allowance,Stream.Act.count,
     Nat.mul_comm]
 
-private theorem metered : ∀ (n : Nat) (args : List Word) (c : Wasm.Cost),
-    ((Allowance.spec.forRequest Allowance.pipeline [n] args).meter {} c).ops =
-      18 + 31 * min 256 (Allowance.pricedFirst.handoffWidth [n] args / 3) + c.ops := by
-  kernel_rfl
+private theorem metered_eq (step n : Nat) (h : n ≤ 512) (args : List Word) :
+    metered step n args = (14+step)*n*n + 123*n + 148 + 31*min 256 (2*n / 3) := by
+  simp only [metered,width,handoff,producer_peak,consumer,scan_flat,seq_flat,peak_flat]
+  have := Nat.mul_le_mul (Nat.mul_le_mul_left (14 + step) h) h
+  omega
 
 /-- The control word does not narrow the width of this producer. The
 checked ceiling is the same with or without that word in the quote. -/
 theorem policy_for (n : Nat) (h : n ≤ 512) (args : List Word) :
     ((Allowance.spec.forRequest Allowance.pipeline [n] args).meter {}
       (Allowance.certificate.boundAt [n] args)).ops = policy n := by
-  rw [metered,width,helpers]
-  simp only [handoff,producer_peak,consumer,scan_flat,seq_flat,peak_flat,policy]
-  have := Nat.mul_le_mul (Nat.mul_le_mul_left 34 h) h
-  omega
+  exact (ceilings n args).1.trans (metered_eq 20 n h args)
 
 theorem policy_eq (n : Nat) (h : n ≤ 512) (control : Word) :
     ((Allowance.spec.forRequest Allowance.pipeline [n] [control]).meter {}
@@ -154,5 +176,20 @@ theorem policy_all_eq (n : Nat) (h : n ≤ 512) :
     ((Allowance.spec.forRequest Allowance.pipeline [n] []).meter {}
       (Allowance.certificate.boundAt [n] [])).ops = policy n :=
   policy_for n h []
+
+theorem fastPolicy_for (n : Nat) (h : n ≤ 512) (args : List Word) :
+    ((Allowance.spec.forRequest Allowance.Fast.pipeline [n] args).meter {}
+      (Allowance.Fast.certificate.boundAt [n] args)).ops = fastPolicy n := by
+  exact (ceilings n args).2.trans (metered_eq 16 n h args)
+
+theorem fastPolicy_eq (n : Nat) (h : n ≤ 512) (control : Word) :
+    ((Allowance.spec.forRequest Allowance.Fast.pipeline [n] [control]).meter {}
+      (Allowance.Fast.certificate.boundAt [n] [control])).ops = fastPolicy n :=
+  fastPolicy_for n h [control]
+
+theorem fastPolicy_all_eq (n : Nat) (h : n ≤ 512) :
+    ((Allowance.spec.forRequest Allowance.Fast.pipeline [n] []).meter {}
+      (Allowance.Fast.certificate.boundAt [n] [])).ops = fastPolicy n :=
+  fastPolicy_for n h []
 
 end Lorenz.Library.BatchOperations

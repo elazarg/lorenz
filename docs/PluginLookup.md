@@ -26,7 +26,7 @@ plugin groupPayments upto 512
 
 ## Follow a request
 
-Run both blocks in one shell from the [download or checkout](../README.md).
+Run the shell blocks in order from the [download or checkout](../README.md).
 Payee 501 receives 2,500 and 700. A limit of 3,500 leaves 300.
 
 ```sh
@@ -61,6 +61,34 @@ Inspect `queries` and `attempts` for the calls made before a stop. In
 particular, a consumer can return status 1 **after** a successful read.
 The simulator treats an unlisted key as missing. Use `733=abort` to
 simulate an interrupted call.
+
+## Change the grouping provider
+
+The [second provider](../examples/plugins/allowance-fast.lorlib)
+stops counting a payee as soon as it finds an earlier payment to that
+payee. The client file and the lookup host stay the same.
+
+```sh
+old=examples/plugins/allowance.lorlib
+new=examples/plugins/allowance-fast.lorlib
+"$LORENZ" check "$new" --against "$old"
+"$LORENZ" compile "$src" "$wasm.fast" --replace "$old" "$new" \
+  --ops 8000000 --lengths 6 --words 4400
+"$LORENZ" trace "$src" --wasm "$wasm.fast" --replace "$old" "$new" \
+  501,2500,733,1200,501,700 813 30 1 3 4400 --lookup 501=3500,733=1200
+```
+
+The same payload now needs a grant of 813 steps and actually uses
+385 steps and 1,013 guest instructions. The [replacement proof](../Proofs/AllowanceFast.lean)
+establishes equal queries and publication for every batch and synchronous
+host when both grants cover their respective prices. At `n` input words
+the new source price is lower by `8*n*n` steps. At 813 steps this batch
+would be denied by the original.
+
+The new guest fits an eight-million-instruction ceiling. It needs 894
+module bytes and control depth 8. The original needs 881 bytes and depth 7
+but has a ceiling of 8,983,956 instructions. See the
+[measurements](../experiments/review/lookup/README.md#replacing-the-grouping-pass).
 
 ## Bind a snapshot
 

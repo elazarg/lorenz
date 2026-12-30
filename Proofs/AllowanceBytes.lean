@@ -13,9 +13,11 @@ and store the host reply into word two before calling the consumer.
 namespace Lorenz.Library.Allowance
 open Plugin Scalar
 
-def program : Named.Source :=
-  ⟨"allowance.lor", [("allowance.lorlib", source),
+def fromProvider (library : String) : Named.Source :=
+  ⟨"allowance.lor", [("allowance.lorlib", library),
     ("allowance.lor", include_str "../examples/plugins/allowance.lor")]⟩
+
+def program := fromProvider source
 
 def client := (program.program? (P := fun _ => Lookup.Client) Lookup.parse).get
   (by decide +kernel)
@@ -109,14 +111,14 @@ def bytes : ByteArray := ⟨⟨[
 
 /-- The hints skip the compiler search. The reader checks the complete
 submitted module, including both private bodies and the lookup loop. -/
-private def check? :
+def checkImage? (pipeline : Pipeline) (bytes : ByteArray) (cap : Wasm.Bill) :
     Option {c : Pipeline.Certificate pipeline bytes {} (some spec) // c.bill = cap} := do
   let code ← Pipeline.lowerUsing pipeline [prepareOptimized,prepareOptimized]
   let plan ← (Pipeline.prepareWith (Pipeline.pricing pipeline true) code).toOption
   let c ← (Pipeline.certifyPorts {} plan bytes (some spec)).toOption
   if h : c.bill = cap then some ⟨c,h⟩ else none
 
-def deployed := check?.get (by decide +kernel)
+def deployed := (checkImage? pipeline bytes cap).get (by decide +kernel)
 abbrev certificate := deployed.val
 abbrev plan := certificate.image
 

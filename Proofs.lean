@@ -14,6 +14,7 @@ import Proofs.TelemetryBytes
 import Proofs.Alarms
 import Proofs.AlarmFallback
 import Proofs.AllowancePolicy
+import Proofs.AllowanceFast
 import Proofs.BatchBudget
 import Proofs.BatchExample
 import Proofs.BatchMeter

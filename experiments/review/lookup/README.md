@@ -149,3 +149,25 @@ the second stream rejects the report with status 1. Both paths charge the
 reads already attempted. A malformed batch makes no queries. The script
 also checks a wrapped total, empty input, maximum words, exhaustion before
 each call in the sample, and a one-unit shortage in each execution grant.
+
+## Replacing the grouping pass
+
+Reproduce with `python3 -B experiments/review/lookup/fast.py` in a built
+checkout. The script checks both libraries against one client, compiles
+and certifies each image, and runs the independent payment model. It
+also checks a client that explicitly keeps the old public step price.
+When WABT is installed it counts instructions independently through
+64 input words. Larger rows below come from the Lorenz trace.
+
+| Batch | Original steps | Replacement steps | Original Wasm operations | Replacement Wasm operations |
+| --- | ---: | ---: | ---: | ---: |
+| 3 payments, 2 payees | 538 | 385 | 1,209 | 1,013 |
+| 256 payments, 1 payee | 2,304,591 | 20,802 | 4,016,941 | 38,427 |
+| 256 payments, 16 possible payees | 1,999,071 | 147,164 | 3,713,176 | 396,210 |
+| 256 payments, 256 payees | 1,987,881 | 1,136,937 | 3,730,066 | 3,206,802 |
+
+The [earlier-match test](../../../Proofs/AllowanceFastScan.lean)
+preserves first-appearance order. Repeated payees let the replacement
+exit early. Every payee still needs a full scan if all keys are distinct.
+These are execution counts. The [two checked prices](../../../docs/PluginLookup.md#change-the-grouping-provider)
+are quadratic, and neither bounds the host's implementation of a lookup.

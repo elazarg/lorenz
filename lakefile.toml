@@ -353,6 +353,15 @@ roots = ["Proofs.AllowanceSource", "Proofs.AllowanceBytes"]
 needs = ["allowanceStream", "allowanceClient"]
 
 [[input_file]]
+name = "fastAllowanceStream"
+path = "examples/plugins/allowance-fast.lorlib"
+
+[[lean_lib]]
+name = "FastAllowanceSources"
+roots = ["Proofs.AllowanceFastSource"]
+needs = ["fastAllowanceStream"]
+
+[[input_file]]
 name = "ownerFrame"
 path = "examples/owners/frame.lorlib"
 

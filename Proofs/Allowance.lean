@@ -26,21 +26,30 @@ def model (batch : List Word) (control : Word) (calls : Nat)
       ⟨r.queries, Delivery.finish {} (((report ys).map Publication.offer).getD .invalid)
         (r.remaining calls) host⟩
 
-theorem action (batch : List Word) (control : Word) (calls : Nat)
-    (lookup : Lookup.Host) (host : Delivery.Host) :
-    Lookup.action spec {} pipeline [batch] [control] calls lookup host =
+theorem action_of_group (e : Entry) (batch : List Word) (control : Word) (calls : Nat)
+    (lookup : Lookup.Host) (host : Delivery.Host)
+    (reads : e.provider.readers.length = 1) (params : e.provider.params.length = 1)
+    (offer : e.offer [batch] [control] = group batch control) :
+    Lookup.action spec {} (.more e (.last last)) [batch] [control] calls lookup host =
       model batch control calls lookup host := by
-  obtain ⟨first_provider,last_provider,reads,params,_⟩ := signature
+  obtain ⟨_,last_provider,_⟩ := signature
   have send (ys : List Word) :
       Lookup.send (.last last) [] [] ys = ((report ys).map Publication.offer).getD .invalid := by
     rw [Lookup.send,Pipeline.offer,report_offer last last_provider]
-  simp only [pipeline,Lookup.action,reads,params,List.take_succ_cons,
-    List.take_zero,List.drop_succ_cons,List.drop_zero,group_offer pricedFirst first_provider,model]
+  simp only [Lookup.action,reads,params,List.take_succ_cons,
+    List.take_zero,List.drop_succ_cons,List.drop_zero,offer,model]
   cases group batch control with
   | none => rfl
   | some rows =>
     simp only [Lookup.after,send]
     cases (Lookup.fill spec lookup rows calls).result <;> rfl
+
+theorem action (batch : List Word) (control : Word) (calls : Nat)
+    (lookup : Lookup.Host) (host : Delivery.Host) :
+    Lookup.action spec {} pipeline [batch] [control] calls lookup host =
+      model batch control calls lookup host := by
+  obtain ⟨provider,_,reads,params,_⟩ := signature
+  exact action_of_group pricedFirst _ _ _ _ _ reads params (group_offer _ provider _ _)
 
 /-- Reserve one shape check and four steps per complete triple that
 fits the handoff, capped at the service limit of 256 records.
@@ -49,24 +58,34 @@ input word, in addition to the original sample. -/
 abbrev Funded (n : Nat) (b : Budget) : Prop :=
   n ≤ 512 ∧ n * (21*n + 48) + 41 + 4 * min 256 (2*n / 3) ≤ b.steps ∧ 5*n ≤ b.cells ∧ 1 ≤ b.frames
 
-theorem price (n : Nat) (control : Word) :
-    pipeline.quote [n] [control] = ⟨n * (21*n + 48) + 41 + 4 * min 256 (2*n / 3), 5*n, 1⟩ := by
-  obtain ⟨_,_,reads,_,_,_,_,_,front,back⟩ := signature
-  have p := (prices n).1
+/-- The consumer, transfer and storage costs do not depend on how the
+producer scans a batch. Only the inner visit price changes. -/
+theorem price_of_rate (e : Entry) (rate : Nat) (h : 5 ≤ rate)
+    (reads : e.provider.readers.length = 1) (front : e.wordIndex = none)
+    (transfer : ∀ k, e.transferSteps k = 1 + 4 * min 256 (k / 3))
+    (n : Nat) (control : Word)
+    (p : e.quote [n] = ⟨n * (max 18 (rate*n + 13) + 9) + 25, n + 2*n, 1⟩) :
+    (Pipeline.more e (.last last)).quote [n] [control] =
+      ⟨n * (rate*n + 48) + 41 + 4 * min 256 (2*n / 3), 5*n, 1⟩ := by
+  obtain ⟨_,_,_,_,_,_,_,_,_,back⟩ := signature
   have q := (prices (2*n)).2
   simp [Entry.quote] at p q
-  have width : pricedFirst.provider.widthAt [n] = 2*n := by omega
-  have transfer (k : Nat) : pricedFirst.transferSteps k = 1 + 4 * min 256 (k / 3) := rfl
-  rw [pipeline]
+  have width : e.provider.widthAt [n] = 2*n := by omega
   simp only [Pipeline.quote,Pipeline.amounts,Pipeline.stages,reads,transfer,Pipeline.Scratch.two]
   simp [Entry.handoffWidth,front,back,width]
-  have collapse : n * (max 18 (21*n + 13) + 9) = n * (21*n + 22) := by
+  have collapse : n * (max 18 (rate*n + 13) + 9) = n * (rate*n + 22) := by
     by_cases z : n = 0
     · simp [z]
-    rw [Nat.max_eq_right (by omega : 18 ≤ 21*n+13)]
+    have := Nat.mul_le_mul_right n h
+    rw [Nat.max_eq_right (by omega : 18 ≤ rate*n+13)]
   rw [collapse] at p
   simp only [Nat.mul_add] at p ⊢
   constructor <;> omega
+
+theorem price (n : Nat) (control : Word) :
+    pipeline.quote [n] [control] = ⟨n * (21*n + 48) + 41 + 4 * min 256 (2*n / 3), 5*n, 1⟩ := by
+  obtain ⟨_,_,reads,_,_,_,_,_,front,_⟩ := signature
+  exact price_of_rate pricedFirst 21 (by decide) reads front (fun _ => rfl) n control (prices n).1
 
 theorem admitted (n : Nat) (control : Word) (b : Budget) :
     pipeline.admitted [n] [control] b = true ↔ Funded n b := by
@@ -100,7 +119,7 @@ theorem usage (batch : List Word) (control : Word) (b : Budget) (calls : Nat)
   exact ⟨h.2,h.1.1.1,h.1.2.1.1,h.1.2.2.1,
     (Lookup.usage_balance spec {} pipeline [batch] [control] b calls lookup host).2⟩
 
-private theorem staged {c bs ports q} (a : Pipeline.Certificate c bs ports q)
+theorem staged {c bs ports q} (a : Pipeline.Certificate c bs ports q)
     (xs : List Word) (mem : Memory.Words) (count : c.readers = 1) (ok : Memory.Contains mem 0 xs) :
     Memory.Staged a.image.gate mem [xs] := by
   intro i hi
