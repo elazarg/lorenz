@@ -1,5 +1,6 @@
 import Lorenz.Proof
 import Lorenz.Stream.Append
+import Lorenz.Stream.Fold
 
 /-!
 # Exact framing and validation for the exported streams
@@ -11,7 +12,7 @@ These are statements about stream results, independent of whether a
 caller admits the write pass or publishes the output.
 -/
 namespace Lorenz.Library.Frames
-open Named Lorenz.Stream Scalar
+open Named Lorenz.Stream Lorenz.Stream.Fold Scalar
 
 def encoderSource := include_str "../lib/framing.lorlib"
 def decoderSource := include_str "../examples/plugins/decode-frame.lorlib"
@@ -68,66 +69,10 @@ private theorem encoder_body : encoder.provider.body = encoderBody := by kernel_
 private theorem decoder_body : decoder.provider.body = decoderBody false := by kernel_rfl
 private theorem fast_body : fast.provider.body = decoderBody true := by kernel_rfl
 
-/- A frame records output in reverse. Project one register and the
-output stack, and keep the cursor stack separate from that projection. -/
-private abbrev Registers := Word × List Word
-private def observe (key : String) (f : Frame) : Registers := (f.env key, f.output)
-
-private def Implements (key : String) (body : Block) (step : Registers → Word → Registers) :=
-  ∀ rs (f : Frame) x k,
-    let result := ((body.code rs).run sem (f.write "x" x) k).1
-    observe key result = step (observe key f) x ∧ result.cursors = f.cursors
-
-private theorem scanned {key : String} {body : Block} {step : Registers → Word → Registers}
-    (h : Implements key body step) (noBreak : body.exits = false)
-    (xs : List Word) (f : Frame) (k : Nat) :
-    observe key (((Block.scan (.each 0 "x") body).code [xs]).run sem f k).1 =
-      xs.foldl step (observe key f) := by
-  let visit : Code := .seq (.prim (.step (.advance (.each 0 "x")))) (body.code [xs])
-  have go (ws : List Word) (s : Frame) (u : Nat) (cursor : s.cursors = (ws,[]) :: f.cursors) :
-      observe key (Prog.iter (visit.run sem) ws.length s u).1 = ws.foldl step (observe key s) := by
-    induction ws generalizing s u with
-    | nil => rfl
-    | cons x ws ih =>
-      let next := {s with cursors := (ws,[]) :: f.cursors}
-      have advance : (Scan.each 0 "x").advance s = next.write "x" x := by
-        simp [Scan.advance, cursor, next]
-      have one := h [xs] next x ((Usage.tick 1).cells.remaining u)
-      have visit_eq : observe key (visit.run sem s u).1 = step (observe key s) x ∧
-          (visit.run sem s u).1.cursors = (ws,[]) :: f.cursors := by
-        simp only [visit, Prog.run, Prog.thenRun, sem, Act.apply, advance]
-        exact one
-      simp only [List.length_cons, Prog.iter, Prog.thenRun, List.foldl_cons]
-      rw [ih _ _ visit_eq.2, visit_eq.1]
-  rw [Block.code, noBreak]
-  exact go xs {f with cursors := (xs,[]) :: f.cursors} ((Usage.tick 1).cells.remaining k) rfl
-
-private theorem read_write (f : Frame) (key name : String) (x : Word) :
-    (f.write key x).env name = if name = key then x else f.env name := by
-  by_cases same : name = key
-  · simp [same, Frame.env, Frame.write]
-  have neq : (name == key) = false := beq_eq_false_iff_ne.mpr same
-  have keep (vars : List (String × Word)) :
-      (vars.filter (·.1 != key)).lookup name = vars.lookup name := by
-    induction vars with
-    | nil => rfl
-    | cons p ps ih =>
-      obtain ⟨a,b⟩ := p
-      by_cases identical : a = key
-      · simp [identical, neq, ih, List.lookup]
-      · simp [identical, ih, List.lookup]
-  simp [Frame.write, Frame.env, List.lookup, same, neq, keep]
-
 private theorem test_eq (rs : Readers) (f : Frame) (key : String) (x : Word) :
     (Test.cond (eq key x)).choose rs f =
       if f.env key = x then .inl f else .inr f := by
   by_cases h : f.env key = x <;> simp [Test.choose, eq, Expr.eval, Expr.run, Bin.eval, flag, h]
-
-private theorem read_stack (f : Frame) o c stopped :
-    Frame.env ⟨f.vars, o, c, stopped⟩ = f.env := rfl
-
-private theorem pushed (f : Frame) (x : Word) vars cursors stopped :
-    Frame.output ⟨vars, f.sink.push x, cursors, stopped⟩ = x :: f.output := rfl
 
 private def stuff (s : Registers) (x : Word) : Registers :=
   (s.1 + 1, if x = 0 then 0 :: 0 :: s.2 else x :: s.2)
@@ -139,25 +84,24 @@ private def consume (s : Registers) (x : Word) : Registers :=
     if x = 0 then (0, 0 :: s.2) else if x = 1 then (2, s.2) else (3, s.2)
   else (3, s.2)
 
-private theorem stuff_step : Implements "frame.raw" encoderStep stuff := by
-  intro rs f x k
+private theorem stuff_step (rs : Readers) :
+    Fold.Implements rs "x" encoderStep (register "frame.raw") stuff := by
+  intro f x k
   by_cases zero : x = 0#32 <;>
     simp [encoderStep, set, emit, Block.code, Block.exits, guardRunning, Prog.run,
-      Prog.thenRun, sem, test_eq,
-      Act.apply, Expr.eval, Expr.run, Bin.eval, observe, read_write, read_stack, pushed, stuff, zero] <;>
+      Prog.thenRun, sem, test_eq, Act.apply, Expr.eval, Expr.run, Bin.eval,
+      observe, register, Frame.env_write, env_mk, output_push, stuff, zero] <;>
     exact ⟨rfl, rfl⟩
 
-private theorem write_output (f : Frame) k x : (f.write k x).output = f.output := rfl
-private theorem write_cursor (f : Frame) k x : (f.write k x).cursors = f.cursors := rfl
-
-private theorem consume_step (order : Bool) : Implements "phase" (decoderStep order) consume := by
-  intro rs f x k
+private theorem consume_step (order : Bool) (rs : Readers) :
+    Fold.Implements rs "x" (decoderStep order) (register "phase") consume := by
+  intro f x k
   cases order <;>
     simp [decoderStep, arm, phase, set, emit, Block.code, Block.exits, guardRunning, Prog.run,
-      Prog.thenRun, sem, test_eq,
-      Act.apply, Expr.eval, Expr.run, observe, read_write, consume]
+      Prog.thenRun, sem, test_eq, Act.apply, Expr.eval, Expr.run,
+      observe, register, Frame.env_write, consume]
   all_goals
-    repeat' (split <;> simp [*, read_write, read_stack, pushed, write_output, write_cursor])
+    repeat' (split <;> simp [*, Frame.env_write, env_mk, output_push, output_write, cursors_write])
 
 private def encoded (s : Registers) : List Word × Word :=
   ((1 :: 0 :: s.2).reverse, s.1)
@@ -170,14 +114,14 @@ private theorem encoder_run (f : Func) (body : f.body = encoderBody) (xs : List 
   unfold Func.run Func.pass
   rw [body]
   let start := (f.start [xs] []).write "frame.raw" 0
-  exact congrArg encoded (scanned stuff_step rfl xs start 0)
+  exact congrArg encoded (scanned (stuff_step [xs]) rfl 0 start 0)
 
 private theorem decoder_run (f : Func) (order : Bool) (body : f.body = decoderBody order)
     (xs : List Word) : f.run [xs] [] = decoded (xs.foldl consume (0,[])) := by
   unfold Func.run Func.pass
   rw [body]
   let start := (f.start [xs] []).write "phase" 0
-  exact congrArg decoded (scanned (consume_step order) (by cases order <;> rfl) xs start 0)
+  exact congrArg decoded (scanned (consume_step order [xs]) (by cases order <;> rfl) 0 start 0)
 
 /-- A payload zero takes two wire words. Every other word takes one. -/
 def escape (x : Word) : List Word := if x = 0 then [0,0] else [x]

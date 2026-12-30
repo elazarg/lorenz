@@ -165,6 +165,11 @@ source lookup. A miss cannot read the table. The two paths keep the
 same enclosing scan cursors. [`Stream.Index`](../Lorenz/Stream/Index.lean)
 equates lazy, array-backed lookups with the specification's list indexing
 for the source evaluator, the fuel check and the trace interpreter.
+[`Gather.verified.gather`](../Proofs/Gather.lean) specializes the memory
+and meter proof to the [291 submitted bytes](../Proofs/GatherBytes.lean).
+`sent_iff` and `lookup` specify authorization and request order, including
+repetitions. `verified.scratch` shows exactly which words may change even
+when a miss prevents publication.
 
 [`Plan.tally_le_boundAt`](../Lorenz/Plugin/Certificate.lean) refines the
 deployment ceiling for each vector of reader lengths. It charges each

@@ -1,5 +1,6 @@
 import Lorenz.Plugin
 import Proofs.Receive
+import Proofs.Gather
 
 /-! Replay actual stream providers through the plugin machine. -/
 open Lorenz Lorenz.Library.Frames Lorenz.Plugin
@@ -152,7 +153,9 @@ private def lookup : IO Unit := do
   let c ← IO.ofExcept (prepare client.parsed)
   let p := c.plan
   let bytes := Emit.module p
-  let _ ← IO.ofExcept (certify c bytes)
+  let cert ← IO.ofExcept (certify c bytes)
+  check (bytes.data == Library.Gather.bytes.data) "gather bytes differ from the verified deployment"
+  check (decide (cert.bill = Library.Gather.cap)) "gather deployment price changed"
   -- A hit must read exactly the requested table position. An invalid
   -- index must never touch the table, even if shifting it would wrap.
   let attempt := fun k load store =>

@@ -95,6 +95,11 @@ the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
    handles a full mutable scan once a per-visit invariant is established.
    [`Stream.Merge.run`](../Lorenz/Stream/Merge.lean) handles a two-reader scan
    emitting the selected head once the preference expression is proved.
+   For a scan that always visits each word, prove one projected state
+   transition with [`Stream.Fold.Implements`](../Lorenz/Stream/Fold.lean).
+   Then `Stream.Fold.scanned` replaces the loop by a left fold, including
+   when one visit reads another table. The [frame codecs](../Proofs/Frames.lean)
+   and [indexed gather](../Proofs/Gather.lean) use the same lemma.
    `f.satisfies_of_eq` applies a certified law to a particular result.
 
 ### Read the public clauses

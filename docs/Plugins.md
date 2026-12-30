@@ -246,6 +246,13 @@ The first publishes `[42,35,42]`. The second requests position 4 in
 a four-word table. The guest evaluates an index once and checks it
 against that reader's length as an unsigned word before computing
 the byte offset. Only a hit can load a word and bind the name.
+
+[The proof for these bytes](../Proofs/Gather.lean) covers every input
+and host reply. A miss suppresses publication, even though later hits
+can still write to scratch. In the second example scratch contains
+`[42,42]`. Hosts must use the payload passed to `publish`. An empty
+request list is valid and can publish `[]`.
+
 [Measurements](../experiments/review/lookup/README.md) compare this
 with a scan that breaks at the requested position.
 
