@@ -1,10 +1,12 @@
 """Exercise record loops, field order, handoff shapes and quotient prices."""
 import argparse
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import source
+from embedded import image as proof_image
 from plugin_chain import compare as compare_single
 from plugin_meter import MASK, Module
 from plugin_readers import compile_checked
@@ -18,6 +20,43 @@ PROVIDER = ROWS.with_suffix(".lorlib")
 def price(n, sinks):
     rows = n // 2
     return [32*rows*rows + 84*rows + 37 + 2*(len(sinks)-1), n + 6*rows, 1]
+
+
+def denial_paths(folder):
+    """Run each reachable denial at every length on the kernel-checked image."""
+    path = folder / "allowance-rows-checked.wasm"
+    path.write_bytes(proof_image("AllowanceRowsBytes"))
+    cases = []
+    for n in range(513):
+        for axis, ops in enumerate([54, 66, 69]):
+            budget = price(n, ["publish"])
+            if budget[axis]:
+                budget[axis] -= 1
+                # At 512 words the gate takes the shorter, capped price arm.
+                cases.append(([n, *budget, MASK, MASK], ops - 2*(n == 512), 5))
+    for n in (513, 65536, 2**31-1, 2**31, MASK):
+        cases.append(([n, MASK, MASK, MASK, MASK, MASK], 6, 2))
+    if WABT:
+        meter = Module(path.read_bytes())
+        for args, ops, stack in cases:
+            queries, attempts = [], []
+            r = meter.run([], args, queries=queries, attempts=attempts)
+            assert (r.status, r.sent, r.loads, r.stores) == (0, None, 0, 0), (args, r)
+            assert (r.ops, r.stack, r.control) == (ops, stack, 1), (args, r)
+            assert not queries and not attempts
+    if NODE:
+        code = """
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+const fail = () => assert.fail('unexpected host call')
+const imports = {lorenz: {publish: fail, limits: fail}}
+const {instance: {exports: {memory,run}}} = await WebAssembly.instantiate(readFileSync(process.argv[1]), imports)
+const page = new Uint8Array(memory.buffer).fill(0xab)
+for (const args of JSON.parse(readFileSync(0, 'utf8'))) assert.equal(run(...args), 0)
+assert(page.every(x => x === 0xab))
+"""
+        subprocess.run([NODE, "--input-type=module", "-e", code, path], check=True,
+                       timeout=30, text=True, input=json.dumps([args for args, _, _ in cases]))
 
 
 def payments(folder):
@@ -316,4 +355,5 @@ if __name__ == "__main__":
         pending_reads(Path(tmp))
         paired(Path(tmp))
         payments(Path(tmp))
+        denial_paths(Path(tmp))
     print("Checked record fields, pending updates, grouped output, entry guards and nested record prices")

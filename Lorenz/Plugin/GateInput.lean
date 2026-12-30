@@ -148,7 +148,7 @@ structure Sized (p : Plan) : Prop where
   positive : 0 < p.readers
   space : 4 + p.readers ≤ p.slots
   fits : p.limit < 2^32
-  shape : p.caps = [] ∨ p.caps.length = p.readers ∧ span p.caps ≤ p.limit
+  shape : p.caps = [] ∨ p.caps.length = p.readers ∧ span p.caps < 2^32
 
 theorem input_run {p : Plan} (size : Sized p) (w : Env) :
     run (input p) w [] =
@@ -157,7 +157,7 @@ theorem input_run {p : Plan} (size : Sized p) (w : Env) :
   have fit : span p.caps < 2^32 := by
     rcases size.shape with empty | ⟨_,h⟩
     · rw [empty]; decide
-    · exact Nat.lt_of_le_of_lt h size.fits
+    · exact h
   have shape : p.caps = [] ∨ p.caps.length = (slots p).length := by
     simpa [slots] using size.shape.imp_right And.left
   let v := p.gateEnv w

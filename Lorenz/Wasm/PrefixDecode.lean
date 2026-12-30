@@ -49,7 +49,7 @@ private def simple (tag : UInt8) (locals : Nat) : Parser Op := do
   | 0x76 => return .bin .shr
   | _ => reject "instruction outside the effect-free prefix subset"
 
-private def instructions (count locals : Nat) : Parser (List Op) := do
+def instructions (count locals : Nat) : Parser (List Op) := do
   let mut labels : List Label := []
   let mut acc : List Op := []
   let mut left := count
@@ -80,15 +80,15 @@ private def instructions (count locals : Nat) : Parser (List Op) := do
   if left == 0 then return acc.reverse
   reject "prefix instruction limit exceeded"
 
-private def expect (n : Nat) : Parser Unit := do
+def expect (n : Nat) : Parser Unit := do
   need ((← unsigned) == n) "unexpected index or count"
 
-private def text (name : String) : Parser Unit := do
+def text (name : String) : Parser Unit := do
   let bytes := name.toUTF8
   expect bytes.size
   need ((← slice bytes.size) == bytes) "wrong name"
 
-private def part (id : UInt8) (body : Parser α) : Parser α := do
+def part (id : UInt8) (body : Parser α) : Parser α := do
   tag id
   let size ← unsigned
   let stop := (← get).pos + size

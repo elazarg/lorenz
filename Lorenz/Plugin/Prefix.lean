@@ -18,8 +18,8 @@ private theorem sized {e : Entry} (c : Prepared e) : Sized c.plan := by
     omega
   · rw [c.limit]
     exact c.limit_fits
-  · rw [c.limit,c.caps]
-    exact c.shape
+  · rw [c.caps]
+    exact c.shape.imp_right fun h => ⟨h.1,Nat.lt_of_le_of_lt h.2 c.limit_fits⟩
 
 private theorem permit {e : Entry} (c : Prepared e)
     (ns : List Nat) (args : List Word) (steps cells frames calls : Word)

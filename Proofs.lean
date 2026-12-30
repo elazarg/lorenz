@@ -18,6 +18,7 @@ import Proofs.AllowanceFast
 import Proofs.AllowanceRows
 import Proofs.AllowanceInstall
 import Proofs.AllowanceRowsOperations
+import Proofs.AllowanceRowsQueries
 import Proofs.RgbaBytes
 import Proofs.BatchBudget
 import Proofs.BatchExample

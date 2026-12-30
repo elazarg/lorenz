@@ -180,6 +180,23 @@ takes 22 instructions for excessive lengths, 46 for short steps, 58 for
 short cells and 61 for missing frames. An admitted request spends 59
 instructions before the body. These counts exclude delimiters and host work.
 
+For pipelines, the [wrapper decoder](../Lorenz/Wasm/PrefixWrapper.lean)
+checks the publication and optional lookup signatures, the exported
+function index, the scratch global and the boundaries of all private
+bodies. [`Pipeline.Certificate.admission`](../Lorenz/Plugin/Pipeline/Admission.lean)
+also covers shared price calculations. [`resume_lookup`](../Lorenz/Plugin/Pipeline/Resume.lean)
+connects the resulting locals and charge to the structured memory model.
+
+In the [record-oriented payment guest](../Proofs/AllowanceRowsGate.lean),
+the admission prefix costs 67 instructions on accepted inputs shorter
+than 512 words. At 512 words a shorter branch reduces this to 65. A
+longer input returns zero after six. [Three further checks](../Proofs/AllowanceRowsQueries.lean)
+use the actual instructions at the lookup sites. A valid producer must
+hand over at most 256 complete three-word records. At each record, zero
+call credit causes a return before loading the key. A missing reply
+causes a return before the store. The helper bodies, loop transfers,
+memory effects and host calls still use the structured semantics.
+
 For a plugin, [`Plugin.replay`](../Lorenz/Plugin/Replay.lean) checks the
 source graph and the submitted bytes under a supplied target bill.
 [`Receive.swap`](../Proofs/Receive.lean) proves identical outcomes for
@@ -754,8 +771,9 @@ compiled into the CLI. Files passed directly to `lean` are read afresh.
 - **WebAssembly.** For plugins, [the reader](../Lorenz/Plugin/Read.lean)
   recognizes the bytes using a prepared plan. [`Memory.invoke`](../Lorenz/Plugin/Deployment.lean)
   executes the accepted plan with modeled instruction sequences and
-  costs. Direct plugin admission also has an instruction proof. The
-  decoder and evaluator share the integer readers and i32 operations
+  costs. Instruction proofs cover direct and pipeline admission and
+  specific lookup guards. The decoder and evaluator
+  share the integer readers and i32 operations
   with the rest of the checker. Their agreement with standard Wasm and
   the engine remains an assumption. The rest of the plugin still needs
   a proof relating its modeled sequences to individual instructions.

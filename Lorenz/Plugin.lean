@@ -17,5 +17,7 @@ import Lorenz.Plugin.Search
 import Lorenz.Plugin.Pipeline.Compare
 import Lorenz.Plugin.Pipeline.Usage
 import Lorenz.Plugin.Pipeline.Replay
+import Lorenz.Plugin.Pipeline.GatePrice
+import Lorenz.Plugin.Pipeline.Resume
 import Lorenz.Plugin.Substitution
 import Lorenz.Plugin.Chain.Replay

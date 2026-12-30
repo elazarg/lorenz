@@ -1,6 +1,7 @@
 import Lorenz.Plugin.Pipeline.Image
 import Lorenz.Plugin.Lookup.Spec
 import Lorenz.Plugin.Read
+import Lorenz.Wasm.PrefixWrapper
 
 /-! Check every argument, call index and invalid exit against the route.
 Only the last helper can invoke the publication imports. -/
@@ -93,17 +94,50 @@ private def helpers (ports : Ports) : Route → List Definition
       tag 0x0b
     ⟨p.arity,2,body⟩ :: helpers ports tail
 
+def Route.signatures : Route → List Wasm.Prefix.Signature
+  | .last a => [⟨a.plan.arity,1⟩]
+  | .more a tail => ⟨a.plan.arity,2⟩ :: tail.signatures
+
+def Image.gateCode (m : Image) := GateCode.code m.gate m.saves
+
+/-- Reconstruct the expected signatures and gate from the image. The
+independent decoder chooses the wrapper using the submitted bytes. -/
+def Image.wrapper (m : Image) (ports : Ports) (lookup : Option Lookup.Spec) :
+    Wasm.Prefix.Wrapper :=
+  let p := m.gate
+  ⟨⟨ports.names,p.arity,p.locals,p.pages,m.gateCode⟩,lookup.map Lookup.Spec.name,
+    BitVec.ofNat 32 (4 * m.last.scratch),m.route.signatures⟩
+
+private def checkGate (ports : Ports) (lookup : Option Lookup.Spec)
+    (m : Image) (bytes : ByteArray) (body : Except String Unit) : Except String Unit :=
+  match body with
+  | .error err => .error err
+  | .ok () =>
+    if Wasm.Prefix.decodeWrapper bytes m.gate.exportName m.gateCode.length =
+        some (m.wrapper ports lookup) then .ok ()
+    else .error "decoded WebAssembly instructions disagree with the pipeline gate"
+
+theorem checkGate_valid {ports : Ports} {lookup : Option Lookup.Spec} {m : Image}
+    {bytes : ByteArray} {body : Except String Unit}
+    (ok : checkGate ports lookup m bytes body = .ok ()) :
+    Wasm.Prefix.decodeWrapper bytes m.gate.exportName m.gateCode.length =
+      some (m.wrapper ports lookup) := by
+  unfold checkGate at ok
+  split at ok
+  · contradiction
+  · split at ok <;> first | assumption | contradiction
+
 def readPorts (ports : Ports) (m : Image) (bytes : ByteArray) : Except String Unit :=
   let wrapper := gates m.gate m.saves *> calls m.middle m.route (ports.count + 1)
-  checkModulePorts ports .words m.gate wrapper (helpers ports m.route)
-    (some (4 * m.last.scratch)) bytes
+  checkGate ports none m bytes <|
+    checkModulePorts ports .words m.gate wrapper (helpers ports m.route)
+      (some (4 * m.last.scratch)) bytes
 
 def read (m : Image) (bytes : ByteArray) : Except String Unit :=
   readPorts {} m bytes
 
-def readLookup (ports : Ports) (s : Lookup.Spec) (m : Image) (bytes : ByteArray) :
-    Except String Unit := do
-  let .more a tail := m.route | throw "lookup requires at least two plugin stages"
+private def lookupBody (ports : Ports) (s : Lookup.Spec) (m : Image)
+    (a : Call) (tail : Route) (bytes : ByteArray) : Except String Unit := do
   if ports.names.contains s.name then throw s!"lookup name '{s.name}' conflicts with a publication port"
   let first := ports.count + 2
   let wrapper := do
@@ -113,5 +147,20 @@ def readLookup (ports : Ports) (s : Lookup.Spec) (m : Image) (bytes : ByteArray)
     calls m.middle tail (first+1)
   checkModuleImports ports (some s.name) .words m.gate wrapper (helpers ports m.route)
     (some (4 * m.last.scratch)) bytes
+
+def readLookup (ports : Ports) (s : Lookup.Spec) (m : Image) (bytes : ByteArray) :
+    Except String Unit := do
+  let .more a tail := m.route | throw "lookup requires at least two plugin stages"
+  checkGate ports (some s) m bytes (lookupBody ports s m a tail bytes)
+
+theorem readLookup_gate {ports : Ports} {s : Lookup.Spec} {m : Image} {bytes : ByteArray}
+    (ok : readLookup ports s m bytes = .ok ()) :
+    Wasm.Prefix.decodeWrapper bytes m.gate.exportName m.gateCode.length =
+      some (m.wrapper ports (some s)) := by
+  cases h : m.route with
+  | last => simp [readLookup,h] at ok
+  | more =>
+    simp only [readLookup,h] at ok
+    exact checkGate_valid ok
 
 end Lorenz.Plugin.Pipeline
