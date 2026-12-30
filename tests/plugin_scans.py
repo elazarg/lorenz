@@ -49,6 +49,8 @@ def prices(tmp):
     expect("steps<=45071 cells<=8192", invoke("price", src, 4096))
     # A maximal count reaches both the request and deployment ceilings.
     wasm = src.with_suffix(".wasm")
+    # The surface form and explicit cursor have the same certified code.
+    assert invoke("certify", EX / "recent.lor", wasm) == invoke("certify", src, wasm)
     assert bill["ops"] == request_ops(src, wasm, [4096]) == 64 + 32*4096
     req = ("certify", src, wasm, "--lengths", 10)
     invoke(*req, "--ops", bill["ops"], "--request-ops", 384)

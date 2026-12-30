@@ -189,8 +189,8 @@ last word. The whole pipeline needs 6,198, 6,208 and 6,208 steps
 respectively. Each exact grant sends the last word. With one step
 less, the guest denies the request before the first load.
 
-The [standalone reverse scan](run.py) uses `repeat min(count, len(history))`
-without a literal cap. It reserves `11*n + 15` steps and `2*n` cells,
+The [standalone reverse scan](../../../examples/plugins/recent.lor)
+uses `for x in reverse history limit count` without a literal cap. It reserves `11*n + 15` steps and `2*n` cells,
 including publication. On `[7,9,43,4294967295,3]` with count 3 the
 selected guest takes 160 operations to send `[3,4294967295,43]`. The
 same grant covers counts of zero and 2³²−1. At 5,658 steps the maximal

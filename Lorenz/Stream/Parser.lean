@@ -24,10 +24,10 @@ private def Scope.binder (s : Scope) : Parser (String × Scope) := do
   s.fresh key
   return (key, { s with names := key :: s.names })
 
-private def Scope.reader (s : Scope) : Parser Nat := do
+private def Scope.reader (s : Scope) : Parser (Nat × String) := do
   let key ← name
   let some i := s.readers.idxOf? key | throw s!"unknown stream reader '{key}'"
-  return i
+  return (i, key)
 
 private def Scope.expr (s : Scope) := expression s.helpers s.names
 
@@ -74,19 +74,49 @@ private def Scope.fields (s : Scope) : Parser (Block × Scope) := do
     body := .seq body init
   throw "more than 64 stream state fields"
 
-private def Scope.scan (s : Scope) : Parser (Scan × Scope) := do
+/-- The private count is decremented before the body. For a full reverse
+scan it is already the desired index. A limited scan also keeps a position
+so the limit expression is evaluated just once, before any user writes. -/
+private def indexed (depth i : Nat) (reader x : String) (backward : Bool)
+    (limit : Option Expr) (body : Block) : Block :=
+  let n := Expr.var ("len(" ++ reader ++ ")")
+  let count := "$repeat" ++ toString depth
+  let probe := fun key => Block.branch (.probe i (.var key) x) body .skip
+  match limit with
+  | none => .counted count n (probe count)
+  | some cap =>
+    let pos := "$index" ++ toString depth
+    let start := Block.step (.assign pos (if backward then n else .lit 0))
+    let move := Block.step (.assign pos (.bin (if backward then .sub else .add) (.var pos) (.lit 1)))
+    let visit := if backward then move.seq (probe pos) else (probe pos).seq move
+    .seq start (.counted count (.bin .min cap n) visit)
+
+private def Scope.scan (s : Scope) (depth : Nat) : Parser ((Block → Block) × Scope) := do
   let (x,sx) ← s.binder
   expect "in"
-  let i ← s.reader
-  unless ← accept "," do return (.each i x, sx)
+  -- Keep both keywords available as reader names. In "reverse limit n"
+  -- the limit qualifies the reader named reverse. In "reverse limit {"
+  -- the scan traverses the reader named limit backwards.
+  let backward := match ← get with
+    | "reverse" :: "limit" :: next :: _ =>
+      next == "{" || (next == "limit" && s.readers.contains "limit")
+    | "reverse" :: r :: _ => isName r
+    | _ => false
+  if backward then expect "reverse"
+  let (i,reader) ← s.reader
+  let limit ← if ← accept "limit" then pure (some (← s.expr)) else pure none
+  if backward || limit.isSome then
+    if (← get).head? == some "," then throw "reverse and limit require a single reader scan"
+    return (indexed depth i reader x backward limit, sx)
+  unless ← accept "," do return (Block.scan (.each i x), sx)
   let (y,sy) ← sx.binder
   expect "in"
-  let j ← s.reader
-  unless ← accept "prefer" do return (.zip i j x y, sy)
+  let (j,_) ← s.reader
+  unless ← accept "prefer" do return (Block.scan (.zip i j x y), sy)
   let prefer ← sy.expr
   expect "as"
   let (item,inner) ← s.binder
-  return (.merge i j x y prefer item, inner)
+  return (Block.scan (.merge i j x y prefer item), inner)
 
 private def Scope.test (s : Scope) : Parser (Test × Scope) := do
   if ← accept "index" then
@@ -94,7 +124,7 @@ private def Scope.test (s : Scope) : Parser (Test × Scope) := do
     expect "="
     let e ← s.expr
     expect "in"
-    return (.probe (← s.reader) e x, sx)
+    return (.probe (← s.reader).1 e x, sx)
   return (.cond (← s.expr), s)
 
 private def block : Nat → Scope → Bool → BranchForm → Parser Block
@@ -141,9 +171,9 @@ private def block : Nat → Scope → Bool → BranchForm → Parser Block
         expect ";"
         body := .seq body (.step .stop)
       | "for" =>
-        let (source,inner) ← scope.scan
+        let (scan,inner) ← scope.scan depth
         let loop ← block depth { inner with inScan := true } false .braced
-        body := .seq body (.scan source loop)
+        body := .seq body (scan loop)
       | "repeat" =>
         let count ← scope.expr
         let loop ← block depth { scope with inScan := true } false .braced

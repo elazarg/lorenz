@@ -825,18 +825,7 @@ def deltas():
 
 
 def check_direct_count(folder, baseline):
-    # A length bound without a literal repeat cap or an intermediate binding.
-    source = folder / "direct-count.lor"
-    source.write_text("""stream recent(mut array dst, array history, word count) returns word steps infer {
-  let i = len(history);
-  repeat min(count, len(history)) {
-    set i = i - 1;
-    if index x = i in history { emit dst x; }
-  }
-  return 1;
-}
-plugin recent upto 4096 publish with quota(Calls);
-""")
+    source = ENTRY.parent / "recent.lor"
     built = build(folder, source, baseline=baseline)
     data = [7, 9, 43, MASK, 3]
     rows = []
@@ -863,7 +852,7 @@ plugin recent upto 4096 publish with quota(Calls);
         assert all(cap == 32*n + 64 for (n,), cap in caps.items())
         assert built.bill["ops"] == 32*LIMIT + 64
         check_request_cap(built, [10], caps[(10,)])
-        print("direct-count: " + ", ".join(f"n={n} ceiling {c}" for (n,), c in sorted(caps.items())))
+        print(f"{source.stem}: " + ", ".join(f"n={n} ceiling {c}" for (n,), c in sorted(caps.items())))
 
 
 def scan_steps(n, cap, body):

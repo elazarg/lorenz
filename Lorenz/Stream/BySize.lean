@@ -195,17 +195,19 @@ private theorem sound {b : Block} {e : Estimate} (ok : check keys b = some e) :
 /-- Use the same bounded analysis for each source of an upper bound. -/
 private def limited (keys : Keys) (b : Block) : Bool :=
   (b.spend 512).isSome && match check keys b with
-    | some ⟨_,1⟩ => true
-    | _ => false
+    | some e => decide (e.rate ≤ 1)
+    | none => false
 
 private theorem high {names params rs args b} (ok : limited keys b = true)
     (init : Tracks keys n (Frame.start names params rs args)) :
     (exec rs b (Frame.start names params rs args)).sink.high ≤ n := by
   have found := (Bool.and_eq_true_iff.mp ok).2
   split at found <;> try contradiction
-  rename_i _ hit
+  rename_i e hit
   have hi := (sound hit rs _ _ init).2
-  simpa only [Frame.start,Sink.empty,Nat.one_mul,Nat.zero_add] using hi
+  have le := Nat.mul_le_mul_right n (of_decide_eq_true found : e.rate ≤ 1)
+  simpa only [Frame.start,Sink.empty,Nat.one_mul,Nat.zero_add] using
+    Nat.le_trans hi (Nat.add_le_add_left le _)
 
 /-- Refine a constant scratch certificate only after proving the second
 bound for all inputs, including passes that later reject their result. -/

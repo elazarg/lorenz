@@ -1,0 +1,9 @@
+// Offer up to count readings, newest first. Empty requests are valid.
+stream recent(mut array dst, array history, word count) returns word steps infer {
+  for x in reverse history limit count {
+    emit dst x;
+  }
+  return 1;
+}
+
+plugin recent upto 4096 publish with quota(Calls);

@@ -251,6 +251,32 @@ uses a literal count of four and an early break. It sends the ULEB128
 bytes `[229,142,38]`. The [comparison](../experiments/repeat/README.md)
 measures module size, source prices and guest instructions separately.
 
+### Visit a prefix or read backwards
+
+The [recent readings client](../examples/plugins/recent.lor) offers
+the newest readings first. On a five-word history a request for
+three readings loads only the last three, in reverse order.
+
+```lorenz
+for x in reverse history limit count {
+  emit dst x;
+}
+```
+
+```sh
+recent=examples/plugins/recent.lor
+"$l" compile "$recent" "$dir/recent.wasm" --pages 1
+"$l" certify "$recent" "$dir/recent.wasm" --lengths 5 --request-ops 224
+node tools/plugin.mjs "$dir/recent.wasm" 7,9,43,4294967295,3 70 10 1 1 3
+```
+
+This offers `[3,4294967295,43]`. Use `for x in history limit count`
+to start at the beginning. Drop `limit count` to read the whole
+history. The unsigned limit is evaluated once at entry. Values
+larger than the length visit every word and zero visits none.
+Each `break` stops the innermost loop. These modifiers apply to one
+reader. Zip and merge still have their own stopping rules.
+
 ### Count only possible visits
 
 A stream can write `repeat min(count, len(history))`. It takes a
