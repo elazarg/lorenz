@@ -10,6 +10,7 @@ import Proofs.RangesBytes
 import Proofs.TelemetryBytes
 import Proofs.Receive
 import Proofs.GatherFrame
+import Proofs.FrequenciesBytes
 import Proofs.FramedPayout
 import Proofs.ReturnPayout
 import Proofs.FramedHistogram

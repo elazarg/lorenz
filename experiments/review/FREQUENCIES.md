@@ -57,6 +57,17 @@ build. The rescan increments only on a match. Minimizing the certified
 ceiling has a different objective from minimizing visits on a particular
 payload. Neither measurement predicts elapsed time.
 
+## What the proof covers
+
+[`Frequencies.same`](../../Proofs/FrequenciesBytes.lean) checks both
+submitted binaries. For every representable pair of inputs and every
+grant, the same publication decision and payload follow exactly when
+the funding decisions agree. A failed query can leave different private
+words. [The usage laws](../../Proofs/FrequenciesUsage.lean) account for
+those writes and the charge for each validation path. The
+[host selector](../../docs/Plugins.md#choose-an-algorithm-under-both-grants)
+can use either funded implementation.
+
 ## Replay
 
 Run `python3 -B tests/plugin_frequencies.py` after `lake build lorenz`.

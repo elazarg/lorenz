@@ -286,3 +286,16 @@ path = "examples/plugins/return-payout.lor"
 name = "PayoutSources"
 roots = ["Proofs.PayoutBytes", "Proofs.PayoutSource", "Proofs.FramedBytes", "Proofs.ReturnBytes"]
 needs = ["payoutClient", "payoutSource", "payoutReplacement", "framedPayout", "returnPayout"]
+
+[[input_file]]
+name = "frequencyClient"
+path = "examples/plugins/frequencies.lor"
+
+[[input_file]]
+name = "rescanClient"
+path = "examples/plugins/frequencies-scan.lor"
+
+[[lean_lib]]
+name = "FrequencySources"
+roots = ["Proofs.FrequenciesReplay"]
+needs = ["frequencyClient", "rescanClient"]

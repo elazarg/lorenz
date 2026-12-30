@@ -186,6 +186,17 @@ and meter proof to the [289 submitted bytes](../Proofs/GatherBytes.lean).
 repetitions. `verified.scratch` shows exactly which words may change even
 when a miss prevents publication.
 
+[Frequency queries](../experiments/review/FREQUENCIES.md) have two
+implementations with different grants. [`Frequencies.same`](../Proofs/FrequenciesBytes.lean)
+proves that both checked modules give the same host outcome exactly when
+their funding decisions agree, for the same inputs, credits and host
+reply function. Their initial scratch may differ. `published` proves
+that an attempted batch contains the natural counts in request order.
+[`indexed_usage` and `scan_usage`](../Proofs/FrequenciesUsage.lean)
+give the exact source charges on admitted paths. The host's
+`selectCertified` chooses by certified ceilings. Its JavaScript ranking
+and the time spent choosing are outside these theorems.
+
 [`Plan.tally_le_boundAt`](../Lorenz/Plugin/Certificate.lean) refines the
 deployment ceiling for each vector of reader lengths. It charges each
 scan for the length of its own reader, including short paths that exit
