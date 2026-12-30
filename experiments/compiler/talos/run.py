@@ -772,7 +772,7 @@ def check_ranges(folder, baseline, source):
     if source == COMPACT:
         assert meter.shaped and meter.caps == [16000, 128, 128]
         assert meter.offsets == [0, 64000, 64512] and meter.scratch == 65024
-        assert built.bill["ops"] == 650252
+        assert built.bill["ops"] == (650252 if baseline else 470540)
         full = tuple(meter.caps)
     else:
         assert not meter.shaped and meter.caps == [LIMIT]*3 and meter.scratch == 12*LIMIT

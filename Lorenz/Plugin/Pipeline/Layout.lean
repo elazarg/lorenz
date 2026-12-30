@@ -38,6 +38,12 @@ def Lowered.route {c} (g : Plan) (s : Slots) (b : Buffers) : Lowered c → Route
   | .more a rest => .more (atCall a s b g.pages)
       (rest.route g (s.next g.arity a.plan) b.next)
 
+/-- Routed passes currently share one stride. A helper specialized to
+smaller per-reader limits needs those limits tested by its wrapper. -/
+def uniform : Pipeline → Bool
+  | .last e => e.caps.isEmpty
+  | .more e t => e.caps.isEmpty && t.uniform
+
 /-- The resource checks separate the logical source bill from the
 address limits of the selected physical layout. -/
 structure Prepared (c : Pipeline) where
@@ -49,6 +55,7 @@ structure Prepared (c : Pipeline) where
   fees : c.prices share = some ⟨saves.all,steps,cells⟩
   early : saves.late = [] ∨ readsBelow (c.arity + saves.early.length) steps = true
   sized : c.Sized
+  stride : c.uniform = true
   clock : c.work < 2^32
   address : c.second < 2^30
   memory : c.pages ≤ 65536 ∧ c.footprint ≤ c.pages * 16384

@@ -200,7 +200,8 @@ end Inputs
 private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : Slots)
     (b : Buffers) (prior : Option Nat) (steps cells frames calls : Word)
     (xs : List Word) (rs : Readers) (args : List Word) (n : Nat)
-    (sized : c.Sized) (count : (xs :: rs).length = c.readers) (arity : args.length = c.params)
+    (sized : c.Sized) (stride : c.uniform = true)
+    (count : (xs :: rs).length = c.readers) (arity : args.length = c.params)
     (fit : Inputs c.limit g.limit prior xs rs n)
     (priced : List Word) (agree : priced = [] ∨ priced = args) :
     ((d.route g s b).tally steps cells frames calls (xs :: rs) args).Le
@@ -234,13 +235,14 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
     refine forward_mono _ ((fit.take k).spent a.plan.body _ _ _ _ _ (countIn.trans cut)) ?_
     split
     · exact rest.ret_le ..
+    simp only [uniform,Bool.and_eq_true,List.isEmpty_iff] at stride
     obtain ⟨r,ran,out,_⟩ := a.pass _ _ steps cells frames calls countIn arityIn
-      (Nat.lt_of_le_of_lt (fit.take k).actual a.limit_fits)
+      ⟨(fit.take k).actual,by rw [stride.1]; rfl⟩
     have result : (atCall a s b g.pages).plan.body.eval (xs :: rs.take k)
         (initial (xs :: rs.take k) (args.take e.provider.params.length) steps cells frames calls)
         = some r := ran
     simp only [Code.meter_eval,result,Option.getD_some,out]
-    apply ih _ _ _ _ _ _ _ sized.2 (countOut _) arityOut (fit.next sized cut args priced agree) _
+    apply ih _ _ _ _ _ _ _ sized.2 stride.2 (countOut _) arityOut (fit.next sized cut args priced agree) _
     rcases agree with eq | eq <;> simp [eq]
 
 namespace Prepared
@@ -274,7 +276,7 @@ theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : W
     | cons xs rs =>
       obtain ⟨head,tail⟩ := Nat.max_le.mp valid
       exact a.code.tally_le a.gate (Slots.start a.gate) c.buffers none steps cells frames calls
-        xs rs args xs.length a.sized count arity ⟨Nat.le_refl _,valid,head,tail⟩ priced agree
+        xs rs args xs.length a.sized a.stride count arity ⟨Nat.le_refl _,valid,head,tail⟩ priced agree
   · rename_i deny
     rw [ite_eq_right deny] at gate
     exact gate.trans (append_mono (.refl _) (a.code.ret_le ..))

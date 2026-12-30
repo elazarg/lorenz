@@ -9,9 +9,9 @@ from tempfile import TemporaryDirectory
 import plugin_readers
 import source
 from plugin_chain import compare
-from plugin_meter import MASK
+from plugin_meter import MASK, Module
 from plugin_readers import compile_checked, compare_meter, node, wire
-from plugins import EX, NODE, ROOT, WABT, engine, expect, invoke
+from plugins import EX, NODE, ROOT, WABT, engine, expect, invoke, report
 
 RANGES = EX / "ranges.lor"
 SEARCH = ROOT / "lib/search.lorlib"
@@ -160,6 +160,86 @@ def named_prices(tmp):
            invoke(*growth, "--fixed", "lows", 1, "--fixed", "highs", 1, "--at", 4096))
 
 
+def search_depth(tmp):
+    for src, full, chosen, depth in ((RANGES, 10645632, 4575360, 13),
+                                     (EX / "ranges-compact.lor", 650252, 470540, 14)):
+        old = tmp / f"{src.stem}-reference.wasm"
+        new = tmp / f"{src.stem}-narrow.wasm"
+        ref = invoke("compile", src, old, "--baseline")
+        assert ref == invoke("certify", src, old)
+        assert report(ref)["ops"] == full
+        args = ("--ops", chosen)
+        best = invoke("compile", src, new, *args)
+        assert best == invoke("certify", src, new, *args) == invoke("target", src, *args)
+        assert report(best)["ops"] == chosen
+        invoke("certify", src, old, *args, reject=True)
+        invoke("target", src, "--ops", chosen - 1, reject=True)
+        changes = [(a, b) for a, b in zip(old.read_bytes(), new.read_bytes(), strict=True) if a != b]
+        assert changes == [(32, depth), (32, depth)]
+        for binary in (old, new):
+            expect("sent=[2,0]", invoke("trace", src, "--wasm", binary,
+                                        "1,1,2", "--reader", "1,2", "--reader", "1,1", MASK, MASK, 1, 1))
+
+    # The table is in the middle slot and the endpoint capacities are much
+    # larger. A query at the first key needs every round at a power of two.
+    (tmp / "search.lorlib").write_text(SEARCH.read_text())
+    body = RANGES.with_suffix(".lorlib").read_text().replace("../../lib/search.lorlib", "search.lorlib")
+    body = body.replace("array times, array lows", "array lows, array times")
+    src = tmp / "depth.lor"
+    for cap in (0, 1, 2, 3, 4, 7, 8, 15, 16, 17):
+        src.write_text(body + f"\nplugin countInRanges upto (128,{cap},128) publish with quota(Calls);\n")
+        wasm = tmp / f"depth-{cap}.wasm"
+        text = invoke("compile", src, wasm, "--ops", 62000)
+        assert text == invoke("certify", src, wasm, "--ops", 62000)
+        lows, highs = [0, 1, MASK], [0, 1, MASK]
+        times = list(range(cap))
+        readers = [lows, times, highs]
+        out = counts(times, lows, highs)
+        grant = [*price([times, lows, highs])[:2], 1, 1]
+        trace = invoke("trace", src, "--wasm", wasm, *wire(readers), *grant)
+        expect("sent=" + json.dumps(out, separators=(",", ":")), trace)
+        if WABT:
+            compare_meter(Module(wasm.read_bytes()), report(text), readers, grant, True, 4, out, trace)
+        if NODE:
+            assert engine(wasm, [(readers, grant, True)]) == [
+                dict(status=4, sent=out, spent=1, remaining=0)]
+
+
+def routed_search(tmp):
+    (tmp / "search.lorlib").write_text(SEARCH.read_text())
+    stream = RANGES.with_suffix(".lorlib").read_text().replace("../../lib/search.lorlib", "search.lorlib")
+    (tmp / "ranges.lorlib").write_text(stream)
+    src = tmp / "two.lor"
+    src.write_text("""use "ranges.lorlib";
+stream copy(mut array dst, array input) returns word steps infer {
+  for x in input { emit dst x; }
+  return 1;
+}
+plugin countInRanges upto 64 then copy publish with quota(Calls);
+""")
+    wasm = tmp / "two.wasm"
+    text = invoke("compile", src, wasm, "--ops", 44000)
+    expect("ops=43189 ", text)
+    assert text == invoke("certify", src, wasm)
+    # The previous optimized wrapper shared gate expressions and used
+    # 32 rounds. The reference wrapper alone cannot replay that layout.
+    old = tmp / "two-wide.wasm"
+    data = bytearray(wasm.read_bytes())
+    for site in (929, 1042):
+        assert data[site] == 7
+        data[site] = 32
+    old.write_bytes(data)
+    expect("ops=167989 ", invoke("certify", src, old))
+    for binary in (wasm, old):
+        expect("sent=[3,1,0]", invoke("trace", src, "--wasm", binary, "0,1,2,2,2,9",
+                                      "--reader", "2,0,5", "--reader", "3,0,4", 5000, 256, 1, 1))
+    # Six rounds would miss the worst case at capacity.
+    data[929] = data[1042] = 6
+    wrong = tmp / "too-short.wasm"
+    wrong.write_bytes(data)
+    invoke("certify", src, wrong, reject=True)
+
+
 def signatures(tmp):
     src = tmp / "signatures.lor"
     client = """stream ask(mut array dst, array xs) returns word steps infer {
@@ -190,6 +270,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         ranges(Path(folder))
         scopes(Path(folder))
+        search_depth(Path(folder))
+        routed_search(Path(folder))
         signatures(Path(folder))
         named_prices(Path(folder))
     print(f"Checked read-only stream queries (Node={bool(NODE)}, WABT={bool(WABT)})")

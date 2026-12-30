@@ -24,8 +24,15 @@ structure Selection (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : O
   within : toArtifact.bill.Fits (req.limit toArtifact.bill)
   request : toArtifact.opsAt ns priced ≤ ops.getD (toArtifact.opsAt ns priced)
 
+private def queries : Pipeline → Bool
+  | .last e => hasQuery e.provider.body
+  | .more e t => hasQuery e.provider.body || queries t
+
 private def plans (c : Pipeline) (baseline : Bool) (replay : Bool := false) : List (List (Except String (Prepared c))) :=
-  let helpers := choices c baseline
+  -- Keep reference and older optimized bytes replayable without
+  -- increasing the product of choices explored during compilation.
+  let past := if replay && queries c then choices c baseline false else []
+  let helpers := choices c baseline ++ past
   let rates := schedules c baseline
   -- Files from the first shared compiler computed every price up front.
   let legacy := if replay then (rates.filter (·.share)).map ({· with delay := false}) else []

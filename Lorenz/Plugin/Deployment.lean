@@ -63,7 +63,7 @@ theorem prepared_access {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args
         meter c.plan m a = (some out, c.plan.body.spent rs s)) ∧
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
       ∀ host, finish c.plan out host = c.plan.finish r calls host := by
-  obtain ⟨r,src,_,_,buffer,_⟩ := c.pass rs args steps cells frames calls count arity len
+  obtain ⟨r,src,_,_,buffer,_⟩ := c.pass rs args steps cells frames calls count arity size
   obtain ⟨out,_,ok,flag,quota,payload⟩ := prepared_sound c rs args steps cells frames calls mem
     len count arity size loaded src buffer
   dsimp only

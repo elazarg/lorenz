@@ -272,7 +272,9 @@ pairs with the expected selectors, including misses.
 timestamps, then zips the lower and upper bounds. Each pair calls
 [`closed_interval_count`](../../../lib/search.lorlib), which calls both
 binary searches. The compiler inlines these calls. Both builds emit
-the same single Wasm function with one possible call to the publisher.
+one Wasm function with one possible call to the publisher. The reference
+permits 32 rounds. The selected build limits each search to 13 rounds
+for a 4,096-word table and 14 rounds for a 16,000-word table.
 The replay counts matches by direct comparison and independently
 predicts every midpoint read by each binary search.
 
@@ -284,13 +286,15 @@ one interval the grant rises from 146 to 164 steps as the table grows
 from seven to eight words. On a publication attempt, validation uses
 seven of the ten steps reserved per timestamp.
 
-| Lengths (t, l, h) | Steps / cells | Publication | Loads / stores | Guest ops / ceiling |
+| Lengths (t, l, h) | Steps / cells | Publication | Loads / stores | Selected ops / ceiling |
 | --- | --- | --- | --- | --- |
-| 8, 6, 6 | 504 / 26 | `[2,3,6,0,3,2]` | 57 / 6 | 2,251 / 15,762 |
-| 1, 4, 4 | 202 / 13 | `[1,0,1,1]` | 17 / 4 | 826 / 10,464 |
-| 4,096, 1, 1 | 41,116 / 4,099 | `[2]` | 4,123 / 1 | 83,068 / 84,627 |
+| 8, 6, 6 | 504 / 26 | `[2,3,6,0,3,2]` | 57 / 6 | 2,251 / 6,870 |
+| 1, 4, 4 | 202 / 13 | `[1,0,1,1]` | 17 / 4 | 826 / 4,536 |
+| 4,096, 1, 1 | 41,116 / 4,099 | `[2]` | 4,123 / 1 | 83,063 / 83,145 |
 
-Each build gets 20 requests. The first row includes duplicate endpoints
+The reference ceilings for these requests are 15,762, 10,464 and
+84,627 respectively. The full-table query takes 83,068 operations
+in that build. Each build gets 20 requests. The first row includes duplicate endpoints
 at zero and 2³²−1 and a reversed interval. The last queries `[0,0]` in
 a full table with two copies of each value. For each row certification
 accepts the exact guest ceiling and rejects one operation less.
@@ -308,9 +312,10 @@ page. The three inputs start at bytes 0, 64,000 and 64,512. Scratch starts
 at byte 65,024. Each build gets 21 requests, including one that fills
 the page. Its 15,999 zeros and final 255 give 15,999 matches for each
 of 127 intervals `[0,1]` and one for `[254,255]`. The last result lands at
-byte 65,532. With 178,960 steps and 16,384 cells the guest executes
-467,969 operations, including 19,839 loads and 128 stores. The certified
-ceiling is 650,252. The next request searches for 255 in the single
+byte 65,532. With 178,960 steps and 16,384 cells both builds execute
+19,839 loads and 128 stores. The reference runs 467,969 operations
+under a 650,252 ceiling. The selected build runs 466,694 under a
+470,540 ceiling. The next request searches for 255 in the single
 timestamp `[0]` and returns zero despite the stale suffix.
 
 Each reader is tested one word over its own limit with full grants.

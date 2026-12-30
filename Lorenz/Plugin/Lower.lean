@@ -34,12 +34,12 @@ private def lowerScan (slot : String → Option Nat) (readers : Nat) :
     return .merge a b (← localSlot slot x) (← localSlot slot y)
       (← lowerExpr slot prefer) (← destination slot readers item)
 
-def lower (slot : String → Option Nat) (base readers : Nat) : Stream.Block → Except String Code
+def lower (slot : String → Option Nat) (base readers : Nat) (capacity : Nat → Nat) : Stream.Block → Except String Code
   | .skip => .ok .skip
   | .call c => do
     if c.reader < readers then
       let i ← destination slot readers c.dest
-      let q ← Query.lower slot base c.reader c.func c.args
+      let q ← Query.lower slot base c.reader c.func c.args (capacity c.reader)
       return .seq q.1 (.set i (.get q.2.1))
     else throw "stream query reader out of range"
   | .step .stop => .ok .stop
@@ -53,14 +53,14 @@ def lower (slot : String → Option Nat) (base readers : Nat) : Stream.Block →
     return .update (← lowerExpr slot index) (← destination slot readers old)
       (← lowerExpr slot value) (← destination slot readers hit)
   | .step _ => .error "stream plugin does not support explicit cursor operations"
-  | .seq a b => do return .seq (← lower slot base readers a) (← lower slot base readers b)
+  | .seq a b => do return .seq (← lower slot base readers capacity a) (← lower slot base readers capacity b)
   | .branch (.cond e) y n => do
-    return .branch (← lowerExpr slot e) (← lower slot base readers y) (← lower slot base readers n)
+    return .branch (← lowerExpr slot e) (← lower slot base readers capacity y) (← lower slot base readers capacity n)
   | .branch .running _ _ => .error "stream plugin does not support explicit running tests"
   | .branch (.probe reader e key) y n => do
     return .probe reader (← destination slot readers key) (← lowerExpr slot e)
-      (← lower slot base readers y) (← lower slot base readers n)
-  | .scan scan b => do return .loop (← lowerScan slot readers scan) (← lower slot base readers b)
+      (← lower slot base readers capacity y) (← lower slot base readers capacity n)
+  | .scan scan b => do return .loop (← lowerScan slot readers scan) (← lower slot base readers capacity b)
 
 /-- Only mapped names are observable. Assignment to any of these names
 must change precisely its corresponding WebAssembly local. -/
@@ -68,7 +68,7 @@ def Models (slot : String → Option Nat) (s : State) (f : Stream.Frame) : Prop 
   s.sink = f.sink ∧ (∀ name i, slot name = some i → s.env i = f.env name) ∧
     s.stopped = f.stopped
 
-variable {slot : String → Option Nat} {base readers : Nat}
+variable {slot : String → Option Nat} {base readers : Nat} {capacity : Nat → Nat}
 
 private theorem lookup_others {x y : String} (ne : y ≠ x)
     (vars : List (String × Wasm.Word)) :
@@ -276,10 +276,10 @@ private theorem scan_sound {rs : Stream.Readers} {scan : Stream.Scan} {t : Trave
   exact run
 
 private theorem simulates {b : Stream.Block} {code : Code}
-    (ok : lower slot base readers b = .ok code)
+    (ok : lower slot base readers capacity b = .ok code)
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
     (bound : ∀ x i, slot x = some i → i < base) (room : readers + 4 ≤ base)
-    (rs : Stream.Readers) :
+    (rs : Stream.Readers) (fits : ∀ i, (Stream.readAt rs i).length ≤ capacity i) :
     Simulates slot readers rs b code := by
   induction b generalizing code with
   | skip =>
@@ -294,7 +294,7 @@ private theorem simulates {b : Stream.Block} {code : Code}
       cases done
       intro s f known k active
       obtain ⟨t,run,sink,live,same,value⟩ := Query.correct hp rs s f.env active
-        known.model.2.1 bound (Nat.lt_of_lt_of_le (length_lt reader) room) (known.lengths _ reader)
+        known.model.2.1 bound (Nat.lt_of_lt_of_le (length_lt reader) room) (known.lengths _ reader) (fits _)
       have preserved : Matched slot readers rs t f := by
         refine ⟨⟨sink.trans known.model.1,?_,live.trans (active.symm.trans known.model.2.2)⟩,?_⟩
         · intro x j hj
@@ -427,19 +427,20 @@ private theorem simulates {b : Stream.Block} {code : Code}
     exact scan_sound (lowerScan_sound ht inj) (ih hp)
 
 /-- Executing a successfully lowered block preserves the complete sink
-and all mapped locals for every input and any initial source store allowance.
+and all mapped locals for inputs in the declared regions and any source store allowance.
 Only a syntactically reachable exit may leave the block stopped. -/
 theorem lower_sound {b : Stream.Block} {code : Code}
-    (ok : lower slot base readers b = .ok code)
+    (ok : lower slot base readers capacity b = .ok code)
     (inj : ∀ x y i, slot x = some i → slot y = some i → x = y)
     (rs : Stream.Readers) (s : State) (f : Stream.Frame) (known : Models slot s f) (k : Nat)
     (running : s.stopped = false) (bound : ∀ x i, slot x = some i → i < base)
     (room : readers + 4 ≤ base)
-    (lengths : ∀ i, i < readers → (s.env (lenSlot i)).toNat = (Stream.readAt rs i).length) :
+    (lengths : ∀ i, i < readers → (s.env (lenSlot i)).toNat = (Stream.readAt rs i).length)
+    (fits : ∀ i, (Stream.readAt rs i).length ≤ capacity i) :
     ∃ r, code.eval rs s = some r ∧ Models slot r ((b.code rs).run Stream.sem f k).1 ∧
       (r.stopped = true → b.exits = true) := by
   obtain ⟨r,run,hr,_,exit⟩ :=
-    simulates ok inj bound room rs s f ⟨known,lengths⟩ k running
+    simulates ok inj bound room rs fits s f ⟨known,lengths⟩ k running
   exact ⟨r,run,hr.model,exit⟩
 
 end Lorenz.Plugin

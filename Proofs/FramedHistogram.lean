@@ -169,9 +169,19 @@ theorem reject_cost (wire : List Word) (steps cells frames calls : Word)
   have entered := deployed.certificate.gateMeter [wire] [] steps cells frames calls len
     readers.symm words.symm
   rw [show sizes [wire] = [wire.length] from rfl,(admitted _ [] _).mpr paid] at entered
+  have uniform : decoder.caps = [] := by
+    have h := deployed.certificate.stride
+    change pipeline.uniform = true at h
+    rw [signature.1, Pipeline.uniform, Bool.and_eq_true] at h
+    exact List.isEmpty_iff.mp h.1
+  have size : span (sizes [wire]) ≤ decoder.limit := by
+    change _ ≤ pipeline.limit
+    rw [signature.2.1]
+    simpa [sizes,span] using paid.1
   obtain ⟨s,ran,_,status,_⟩ := decoderPlan.pass [wire] [] steps cells frames calls
     (show [wire].length = decoder.provider.readers.length from first.symm)
-    (show ([] : List Word).length = decoder.provider.params.length from arity.symm) len
+    (show ([] : List Word).length = decoder.provider.params.length from arity.symm)
+    ⟨size,by rw [uniform]; rfl⟩
   rw [decode,(malformed wire).mpr bad] at status
   change (Memory.gateMeter deployed.plan.gate (initial [wire] [] steps cells frames calls).env
     deployed.plan.saves).1 = some true at entered

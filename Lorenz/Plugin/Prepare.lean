@@ -35,6 +35,11 @@ private def Code.extent : Code → Nat
   | .loop _ body => body.extent
   | _ => 0
 
+/-- The reference implementation covers the full word range. The
+selected search can use the capacity of the actual borrowed reader. -/
+def Entry.searchLimit (e : Entry) (specialize : Bool) (i : Nat) :=
+  if specialize then e.caps[i]?.getD e.limit else 2^32 - 1
+
 structure Prepared (e : Entry) where
   plan : Plan
   dense : plan.placement = .dense
@@ -49,8 +54,8 @@ structure Prepared (e : Entry) where
   result : slot (names e.provider) "$result" = some plan.result
   safe : plan.body.scoped plan.readers plan.slots = true
   closed : plan.body.exits = false
-  code : ∃ base, lower (slot (names e.provider)) ((names e.provider).length + 4)
-    e.provider.readers.length e.provider.body = .ok base ∧
+  code : ∃ specialize base, lower (slot (names e.provider)) ((names e.provider).length + 4)
+    e.provider.readers.length (e.searchLimit specialize) e.provider.body = .ok base ∧
     ∀ rs s, plan.body.eval rs s = base.eval rs s
   distinct : (e.provider.readers.map lengthToken ++ e.provider.params).Nodup
   time : workPrice plan e = some plan.steps
@@ -70,7 +75,7 @@ private def requireValue (v : Option α) (msg : String) : Except String {x // v 
 
 /-- Recheck layout, prices and local access for the transformed body.
 All other correctness arguments use evaluation equality below. -/
-private def prepareWith (e : Entry) (transform : Code → Code)
+private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Code)
     (sound : ∀ p rs s, (transform p).eval rs s = p.eval rs s) :
     Except String (Prepared e) := do
   let f := e.provider
@@ -87,9 +92,9 @@ private def prepareWith (e : Entry) (transform : Code → Code)
   let ⟨space⟩ ← requireProof (0 < pages ∧ pages ≤ 65536 ∧ total ≤ pages * 16384)
     "input and scratch exceed the 32-bit address space"
   let ⟨result,found⟩ ← requireValue (slot keys "$result") "missing plugin result"
-  let body ← match ok : lower (slot keys) (keys.length + 4) f.readers.length f.body with
+  let body ← match ok : lower (slot keys) (keys.length + 4) f.readers.length (e.searchLimit specialize) f.body with
     | .error msg => throw msg
-    | .ok p => pure (⟨p,ok⟩ : {p // lower (slot keys) (keys.length + 4) f.readers.length f.body = .ok p})
+    | .ok p => pure (⟨p,ok⟩ : {p // lower (slot keys) (keys.length + 4) f.readers.length (e.searchLimit specialize) f.body = .ok p})
   let layout : Plan :=
     ⟨f.readers.length,4+f.readers.length+f.params.length,max (keys.length+4) body.val.extent,
      result,e.limit,pages,
@@ -103,27 +108,39 @@ private def prepareWith (e : Entry) (transform : Code → Code)
     s!"plugin requires {p.locals} locals (maximum {Wasm.maxLocals})"
   let ⟨safe⟩ ← requireProof (p.body.scoped p.readers p.slots = true) "invalid plugin local access"
   let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
-  return ⟨p,rfl,rfl,rfl,rfl,rfl,shape,fits,Nat.le_max_left ..,locals,found,safe,closed,⟨body.val,body.property,sound body.val⟩,
+  return ⟨p,rfl,rfl,rfl,rfl,rfl,shape,fits,Nat.le_max_left ..,locals,found,safe,closed,⟨specialize,body.val,body.property,sound body.val⟩,
     valid,ts,cs,clock,length,space⟩
 
-def prepare (e : Entry) : Except String (Prepared e) :=
-  prepareWith e id (fun _ _ _ => rfl)
+private def plain (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e id (fun _ _ _ => rfl)
 
-def prepareOptimized (e : Entry) : Except String (Prepared e) :=
-  prepareWith e Code.optimize Code.optimize_correct
+private def optimized (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e Code.optimize Code.optimize_correct
 
-def preparePredicated (e : Entry) : Except String (Prepared e) :=
-  prepareWith e (fun p => p.optimize.predicate) fun p rs s =>
+private def predicated (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e (fun p => p.optimize.predicate) fun p rs s =>
     (p.optimize.predicate_correct rs s).trans (p.optimize_correct rs s)
 
-def prepareCountdown (e : Entry) : Except String (Prepared e) :=
-  prepareWith e (fun p => p.countdown.optimize) fun p rs s =>
+private def counted (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e (fun p => p.countdown.optimize) fun p rs s =>
     (p.countdown.optimize_correct rs s).trans (p.countdown_correct rs s)
 
-def prepareUnrolled (e : Entry) : Except String (Prepared e) :=
-  prepareWith e (fun p => p.countdown.optimize.unroll) fun p rs s =>
+private def unrolled (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize e (fun p => p.countdown.optimize.unroll) fun p rs s =>
     (p.countdown.optimize.unroll_correct rs s).trans
       ((p.countdown.optimize_correct rs s).trans (p.countdown_correct rs s))
+
+abbrev prepare := plain false
+abbrev prepareOptimized := optimized true
+abbrev preparePredicated := predicated true
+abbrev prepareCountdown := counted true
+abbrev prepareUnrolled := unrolled true
+
+def hasQuery : Stream.Block → Bool
+  | .call _ => true
+  | .seq a b | .branch _ a b => hasQuery a || hasQuery b
+  | .scan _ b => hasQuery b
+  | _ => false
 
 private def hasCountdown : Stream.Block → Bool
   | .step (.countDown _) => true
@@ -140,11 +157,11 @@ private def hasLiteral : Stream.Block → Bool
 
 /-- Generation and independent replay admit the same implementations.
 Only consider repeated-loop variants when a stage contains a candidate. -/
-def implementations (baseline : Bool) (body : Stream.Block) :
+def implementations (baseline : Bool) (body : Stream.Block) (specialize := true) :
     List ((e : Entry) → Except String (Prepared e)) :=
   if baseline then [prepare] else
-  let common := [prepare,prepareOptimized,preparePredicated]
-  let counted := if hasCountdown body then common ++ [prepareCountdown] else common
-  if hasLiteral body then counted ++ [prepareUnrolled] else counted
+  let common := [plain specialize,optimized specialize,predicated specialize]
+  let timed := if hasCountdown body then common ++ [counted specialize] else common
+  if hasLiteral body then timed ++ [unrolled specialize] else timed
 
 end Lorenz.Plugin

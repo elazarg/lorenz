@@ -616,6 +616,13 @@ them with private locals. The [search proof](../Lorenz/Plugin/Seek.lean)
 covers arbitrary input order. Sortedness is needed for the answer
 to count timestamps, so the client checks it before publication.
 
+The compiler bounds the search loops by the bit length of the table's
+capacity. At 4,096 timestamps this takes at most 13 rounds. The selected
+build reserves 4,575,360 guest instructions for 4,096 pairs. The
+`--baseline` build allows 32 rounds and reserves 10,645,632. Both
+implement the same admission gate and fit in 1,084 bytes. The source
+price uses the actual table length in either build.
+
 ### Give each reader its own capacity
 
 A [compact client](../examples/plugins/ranges-compact.lor) can use
@@ -642,8 +649,8 @@ node tools/plugin.mjs "$dir/compact.wasm" 0,1,2,2,2,9 --reader 2,0,5 --reader 3,
 
 The table, both query arrays and the result fill exactly 16,384 words.
 At full capacity the source grant is 178,960 steps and 16,384 cells.
-The module has a ceiling of 650,252 guest instructions. Changing only
-the declaration to `upto 16000` reserves four pages and 41,584,128
+The module has a ceiling of 470,540 guest instructions. Changing only
+the declaration to `upto 16000` reserves four pages and 19,120,128
 instructions. Both modules price the same valid request identically
 in source units. The tighter deployment refuses 129 lower endpoints,
 even with space left over in the table. An over-capacity invocation

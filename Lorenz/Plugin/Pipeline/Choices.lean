@@ -17,16 +17,16 @@ namespace Lorenz.Plugin.Pipeline
 
 private abbrev Result := Except String
 
-private def variants (baseline : Bool) (e : Entry) : List (Result (Plugin.Prepared e)) :=
-  (Plugin.implementations baseline e.provider.body).map (· e)
+private def variants (specialize baseline : Bool) (e : Entry) : List (Result (Plugin.Prepared e)) :=
+  (Plugin.implementations baseline e.provider.body specialize).map (· e)
 
 /-- Keep the original order, including ties and which pass reports an
 error first. There are at most five variants at any one site. -/
-private def complete (baseline : Bool) : (c : Pipeline) → List (Result (Lowered c))
-  | .last e => (variants baseline e).map (·.map Lowered.last)
+private def complete (specialize baseline : Bool) : (c : Pipeline) → List (Result (Lowered c))
+  | .last e => (variants specialize baseline e).map (·.map Lowered.last)
   | .more e t =>
-    let tail := complete baseline t
-    (variants baseline e).flatMap fun a => tail.map fun b => do
+    let tail := complete specialize baseline t
+    (variants specialize baseline e).flatMap fun a => tail.map fun b => do
       return .more (← a) (← b)
 
 private def same {e} : Result (Plugin.Prepared e) → Result (Plugin.Prepared e) → Bool
@@ -61,14 +61,14 @@ private def lookupVariant {e} (xs : List (Result (Plugin.Prepared e))) (ids : Li
     Result (Plugin.Prepared e) :=
   (ids.head?.bind fun i => xs[i]?).getD (.error "missing pipeline implementation")
 
-private def factor (b : Buffers) (prior : Nat) (head : Option Nat) : (c : Pipeline) → Factored c
+private def factor (specialize : Bool) (b : Buffers) (prior : Nat) (head : Option Nat) : (c : Pipeline) → Factored c
   | .last e =>
-    let xs := variants false e
+    let xs := variants specialize false e
     ⟨[menu b prior head xs],fun ids => (lookupVariant xs ids).map Lowered.last⟩
   | .more e t =>
-    let xs := variants false e
+    let xs := variants specialize false e
     let next := prior + (e.provider.readers.length - 1)
-    let rest := factor b.next next (some (e.provider.width e.limit)) t
+    let rest := factor specialize b.next next (some (e.provider.width e.limit)) t
     ⟨menu b prior head xs :: rest.menus, fun ids => do
       return .more (← lookupVariant xs ids) (← rest.build ids.tail)⟩
 
@@ -110,20 +110,20 @@ private def sample (ms : List Menu) : List (List Nat) :=
     [fast.take k ++ small.drop k, small.take k ++ fast.drop k, balanced]
   (uniform ++ [fallback] ++ goals ++ mixed).eraseDups
 
-def choices (c : Pipeline) (baseline : Bool) : List (Except String (Lowered c)) :=
-  if baseline || c.stages ≤ 3 then complete baseline c else
-    let f := factor c.buffers 1 none c
+def choices (c : Pipeline) (baseline : Bool) (specialize := true) : List (Except String (Lowered c)) :=
+  if baseline || c.stages ≤ 3 then complete specialize baseline c else
+    let f := factor specialize c.buffers 1 none c
     let schedules := match product f.menus with
       | some all => all
       | none => sample f.menus
     schedules.map f.build
 
-private theorem complete_length (c : Pipeline) (baseline : Bool) :
-    (complete baseline c).length ≤ (if baseline then 1 else 5)^c.stages := by
-  have stage (e : Entry) : (variants baseline e).length ≤ if baseline then 1 else 5 := by
+private theorem complete_length (c : Pipeline) (specialize baseline : Bool) :
+    (complete specialize baseline c).length ≤ (if baseline then 1 else 5)^c.stages := by
+  have stage (e : Entry) : (variants specialize baseline e).length ≤ if baseline then 1 else 5 := by
     cases baseline
     · simp only [variants,List.length_map,Plugin.implementations,Bool.false_eq_true,ite_false]
-      split <;> split <;> decide
+      split <;> split <;> simp
     · exact Nat.le_refl _
   induction c with
   | last e =>
@@ -163,13 +163,13 @@ private theorem sample_length (ms : List Menu) : (sample ms).length ≤ 32 := by
   decide
 
 /-- The bound counts failed attempts as well as complete candidates. -/
-theorem choices_bound (c : Pipeline) (baseline : Bool) :
-    (choices c baseline).length ≤ if baseline then 1 else if c.stages ≤ 3 then 5^c.stages else 32 := by
+theorem choices_bound (c : Pipeline) (baseline : Bool) (specialize := true) :
+    (choices c baseline specialize).length ≤ if baseline then 1 else if c.stages ≤ 3 then 5^c.stages else 32 := by
   cases baseline with
-  | true => simpa [choices] using complete_length c true
+  | true => simpa [choices] using complete_length c specialize true
   | false =>
     by_cases h : c.stages ≤ 3
-    · simpa [choices,h] using complete_length c false
+    · simpa [choices,h] using complete_length c specialize false
     simp only [choices,Bool.false_or,decide_eq_true_eq,ite_eq_right h,Bool.false_eq_true,
       ite_false,List.length_map]
     split

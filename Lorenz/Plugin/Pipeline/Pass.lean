@@ -35,12 +35,13 @@ theorem pass {e : Entry} (a : Plugin.Prepared e) (place : Placement) (pages : Na
     (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word) (mem : Words)
     (count : rs.length = e.provider.readers.length)
     (arity : args.length = e.provider.params.length) (size : span (sizes rs) ≤ e.limit)
+    (uniform : e.caps = [])
     (loaded : Memory.Staged (a.plan.atSite place pages) mem rs)
     (layout : Memory.Separate (a.plan.atSite place pages) rs (e.provider.width e.limit)) :
     ∃ r out, Passed e (a.plan.atSite place pages) rs args steps cells frames calls mem r out := by
   have limit := a.limit_fits
   obtain ⟨r,src,words,status,buffer,width⟩ := a.pass rs args steps cells frames calls count arity
-    (Nat.lt_of_le_of_lt size limit)
+    ⟨size,by rw [uniform]; rfl⟩
   obtain ⟨out,_,ok,flag,quota,payload⟩ := Memory.routed_sound a place pages address space
     rs args steps cells frames calls mem (Nat.lt_of_le_of_lt size limit) count arity
     size loaded layout src width

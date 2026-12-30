@@ -20,10 +20,11 @@ private def visit (reader base : Nat) (pred : Expr) : Code :=
 
 /-- Return the partition point in local `base`. The predicate reads the
 candidate word in `base+3` and may use captured locals below `base`.
-Read the length before writing any local, even if its slot is reused. -/
-def code (reader base : Nat) (pred : Wasm.Expr) : Code :=
+The reader capacity bounds the loop. Its actual length initializes the
+window before writing any local, even if the length slot is reused. -/
+def code (reader base : Nat) (pred : Wasm.Expr) (capacity : Nat) : Code :=
   .seq (.set (base+1) (.get (lenSlot reader)))
-    (.seq (.set base (.const 0)) (.loop (.times 32) (visit reader base pred)))
+    (.seq (.set base (.const 0)) (.loop (.times (Loan.bits capacity)) (visit reader base pred)))
 
 private structure Saved (s : State) (base : Nat) (t : State) : Prop where
   sink : t.sink = s.sink
@@ -113,10 +114,10 @@ private theorem closed (accept : Nat → Bool) (k : Nat) (same : w.lo = w.hi) :
 /-- Once the loan's remaining probes reach zero, the window is closed.
 Additional target iterations cannot change the answer. -/
 private theorem loop (test : Test rs s reader base pred accept)
-    (fuel k : Nat) (enough : k ≤ fuel) (ok : Ready s base u w)
+    (bound fuel k : Nat) (enough : k ≤ fuel) (ok : Ready s base u w)
     (order : w.lo ≤ w.hi) (fit : w.hi ≤ (Stream.readAt rs reader).length)
     (width : w.hi - w.lo < 2^k) :
-    ∃ t, visits (.times 32) ((visit reader base pred).eval rs) fuel ([],[]) u = some t ∧
+    ∃ t, visits (.times bound) ((visit reader base pred).eval rs) fuel ([],[]) u = some t ∧
       Ready s base t (w.seek accept k) := by
   induction fuel generalizing k u w with
   | zero =>
@@ -150,28 +151,24 @@ private theorem loop (test : Test rs s reader base pred accept)
 
 /-- Agreement with the loan machine does not require sortedness. A prefix
 condition is needed only when interpreting the answer as a rank. -/
-theorem correct {reader base : Nat} {pred : Wasm.Expr} (rs : Stream.Readers) (s : State)
+theorem correct {reader base capacity : Nat} {pred : Wasm.Expr} (rs : Stream.Readers) (s : State)
     (accept : Nat → Bool) (run : s.stopped = false)
     (hlen : (s.env (lenSlot reader)).toNat = (Stream.readAt rs reader).length)
+    (short : (Stream.readAt rs reader).length ≤ capacity)
     (test : ∀ (t : State) (i : Nat), (∀ j, j < base → t.env j = s.env j) →
       i < (Stream.readAt rs reader).length →
       t.env (base+3) = (Stream.readAt rs reader)[i]?.getD 0 →
       ∃ v, pred.eval t.env = some v ∧ (v != 0) = accept i) :
-    ∃ t, (code reader base pred).eval rs s = some t ∧ t.sink = s.sink ∧ t.stopped = false ∧
+    ∃ t, (code reader base pred capacity).eval rs s = some t ∧ t.sink = s.sink ∧ t.stopped = false ∧
       (∀ j, j < base → t.env j = s.env j) ∧
       t.env base = BitVec.ofNat 32 (min (Loan.Window.seek accept
         (Loan.bits (Stream.readAt rs reader).length) ⟨0,(Stream.readAt rs reader).length⟩).lo
         (2^32-1)) := by
   let n := (Stream.readAt rs reader).length
-  have fits : n < 2^32 := by
-    unfold n
-    rw [←hlen]
-    exact (s.env _).isLt
-  have bits : Loan.bits n ≤ 32 ∧ n < 2^(Loan.bits n) := by
+  have width : n < 2^(Loan.bits n) := by
     by_cases zero : n = 0
     · simp [Loan.bits,zero]
-    rw [Loan.bits,ite_eq_right zero]
-    exact ⟨(Nat.log2_lt zero).mpr fits,Nat.lt_log2_self⟩
+    simpa [Loan.bits,zero] using Nat.lt_log2_self (n := n)
   let a := s.write (base+1) (s.env (lenSlot reader))
   let u := a.write base 0
   have init : Saved s base s := ⟨rfl,run,fun _ _ => rfl⟩
@@ -179,8 +176,8 @@ theorem correct {reader base : Nat} {pred : Wasm.Expr} (rs : Stream.Readers) (s 
     refine ⟨(init.write (by omega) _).write (by omega) _,?_,?_⟩
     · simp [u,Wasm.store]
     · simp [u,a,Wasm.store,hlen,n]
-  obtain ⟨t,ev,res⟩ := loop (reader := reader) (pred := pred) test 32 _ bits.1 start
-    (Nat.zero_le _) (Nat.le_refl _) (by simpa using bits.2)
+  obtain ⟨t,ev,res⟩ := loop (reader := reader) (pred := pred) test (Loan.bits capacity) _ _
+    (Loan.bits_mono short) start (Nat.zero_le _) (Nat.le_refl _) (by simpa using width)
   refine ⟨t,?_,res.sink,res.active,res.kept,?_⟩
   · have active : a.stopped = false := run
     have high : s.write (base+1) (s.env (lenSlot reader)) = a := rfl
