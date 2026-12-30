@@ -36,16 +36,16 @@ namespace Lorenz.Plugin.Pipeline
 readers for its successor. Only the intermediate width can increase. -/
 theorem amounts_mono (c : Pipeline) (ns : List Nat) {m n : Nat} (h : m ≤ n) :
     (c.amounts (m :: ns)).1 ≤ (c.amounts (n :: ns)).1 ∧
-    (c.amounts (m :: ns)).2 ≤ (c.amounts (n :: ns)).2 := by
+    (c.amounts (m :: ns)).2.Le (c.amounts (n :: ns)).2 := by
   induction c generalizing ns m n with
   | last e =>
-    exact ⟨e.provider.costAt_cons_mono ns h, e.provider.widthAt_cons_mono ns h⟩
+    exact ⟨e.provider.costAt_cons_mono ns h, Scratch.single_mono (e.provider.widthAt_cons_mono ns h)⟩
   | more e t ih =>
     obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
     simp only [amounts,eq,List.take_succ_cons,List.drop_succ_cons]
     have width := e.provider.widthAt_cons_mono (ns.take k) h
     have rest := ih (ns.drop k) width
     exact ⟨Nat.add_le_add (e.provider.costAt_cons_mono _ h) rest.1,
-      Nat.add_le_add width rest.2⟩
+      Scratch.prepend_mono width rest.2⟩
 
 end Lorenz.Plugin.Pipeline

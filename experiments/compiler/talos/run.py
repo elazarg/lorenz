@@ -660,14 +660,14 @@ def pipeline_cases(source, meter):
         writes = stores_at(low, xs)
         if hist:
             inputs, words = [raw], []
-            args = [31*n+32, 5*n+2, 1, 1]
+            args = [31*n+32, 4*n+2, 1, 1]
             result = mid = update.histogram(xs)
             loads, updates = histogram_access(xs, low, high)
             reads.extend(loads)
             writes.extend(updates)
         else:
             inputs, words = [raw, policy], [total]
-            args = [21*n*n + 10*n*p + 55*n + 53, 5*n+p+2, 1, 1, total]
+            args = [21*n*n + 10*n*p + 55*n + 53, 4*n+p+2, 1, 1, total]
             result = multi.payout(xs, policy, total)
             # Payout writes the grouped amounts even when a cap rejects them.
             sums = {}

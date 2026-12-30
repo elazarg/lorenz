@@ -58,7 +58,7 @@ def payments(tmp, client, tag, extra, savings):
     def check(raw, batch, policy, total, full=False, trace=False):
         n, p = len(raw), len(policy)
         steps = 21*n*n + 10*n*p + 55*n + 53 - savings(n, p)
-        price = (steps, 5*n + p + 2, f"{n},{n}")
+        price = (steps, 4*n + p + 2, f"{n},{n}")
         result = payout(batch, policy, total) if batch is not None else None
         payload = wire(result) if result is not None else None
         for r, reads in compare(client, wasm, extra, meter, bill, rows, replies, [raw, policy],
@@ -121,7 +121,7 @@ plugin decodeFrame upto 512 then payout then stuffFrame accept 1 publish with qu
     extra = swaps((tmp / old.name, new) for old, new in choices)
     count += payments(tmp, inferred, "inferred", extra, lambda n, p: n + (2*n*p + 4) + (4*n + 2))
     # At lengths (4,2), the inferred threshold drops from 689 to 647.
-    args = ("7,2,0,1", "--reader", "7,2", 647, 24, 1, 1, 2)
+    args = ("7,2,0,1", "--reader", "7,2", 647, 20, 1, 1, 2)
     expect("status=0 sent=none spent=0", invoke("trace", inferred, *args))
     expect("status=4 sent=[7,2,0,1] spent=1", invoke("trace", inferred, *args, *extra))
     expect("cannot prove identical admission", invoke("check", inferred, *extra, "--same", reject=True))
@@ -133,12 +133,12 @@ def counts(tmp):
     meter, bill = build(HIST, wasm)
     assert request_ops(HIST, wasm, [4095]) == bill["ops"]
     for n in (0, 1, 64, 4002, 4095):
-        assert request_ops(HIST, wasm, [n]) <= 131*n + 149
+        assert request_ops(HIST, wasm, [n]) <= 131*n + 147
     rows, replies = [], []
 
     def check(raw, keys, full=False, trace=False, large=False):
         n = len(raw)
-        price = (31*n + 32, 5*n + 2, f"{n},{n}")
+        price = (31*n + 32, 4*n + 2, f"{n},{n}")
         payload = wire(histogram(keys)) if keys is not None else None
         for r, reads in compare(HIST, wasm, (), None if large else meter, bill, rows, replies,
                                 [raw], [], price, payload, full=full, trace=trace, pending=True):
@@ -165,9 +165,12 @@ def counts(tmp):
             for keys in product((0, 1, 2, MASK), repeat=n):
                 check(wire(keys), keys)
     if NODE:
-        # Logical scratch sums all widths. Reuse fits over 16,384
-        # reserved cells in one physical page, even on a full wire.
-        check(wire([0]*2000), [0]*2000, full=True, trace=True, large=True)
+        # The decoder and encoder never coexist. The exact grant (16,010),
+        # one short, and a host with 16,384 cells all use the same one-page file.
+        raw = wire([0]*2000)
+        check(raw, [0]*2000, full=True, trace=True, large=True)
+        rows.append((raw, [124094, 16384, 1, 1], True))
+        replies.append(dict(status=4, sent=wire([2000] + [0]*1999), spent=1, remaining=0))
         check([0]*4002, None, large=True)  # Same length, missing the terminator.
         check(wire([MASK]*4093), [MASK]*4093, large=True)
         check(wire([]), [])

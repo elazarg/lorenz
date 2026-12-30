@@ -6,7 +6,8 @@ import Lorenz.Plugin.Gate
 
 Each stage sees just its own reader lengths. After the first pass the
 preceding width expression supplies reader zero. Every remaining length
-comes from an external input in source order.
+comes from an external input in source order. Charge the inputs once
+and reserve the largest simultaneous pair of scratch buffers.
 -/
 namespace Lorenz.Plugin.Pipeline
 open Wasm
@@ -191,41 +192,145 @@ private theorem inputSum_ok (i : Nat) (w : Env) :
     simp only [List.map_cons,List.map_nil,List.sum_cons,List.sum_nil,Nat.add_zero]
     exact Price.add ih ⟨_,rfl,fun _ => rfl⟩
 
+/-- If both following passes preserve or increase their first reader's
+width, their live pair covers this pair. Compare the original contracts
+independently of the actual values of the inputs. -/
+private def grows (f : Stream.Func) : Bool :=
+  match f.widthRates with
+  | none => Loan.Bound.size.fits f.output.bill
+  | some r => Stream.Rates.fits (Stream.Rates.reader 0) r
+
+private theorem grows_ok {f : Stream.Func} (ok : grows f = true) (n : Nat) (ns : List Nat) :
+    n ≤ f.widthAt (n :: ns) := by
+  unfold grows at ok
+  unfold Stream.Func.widthAt Stream.amount
+  cases h : f.widthRates <;> rw [h] at ok
+  · exact Nat.le_trans (Nat.le_max_left n (ns.foldr max 0))
+      (Loan.Bound.fits_sound (a := .size) (b := f.output.bill) ok _)
+  · rename_i r
+    have le := Stream.Rates.fits_sound (x := Stream.Rates.reader 0) (y := r) ok
+      (fun i => (n :: ns)[i]?.getD 0)
+    rw [Stream.Rates.eval_reader] at le
+    exact le
+
+private theorem first_grows {c : Pipeline} (ok : grows c.first.provider = true)
+    (w : Nat) (ns : List Nat) : w ≤ (c.amounts (w :: ns)).2.first := by
+  cases c with
+  | last e => exact grows_ok (f := e.provider) ok w ns
+  | more e t =>
+    obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
+    simp only [amounts,eq,List.take_succ_cons,Scratch.prepend]
+    exact grows_ok (f := e.provider) ok w (ns.take k)
+
+private theorem dominated {e : Entry} {t : Pipeline}
+    (ok : (grows e.provider && grows t.first.provider) = true) (w : Nat) (ns : List Nat) :
+    w + ((more e t).amounts (w :: ns)).2.first ≤ ((more e t).amounts (w :: ns)).2.peak := by
+  obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp ok
+  obtain ⟨k,eq⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
+  simp only [amounts,eq,List.take_succ_cons,List.drop_succ_cons,Scratch.prepend]
+  exact Nat.le_trans (Nat.add_le_add (grows_ok left w (ns.take k))
+    (first_grows (c := t) right _ (ns.drop k))) (Nat.le_max_left ..)
+
+/-- The last pair covers the final width. Check retained pairs before
+comparing them, so merging consecutive duplicates only visits bounded trees. -/
+private def pairs (slots : Nat) (a b : Expr) (rest : List Expr) : Pipeline → Option (List Expr)
+  | .last _ => do return [← checked slots (.bin .add a b)]
+  | .more e t => do
+    if grows e.provider && grows t.first.provider then return rest
+    let pair ← checked slots (.bin .add a b)
+    return if rest.head? = some pair then rest else pair :: rest
+
+private def Peaks (w : Env) (terms : List Expr) (n : Nat) : Prop :=
+  ∃ vs, Inputs w terms vs ∧ span (vs.map BitVec.toNat) = n
+
+private theorem Peaks.single {w e n} (room : n < 2^32) (p : Price.Computes w e n) :
+    Peaks w [e] n := by
+  obtain ⟨v,ev,ex⟩ := p
+  exact ⟨[v],by simp [Inputs,ev],by simp [span,ex room]⟩
+
+private theorem Peaks.cons {w e n terms m} (room : n < 2^32) (p : Price.Computes w e n)
+    (tail : Peaks w terms m) :
+    Peaks w (if terms.head? = some e then terms else e :: terms) (max n m) := by
+  obtain ⟨vs,h,rfl⟩ := tail
+  obtain ⟨v,ev,ex⟩ := p
+  split
+  · rename_i same
+    have first := congrArg List.head? h
+    cases vs <;> simp [same,ev] at first
+    subst_vars
+    exact ⟨_,h,by simp [span,ex room,← Nat.max_assoc]⟩
+  · exact ⟨v :: vs,by simp [Inputs,ev] at h ⊢; exact h,
+      by simp [span,ex room]⟩
+
+private theorem Peaks.maximum {w terms n} (h : Peaks w terms n) :
+    Price.Computes w (longest terms) n := by
+  obtain ⟨vs,h,rfl⟩ := h
+  exact longest_ok h
+
+private theorem pairs_ok (t : Pipeline) {w a b n terms slots pairs'} {ns : List Nat}
+    (p : Price.Computes w a n)
+    (q : Price.Computes w b (t.amounts (n :: ns)).2.first)
+    (r : Peaks w terms (t.amounts (n :: ns)).2.peak)
+    (room : (Scratch.prepend n (t.amounts (n :: ns)).2).peak < 2^32)
+    (ok : pairs slots a b terms t = some pairs') :
+    Peaks w pairs' (Scratch.prepend n (t.amounts (n :: ns)).2).peak := by
+  have fit : n + (t.amounts (n :: ns)).2.first < 2^32 :=
+    Nat.lt_of_le_of_lt (Nat.le_max_left ..) room
+  cases t with
+  | last e =>
+    simp only [pairs,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+    obtain ⟨_,hp,rfl⟩ := ok
+    rw [← checked_eq hp]
+    simp only [amounts,Scratch.two]
+    exact Peaks.single fit (Price.add p q)
+  | more e t =>
+    rw [pairs] at ok
+    split at ok
+    · rename_i le
+      cases ok
+      simpa only [Scratch.prepend,Nat.max_eq_right (dominated le n ns)] using r
+    · simp only [bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+      obtain ⟨_,hp,rfl⟩ := ok
+      rw [← checked_eq hp]
+      exact Peaks.cons fit (Price.add p q) r
+
+private structure Fees where
+  work : Expr
+  first : Expr
+  terms : List Expr
+
 /-- Forward a checked width without traversing it during substitution.
-Check both running sums as they grow. A repeated use of a previous
-width counts once per occurrence against the expression budget. -/
-private def accumulate (slots : Nat) : Pipeline → List Expr → Expr → Option (Expr × Expr)
-  | .last e, xs, used => do
+Check the running work sum as it grows and delay the balanced maximum
+until we have all the surviving pairs. -/
+private def accumulate (slots : Nat) : Pipeline → List Expr → Option Fees
+  | .last e, xs => do
     let a ← stage slots xs e.provider
-    let cells ← checked slots (.bin .add used a.2)
-    return (a.1,cells)
-  | .more e t, xs, used => do
+    return ⟨a.1,a.2,[a.2]⟩
+  | .more e t, xs => do
     let cut := e.provider.readers.length
     let a ← stage slots (xs.take cut) e.provider
-    let cells ← checked slots (.bin .add used a.2)
-    let rest ← accumulate slots t (a.2 :: xs.drop cut) cells
-    let work ← checked slots (.bin .add a.1 rest.1)
-    return (work,rest.2)
+    let rest ← accumulate slots t (a.2 :: xs.drop cut)
+    let work ← checked slots (.bin .add a.1 rest.work)
+    let terms ← pairs slots a.2 rest.first rest.terms t
+    return ⟨work,a.2,terms⟩
 
-private theorem accumulate_ok (p : Plan) {w slots} (c : Pipeline) {xs vs used n steps cells}
+private theorem accumulate_ok (p : Plan) {w slots} (c : Pipeline) {xs vs fee}
     (inputs : Inputs w xs vs) (arity : vs.length = c.readers)
-    (prior : Price.Computes w used n)
-    (room : (c.amounts (vs.map BitVec.toNat)).2 < 2^32)
-    (ok : accumulate slots c xs used = some (steps,cells)) :
-    Price.Computes w steps (c.amounts (vs.map BitVec.toNat)).1 ∧
-    Price.Computes w cells (n + (c.amounts (vs.map BitVec.toNat)).2) := by
-  induction c generalizing xs vs used n steps cells with
+    (room : (c.amounts (vs.map BitVec.toNat)).2.peak < 2^32)
+    (ok : accumulate slots c xs = some fee) :
+    Price.Computes w fee.work (c.amounts (vs.map BitVec.toNat)).1 ∧
+    Price.Computes w fee.first (c.amounts (vs.map BitVec.toNat)).2.first ∧
+    Peaks w fee.terms (c.amounts (vs.map BitVec.toNat)).2.peak := by
+  induction c generalizing xs vs fee with
   | last e =>
-    simp only [accumulate,bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Prod.mk.injEq] at ok
-    obtain ⟨⟨time,width⟩,pass,_,hc,rfl,rfl⟩ := ok
-    rw [← checked_eq hc]
+    simp only [accumulate,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+    obtain ⟨⟨time,width⟩,pass,rfl⟩ := ok
     obtain ⟨work,space⟩ := stage_ok p inputs arity pass
-    exact ⟨work,Price.add prior space⟩
+    exact ⟨work,space,Peaks.single room space⟩
   | more e t ih =>
-    simp only [accumulate,bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Prod.mk.injEq] at ok
-    obtain ⟨⟨time,width⟩,pass,_,hc,⟨later,spent⟩,rest,_,ht,rfl,rfl⟩ := ok
+    simp only [accumulate,bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at ok
+    obtain ⟨⟨time,width⟩,pass,later,rest,_,ht,_,hp,rfl⟩ := ok
     rw [← checked_eq ht]
-    rw [← checked_eq hc] at rest
     let cut := e.provider.readers.length
     have count : (vs.take cut).length = e.provider.readers.length := by
       rw [List.length_take,arity,readers,Nat.min_eq_left (Nat.le_add_right ..)]
@@ -233,7 +338,7 @@ private theorem accumulate_ok (p : Plan) {w slots} (c : Pipeline) {xs vs used n 
     rw [List.map_take] at work space
     simp only [amounts] at room ⊢
     let middle := e.provider.widthAt ((vs.map BitVec.toNat).take cut)
-    have fits : middle < 2^32 := Nat.lt_of_le_of_lt (Nat.le_add_right ..) room
+    have fits : middle < 2^32 := Nat.lt_of_le_of_lt (Scratch.prepend ..).fit room
     obtain ⟨value,ev,exactValue⟩ := space
     have next : Inputs w (width :: xs.drop cut) (value :: vs.drop cut) := by
       simp only [Inputs,List.map_cons,ev]
@@ -245,24 +350,42 @@ private theorem accumulate_ok (p : Plan) {w slots} (c : Pipeline) {xs vs used n 
     have sizes : (value :: vs.drop cut).map BitVec.toNat =
         middle :: (vs.map BitVec.toNat).drop cut := by
       rw [List.map_cons,List.map_drop,exactValue fits]
-    have tail := ih next size (Price.add prior ⟨value,ev,exactValue⟩)
-      (by rw [sizes]; exact Nat.lt_of_le_of_lt (Nat.le_add_left ..) room) rest
-    rw [sizes,Nat.add_assoc] at tail
-    exact ⟨Price.add work tail.1,tail.2⟩
+    have tail := ih next size
+      (by rw [sizes]; exact Nat.lt_of_le_of_lt (Nat.le_max_right ..) room) rest
+    rw [sizes] at tail
+    have width_ok : Price.Computes w width middle := ⟨value,ev,exactValue⟩
+    exact ⟨Price.add work tail.1,width_ok,pairs_ok t width_ok tail.2.1 tail.2.2 room hp⟩
 
-/-- The cell sum starts with all inputs and adds one width per stage.
-Its left spine alone needs one level per input and per stage. Add the
-fixed dispatch and publication charges once, after summing pass work. -/
+/-- Keep the original left-associated sum when a single pair suffices. -/
+private def attach (base : Expr) : Expr → Expr
+  | .bin .add x y => .bin .add (.bin .add base x) y
+  | x => .bin .add base x
+
+private theorem attach_ok {w base peak n m}
+    (a : Price.Computes w base n) (b : Price.Computes w peak m) :
+    Price.Computes w (attach base peak) (n + m) := by
+  have eq : (attach base peak).eval w = (Expr.bin .add base peak).eval w := by
+    unfold attach
+    split
+    · rename_i x y
+      cases e : base.eval w <;> cases f : x.eval w <;> cases g : y.eval w <;>
+        simp [Expr.eval,e,f,g,Bin.apply,BitVec.add_assoc]
+    · rfl
+  simpa only [Price.Computes,eq] using Price.add a b
+
+/-- Add external inputs once to the greatest live pair. Check the
+expanded maximum before encoding, counting every shared occurrence. -/
 def prices (c : Pipeline) : Option (Expr × Expr) :=
-  if c.readers + c.stages > maxExprDepth then none else do
+  if c.readers > maxExprDepth || c.stages > maxExprDepth then none else do
     let slots := 4 + c.readers
     let xs := (List.range c.readers).map fun i => Expr.get (lenSlot i)
-    let a ← accumulate slots c xs (inputSum (c.readers-1))
-    let steps ← checked slots (.bin .add a.1 (.const (BitVec.ofNat 32 (2 * c.stages + 2))))
-    return (steps,a.2)
+    let a ← accumulate slots c xs
+    let steps ← checked slots (.bin .add a.work (.const (BitVec.ofNat 32 (2 * c.stages + 2))))
+    let cells ← checked slots (attach (inputSum (c.readers-1)) (longest a.terms))
+    return (steps,cells)
 
-/-- Every forwarded width is a summand of the cell reservation. If
-that reservation fits, each consumer sees the exact producer width. -/
+/-- Every forwarded width is bounded by the live scratch peak. If
+the reservation fits, every consumer sees the exact producer width. -/
 theorem prices_ok {c : Pipeline} {x y : Expr} (ok : c.prices = some (x,y)) {p : Plan}
     (readers : p.readers = c.readers) (w : Env)
     (room : (c.quote (p.lengths w)).cells < 2^32) :
@@ -272,8 +395,8 @@ theorem prices_ok {c : Pipeline} {x y : Expr} (ok : c.prices = some (x,y)) {p : 
   split at ok
   · contradiction
   simp only [bind,Option.bind_eq_some_iff,pure,Option.some.injEq,Prod.mk.injEq] at ok
-  obtain ⟨⟨u,cells⟩,passes,_,hx,rfl,rfl⟩ := ok
-  rw [← checked_eq hx]
+  obtain ⟨fee,passes,_,hx,_,hy,rfl,rfl⟩ := ok
+  rw [← checked_eq hx,← checked_eq hy]
   let xs := (List.range c.readers).map fun i => Expr.get (lenSlot i)
   let vs := (List.range c.readers).map fun i => w (lenSlot i)
   have exactInputs : Inputs w xs vs := by simp [Inputs,xs,vs,Expr.eval,Function.comp_def]
@@ -284,11 +407,11 @@ theorem prices_ok {c : Pipeline} {x y : Expr} (ok : c.prices = some (x,y)) {p : 
     rw [Nat.sub_add_cancel c.readers_pos] at total
     rw [Plan.lengths,readers]
     exact total
-  have enough : (c.amounts (vs.map BitVec.toNat)).2 < 2^32 := by
+  have enough : (c.amounts (vs.map BitVec.toNat)).2.peak < 2^32 := by
     rw [sizes]
     exact Nat.lt_of_le_of_lt (Nat.le_add_left ..) room
-  have both := accumulate_ok p c exactInputs (by simp [vs]) sum enough passes
+  have both := accumulate_ok p c exactInputs (by simp [vs]) enough passes
   rw [sizes] at both
-  exact ⟨Price.add both.1 (Price.literal _),both.2⟩
+  exact ⟨Price.add both.1 (Price.literal _),attach_ok sum both.2.2.maximum⟩
 
 end Lorenz.Plugin.Pipeline

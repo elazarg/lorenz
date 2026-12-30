@@ -19,10 +19,9 @@ def prepare {c : Pipeline} (code : Lowered c) : Except String (Prepared c) := do
   let ⟨address⟩ ← need (c.second < 2^30) "combined inputs and intermediate exceed the address space"
   let ⟨space⟩ ← need (c.pages ≤ 65536 ∧ c.footprint ≤ c.pages * 16384)
     "combined inputs and scratch exceed the address space"
-  let ⟨room⟩ ← need (c.capacity < 2^32) "combined cell budget exceeds a 32-bit word"
   match fees : c.prices with
   | none => throw "combined plugin prices exceed expression size or depth limits"
-  | some (time,cells) => return ⟨code,time,cells,fees,sized,clock,room,address,space,locals⟩
+  | some (time,cells) => return ⟨code,time,cells,fees,sized,clock,address,space,locals⟩
 
 structure Certificate (c : Pipeline) (bytes : ByteArray) extends Prepared c where
   decoded : read toPrepared.image bytes = .ok ()

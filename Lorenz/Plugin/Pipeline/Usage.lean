@@ -3,9 +3,9 @@ import Lorenz.Plugin.Pipeline.Mono
 /-!
 # Source usage of a pipeline
 
-Dispatches reuse one frame. The input regions and each executed pass's
-scratch remain borrowed until the pipeline returns. A failed validation
-ends execution before the next dispatch and before any call credit split.
+Dispatches reuse one frame. The external inputs stay borrowed. Each
+private output stays live through its consumer, then releases its cells.
+A failed validation ends execution before the next dispatch or credit split.
 -/
 namespace Lorenz.Plugin.Pipeline
 open Scalar
@@ -13,21 +13,21 @@ open Scalar
 /-- Usage through the last executed validity test, before settlement. -/
 structure Passes where
   work : Usage
-  scratch : Nat
+  scratch : Scratch
   valid : Bool
 
 def passes : Pipeline → Stream.Readers → List Word → Passes
   | .last e, rs, args =>
     let r := e.provider.pass rs args
-    ⟨r.2.invoke.seq (.tick 1), r.1.sink.high, r.1.env "$result" != 0⟩
+    ⟨r.2.invoke.seq (.tick 1), .single r.1.sink.high, r.1.env "$result" != 0⟩
   | .more e t, rs, args =>
     let r := e.provider.pass (rs.take e.provider.readers.length) (args.take e.provider.params.length)
     let start := r.2.invoke.seq (.tick 1)
-    if r.1.env "$result" = 0 then ⟨start, r.1.sink.high, false⟩
+    if r.1.env "$result" = 0 then ⟨start, .single r.1.sink.high, false⟩
     else
       let p := t.passes (r.1.output.reverse :: rs.drop e.provider.readers.length)
         (args.drop e.provider.params.length)
-      ⟨start.seq p.work, r.1.sink.high + p.scratch, p.valid⟩
+      ⟨start.seq p.work, .prepend r.1.sink.high p.scratch, p.valid⟩
 
 variable (c : Pipeline) (rs : Stream.Readers) (args : List Word) (b : Budget) (calls : Nat)
   (host : List Word → Bool)
@@ -54,7 +54,7 @@ split attempt, then for the host invocation if credit was available. -/
 def usage : Usage :=
   if c.admitted (sizes rs) b then
     let p := c.passes rs args
-    borrow ((sizes rs).sum + p.scratch) (p.work.seq (.tick (finishing p.valid calls)))
+    borrow ((sizes rs).sum + p.scratch.peak) (p.work.seq (.tick (finishing p.valid calls)))
   else .zero
 
 private def charged (steps cells : Nat) : Usage :=
@@ -94,12 +94,12 @@ private theorem priced :
     let p := c.passes rs args
     let a := c.amounts (sizes rs)
     p.work = charged p.work.steps.peak 0 ∧
-      p.work.steps.peak ≤ a.1 + 2 * c.stages ∧ p.scratch ≤ a.2 := by
+      p.work.steps.peak ≤ a.1 + 2 * c.stages ∧ p.scratch.Le a.2 := by
   induction c generalizing rs args with
   | last e =>
     obtain ⟨work,room⟩ := e.pass_priced rs args
     simp only [passes,charge_pass,stages,amounts]
-    exact ⟨rfl,Nat.add_le_add_right work.1.1 2,room⟩
+    exact ⟨rfl,Nat.add_le_add_right work.1.1 2,Scratch.single_mono room⟩
   | more e t ih =>
     let k := e.provider.readers.length
     let r := e.provider.pass (rs.take k) (args.take e.provider.params.length)
@@ -114,21 +114,22 @@ private theorem priced :
     have mono := t.amounts_mono ((sizes rs).drop k) middle
     simp only [sizes,ys,List.map_cons,List.map_drop] at steps high
     have cost := Nat.le_trans steps (Nat.add_le_add_right mono.1 _)
-    have scratch := Nat.le_trans high mono.2
+    have scratch := high.trans mono.2
     have first : r.2.steps.peak ≤ e.provider.costAt ((sizes rs).take k) := work.1.1
     simp only [passes,charge_pass,stages,amounts]
     split
     · exact ⟨rfl,Nat.add_le_add (Nat.le_trans first (Nat.le_add_right ..))
-          (show 2 ≤ 2 * (t.stages+1) by omega),Nat.le_trans room (Nat.le_add_right ..)⟩
+          (show 2 ≤ 2 * (t.stages+1) by omega),⟨room,Nat.le_trans room (Nat.le_trans
+            (Nat.le_add_right ..) (Nat.le_max_left ..))⟩⟩
     · rw [shape,charge_seq]
-      exact ⟨rfl,append_steps first cost,Nat.add_le_add room scratch⟩
+      exact ⟨rfl,append_steps first cost,Scratch.prepend_mono room scratch⟩
 
 /-- The quote prices each suffix at the preceding pass's width bound.
 Execution supplies just the retained prefix, no longer than that bound. -/
 theorem passes_priced :
     let p := c.passes rs args
     let a := c.amounts (sizes rs)
-    p.work.Le ⟨.ofGate (a.1 + 2 * c.stages) 0, .zero, .ofGate 1 1⟩ ∧ p.scratch ≤ a.2 := by
+    p.work.Le ⟨.ofGate (a.1 + 2 * c.stages) 0, .zero, .ofGate 1 1⟩ ∧ p.scratch.Le a.2 := by
   obtain ⟨shape,steps,high⟩ := c.priced rs args
   refine ⟨?_,high⟩
   rw [shape]
@@ -137,7 +138,7 @@ theorem passes_priced :
 private theorem usage_eq (gate : c.admitted (sizes rs) b = true) :
     let p := c.passes rs args
     c.usage rs args b calls =
-      charged (p.work.steps.peak + finishing p.valid calls) ((sizes rs).sum + p.scratch) := by
+      charged (p.work.steps.peak + finishing p.valid calls) ((sizes rs).sum + p.scratch.peak) := by
   simp only [usage,gate,ite_true]
   rw [(c.priced rs args).1,charge_finish]
   rfl
@@ -160,17 +161,52 @@ theorem usage_bounded :
       rw [c.usage_eq rs args b calls gate]
       apply charged_le
       · simpa only [quote,Nat.add_assoc] using Nat.add_le_add steps fee
-      · exact Nat.add_le_add_left high _
+      · exact Nat.add_le_add_left high.2 _
     refine ⟨bound,Usage.Fits.mono ?_ bound⟩
     exact ((c.admitted_iff _ b).mp gate).2
   · simp [usage,gate,Usage.zero,Usage.Le,Usage.Fits,Demand.Le,Demand.zero,Demand.ofGate]
 
 /-- The scratch of a failing pass still counts. Skipped passes do not. -/
 theorem cells_eq (gate : c.admitted (sizes rs) b = true) :
-    let n := (sizes rs).sum + (c.passes rs args).scratch
+    let n := (sizes rs).sum + (c.passes rs args).scratch.peak
     (c.usage rs args b calls).cells = .ofGate n n := by
   rw [c.usage_eq rs args b calls gate]
   rfl
+
+/-- At each dispatch acquire the new scratch before returning the previous
+buffer. A failing pass and the final one both return everything they hold. -/
+def transfers : Pipeline → Stream.Readers → List Word → Nat → Demand
+  | .last e, rs, args, prev =>
+    let w := (e.provider.pass rs args).1.sink.high
+    .ofGate w (w+prev)
+  | .more e t, rs, args, prev =>
+    let left := rs.take e.provider.readers.length
+    let r := e.provider.pass left (args.take e.provider.params.length)
+    let w := r.1.sink.high
+    if r.1.env "$result" = 0 then .ofGate w (w+prev)
+    else (Demand.ofGate w prev).seq
+      (t.transfers (r.1.output.reverse :: rs.drop e.provider.readers.length)
+        (args.drop e.provider.params.length) w)
+
+theorem transfers_eq (prev : Nat) :
+    c.transfers rs args prev = (c.passes rs args).scratch.need prev := by
+  induction c generalizing rs args prev with
+  | last => exact (Scratch.need_single ..).symm
+  | more e t ih =>
+    simp only [passes,transfers]
+    split
+    · exact (Scratch.need_single ..).symm
+    · rw [ih,Scratch.need_prepend]
+
+/-- The entry balance covers the external arrays, then the series of
+intermediate transfers. No intermediate remains live on return. -/
+theorem cells_transfers (gate : c.admitted (sizes rs) b = true) :
+    let n := (sizes rs).sum
+    (c.usage rs args b calls).cells =
+      (Demand.ofGate n 0).seq ((c.transfers rs args 0).seq (.ofGate 0 n)) := by
+  rw [c.cells_eq rs args b calls gate,transfers_eq,Scratch.need_zero]
+  simp only [Demand.ofGate,Demand.seq,Demand.mk.injEq]
+  omega
 
 theorem frames_eq (gate : c.admitted (sizes rs) b = true) :
     (c.usage rs args b calls).frames = .ofGate 1 1 := by

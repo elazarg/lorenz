@@ -1,11 +1,12 @@
 import Lorenz.Plugin.Publication
+import Lorenz.Plugin.Pipeline.Scratch
 
 /-!
 # Private passes and a single public result
 
 A pipeline has at least one pass. Each later pass takes the previous
 result in reader zero. The other readers and all word arguments come
-from the caller in source order. Each stage keeps its own scratch region.
+from the caller in source order. Only adjacent passes need simultaneously live scratch.
 -/
 namespace Lorenz.Plugin
 open Scalar
@@ -48,18 +49,18 @@ def Sized : Pipeline → Prop
   | .last _ => True
   | .more e t => t.limit = max e.limit (e.provider.width e.limit) ∧ t.Sized
 
-/-- Sum of pass costs and scratch widths. Pass on only the latest width. -/
-def amounts : Pipeline → List Nat → Nat × Nat
-  | .last e, ns => (e.provider.costAt ns, e.provider.widthAt ns)
+/-- Sum the pass costs. Reserve the largest live pair of scratch buffers. -/
+def amounts : Pipeline → List Nat → Nat × Scratch
+  | .last e, ns => (e.provider.costAt ns, .single (e.provider.widthAt ns))
   | .more e t, ns =>
     let left := ns.take e.provider.readers.length
     let width := e.provider.widthAt left
     let rest := t.amounts (width :: ns.drop e.provider.readers.length)
-    (e.provider.costAt left + rest.1, width + rest.2)
+    (e.provider.costAt left + rest.1, .prepend width rest.2)
 
 def quote (c : Pipeline) (ns : List Nat) : Budget :=
   let a := c.amounts ns
-  ⟨a.1 + (2 * c.stages + 2), ns.sum + a.2, 1⟩
+  ⟨a.1 + (2 * c.stages + 2), ns.sum + a.2.peak, 1⟩
 
 def admitted (c : Pipeline) (ns : List Nat) (b : Budget) : Bool :=
   if span ns ≤ c.limit then

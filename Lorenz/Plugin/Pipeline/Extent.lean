@@ -4,9 +4,9 @@ import Lorenz.Plugin.GateEnv
 /-!
 # Reservation bounds and two alternating buffers
 
-Source cells cover every pass's scratch, including rolled back writes.
-For the physical layout each invocation reads just its predecessor's
-retained prefix. Odd and even passes can each share one buffer.
+Only adjacent pass outputs need to coexist. Their peak is bounded
+by the sum of the largest odd and even widths. The physical layout
+reserves both buffers for the entire invocation.
 -/
 namespace Lorenz.Plugin.Pipeline
 
@@ -25,10 +25,6 @@ def work : Pipeline → Nat
   | .last e => e.provider.cost e.limit + 4
   | .more e t => e.provider.cost e.limit + 2 + t.work
 
-def storage : Pipeline → Nat
-  | .last e => e.provider.width e.limit
-  | .more e t => e.provider.width e.limit + t.storage
-
 def lanes : Pipeline → Nat × Nat
   | .last e => (e.provider.width e.limit,0)
   | .more e t =>
@@ -38,7 +34,6 @@ def lanes : Pipeline → Nat × Nat
 variable (c : Pipeline)
 
 def intermediate := c.readers * c.limit
-def capacity := c.intermediate + c.storage
 def second := c.intermediate + max c.limit c.lanes.1
 def footprint := c.second + c.lanes.2
 def pages := max 1 ((c.footprint + 16383) / 16384)
@@ -59,26 +54,29 @@ theorem next_le {e : Entry} {t : Pipeline} {ns : List Nat} {m : Nat}
 
 theorem amounts_le {ns : List Nat} (sized : c.Sized) (valid : span ns ≤ c.limit) :
     (c.amounts ns).1 + (2*c.stages + 2) ≤ c.work ∧
-    (c.amounts ns).2 ≤ c.storage := by
+    (c.amounts ns).2.first ≤ c.lanes.1 ∧
+    (c.amounts ns).2.peak ≤ c.lanes.1 + c.lanes.2 := by
   induction c generalizing ns with
   | last e =>
-    exact ⟨Nat.add_le_add_right (e.provider.costAt_le _ (span_le.mp valid)) _,
-      e.provider.widthAt_le _ (span_le.mp valid)⟩
+    have h := e.provider.widthAt_le _ (span_le.mp valid)
+    exact ⟨Nat.add_le_add_right (e.provider.costAt_le _ (span_le.mp valid)) _,h,h⟩
   | more e t ih =>
     have head := span_le.mp (prefix_le (.more e t) valid)
     simp only [cut,first,limit] at head
     have width := e.provider.widthAt_le _ head
     have time := e.provider.costAt_le _ head
-    obtain ⟨rest,space⟩ := ih sized.2 (next_le sized valid width)
-    simp only [amounts,stages,work,storage]
-    exact ⟨by omega, Nat.add_le_add width space⟩
+    obtain ⟨rest,front,space⟩ := ih sized.2 (next_le sized valid width)
+    simp only [amounts,stages,work,lanes,Scratch.prepend]
+    exact ⟨by omega,by omega,by omega⟩
 
 theorem quote_le_capacity {ns : List Nat} (sized : c.Sized) (count : ns.length = c.readers)
-    (valid : span ns ≤ c.limit) : (c.quote ns).steps ≤ c.work ∧ (c.quote ns).cells ≤ c.capacity := by
-  obtain ⟨steps,cells⟩ := c.amounts_le sized valid
+    (valid : span ns ≤ c.limit) : (c.quote ns).steps ≤ c.work ∧ (c.quote ns).cells ≤ c.footprint := by
+  obtain ⟨steps,_,cells⟩ := c.amounts_le sized valid
   have inputs : ns.sum ≤ c.intermediate := by
     rw [intermediate,← count]
     exact sum_le_regions valid
-  exact ⟨steps,Nat.add_le_add inputs cells⟩
+  refine ⟨steps,?_⟩
+  simp only [quote,footprint,second]
+  omega
 
 end Lorenz.Plugin.Pipeline

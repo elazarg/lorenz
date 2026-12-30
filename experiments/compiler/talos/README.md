@@ -255,11 +255,11 @@ the following measurements.
 
 | Client | Input lengths | Steps / cells | Scratch addresses in bytes | Loads / stores | Guest ops / request ceiling |
 | --- | --- | --- | --- | --- | --- |
-| Return payout | 8, 4 | 2,157 / 46 | 4,096 → 8,200 → 4,096 | 44 / 16 | 1,514 / 4,201 |
-| Framed histogram | 7 | 249 / 37 | 16,380 → 49,148 → 16,380 | 22 / 19 | 694 / 1,066 |
+| Return payout | 8, 4 | 2,157 / 38 | 4,096 → 8,200 → 4,096 | 44 / 16 | 1,512 / 4,199 |
+| Framed histogram | 7 | 249 / 30 | 16,380 → 49,148 → 16,380 | 22 / 19 | 692 / 1,064 |
 
-The reference builds use 1,561 operations under a ceiling of 4,259
-and 729 under 1,108 respectively, with the same loads and stores.
+The reference builds use 1,559 operations under a ceiling of 4,257
+and 727 under 1,106 respectively, with the same loads and stores.
 
 The payout uses the same first batch as above. The wrapper receives
 `(1,6)`, then `(1,4)`, and offers `[501,3200,733,1200,0,1]`.

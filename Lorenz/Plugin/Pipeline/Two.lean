@@ -11,7 +11,7 @@ variable (c : Chain) (rs : Stream.Readers) (args : List Word) (b : Budget) (call
 
 theorem quote_two (ns : List Nat) :
     (more c.first (.last c.last)).quote ns = c.quote ns := by
-  simp [quote,amounts,stages,Chain.quote,Chain.cut,Nat.add_assoc]
+  simp [quote,amounts,stages,Scratch.two,Chain.quote,Chain.cut,Nat.add_assoc]
   omega
 
 theorem admitted_two (ns : List Nat) (b : Budget) :
@@ -36,7 +36,7 @@ theorem usage_two :
   · split
     · rw [Usage.seq_assoc,Usage.tick_seq]
       rfl
-    · simp only [Nat.add_assoc,Usage.seq_assoc,Usage.tick_seq]
+    · simp only [Scratch.two,Nat.add_assoc,Usage.seq_assoc,Usage.tick_seq]
       -- The two implementations group the final test with different fees.
       congr 6
       exact fees _ _
@@ -59,7 +59,7 @@ theorem cells_eq (gate : c.admitted (sizes rs) b = true) :
     (c.usage rs args b calls).cells = .ofGate n n := by
   rw [← Pipeline.usage_two,Pipeline.cells_eq _ _ _ _ _ (by rwa [Pipeline.admitted_two])]
   simp only [Pipeline.passes,cut,splitAt,Nat.add_assoc]
-  split <;> rfl
+  split <;> simp only [Pipeline.Scratch.two] <;> rfl
 
 theorem conservation :
     let r := c.run rs args b calls host

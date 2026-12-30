@@ -47,7 +47,6 @@ structure Prepared (c : Pipeline) where
   fees : c.prices = some (steps,cells)
   sized : c.Sized
   clock : c.work < 2^32
-  room : c.capacity < 2^32
   address : c.second < 2^30
   memory : c.pages ≤ 65536 ∧ c.footprint ≤ c.pages * 16384
   locals : c.arity + 2 ≤ Wasm.maxLocals
@@ -60,6 +59,11 @@ def gate : Plan :=
 
 def image : Image :=
   ⟨a.gate,a.code.route a.gate (Slots.start a.gate) c.buffers⟩
+
+include a in
+theorem room : c.footprint < 2^32 := by
+  have := a.memory
+  omega
 
 include a in
 theorem first_lt : c.limit < 2^32 := by

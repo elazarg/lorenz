@@ -12,7 +12,7 @@ namespace Lorenz.Library.FramedHistogram
 open Plugin Scalar Lorenz.Stream
 
 abbrev Funded (n : Nat) (b : Budget) : Prop :=
-  n ≤ 4095 ∧ 31*n + 32 ≤ b.steps ∧ 5*n + 2 ≤ b.cells ∧ 1 ≤ b.frames
+  n ≤ 4095 ∧ 31*n + 32 ≤ b.steps ∧ 4*n + 2 ≤ b.cells ∧ 1 ≤ b.frames
 
 private theorem widths (n : Nat) :
     decoder.provider.widthAt [n] = n ∧ counter.provider.widthAt [n] = n := by
@@ -20,12 +20,13 @@ private theorem widths (n : Nat) :
   simp [Entry.quote] at p
   omega
 
-theorem price (n : Nat) : pipeline.quote [n] = ⟨31*n + 32, 5*n + 2, 1⟩ := by
+theorem price (n : Nat) : pipeline.quote [n] = ⟨31*n + 32, 4*n + 2, 1⟩ := by
   obtain ⟨shape,_,_,_,first,second⟩ := signature
   have p := prices n
   simp [Entry.quote] at p
   rw [shape]
   simp [Pipeline.quote, Pipeline.amounts, Pipeline.stages, first, second,
+    Pipeline.Scratch.single, Pipeline.Scratch.prepend,
     (widths n).1, (widths n).2]
   constructor <;> omega
 

@@ -70,7 +70,8 @@ def route(tmp, count):
     widths = [4, 5, 9, 14, 15][:count]
     # Each pass appends one tag. Its grant including dispatch and validation
     # is 6*(width-1) + 10 + 2. Settlement costs another two steps.
-    price = (6*(sum(widths)+count)+2, 10+sum(widths), ",".join(map(str, widths[:-1])))
+    cells = 10 + max(x+y for x, y in zip(widths, widths[1:]))
+    price = (6*(sum(widths)+count)+2, cells, ",".join(map(str, widths[:-1])))
     lengths = [2, 1, 3, 4] + widths
     sources = [(0, 1), (4,), (5, 2), (6, 3), (7,)]
     rows, replies = [], []
@@ -93,6 +94,46 @@ def route(tmp, count):
         mutations(tmp, src, wasm, request, replies[0])
 
 
+# Each pass has an independent output width. The largest live pair can
+# move between passes in the very same module. The even and odd maxima
+# can also occur too far apart to be live at the same time.
+INDEPENDENT = """stream copy(mut array out, array xs) returns word budget steps 6*n + 10 width n {
+  for x in xs { emit out x; }
+  return 1;
+}
+stream takeRight(mut array out, array xs, array ys) returns word
+    budget steps 6*len(ys) + 10 width len(ys) {
+  for y in ys { emit out y; }
+  return 1;
+}
+plugin copy upto 8 then takeRight then takeRight then takeRight then takeRight publish with quota(Calls);
+"""
+
+
+def live_pairs(tmp):
+    src, wasm = tmp / "pairs.lor", tmp / "pairs.wasm"
+    src.write_text(INDEPENDENT)
+    text = invoke("compile", src, wasm)
+    assert text == invoke("certify", src, wasm)
+    bill = report(text)
+    meter = Module(wasm.read_bytes()) if WABT else None
+    rows, replies = [], []
+    for widths in ([1, 8, 3, 1, 7], [8, 5, 1, 2, 1], [2, 1, 7, 6, 2],
+                   [1, 2, 1, 8, 8], [7, 0, 0, 6, 0], [0]*5):
+        readers = [[i]*n for i, n in enumerate(widths, 1)]
+        cells = sum(widths) + max(x+y for x, y in zip(widths, widths[1:]))
+        steps = 6*sum(widths) + 62
+        price = (steps, cells, ",".join(map(str, widths[:-1])))
+        for r, _ in compare(src, wasm, (), meter, bill, rows, replies,
+                            readers, [], price, readers[-1]):
+            assert r.stores == sum(widths)
+        args = list(plugin_readers.wire(readers))
+        traced = invoke("trace", src, "--wasm", wasm, *args, steps, cells, 1, 1)
+        expect(f"cells={cells} frames=1", traced)
+    if NODE:
+        assert engine(wasm, rows) == replies
+
+
 def limits(tmp):
     src, wasm = tmp / "echo.lor", tmp / "echo.wasm"
 
@@ -105,16 +146,19 @@ def limits(tmp):
 plugin echo upto 4""" + " then echo"*(count-1) + " publish with quota(Calls);")
 
     echo(64)
-    expect("steps<=1538 cells<=130", invoke("price", src, 2))
+    expect("steps<=1538 cells<=6", invoke("price", src, 2))
     invoke("compile", src, wasm, "--baseline")
-    expect("status=4 sent=[3,4] spent=1", invoke("trace", src, "--wasm", wasm, "3,4", 1538, 130, 1, 1))
+    result = invoke("trace", src, "--wasm", wasm, "3,4", 1538, 6, 1, 1)
+    expect("status=4 sent=[3,4] spent=1", result)
+    expect("work=706 cells=6 frames=1", result)
+    expect("status=0 sent=none spent=0", invoke("trace", src, "--wasm", wasm, "3,4", 1538, 5, 1, 1))
     echo(65)
     expect("at most 64 stages", invoke("check", src, reject=True))
 
     # Keeping n at two makes the source quote small. Substituting each
     # previous maximum into both the comparison and its arm doubles the tree.
     echo(16, ", array other")
-    expect("steps<=386 cells<=66", invoke("price", src, *([2]*17)))
+    expect("steps<=386 cells<=38", invoke("price", src, *([2]*17)))
     expect("prices exceed expression size or depth limits", invoke("target", src, "--baseline", reject=True))
 
 
@@ -125,5 +169,6 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         route(Path(folder), 4)
         route(Path(folder), 5)
+        live_pairs(Path(folder))
         limits(Path(folder))
     print(f"Checked plugin routing and expansion limits (Node={bool(NODE)}, WABT={bool(WABT)})")

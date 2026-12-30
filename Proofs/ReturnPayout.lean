@@ -13,7 +13,7 @@ open Payout
 
 abbrev Funded (n p : Nat) (b : Budget) : Prop :=
   n ≤ 512 ∧ p ≤ 512 ∧ 21*n*n + 10*n*p + 55*n + 53 ≤ b.steps ∧
-    5*n+p+2 ≤ b.cells ∧ 1 ≤ b.frames
+    4*n+p+2 ≤ b.cells ∧ 1 ≤ b.frames
 
 private theorem ports (fast once : Bool) :
     let c := FramedPayout.chain fast once
@@ -30,7 +30,7 @@ private theorem ports (fast once : Bool) :
 
 theorem price (fast once : Bool) (n p : Nat) :
     (program fast once).quote [n,p] =
-      ⟨21*n*n + 10*n*p + 55*n + 53, 5*n+p+2, 1⟩ := by
+      ⟨21*n*n + 10*n*p + 55*n + 53, 4*n+p+2, 1⟩ := by
   obtain ⟨cut,_,readers,_,width⟩ := ports fast once
   have bill : (FramedPayout.chain fast once).quote [n,p] =
       ⟨21*n*n + 10*n*p + 45*n + 40,n+p+n+n,1⟩ :=
@@ -39,6 +39,7 @@ theorem price (fast once : Bool) (n p : Nat) :
   have middle : (FramedPayout.chain fast once).last.provider.widthAt [n,p] = n := by omega
   rw [shape]
   simp [Pipeline.quote,Pipeline.amounts,Pipeline.stages,cut,width,readers,middle,
+    Pipeline.Scratch.single,Pipeline.Scratch.prepend,
     (rates n).1,(rates n).2]
   constructor <;> omega
 

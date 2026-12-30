@@ -420,13 +420,13 @@ zero lets a valid empty report send the frame `[0,1]`.
 ```sh
 report=examples/plugins/return-payout.lor
 "$l" compile "$report" "$dir/report.wasm" --pages 1 --lengths 8,4
-"$l" trace "$report" --wasm "$dir/report.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2157 46 1 1 18
-node tools/plugin.mjs "$dir/report.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2157 46 1 1 18
-"$l" trace "$report" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2156 46 1 1 18
+"$l" trace "$report" --wasm "$dir/report.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2157 38 1 1 18
+node tools/plugin.mjs "$dir/report.wasm" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2157 38 1 1 18
+"$l" trace "$report" 7,10,8,5,7,3,0,1 --reader 7,20,8,5 2156 38 1 1 18
 ```
 
 The funded request offers `[7,13,8,5,0,1]` once. The default build
-executes 1,514 guest instructions. A shortfall of one step denies
+executes 1,512 guest instructions. A shortfall of one step denies
 the whole request before the decoder reads anything. If any private
 stage rejects its input, the wrapper stops and retains the credit.
 The [reply proof](../Proofs/ReturnPayout.lean) follows the original
@@ -436,8 +436,12 @@ source result for all four decoder and payout combinations.
 For `k` stages, add the stage prices, including any client tests, and
 `2*k + 2` steps for dispatches, flag tests, one split and one host call.
 Price each next reader zero at the preceding width ceiling.
-Add the external input lengths and every scratch width to obtain
-the source cell reservation. One source frame suffices for all stages.
+Add the external input lengths once. For scratch, reserve the largest
+sum of two consecutive width ceilings. A single pass needs only its
+own width. For the payout, the three ceilings are 8, 8 and 18 words.
+The gate asks for `8 + 4 + max(8 + 8, 8 + 18) = 38` cells. Each pass
+[returns the old buffer](../Lorenz/Plugin/Pipeline/Usage.lean) after
+its last read. One source frame suffices for all stages.
 The parser accepts up to 64 stages. The usual expression size,
 address and target limits still apply.
 
@@ -450,14 +454,14 @@ data may be visible or overwritten, including on failure.
 
 The [framed histogram](../examples/plugins/framed-histogram.lor)
 uses this layout to count keys and frame the bins. For a 4,002-word
-wire the source reserves 20,012 cells. The entire deployment through
+wire the gate asks for 16,010 cells. The entire deployment through
 4,095 words fits in one 16,384-word page. It holds 4,095 input words,
 8,192 words for either decoded keys or encoded counts, and 4,095 bins.
 
 ```sh
 bins=examples/plugins/framed-histogram.lor
 "$l" target "$bins" --lengths 4002 --pages 1 --ops 540000
-"$l" trace "$bins" 2,0,0,2,9,0,1 249 37 1 1
+"$l" trace "$bins" 2,0,0,2,9,0,1 249 30 1 1
 ```
 
 This wire decodes to `[2,0,2,9]`. The key 9 has no bin. The histogram

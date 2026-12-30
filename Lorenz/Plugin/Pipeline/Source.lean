@@ -89,14 +89,17 @@ def covers (a b : Pipeline) : Bool :=
 
 private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
     a.readers = b.readers ∧ a.params = b.params ∧ a.stages = b.stages ∧
-    ∀ ns, (a.amounts ns).1 ≤ (b.amounts ns).1 ∧ (a.amounts ns).2 ≤ (b.amounts ns).2 := by
+    ∀ ns, (a.amounts ns).1 ≤ (b.amounts ns).1 ∧ (a.amounts ns).2.Le (b.amounts ns).2 := by
   induction a generalizing b with
   | last e =>
     cases b with
     | more => contradiction
     | last f =>
       have sig := (streamFits_sound h).1
-      exact ⟨congrArg Signature.readers sig,congrArg Signature.words sig,rfl,streamFitsAt_sound h⟩
+      refine ⟨congrArg Signature.readers sig,congrArg Signature.words sig,rfl,?_⟩
+      intro ns
+      obtain ⟨time,room⟩ := streamFitsAt_sound h ns
+      exact ⟨time,Scratch.single_mono room⟩
   | more e a ih =>
     cases b with
     | last => contradiction
@@ -114,13 +117,13 @@ private theorem fits_sound {a b : Pipeline} (h : fits a b = true) :
       have mono := b.amounts_mono (ns.drop n) width
       simp only [amounts,cut]
       exact ⟨Nat.add_le_add time (Nat.le_trans rest.1 mono.1),
-        Nat.add_le_add width (Nat.le_trans rest.2 mono.2)⟩
+        Scratch.prepend_mono width (rest.2.trans mono.2)⟩
 
 theorem quote_le {a b : Pipeline} (h : a.covers b = true) (ns : List Nat) :
     (a.quote ns).steps ≤ (b.quote ns).steps ∧ (a.quote ns).cells ≤ (b.quote ns).cells := by
   obtain ⟨_,_,same,le⟩ := fits_sound (Bool.and_eq_true_iff.mp h).2
   simp only [quote,same]
-  exact ⟨Nat.add_le_add_right (le ns).1 _,Nat.add_le_add_left (le ns).2 _⟩
+  exact ⟨Nat.add_le_add_right (le ns).1 _,Nat.add_le_add_left (le ns).2.2 _⟩
 
 theorem covers_sound {a b : Pipeline} (h : a.covers b = true) :
     a.readers = b.readers ∧ a.params = b.params ∧

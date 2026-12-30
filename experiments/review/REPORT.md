@@ -125,6 +125,40 @@ Three decisions follow from exercising the boundary.
   the gate. The [three denial bounds](../../Lorenz/Plugin/Denial.lean)
   depend on which resource runs short first.
 
+## How long does a private result cost space?
+
+A pass needs the preceding output while acquiring its destination.
+After that read it can [return the old buffer](../../Lorenz/Plugin/Pipeline/Usage.lean).
+The [composition proof](../../Lorenz/Plugin/Pipeline/Scratch.lean) uses
+the same borrow and return operations as an ordinary procedure. A suffix
+needs two numbers, its first width and the greatest simultaneous width.
+Prepending a pass of width `w` creates one new overlap, `w + first`.
+The external readers stay borrowed throughout the invocation.
+
+These requests compare the sum of all widths at `53217bc` to the
+greatest adjacent pair. Both add the same external reader lengths.
+Guest instructions count successful execution through the host call.
+
+| Request | Cells before | Cells after | Guest ops before | Guest ops after |
+| --- | ---: | ---: | ---: | ---: |
+| Return payout on 8 and 4 words | 46 | 38 | 1,514 | 1,512 |
+| Histogram of 2,000 escaped zeros | 20,012 | 16,010 | 302,189 | 302,187 |
+| 64 copies of two words, baseline | 130 | 6 | 4,822 | 4,698 |
+| Five independent widths 1, 8, 3, 1, 7 | 40 | 31 | 697 | 723 |
+
+The one-page histogram now fits a grant of 16,384 cells. It still denies
+at 16,009 cells before its first load. The last row shows the cost of
+finding a maximum at run time. Its largest adjacent sum is 11 while
+the two fixed buffers reserve 8 and 7 words. No adjacent pair needs
+all 15. Where the [price compiler](../../Lorenz/Plugin/Pipeline/Price.lean)
+can prove a later pair dominates an earlier one, it omits the comparison.
+The [route tests](../../tests/plugin_routes.py) move the peak between
+passes in a single binary, including empty and tied buffers.
+
+One and two passes keep their previous gates. Longer programs should
+be recompiled and certified again. An old module can deny a newly
+affordable request.
+
 ## What should the checker know about data?
 
 Three comparisons changed the design. Each holds the task fixed and
