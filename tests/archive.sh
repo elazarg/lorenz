@@ -8,9 +8,18 @@ trap 'rm -rf "$scratch"' EXIT
 node=$(command -v node)
 tar xzf "$archive" -C "$scratch"
 cd "$scratch/$bundle"
-if [[ -n ${2:-} ]]; then [[ $(cat COMMIT) == "$2" ]]; fi
-echo "Testing $bundle from $(cat COMMIT)"
+rev=$(cat COMMIT)
+if [[ -n ${2:-} ]]; then [[ $rev == "$2" ]]; fi
+echo "Testing $bundle from $rev"
 run_bundled() { env -i PATH=/usr/bin:/bin LORENZ=./lorenz "$@"; }
+
+# Shipped targets still work offline. Omitted files and directories use this build's revision.
+repo=https://github.com/elazarg/lorenz
+grep -Fq '](docs/Plugins.md)' README.md
+grep -Fq '](driver.mjs)' experiments/review/batch/README.md
+grep -Fq "]($repo/blob/$rev/lean-toolchain)" README.md
+grep -Fq "]($repo/tree/$rev/experiments/review/debits)" docs/Purchase.md
+grep -Fq "]($repo/blob/$rev/experiments/review/lookup/README.md#asking-the-host-for-limits)" docs/PluginLookup.md
 
 run_bundled ./lorenz explore examples/ingest.lor 7 > result.txt
 grep -q '^cells=9\.\.10 draw=56 ' result.txt

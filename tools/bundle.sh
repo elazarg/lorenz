@@ -20,4 +20,5 @@ cp experiments/review/request/packet.lor "$dest/experiments/review/request/"
 # The executable statically links the Lean runtime.
 cp "$(lean --print-prefix)"/LICENSE* "$dest/licenses/"
 git rev-parse HEAD > "$dest/COMMIT"
+python3 tools/bundle_links.py "$dest"
 tar czf "$archive" -C "$scratch" "$bundle"
