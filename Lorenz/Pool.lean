@@ -91,13 +91,19 @@ The writer is constant, which proves a stronger sequence summary. -/
 def fillWord : Code (.pair .pending .word) .buffer :=
   let copies := pureEdit (a := .word) (b := .writer) (fun x _ => x) (fun _ => rfl)
   let fill : Code (.pair .pending .word) .buffer := .seq (.second copies) (.prim .write)
-  fill.withFlow (fun m => [Transfer.fill m.fst m.snd]) (by
+  let filled := fill.withFlow (fun m => [Transfer.fill m.fst m.snd]) (by
     rintro ⟨(p : Pending),(x : Word)⟩ s root m h
     change Fact.Holds root m (.pair (pendingSize.view p) (.atom x.toNat)) at h
     refine ⟨_,List.mem_singleton_self _,?_⟩
     change Fact.Holds root _ (bufferSize.view (write p (fun _ => x)))
     rw [write_copies]
     exact Transfer.fill_ok h.fst h.snd)
+  { filled with owner? := some ⟨.fill, by
+    rintro ⟨(p : Pending),(x : Word)⟩ s
+    change Owner.Plan.fill.eval (.pair (pendingSize.view p) (wordSize.view x)) s =
+      some (bufferSize.view (write p (fun _ => x)),.zero)
+    rw [write_copies]
+    simp [Owner.Plan.eval, pendingSize, bufferSize, wordSize, Pending.finish, Buffer.spare, Nat.sub_sub]⟩ }
 
 def closeTicket (key : String) (xs : Fields) (value : Option Scalar.Expr) :
     Except String (Chunk xs) := do

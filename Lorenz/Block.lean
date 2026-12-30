@@ -2,6 +2,7 @@ import Lorenz.Boundary
 import Lorenz.Releases
 import Lorenz.Effects
 import Lorenz.StepAnalysis
+import Lorenz.Owner.Plan
 
 namespace Lorenz.Static
 open Store
@@ -106,6 +107,9 @@ structure Block (i : Account α) (j : Account β) where
   allowed_ok : ∀ env scope, (link env).allowed scope = allowed scope
   localPrice : LocalPrice i j link
   stepAnalysis : StepAnalysis i j link portable.growth
+  /-- A source projection always refers to the original code. A replacement
+  must supply its own witness, even when its price and clauses match. -/
+  owner? : Option (Owner.Witness i j code)
 
 namespace Block
 

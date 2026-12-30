@@ -30,7 +30,7 @@ def pureEdit {a b : Kind} (f : a.denote → b.denote)
   observedEdit (a := a) (b := b) f same Fact.forget (fun _ => Fact.forget_sound _ _)
 
 def rotate (a b c : Kind) : Code (.pair a (.pair b c)) (.pair b (.pair a c)) :=
-  observedEdit (a := .pair a (.pair b c)) (b := .pair b (.pair a c))
+  let op := observedEdit (a := .pair a (.pair b c)) (b := .pair b (.pair a c))
     (fun x => (x.2.1, x.1, x.2.2)) (by
       intro x
       simp [Kind.measure, Account.totals, pair, Nat.add_left_comm])
@@ -39,6 +39,7 @@ def rotate (a b c : Kind) : Code (.pair a (.pair b c)) (.pair b (.pair a c)) :=
       rintro ⟨x,y,z⟩ root m h
       change Fact.Holds root m (.pair _ (.pair _ _)) at h
       exact ⟨_,List.mem_singleton_self _,h.snd.fst,h.fst,h.snd.snd⟩)
+  { op with owner? := some ⟨.rotate, fun _ _ => rfl⟩ }
 
 def typeName : Kind → String
   | .unit => "unit"
@@ -92,6 +93,21 @@ def env : (xs : Fields) → Value xs → Scalar.Env
   | (key,.quota _)::xs => fun v => Scalar.put (env xs v.2) s!"{key}.balance" (BitVec.ofNat 32 v.1.balance)
   | (key,.pending)::xs => fun v => Scalar.put (env xs v.2) s!"{key}.width" (BitVec.ofNat 32 v.1.width)
   | _::xs => fun v => env xs v.2
+
+/-- The projection preserves lexical shadowing and each word observation,
+including the wrapping length and spare-capacity conversions. -/
+theorem owner_env (xs : Fields) (v : Value xs) :
+    Owner.Plan.env xs ((layout xs).measure.view v) = env xs v := by
+  induction xs with
+  | nil => rfl
+  | cons t xs ih =>
+    obtain ⟨key,k⟩ := t
+    obtain ⟨a,b⟩ := v
+    change Owner.Plan.env ((key,k)::xs) (.pair (k.measure.view a) ((layout xs).measure.view b)) = _
+    cases k <;> simp only [Owner.Plan.env, ih, env, bindBuffer, Kind.measure, wordSize,
+      savedSize, bufferSize, pendingSize, quotaSize, Fact.Tree.get]
+    case word => change Word at a; simp
+    case saved => simp
 
 /-- A view borrows a buffer for the duration of an expression. The size
 proof lets several reader arguments share a bound, even when they alias. -/
@@ -210,31 +226,41 @@ def word (xs : Fields) (e : Scalar.Expr) : Code (layout xs) (.pair .word (layout
       simp [Scalar.Expr.runWithin_spec, Scalar.limit]
     agrees := fun _ => rfl
   }
-  liftEdit eval
+  { liftEdit eval with owner? := some ⟨.word xs e, by
+    intro x s
+    rw [Owner.Plan.eval, owner_env]
+    rfl⟩ }
 
 def guardWord (k : Kind) : Code (.pair .word k) (.sum k k) :=
-  .seq (.tick 1) (observedEdit (a := .pair .word k) (b := .sum k k)
-    (fun v => if BitVec.toNat v.1 = 0 then .inr v.2 else .inl v.2)
-    (by intro v; by_cases h : BitVec.toNat v.1 = 0 <;> simp [h, Kind.measure, Account.totals, pair, wordSize, sum])
-    Transfer.wordChoice (by
-      rintro ⟨w,v⟩
-      have ok := Transfer.wordChoice_ok w (k.measure.view v)
-      change Fact.Describes Transfer.wordChoice (.pair (.atom (BitVec.toNat w)) (k.measure.view v))
-        ((sum k.measure k.measure).view (if BitVec.toNat w = 0 then .inr v else .inl v))
-      split
-      · rename_i h
-        simpa only [sum, Sum.elim_inr, ite_eq_left h] using ok
-      · rename_i h
-        simpa only [sum, Sum.elim_inl, ite_eq_right h] using ok))
+  let op : Code (.pair .word k) (.sum k k) :=
+    .seq (.tick 1) (observedEdit (a := .pair .word k) (b := .sum k k)
+      (fun v => if BitVec.toNat v.1 = 0 then .inr v.2 else .inl v.2)
+      (by intro v; by_cases h : BitVec.toNat v.1 = 0 <;> simp [h, Kind.measure, Account.totals, pair, wordSize, sum])
+      Transfer.wordChoice (by
+        rintro ⟨w,v⟩
+        have ok := Transfer.wordChoice_ok w (k.measure.view v)
+        change Fact.Describes Transfer.wordChoice (.pair (.atom (BitVec.toNat w)) (k.measure.view v))
+          ((sum k.measure k.measure).view (if BitVec.toNat w = 0 then .inr v else .inl v))
+        split
+        · rename_i h
+          simpa only [sum, Sum.elim_inr, ite_eq_left h] using ok
+        · rename_i h
+          simpa only [sum, Sum.elim_inl, ite_eq_right h] using ok))
+  { op with owner? := some ⟨.guard, by
+    rintro ⟨(w : Word),v⟩ s
+    change some ((if w.toNat = 0 then Fact.Tree.inr _ else .inl _),Usage.tick 1) =
+      some ((Kind.sum k k).measure.view (if w.toNat = 0 then Sum.inr v else .inl v), Usage.tick 1)
+    by_cases h : w.toNat = 0 <;> simp only [h, ite_true, ite_false] <;> rfl⟩ }
 
 def eraseWord (k : Kind) : Code (.pair .word k) k :=
-  observedEdit (a := .pair .word k) (b := k) (fun v => v.2)
+  let op := observedEdit (a := .pair .word k) (b := k) (fun v => v.2)
     (by intro v; simp [Kind.measure, Account.totals, pair, wordSize])
     (fun m => [m.snd])
     (by
       rintro ⟨w,v⟩ root m h
       change Fact.Holds root m (.pair _ _) at h
       exact ⟨_,List.mem_singleton_self _,h.snd⟩)
+  { op with owner? := some ⟨.erase, fun _ _ => rfl⟩ }
 
 def unassoc (a b c : Kind) : Code (.pair a (.pair b c)) (.pair (.pair a b) c) :=
   .seq .swap (.seq (.first .swap) (.seq .assoc (.seq .swap (.first .swap))))
@@ -249,6 +275,7 @@ def updateWord (xs : Fields) (name : String) : Except String
         rintro ⟨x,y⟩ root m h
         change Fact.Holds root m (.pair _ _) at h
         exact ⟨_,List.mem_singleton_self _,h.fst⟩)
+    let set := { set with owner? := some ⟨.replace, fun _ _ => rfl⟩ }
     return .seq (.second p.take) (.seq
       (unassoc .word .saved (layout p.rest)) (.seq (.first set) p.put))
   let p ← pick name .word xs
@@ -258,6 +285,7 @@ def updateWord (xs : Fields) (name : String) : Except String
       rintro ⟨x,y⟩ root m h
       change Fact.Holds root m (.pair _ _) at h
       exact ⟨_,List.mem_singleton_self _,h.fst⟩)
+  let set := { set with owner? := some ⟨.replace, fun _ _ => rfl⟩ }
   return .seq (.second p.take) (.seq
     (unassoc .word .word (layout p.rest)) (.seq (.first set) p.put))
 

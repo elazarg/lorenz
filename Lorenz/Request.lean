@@ -153,10 +153,27 @@ private theorem request_same (k : Kind) (limit : Nat) (a : Word × Buffer × k.d
   erw [request_run k limit, request_run k n]
   simp only [test]
 
+/-- The width check is part of this operation. A rejected expression
+does not issue a smaller ticket and does not reach the allocator. -/
+private def requestWitness (k : Kind) (limit : Nat) :
+    Owner.Witness (Kind.pair .word (.pair .buffer k)).measure
+      (Kind.sum (.pair .pending k) (.pair .buffer k)).measure (requestCode k limit).code where
+  plan := .request limit
+  sound := by
+    rintro ⟨x,b,t⟩ s
+    change Word at x
+    change Buffer at b
+    simp only [request_run, Kind.measure, pair, wordSize, bufferSize, Owner.Plan.eval,
+      Owner.Plan.reserveAt_eq]
+    split
+    · cases b.reserve x.toNat s <;> rfl
+    · rfl
+
 def request (k : Kind) (limit : Nat) :
     Code (.pair .word (.pair .buffer k)) (.sum (.pair .pending k) (.pair .buffer k)) :=
   let p := requestCode k limit
   { p.withFlow (requestFlow limit) (fun a s => request_sound k limit false a s (by simp)) with
+    owner? := some (requestWitness k limit)
     localPrice := LocalPrice.capped limit Prod.fst Mark.fst (fun _ _ _ h => h.fst)
       (fun n => (requestCode k n).code)
       (fun n => .leaf _ (requestCode k n).shape (requestFlow n)
