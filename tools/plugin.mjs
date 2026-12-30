@@ -174,11 +174,9 @@ function preflight(bytes, readers, arity, output) {
   const limit = leb(true)
   require(limit >= 0)
   expect(0x4b)
-  // A shaped entry folds one comparison per reader into this same
-  // denial. Scalar entries and pipeline wrappers use a uniform stride.
-  // Prefix sums count words, so an empty region needs no padding.
+  // The wrapper checks all external readers here, including those
+  // supplied to later stages. Prefix sums count reserved words.
   const shaped = bytes[pos] === 0x20
-  require(!shaped || !stages)
   const offsets = [0]
   let largest = 0
   for (let i = 0; i < readers; i++) {
@@ -249,12 +247,15 @@ function preflight(bytes, readers, arity, output) {
     expect(0x0b)
     require(pos === end && nextLength === words && nextWord === arity)
   }
-  // Odd stages write immediately after the inputs. Even stages write
-  // beyond that first buffer, which reserves at least one input stride.
+  // Odd stages write immediately after the inputs. The checker verifies
+  // the first buffer's exact width. A shaped pipeline can reserve zero
+  // words there, while a scalar pipeline reserves at least one stride.
   const base = 4 * offsets[readers]
   const scratch = stages ? output.value >>> 0 : base
-  if (stages && stages % 2 === 0) require(scratch % 4 === 0 && scratch >= base + 4 * limit)
-  else require(scratch === base)
+  if (stages && stages % 2 === 0) {
+    const minimum = shaped ? base : base + 4 * limit
+    require(scratch % 4 === 0 && scratch >= minimum)
+  } else require(scratch === base)
 
   // Keep the gate bytes packed. A long pipeline can have many prices.
   const types = [1, 0x60, ...sizeBytes(arity), ...Array(arity).fill(0x7f), 1, 0x7f]

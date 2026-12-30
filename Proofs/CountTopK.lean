@@ -41,10 +41,12 @@ theorem length_price (n : Nat) : pipeline.quote [n] [] = TopK.chain.quote [n] :=
     Entry.handoffWidth,provider,index,Chain.quote,Chain.cut]
   omega
 
+private theorem flat : pipeline.caps = [] := by kernel_rfl
+
 theorem admitted (n : Nat) (p : Word) (b : Budget) :
     pipeline.admitted [n] [p] b = true ↔ Funded n p b := by
   rw [Pipeline.admitted_iff,signature.2.2.2.1,price]
-  simp [span,Funded]
+  simp [Within, flat, span,Funded]
 
 theorem covered (n : Nat) (p : Word) (b : Budget) (old : TopK.Funded n b) :
     Funded n p b := by

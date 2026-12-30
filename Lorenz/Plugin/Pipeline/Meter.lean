@@ -13,7 +13,7 @@ open Wasm (Word Cost)
 /-- Wrapper argument loads, call, then the helper's longest-reader prelude. -/
 def Call.fee (a : Call) : Cost :=
   if a.plan.readers ≤ 1 then ⟨a.args.length + 1,a.args.length,0⟩
-  else ⟨a.args.length + 1 + a.plan.overhead,max a.args.length 2,1⟩
+  else ⟨a.args.length + 1 + a.plan.longestOps,max a.args.length 2,1⟩
 
 /-- Read flag and length, save length, test flag and branch. -/
 def Call.forward (a : Call) (work rest : Cost) : Cost :=

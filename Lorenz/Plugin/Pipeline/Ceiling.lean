@@ -5,8 +5,8 @@ import Lorenz.Plugin.Pipeline.Layout
 # Deployment and request ceilings for a pipeline
 
 Every helper is bounded at its own limit. After the first call, reader
-zero is bounded by the previous pass's published width. All remaining
-external readers still fit the original stride. For a specific request
+zero is bounded by the previous pass's published width. Packed layouts preserve each stage's local capacities, including
+its private first input. For a specific request
 we can use checked word limits and the linked body's actual scans.
 -/
 namespace Lorenz.Plugin.Pipeline
@@ -20,11 +20,13 @@ def checks (p : Plan) (saves : Batches := {}) : Cost :=
   appendCost (appendCost late (Memory.priceTest p.cells.cost)) Memory.wordTest
 
 def bodyCeiling (p : Code) (limit stride : Nat) (prior : Option Nat)
-    (shape : Option (List Nat)) (readers : Nat := 0) : Cost :=
+    (shape : Option (List Nat)) (readers : Nat) (caps : List Nat) : Cost :=
   let base := p.inputCeiling limit readers
-  let cap := match prior with
-    | none => base
-    | some width => p.withInputs readers (fun i => if i = 0 then width else stride) base
+  let cap := if caps = [] then
+      match prior with
+      | none => base
+      | some width => p.withInputs readers (fun i => if i = 0 then width else stride) base
+    else p.withInputs readers (fun i => caps[i]?.getD limit) base
   match shape with
   | none => cap
   | some ns => p.withInputs readers (fun i => ns[i]?.getD 0) cap
@@ -40,14 +42,14 @@ def requestWidth (e : Entry) (ns : List Nat) (priced : List Word := []) : Nat :=
 def Lowered.ceiling {c : Pipeline} (g : Plan) (s : Slots) (b : Buffers) (prior : Option Nat)
     (shape : Option (List Nat)) (priced : List Word) : Lowered c → Cost
   | @Lowered.last e a =>
-    let work := bodyCeiling a.plan.body e.limit g.limit prior shape e.provider.readers.length
+    let work := bodyCeiling a.plan.body e.limit g.limit prior shape e.provider.readers.length e.caps
     (atCall a s b g.pages).settle work 1 1
   | @Lowered.more e _ a rest =>
     let k := e.provider.readers.length
-    let work := bodyCeiling a.plan.body e.limit g.limit prior (shape.map (·.take k)) k
+    let work := bodyCeiling a.plan.body e.limit g.limit prior (shape.map (·.take k)) k e.caps
     let next := shape.map fun ns => requestWidth e (ns.take k) priced :: ns.drop k
     let tail := rest.ceiling g (s.next g.arity a.plan) b.next
-      (some (e.provider.width e.limit)) next (priced.drop e.provider.params.length)
+      (some e.maxWidth) next (priced.drop e.provider.params.length)
     (atCall a s b g.pages).forward work tail
 
 namespace Prepared

@@ -11,7 +11,7 @@ variable {c : Pipeline} (a : Prepared c)
 /-- The same price expressions decide admission and justify the
 shorter charge on a denied request. Both use the actual word locals. -/
 theorem priced (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
-    (valid : span ns ≤ c.limit) (count : ns.length = c.readers) (arity : args.length = c.params) :
+    (valid : Within ns c.limit c.caps) (count : ns.length = c.readers) (arity : args.length = c.params) :
     let p := a.image.gate
     let w := Scalar.values (arguments ns args steps cells frames calls)
     let q := c.quote ns args
@@ -21,7 +21,7 @@ theorem priced (ns : List Nat) (args : List Word) (steps cells frames calls : Wo
       (∃ t, p.cells.eval v = some t ∧ t.toNat = q.cells) := by
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
-  have len := Nat.lt_of_le_of_lt valid a.first_lt
+  have len := Nat.lt_of_le_of_lt valid.1 a.first_lt
   have locals : c.arity ≤ p.slots := Nat.le_add_right ..
   have lengths : p.lengths (p.gateEnv w) = ns := by
     rw [p.lengths_gateEnv w (Nat.le_trans (Nat.le_add_right ..) locals)]
@@ -48,6 +48,17 @@ theorem priced (ns : List Nat) (args : List Word) (steps cells frames calls : Wo
   rw [stable] at ht
   exact ⟨u,v,early,late,⟨t,ht,vt (Nat.lt_of_le_of_lt work a.clock)⟩,r,hr,vr capacity⟩
 
+theorem accepts_iff (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
+    (len : span ns < 2^32) (count : ns.length = c.readers) :
+    a.image.gate.accepts (Scalar.values (arguments ns args steps cells frames calls)) ↔
+      Within ns c.limit c.caps := by
+  let p := a.image.gate
+  let w := Scalar.values (arguments ns args steps cells frames calls)
+  have eq : p.lengths w = ns := p.lengths_arguments ns args steps cells frames calls len count
+  change p.accepts w ↔ _
+  rw [Plan.accepts,p.gateEnv_top w c.readers_pos,eq]
+  rfl
+
 theorem gates (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
     (len : span ns < 2^32) (count : ns.length = c.readers)
     (arity : args.length = c.params) :
@@ -56,15 +67,12 @@ theorem gates (ns : List Nat) (args : List Word) (steps cells frames calls : Wor
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
   change p.gates w a.saves = _
-  have top : ((p.gateEnv w) p.top).toNat = span ns := by
-    rw [p.gateEnv_top w c.readers_pos,
-      show p.lengths w = ns from p.lengths_arguments ns args steps cells frames calls len count]
-  have limit : p.limit = c.limit := rfl
-  by_cases valid : span ns ≤ c.limit
+  have gate := a.accepts_iff ns args steps cells frames calls len count
+  by_cases valid : Within ns c.limit c.caps
   · obtain ⟨_,_,early,late,time,space⟩ := a.priced ns args steps cells frames calls valid count arity
     rw [admitted, ite_eq_left valid]
-    exact p.gates_after w (c.quote ns args) ⟨by rwa [top,limit],rfl⟩ early late time space rfl
-  · have fail : ¬ p.accepts w := fun h => valid (by rw [←top,←limit]; exact h.1)
+    exact p.gates_after w (c.quote ns args) (gate.mpr valid) early late time space rfl
+  · have fail : ¬ p.accepts w := mt gate.mp valid
     rw [admitted,ite_eq_right valid]
     simp only [Plan.gates,ite_eq_left fail,pure]
 

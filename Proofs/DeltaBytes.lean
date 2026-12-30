@@ -92,10 +92,12 @@ theorem price (n : Nat) : chain.quote [n] = ⟨20*n + 12, 3*n, 1⟩ := by
 abbrev Funded (n : Nat) (b : Budget) : Prop :=
   n ≤ 5461 ∧ 20*n + 12 ≤ b.steps ∧ 3*n ≤ b.cells ∧ 1 ≤ b.frames
 
+private theorem flat : chain.caps = [] := by kernel_rfl
+
 theorem admitted (n : Nat) (b : Budget) :
     chain.admitted [n] b = true ↔ Funded n b := by
   rw [Chain.admitted_iff,signature.1,price]
-  simp [Funded,span]
+  simp [Within, flat, Funded,span]
 
 private theorem accepted {f : Loan.Func} (p : Loan.Pass f) (xs : List Word) (seed : Word) :
     (p.provider.accept (.lit 1)).run [xs] [seed] = ((f.run xs [] [seed]).1,1) := by

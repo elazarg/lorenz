@@ -22,10 +22,12 @@ theorem price (t n : Nat) :
   simp [Chain.quote,cut,Func.costAt,Func.widthAt,amount,s,w,u,v,a,b,c,d,Loan.Bound.eval]
   constructor <;> omega
 
+private theorem flat : chain.caps = [] := by kernel_rfl
+
 theorem admitted (t n : Nat) (b : Budget) :
     chain.admitted [t,n] b = true ↔ Funded t n b := by
   rw [Chain.admitted_iff, signature.1, price]
-  simp [Funded, span, Nat.max_le, and_assoc]
+  simp [Within, flat, Funded, span, Nat.max_le, and_assoc]
 
 private theorem complete_run (f : Func) (rs : Readers) (closed : f.body.exits = false) :
     (f.accept complete).run rs [] = ((f.run rs []).1,flag ((f.run rs []).2 == 0)) := by
@@ -109,10 +111,11 @@ theorem execute (table keys : List Word) (steps cells frames calls : Word)
   unfold chain at limit count arity
   have gate := admitted table.length keys.length (allowance steps cells frames)
   have ran := outcome table keys (allowance steps cells frames) calls.toNat host
-  unfold chain at gate ran
+  have uniform := flat
+  unfold chain at gate ran uniform
   exact deployed.execute_pair (stride := 4096)
     (funded := Funded table.length keys.length (allowance steps cells frames))
-    table keys [] steps cells frames calls mem host t n count arity limit
+    table keys [] steps cells frames calls mem host t n count arity limit uniform
     gate ran loaded
 
 end Lorenz.Library.GatherFrame

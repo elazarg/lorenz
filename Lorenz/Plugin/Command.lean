@@ -35,6 +35,10 @@ private def stages : Pipeline → List Entry
   | .last e => [e]
   | .more e t => e :: stages t
 
+private def externalReaders : Pipeline → List String
+  | .last e => e.provider.readers
+  | .more e t => e.provider.readers ++ (externalReaders t).drop 1
+
 /-- Pass the quoted width to the next stage as its first length, just
 as in `Pipeline.amounts`. The final output is public. -/
 private def widths : Pipeline → List Nat → List Word → List Nat
@@ -64,7 +68,7 @@ private def host : Entry ⊕ Pipeline → Host
       e.provider.readers.zip e.caps, false, (fun ns _ => e.quote ns), (fun ns _ => e.admitted ns),
       e.run, e.usage, fun _ _ => []⟩
   | .inr c => ⟨String.intercalate " then " ((stages c).map (·.provider.name)), c.readers, c.params,
-      c.limit, [], (stages c).any (·.wordIndex.isSome), c.quote, c.admitted, c.run, c.usage, widths c⟩
+      c.limit, (externalReaders c).zip c.caps, (stages c).any (·.wordIndex.isSome), c.quote, c.admitted, c.run, c.usage, widths c⟩
 
 private def price (e : Host) (ns : List Nat) (args : List Word) :=
   let b := e.quote ns args
@@ -84,10 +88,12 @@ private def summary : Entry ⊕ Pipeline → String
   | .inl e => single e
   | .inr c =>
     let e := host (.inr c)
-    let maxPrice := price e (List.replicate e.readers e.limit) []
+    let maxima := if c.caps.isEmpty then List.replicate e.readers e.limit else c.caps
+    let maxPrice := price e maxima []
+    let capacities := if c.caps.isEmpty then "" else s!" capacities=({csv c.caps})"
     let rest := (stages c).tail.map fun f =>
       s!"then {stage f} intermediate={f.provider.readers.headD ""}"
-    s!"plugin {e.name} readers={e.readers} input<={e.limit} words={e.params} {maxPrice}\n" ++
+    s!"plugin {e.name} readers={e.readers} input<={e.limit} words={e.params} {maxPrice}{capacities}\n" ++
       String.intercalate "\n" (s!"first {stage c.first}" :: rest)
 
 /-- One byte offset per private handoff, in issue order. A later

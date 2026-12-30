@@ -99,7 +99,7 @@ runs, even with no initialized input or writable scratch in any pass. -/
 theorem Pipeline.Certificate.denial_ops {c : Pipeline} {bytes : ByteArray} (a : Pipeline.Certificate c bytes)
     (ns : List Nat) (args : List Word) (steps cells frames calls : Word)
     (mem : Memory.Words) (host : List Word → Bool) (access : Pipeline.Watch)
-    (valid : span ns ≤ c.limit) (count : ns.length = c.readers)
+    (valid : Within ns c.limit c.caps) (count : ns.length = c.readers)
     (arity : args.length = c.params)
     (denied : c.admitted ns args (allowance steps cells frames) = false) :
     let r := Pipeline.invokeMeter a.image bytes mem (ns.map (BitVec.ofNat 32))
@@ -108,14 +108,12 @@ theorem Pipeline.Certificate.denial_ops {c : Pipeline} {bytes : ByteArray} (a : 
       (a.image.gate.denialOps a.saves).forBudget (c.quote ns args) (allowance steps cells frames) := by
   let p := a.image.gate
   let w := Scalar.values (arguments ns args steps cells frames calls)
-  have len := Nat.lt_of_le_of_lt valid a.first_lt
-  have top : ((p.gateEnv w) p.top).toNat = span ns := by
-    rw [p.gateEnv_top w c.readers_pos,
-      show p.lengths w = ns from p.lengths_arguments ns args steps cells frames calls len count]
+  have len := Nat.lt_of_le_of_lt valid.1 a.first_lt
+  have gate := a.accepts_iff ns args steps cells frames calls len count
   obtain ⟨_,_,early,late,work,space⟩ := a.priced ns args steps cells frames calls valid count arity
   rw [Pipeline.admitted, ite_eq_left valid] at denied
   obtain ⟨stop,cost⟩ := denied_gate p w (c.quote ns args) (saves := a.image.saves)
-    ⟨by rw [top]; exact valid,rfl⟩ early late work space rfl denied
+    (gate.mpr valid) early late work space rfl denied
   refine stopped cost ?_
   rw [Pipeline.invokeMeter,a.decoded]
   conv =>

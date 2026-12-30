@@ -426,7 +426,7 @@ private def accumulate (share : Bool) : Pipeline → Nat → List Expr → Nat �
 private theorem accumulate_ok (p : Plan) {w slots share} (c : Pipeline) {xs vs base args fee}
     (inputs : Stable w slots (fun v => Inputs v xs vs ∧ Words v base args))
     (arity : vs.length = c.readers) (count : args.length = c.params)
-    (sized : c.Sized) (valid : span (vs.map BitVec.toNat) ≤ c.limit)
+    (sized : c.Sized) (valid : Within (vs.map BitVec.toNat) c.limit c.caps)
     (capacity : c.lanes.1 + c.lanes.2 < 2^32)
     (ok : accumulate share c slots xs base = some fee) :
     Builds w slots fee.saves fun v =>
@@ -449,8 +449,8 @@ private theorem accumulate_ok (p : Plan) {w slots share} (c : Pipeline) {xs vs b
     have readersEq : (vs.take cut).length = e.provider.readers.length := by
       rw [List.length_take,arity,readers,Nat.min_eq_left (Nat.le_add_right ..)]
     have room := Nat.lt_of_le_of_lt ((more e t).amounts_le args sized valid).2.2 capacity
-    have raw_le := e.provider.widthAt_le _ (span_le.mp (prefix_le (.more e t) valid))
-    have raw_fits : e.provider.width e.limit < 2^32 := by simp only [lanes] at capacity; omega
+    have raw_le := Caps.width_le e.provider (prefix_le sized valid)
+    have raw_fits : e.maxWidth < 2^32 := by simp only [lanes] at capacity; omega
     have enough : e.provider.params.length ≤ args.length := by rw [count,params]; omega
 
     simp only [amounts] at room ⊢
@@ -536,7 +536,7 @@ theorem prices_ok {c : Pipeline} {saves : List Expr} {x y : Expr} {share : Bool}
     (readers : p.readers = c.readers) (w : Env)
     {args : List Word} (count : args.length = c.params)
     (words : ∀ i < c.params, w (4 + c.readers + i) = args[i]?.getD 0)
-    (sized : c.Sized) (valid : span (p.lengths w) ≤ c.limit)
+    (sized : c.Sized) (valid : Within (p.lengths w) c.limit c.caps)
     (room : c.footprint < 2^32) :
     ∃ v, Saves.run w c.arity saves = some v ∧
     Price.Computes v x (c.quote (p.lengths w) args).steps ∧

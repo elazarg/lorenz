@@ -32,6 +32,12 @@ def readers : Pipeline → Nat
   | .last e => e.provider.readers.length
   | .more e t => e.provider.readers.length + (t.readers - 1)
 
+/-- Only external capacities cross the public boundary. Later stages
+obtain reader zero from their immediate predecessor. -/
+def caps : Pipeline → List Nat
+  | .last e => e.caps
+  | .more e t => e.caps ++ t.caps.drop 1
+
 def params : Pipeline → Nat
   | .last e => e.provider.params.length
   | .more e t => e.provider.params.length + t.params
@@ -43,11 +49,14 @@ theorem readers_pos (c : Pipeline) : 0 < c.readers := by
   | last e => exact e.positive
   | more e t => exact Nat.lt_of_lt_of_le e.positive (Nat.le_add_right ..)
 
-/-- The external stride never increases. Each helper may also need to
-scan a longer intermediate supplied by its predecessor. -/
+/-- A local limit covers both external readers and any larger private
+result. In a packed pipeline the first slot of the next stage is sized
+from this stage's width, independent of the remaining external caps. -/
 def Sized : Pipeline → Prop
   | .last _ => True
-  | .more e t => t.limit = max e.limit (e.provider.width e.limit) ∧ t.Sized
+  | .more e t => (t.limit = max e.limit e.maxWidth ∧
+      ((e.caps = [] ∧ t.caps = []) ∨
+       (e.caps.length = e.provider.readers.length ∧ t.caps.head? = some e.maxWidth))) ∧ t.Sized
 
 /-- Sum the pass costs. Reserve the largest live pair of scratch buffers. -/
 def amounts : Pipeline → List Nat → List Word → Nat × Scratch
@@ -64,15 +73,20 @@ def quote (c : Pipeline) (ns : List Nat) (args : List Word) : Budget :=
   ⟨a.1 + (2 * c.stages + 2), ns.sum + a.2.peak, 1⟩
 
 def admitted (c : Pipeline) (ns : List Nat) (args : List Word) (b : Budget) : Bool :=
-  if span ns ≤ c.limit then
+  if Within ns c.limit c.caps then
     let q := c.quote ns args
     decide (q.steps ≤ b.steps ∧ q.cells ≤ b.cells ∧ q.frames ≤ b.frames)
   else false
 
 theorem admitted_iff (c : Pipeline) (ns : List Nat) (args : List Word) (b : Budget) :
-    c.admitted ns args b = true ↔ span ns ≤ c.limit ∧ (c.quote ns args).steps ≤ b.steps ∧
+    c.admitted ns args b = true ↔ Within ns c.limit c.caps ∧ (c.quote ns args).steps ≤ b.steps ∧
       (c.quote ns args).cells ≤ b.cells ∧ (c.quote ns args).frames ≤ b.frames := by
-  by_cases h : span ns ≤ c.limit <;> simp [admitted,h]
+  unfold admitted
+  split
+  · rename_i h
+    rw [decide_eq_true_eq, and_iff_right h]
+  · rename_i h
+    exact iff_of_false (by decide) (fun v => h v.1)
 
 def offer : Pipeline → Stream.Readers → List Word → Option (List Word)
   | .last e, rs, args => e.offer rs args

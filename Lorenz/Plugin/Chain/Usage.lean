@@ -15,9 +15,14 @@ open Scalar
 variable (c : Chain)
 
 theorem admitted_iff (ns : List Nat) (b : Budget) :
-    c.admitted ns b = true ↔ span ns ≤ c.limit ∧ (c.quote ns).steps ≤ b.steps ∧
+    c.admitted ns b = true ↔ Within ns c.limit c.caps ∧ (c.quote ns).steps ≤ b.steps ∧
       (c.quote ns).cells ≤ b.cells ∧ (c.quote ns).frames ≤ b.frames := by
-  by_cases h : span ns ≤ c.limit <;> simp [admitted, h]
+  unfold admitted
+  split
+  · rename_i h
+    rw [decide_eq_true_eq, and_iff_right h]
+  · rename_i h
+    exact iff_of_false (by decide) (fun v => h v.1)
 
 variable (rs : Stream.Readers) (args : List Word) (b : Budget) (calls : Nat)
 

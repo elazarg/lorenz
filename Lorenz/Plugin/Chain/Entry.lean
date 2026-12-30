@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Publication
+import Lorenz.Plugin.Pipeline.Entry
 
 /-!
 # Two passes with one admission decision and one publication
@@ -14,7 +14,7 @@ open Scalar
 structure Chain where
   first : Entry
   last : Entry
-  extent : last.limit = max first.limit (first.provider.width first.limit)
+  extent : (Pipeline.more first (.last last)).Sized
   /-- This two-pass view prices the intermediate from reader lengths alone. -/
   plain : first.wordIndex = none
 
@@ -22,6 +22,8 @@ namespace Chain
 
 variable (c : Chain)
 
+abbrev pipeline : Pipeline := .more c.first (.last c.last)
+abbrev caps := c.pipeline.caps
 abbrev limit := c.first.limit
 abbrev cut := c.first.provider.readers.length
 abbrev splitAt := c.first.provider.params.length
@@ -40,7 +42,7 @@ def quote (ns : List Nat) : Budget :=
     ns.sum + middle + c.last.provider.widthAt right,1⟩
 
 def admitted (ns : List Nat) (b : Budget) : Bool :=
-  if span ns ≤ c.limit then
+  if Within ns c.limit c.caps then
     let q := c.quote ns
     decide (q.steps ≤ b.steps ∧ q.cells ≤ b.cells ∧ q.frames ≤ b.frames)
   else false

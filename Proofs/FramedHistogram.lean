@@ -31,10 +31,12 @@ theorem price (n : Nat) (args : List Word) : pipeline.quote [n] args = ⟨31*n +
     (widths n).1, (widths n).2]
   constructor <;> omega
 
+private theorem flat : pipeline.caps = [] := by kernel_rfl
+
 theorem admitted (n : Nat) (args : List Word) (b : Budget) :
     pipeline.admitted [n] args b = true ↔ Funded n b := by
   rw [Pipeline.admitted_iff, signature.2.1, price]
-  simp [Funded, span]
+  simp [Within, flat, Funded, span]
 
 private theorem decode (wire : List Word) :
     decoder.provider.run [wire] [] = Frames.decode wire := by
@@ -169,11 +171,7 @@ theorem reject_cost (wire : List Word) (steps cells frames calls : Word)
   have entered := deployed.certificate.gateMeter [wire] [] steps cells frames calls len
     readers.symm words.symm
   rw [show sizes [wire] = [wire.length] from rfl,(admitted _ [] _).mpr paid] at entered
-  have uniform : decoder.caps = [] := by
-    have h := deployed.certificate.stride
-    change pipeline.uniform = true at h
-    rw [signature.1, Pipeline.uniform, Bool.and_eq_true] at h
-    exact List.isEmpty_iff.mp h.1
+  have uniform : decoder.caps = [] := by kernel_rfl
   have size : span (sizes [wire]) ≤ decoder.limit := by
     change _ ≤ pipeline.limit
     rw [signature.2.1]

@@ -44,13 +44,18 @@ theorem price (fast once : Bool) (n p : Nat) (args : List Word) :
     (rates n).1,(rates n).2]
   constructor <;> omega
 
+private theorem flat (fast once : Bool) : (program fast once).caps = [] := by
+  rw [shape]
+  simp only [Pipeline.caps, encoder, List.drop_nil, List.append_nil]
+  exact (FramedPayout.verified fast once).uniform
+
 theorem admitted (fast once : Bool) (n p : Nat) (args : List Word) (b : Budget) :
     (program fast once).admitted [n,p] args b = true ↔ Funded n p b := by
   have size : (program fast once).limit = 512 := by
     rw [shape]
     exact (FramedPayout.signature fast once).1
   rw [Pipeline.admitted_iff,size,price]
-  simp [Funded,span,Nat.max_le,and_assoc]
+  simp [Within,flat,Funded,span,Nat.max_le,and_assoc]
 
 theorem offer (fast once : Bool) (wire policy : List Word) (control : Word)
     (small : wire.length ≤ 512) :
@@ -168,7 +173,7 @@ theorem watched (wire policy : List Word) (control : Word) :
     pipeline.watch deployed.plan [wire,policy] [control] = access wire policy control := by
   obtain ⟨src,_,_,_,dec,pay⟩ := signature
   obtain ⟨cut,params,readers,args,_⟩ := ports false false
-  obtain ⟨_,_,_,_,_,_,_,_,run⟩ := FramedPayout.signature false false
+  obtain ⟨_,_,_,_,_,_,_,_,_,run⟩ := FramedPayout.signature false false
   have enc (xs : List Word) :
       (encoder.provider.pass [xs] []).1.sink.high = (Frames.frame xs).length :=
     by rw [show encoder.provider = Frames.encoder.provider.accept (.lit 1) from rfl,
@@ -195,10 +200,11 @@ theorem execute (wire policy : List Word) (control steps cells frames calls : Wo
   obtain ⟨src,count,arity,limit,_⟩ := signature
   have gate := admitted false false wire.length policy.length [control] (allowance steps cells frames)
   have ran := outcome false false wire policy control (allowance steps cells frames) calls.toNat host
-  rw [← src] at gate ran
+  have uniform := flat false false
+  rw [← src] at gate ran uniform
   exact deployed.execute_pair (stride := 512)
     (funded := Funded wire.length policy.length (allowance steps cells frames))
-    wire policy [control] steps cells frames calls mem host n p count arity limit gate ran loaded
+    wire policy [control] steps cells frames calls mem host n p count arity limit uniform gate ran loaded
 
 /-- Exact attempted payload and reply-dependent status in the submitted
 module. A refusal still sends the same words and spends one credit. -/

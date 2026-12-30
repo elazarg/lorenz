@@ -47,7 +47,7 @@ structure Prepared (e : Entry) where
   arity : plan.arity = 4 + e.provider.readers.length + e.provider.params.length
   limit : plan.limit = e.limit
   caps : plan.caps = e.caps
-  shape : e.caps = [] ∨ e.caps.length = plan.readers ∧ span e.caps = e.limit
+  shape : e.caps = [] ∨ e.caps.length = plan.readers ∧ span e.caps ≤ e.limit
   limit_fits : e.limit < 2^32
   slots : (names e.provider).length + 4 ≤ plan.slots
   regs : plan.arity ≤ plan.slots ∧ plan.locals ≤ Wasm.maxLocals
@@ -81,7 +81,7 @@ private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Co
   let f := e.provider
   let keys := names f
   let ⟨valid⟩ ← requireProof ((f.readers.map lengthToken ++ f.params).Nodup) "duplicate parameter"
-  let ⟨shape⟩ ← requireProof (e.caps = [] ∨ e.caps.length = f.readers.length ∧ span e.caps = e.limit)
+  let ⟨shape⟩ ← requireProof (e.caps = [] ∨ e.caps.length = f.readers.length ∧ span e.caps ≤ e.limit)
     "invalid reader capacities"
   let ⟨fits⟩ ← requireProof (e.limit < 2^32) "input limit exceeds a 32-bit word"
   let scratch := Caps.base e.caps e.limit f.readers.length

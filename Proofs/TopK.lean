@@ -160,10 +160,12 @@ theorem price (n : Nat) :
 abbrev Funded (n : Nat) (b : Budget) : Prop :=
   n ≤ 4096 ∧ stepsFor n ≤ b.steps ∧ n + 2*min n 512 ≤ b.cells ∧ 1 ≤ b.frames
 
+private theorem flat : chain.caps = [] := by kernel_rfl
+
 theorem admitted (n : Nat) (b : Budget) :
     chain.admitted [n] b = true ↔ Funded n b := by
   rw [Chain.admitted_iff, signature.1, price]
-  simp [Funded, span]
+  simp [Within, flat, Funded, span]
 
 /-- The old flat reservation still buys admission at every supported size. -/
 theorem covered (n : Nat) (b : Budget) (valid : n ≤ 4096)

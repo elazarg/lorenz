@@ -25,10 +25,10 @@ def Code.temps : Code → Nat
 
 /-- A dense plan places the output after all reader slots. A routed
 pass has independent offsets for its first reader and its destination.
-Its other readers follow the fixed external stride. -/
+Its other readers follow the wrapper's external reservations. -/
 inductive Placement where
   | dense
-  | routed (origin prior stride dest : Nat)
+  | routed (origin prior stride dest : Nat) (caps : List Nat)
   deriving DecidableEq, Repr
 
 structure Plan where
@@ -56,13 +56,13 @@ def Plan.atSite (p : Plan) (place : Placement) (pages : Nat) : Plan :=
 def Plan.base (p : Plan) (r : Nat) :=
   match p.placement with
   | .dense => Caps.base p.caps p.limit r
-  | .routed origin prior stride _ =>
-    if r = 0 then origin else (prior + (r - 1)) * stride
+  | .routed origin prior stride _ caps =>
+    if r = 0 then origin else Caps.base caps stride (prior + (r - 1))
 
 def Plan.scratch (p : Plan) :=
   match p.placement with
   | .dense => Caps.base p.caps p.limit p.readers
-  | .routed _ _ _ dest => dest
+  | .routed _ _ _ dest _ => dest
 
 theorem Plan.reader_end (p : Plan) {r : Nat} (ok : r < p.readers)
     (dense : p.placement = .dense) (uniform : p.caps = []) :
@@ -76,11 +76,16 @@ def Plan.top (p : Plan) := if p.readers ≤ 1 then 0 else p.first + p.body.temps
 def Plan.locals (p : Plan) :=
   p.first + p.body.temps + (if p.readers ≤ 1 then 0 else 1)
 
+/-- Each function computes the local maximum for its own reader list.
+Only the entry point also tests the external capacities. -/
+def Plan.longestOps (p : Plan) :=
+  if p.readers ≤ 1 then 0 else 2 + 6 * (p.readers-1)
+
 /-- Each individual limit contributes a read, a literal, a comparison
 and an OR with the previous failure flag. All lengths are tested even
 when a prior one fails. -/
 def Plan.overhead (p : Plan) :=
-  (if p.readers ≤ 1 then 0 else 2 + 6 * (p.readers-1)) + 4 * p.caps.length
+  p.longestOps + 4 * p.caps.length
 
 def Plan.inputStack (p : Plan) : Nat := if p.caps = [] then 2 else 3
 

@@ -126,7 +126,7 @@ theorem execute_pair {stride : Nat} {funded : Prop} {expected : Outcome}
     (mem : Memory.Words) (host : List Word → Bool)
     (n : xs.length < 2^32) (p : ys.length < 2^32)
     (count : r.client.parsed.readers = 2) (arity : r.client.parsed.params = args.length)
-    (limit : r.client.parsed.limit = stride)
+    (limit : r.client.parsed.limit = stride) (uniform : r.client.parsed.caps = [])
     (gate : r.client.parsed.admitted [xs.length,ys.length] args (allowance steps cells frames) = true ↔ funded)
     (ran : r.client.parsed.run [xs,ys] args (allowance steps cells frames) calls.toNat host = expected)
     (loaded : funded → Memory.Contains mem 0 xs ∧ Memory.Contains mem stride ys) :
@@ -135,7 +135,7 @@ theorem execute_pair {stride : Nat} {funded : Prop} {expected : Outcome}
     (by simp [sizes,span]; omega) count.symm arity.symm (by
       intro yes
       obtain ⟨x,y⟩ := loaded (gate.mp yes)
-      exact Memory.staged_pair count limit rfl rfl x y)
+      exact Memory.staged_pair count limit rfl uniform x y)
   rw [ran] at proof
   exact ⟨congrArg Prod.fst proof.1,proof⟩
 

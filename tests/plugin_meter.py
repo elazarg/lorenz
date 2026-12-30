@@ -58,7 +58,7 @@ def _instruction(line):
     raise ValueError(f"unsupported plugin instruction {line}")
 
 
-def _input_caps(code, readers, locals_, chain):
+def _input_caps(code, readers, locals_):
     """Recover each capacity in words and the first instruction after the guard."""
     if readers == 1 and not any(op in ("i32.load", "i32.store", "call") for op, _ in code):
         return [0], False, 0  # no instruction can access linear memory
@@ -87,7 +87,7 @@ def _input_caps(code, readers, locals_, chain):
 
     limit = bound(top)
     caps = [limit] * readers
-    shaped = not chain and pc < len(code) and code[pc][0] == "local.get"
+    shaped = pc < len(code) and code[pc][0] == "local.get"
     if shaped:
         for i in range(readers):
             caps[i] = bound(0 if i == 0 else 4+i)
@@ -335,7 +335,7 @@ def _chain_cuts(gate, helpers, readers, prices):
     return tuple(cuts)
 
 
-def _buffers(helpers, low, stride, final, end):
+def _buffers(helpers, low, gap, final, end):
     """Recover the alternating output regions, in bytes, from emitted offsets."""
     if not helpers:
         return ((low, end),)
@@ -355,7 +355,7 @@ def _buffers(helpers, low, stride, final, end):
             raise ValueError("inconsistent intermediate offsets")
         # An unused upper region has no address in the listing.
         high = next(iter(bases), end)
-    if high % 4 or not low + stride <= high <= end:
+    if high % 4 or not low + gap <= high <= end:
         raise ValueError("invalid chain scratch offset")
     return ((low, high), (high, end))
 
@@ -421,7 +421,7 @@ class Module:
             raise ValueError("too few parameters for reader lengths and grants")
         if self.readers > 1 and gate.locals == self.arity:
             raise ValueError("missing local for reader maximum")
-        self.caps, self.shaped, prices = _input_caps(self.code, self.readers, gate.locals, self.chain)
+        self.caps, self.shaped, prices = _input_caps(self.code, self.readers, gate.locals)
         self.input_limit = max(self.caps)
         self.offsets = list(accumulate((4*n for n in self.caps), initial=0))
         low = self.offsets.pop()
@@ -436,7 +436,24 @@ class Module:
                 raise ValueError("unexpected helper call")
             self.cuts = (self.readers,)
         self.cut = self.cuts[0]
-        self.buffers = _buffers(funcs[1:], low, 4*self.input_limit, self.scratch, end)
+        # A scalar reserves at least one input stride below the upper
+        # buffer. With explicit capacities every odd pass may emit nothing.
+        gap = 0 if self.shaped else 4*self.input_limit
+        self.buffers = _buffers(funcs[1:], low, gap, self.scratch, end)
+        if self.shaped and self.chain:
+            start = 0
+            for i, (fn, stop) in enumerate(zip(funcs[1:], self.cuts)):
+                base = self.buffers[i % 2][0]
+                # Include the destination for guarded pending updates.
+                allowed = {base, *self.offsets[start:stop]}
+                if i:
+                    allowed.add(self.buffers[(i-1) % 2][0])
+                for op, offset in fn.code:
+                    if op == "i32.load" and offset not in allowed:
+                        raise ValueError("invalid pipeline input offset")
+                    if op == "i32.store" and offset != base:
+                        raise ValueError("invalid pipeline scratch offset")
+                start = stop
 
     def run(self, words, args, accept=True, *, limit=None, reads=None, writes=None, pending=False):
         """Use one flat vector or N vectors. Supply the raw guest arguments

@@ -8,7 +8,8 @@ import Lorenz.Plugin.Pipeline.Mono
 An admitted request enters with exact reader lengths. At each call both
 the published width and the linked body's emission bound cover the first
 reader of the next call. Subsequent readers retain their exact lengths.
-The deployment ceiling retains only the preceding width and the stride.
+The deployment ceiling uses the stage's fixed capacities or the
+preceding width and the external stride.
 -/
 namespace Lorenz.Plugin.Pipeline
 open Wasm (Cost Env Word)
@@ -114,26 +115,29 @@ end Lowered
 
 /-- The head may be shorter than quoted. The quote itself fits the
 previous pass's deployment width, or the stride at the first call. -/
-private structure Inputs (limit stride : Nat) (prior : Option Nat)
+private structure Inputs (limit stride : Nat) (caps : List Nat) (prior : Option Nat)
     (xs : List Word) (rs : Readers) (n : Nat) : Prop where
   size : xs.length ≤ n
-  valid : span (n :: sizes rs) ≤ limit
+  valid : Within (n :: sizes rs) limit caps
   head : n ≤ prior.getD stride
   tail : span (sizes rs) ≤ stride
 
 namespace Inputs
 
-variable {limit stride : Nat} {prior : Option Nat} {xs : List Word} {rs : Readers} {n : Nat}
+variable {limit stride : Nat} {caps : List Nat} {prior : Option Nat}
+  {xs : List Word} {rs : Readers} {n : Nat}
 
-private theorem take (h : Inputs limit stride prior xs rs n) (k : Nat) :
-    Inputs limit stride prior xs (rs.take k) n := by
-  have sub : span (sizes (rs.take k)) ≤ span (sizes rs) := by
-    rw [sizes,List.map_take]
-    exact span_le.mpr fun _ hi => span_le.mp (Nat.le_refl _) _ (List.mem_of_mem_take hi)
-  obtain ⟨head,tail⟩ := Nat.max_le.mp h.valid
-  exact ⟨h.size,Nat.max_le.mpr ⟨head,Nat.le_trans sub tail⟩,h.head,Nat.le_trans sub h.tail⟩
+private theorem take {e : Entry} {t : Pipeline}
+    (h : Inputs e.limit stride (more e t).caps prior xs rs n)
+    (sized : (more e t).Sized) {k : Nat} (cut : e.provider.readers.length = k + 1) :
+    Inputs e.limit stride e.caps prior xs (rs.take k) n := by
+  have valid := prefix_le sized h.valid
+  rw [cut,List.take_succ_cons,sizes,← List.map_take] at valid
+  refine ⟨h.size,valid,h.head,?_⟩
+  rw [sizes,List.map_take]
+  exact span_le.mpr fun _ hi => span_le.mp h.tail _ (List.mem_of_mem_take hi)
 
-private theorem lengths (h : Inputs limit stride prior xs rs n) (i : Nat) :
+private theorem lengths (h : Inputs limit stride caps prior xs rs n) (i : Nat) :
     (Stream.readAt (xs :: rs) i).length ≤ (n :: sizes rs)[i]?.getD 0 := by
   cases i with
   | zero => exact h.size
@@ -141,30 +145,42 @@ private theorem lengths (h : Inputs limit stride prior xs rs n) (i : Nat) :
     simp only [Stream.readAt,sizes,List.getElem?_cons_succ,List.getElem?_map]
     cases rs[i]? <;> exact Nat.le_refl _
 
-private theorem actual (h : Inputs limit stride prior xs rs n) :
-    span (sizes (xs :: rs)) ≤ limit :=
-  Nat.max_le.mpr ⟨Nat.le_trans h.size (Nat.max_le.mp h.valid).1,(Nat.max_le.mp h.valid).2⟩
+private theorem actual (h : Inputs limit stride caps prior xs rs n) :
+    Within (sizes (xs :: rs)) limit caps := by
+  obtain ⟨head,tail⟩ := Nat.max_le.mp h.valid.1
+  refine ⟨Nat.max_le.mpr ⟨Nat.le_trans h.size head,tail⟩,?_⟩
+  by_cases empty : caps = []
+  · rw [empty]; rfl
+  obtain ⟨len,bound⟩ := (Caps.allows_iff empty).mp h.valid.2
+  refine (Caps.allows_iff empty).mpr ⟨len,fun i => ?_⟩
+  cases i with
+  | zero => exact Nat.le_trans h.size (bound 0)
+  | succ i => exact bound (i+1)
 
-private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code)
+private theorem spent (h : Inputs limit stride caps prior xs rs n) (p : Code)
     (args : List Word) (steps cells frames calls : Word) {count : Nat}
     (known : (xs :: rs).length = count) :
     (p.spent (xs :: rs) (initial (xs :: rs) args steps cells frames calls)).Le
-      (bodyCeiling p limit stride prior (some (n :: sizes rs)) count) := by
-  have base := p.spent_le_inputCeiling (xs :: rs) args steps cells frames calls (Nat.le_of_eq known.symm) h.actual
+      (bodyCeiling p limit stride prior (some (n :: sizes rs)) count caps) := by
+  have base := p.spent_le_inputCeiling (xs :: rs) args steps cells frames calls
+    (Nat.le_of_eq known.symm) h.actual.1
   apply p.spent_le_withInputs _ _ _ _ _ _ _ (Nat.le_of_eq known.symm) h.lengths
-  cases prior with
-  | none => exact base
-  | some width =>
-    apply p.spent_le_withInputs _ _ _ _ _ _ base (Nat.le_of_eq known.symm)
-    intro i
-    cases i with
-    | zero => exact Nat.le_trans h.size h.head
-    | succ i => exact Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) h.tail
+  split
+  · cases prior with
+    | none => exact base
+    | some width =>
+      apply p.spent_le_withInputs _ _ _ _ _ _ base (Nat.le_of_eq known.symm)
+      intro i
+      cases i with
+      | zero => exact Nat.le_trans h.size h.head
+      | succ i => exact Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) h.tail
+  · exact p.spent_le_withInputs _ _ _ _ _ _ base (Nat.le_of_eq known.symm)
+      fun i => Nat.le_trans (h.lengths i) (Caps.get_le h.valid i)
 
 /-- The retained prefix fits both scratch estimates, even when a
 checkpoint discarded earlier writes. The structural estimate uses
 the same upper bounds on reader lengths as the instruction meter. -/
-private theorem retained (h : Inputs limit stride prior xs rs n) (e : Entry) (args priced : List Word)
+private theorem retained (h : Inputs limit stride caps prior xs rs n) (e : Entry) (args priced : List Word)
     (high : (e.provider.pass (xs :: rs) args).1.sink.high ≤ e.handoffWidth (sizes (xs :: rs)) priced) :
     (e.provider.run (xs :: rs) args).1.length ≤ requestWidth e (n :: sizes rs) priced := by
   dsimp only [Stream.Func.run,Stream.Frame.output]
@@ -176,16 +192,16 @@ private theorem retained (h : Inputs limit stride prior xs rs n) (e : Entry) (ar
     rw [show (e.provider.start (xs :: rs) args).sink.high = 0 from rfl, Nat.zero_add] at peak
     exact peak
 
-private theorem next {e : Entry} {t : Pipeline} (h : Inputs e.limit stride prior xs rs n)
+private theorem next {e : Entry} {t : Pipeline} (h : Inputs e.limit stride (more e t).caps prior xs rs n)
     (sized : (more e t).Sized) {k : Nat} (cut : e.provider.readers.length = k + 1)
     (args priced : List Word) (agree : priced = [] ∨ priced = args) :
-    Inputs t.limit stride (some (e.provider.width e.limit))
+    Inputs t.limit stride t.caps (some e.maxWidth)
       (e.provider.run (xs :: rs.take k) (args.take e.provider.params.length)).1 (rs.drop k)
       (requestWidth e (n :: sizes (rs.take k)) priced) := by
-  have width : requestWidth e (n :: sizes (rs.take k)) priced ≤ e.provider.width e.limit :=
+  have width : requestWidth e (n :: sizes (rs.take k)) priced ≤ e.maxWidth :=
     Nat.le_trans (Nat.min_le_left ..) (Nat.le_trans (e.handoffWidth_le _ _)
-      (e.provider.widthAt_le _ (span_le.mp (h.take k).valid)))
-  refine ⟨(h.take k).retained e _ _ ?_,?_,width,?_⟩
+      (Caps.width_le _ (h.take sized cut).valid))
+  refine ⟨(h.take sized cut).retained e _ _ ?_,?_,width,?_⟩
   · rcases agree with rfl | rfl
     · rw [e.handoffWidth_empty]
       exact (e.pass_priced _ _).2
@@ -200,9 +216,9 @@ end Inputs
 private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : Slots)
     (b : Buffers) (prior : Option Nat) (steps cells frames calls : Word)
     (xs : List Word) (rs : Readers) (args : List Word) (n : Nat)
-    (sized : c.Sized) (stride : c.uniform = true)
+    (sized : c.Sized)
     (count : (xs :: rs).length = c.readers) (arity : args.length = c.params)
-    (fit : Inputs c.limit g.limit prior xs rs n)
+    (fit : Inputs c.limit g.limit c.caps prior xs rs n)
     (priced : List Word) (agree : priced = [] ∨ priced = args) :
     ((d.route g s b).tally steps cells frames calls (xs :: rs) args).Le
       (d.ceiling g s b prior (some (n :: sizes rs)) priced) := by
@@ -232,17 +248,16 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
       List.take_succ_cons,List.drop_succ_cons,
       show (sizes rs).take k = sizes (rs.take k) from List.map_take.symm,
       show (sizes rs).drop k = sizes (rs.drop k) from List.map_drop.symm]
-    refine forward_mono _ ((fit.take k).spent a.plan.body _ _ _ _ _ (countIn.trans cut)) ?_
+    refine forward_mono _ ((fit.take sized cut).spent a.plan.body _ _ _ _ _ (countIn.trans cut)) ?_
     split
     · exact rest.ret_le ..
-    simp only [uniform,Bool.and_eq_true,List.isEmpty_iff] at stride
     obtain ⟨r,ran,out,_⟩ := a.pass _ _ steps cells frames calls countIn arityIn
-      ⟨(fit.take k).actual,by rw [stride.1]; rfl⟩
+      (fit.take sized cut).actual
     have result : (atCall a s b g.pages).plan.body.eval (xs :: rs.take k)
         (initial (xs :: rs.take k) (args.take e.provider.params.length) steps cells frames calls)
         = some r := ran
     simp only [Code.meter_eval,result,Option.getD_some,out]
-    apply ih _ _ _ _ _ _ _ sized.2 stride.2 (countOut _) arityOut (fit.next sized cut args priced agree) _
+    apply ih _ _ _ _ _ _ _ sized.2 (countOut _) arityOut (fit.next sized cut args priced agree) _
     rcases agree with eq | eq <;> simp [eq]
 
 namespace Prepared
@@ -274,9 +289,9 @@ theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : W
       rw [List.length_nil] at count
       omega
     | cons xs rs =>
-      obtain ⟨head,tail⟩ := Nat.max_le.mp valid
+      obtain ⟨head,tail⟩ := Nat.max_le.mp valid.1
       exact a.code.tally_le a.gate (Slots.start a.gate) c.buffers none steps cells frames calls
-        xs rs args xs.length a.sized a.stride count arity ⟨Nat.le_refl _,valid,head,tail⟩ priced agree
+        xs rs args xs.length a.sized count arity ⟨Nat.le_refl _,valid,head,tail⟩ priced agree
   · rename_i deny
     rw [ite_eq_right deny] at gate
     exact gate.trans (append_mono (.refl _) (a.code.ret_le ..))

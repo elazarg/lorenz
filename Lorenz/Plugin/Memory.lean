@@ -46,14 +46,19 @@ private theorem size_at (rs : Stream.Readers) (r : Nat) :
 
 /-- A dense layout places every initialized prefix below scratch, even
 when adjacent readers have different or zero capacities. -/
+theorem dense_end {rs : Stream.Readers} (dense : p.placement = .dense)
+    (count : rs.length = p.readers) (size : Within (sizes rs) p.limit p.caps)
+    {r : Nat} (valid : r < p.readers) :
+    p.base r + (Stream.readAt rs r).length ≤ p.scratch := by
+  simpa only [Plan.base,Plan.scratch,dense,sizes_length,count,size_at] using
+    Caps.end_le size (i := r) (by rwa [sizes_length,count])
+
 theorem Separate.of_dense {rs : Stream.Readers} {width : Nat}
     (dense : p.placement = .dense) (count : rs.length = p.readers)
     (size : Within (sizes rs) p.limit p.caps)
     (room : p.scratch + width ≤ p.pages * 16384) : Separate p rs width := by
   intro r valid
-  have below : p.base r + (Stream.readAt rs r).length ≤ p.scratch := by
-    simpa only [Plan.base,Plan.scratch,dense,sizes_length,count,size_at] using
-      Caps.end_le size (i := r) (by rwa [sizes_length,count])
+  have below := dense_end dense count size valid
   exact ⟨Nat.le_trans below (Nat.le_trans (Nat.le_add_right ..) room),.inl below⟩
 
 theorem Agrees.input {rs : Stream.Readers} (ok : Agrees p before s m)
@@ -1178,27 +1183,30 @@ private theorem site_sound {e : Entry} (c : Prepared e) {reserve : Nat}
   simp only [start,initial_env]
   rfl
 
-/-- Pipeline helpers use the reservation for a uniform upper bound. -/
+/-- At any routed site the provider's bound at the initialized lengths
+fits the reservation computed from its own reader capacities. -/
 theorem routed_sound {e : Entry} (c : Prepared e)
     (place : Placement) (pages : Nat)
     (address : (c.plan.atSite place pages).scratch < 2^30)
-    (space : pages ≤ 65536 ∧ (c.plan.atSite place pages).scratch + e.provider.width e.limit ≤ pages * 16384)
+    (space : pages ≤ 65536 ∧ (c.plan.atSite place pages).scratch + e.maxWidth ≤ pages * 16384)
     (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) {r : State}
     (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
-    (arity : args.length = e.provider.params.length) (funded : span (sizes rs) ≤ e.limit)
+    (arity : args.length = e.provider.params.length) (size : Within (sizes rs) e.limit e.caps)
     (loaded : Staged (c.plan.atSite place pages) mem rs)
-    (layout : Separate (c.plan.atSite place pages) rs (e.provider.width e.limit))
+    (layout : Separate (c.plan.atSite place pages) rs e.maxWidth)
     (logical : c.plan.body.eval rs (initial rs args steps cells frames calls) = some r)
-    (width : r.sink.high ≤ e.provider.width (span (sizes rs))) :
+    (buffer : r.sink = (e.provider.pass rs args).1.sink) :
     let before := start rs args steps cells frames calls mem
     ∃ out, run (c.plan.atSite place pages) before = some out ∧ Result (c.plan.atSite place pages) before (sizes rs) r out
       (c.plan.body.spent rs (initial rs args steps cells frames calls)) ∧
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
       slice out.mem ((BitVec.ofNat 32 (4 * (c.plan.atSite place pages).scratch)).toNat / 4) (out.env c.plan.slots).toNat =
-        r.output.reverse :=
-  site_sound c place pages address space rs args steps cells frames calls mem len count arity
-    loaded layout logical (Nat.le_trans width (e.provider.width_mono funded))
+        r.output.reverse := by
+  refine site_sound c place pages address space rs args steps cells frames calls mem len count arity
+    loaded layout logical ?_
+  rw [buffer]
+  exact Nat.le_trans (e.pass_priced rs args).2 (Caps.width_le e.provider size)
 
 /-- Under independent capacities the output reservation can be smaller
 than the uniform maximum. The source pass supplies its bound at the
@@ -1218,9 +1226,7 @@ theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args 
         r.output.reverse := by
   have layout := Separate.of_dense c.dense (count.trans c.readers.symm)
     (by rwa [c.limit,c.caps]) c.memory.2.2
-  refine site_sound c c.plan.placement c.plan.pages c.address c.memory.2
-    rs args steps cells frames calls mem len count arity loaded layout logical ?_
-  rw [buffer]
-  exact Nat.le_trans (e.pass_priced rs args).2 (Caps.width_le e.provider funded)
+  exact routed_sound c c.plan.placement c.plan.pages c.address c.memory.2
+    rs args steps cells frames calls mem len count arity funded loaded layout logical buffer
 
 end Lorenz.Plugin.Memory

@@ -47,8 +47,8 @@ private def menu {e} (b : Buffers) (prior : Nat) (head : Option Nat)
   let ids := xs.map fun a => xs.findIdx (same a)
   let scores := ids.eraseDups.filterMap fun i => do
     let .ok a ← xs[i]? | none
-    let p := a.plan.atSite (.routed b.origin prior b.stride b.dest) a.plan.pages
-    let cost := bodyCeiling p.body p.limit b.stride head none
+    let p := a.plan.atSite (.routed b.origin prior b.stride b.dest b.caps) a.plan.pages
+    let cost := bodyCeiling p.body p.limit b.stride head none p.readers p.caps
     let bytes := (Emit.runBody p (Emit.prelude p)).size
     return (i,⟨cost,p.locals,p.pages,bytes⟩)
   ⟨ids,scores⟩
@@ -68,7 +68,7 @@ private def factor (specialize : Bool) (b : Buffers) (prior : Nat) (head : Optio
   | .more e t =>
     let xs := variants specialize false e
     let next := prior + (e.provider.readers.length - 1)
-    let rest := factor specialize b.next next (some (e.provider.width e.limit)) t
+    let rest := factor specialize b.next next (some e.maxWidth) t
     ⟨menu b prior head xs :: rest.menus, fun ids => do
       return .more (← lookupVariant xs ids) (← rest.build ids.tail)⟩
 

@@ -83,15 +83,16 @@ structure Verified {src code bound} (r : Chain.Replay src code bound) : Prop whe
   count : r.client.parsed.readers = 2
   arity : r.client.parsed.params = 1
   limit : r.client.parsed.limit = 512
+  uniform : r.client.parsed.caps = []
   quote : ∀ n p, r.client.parsed.quote [n,p] =
     ⟨21*n*n + 10*n*p + 45*n + 40, n+p+n+n, 1⟩
   offer : ∀ wire policy control, wire.length ≤ 512 →
     r.client.parsed.offer [wire,policy] [control] = result wire policy control
 
 theorem verified (fast once : Bool) : Verified (deployed fast once) := by
-  obtain ⟨size,cut,params,last,work,room,clock,out,run⟩ := signature fast once
+  obtain ⟨size,cut,params,last,work,room,clock,out,flat,run⟩ := signature fast once
   have pay := Payout.verified once
-  refine ⟨?_,?_,size,?_,?_⟩
+  refine ⟨?_,?_,size,flat,?_,?_⟩
   · change (chain fast once).readers = 2
     rw [Chain.readers,cut,last,pay.count]
   · change (chain fast once).params = 1
@@ -135,7 +136,7 @@ include d
 theorem admitted (n p : Nat) (b : Budget) :
     r.client.parsed.admitted [n,p] b = true ↔ Funded n p b := by
   rw [Chain.admitted_iff, d.limit, d.quote]
-  simp [Funded, span, Nat.max_le, and_assoc]
+  simp [Within, d.uniform, Funded, span, Nat.max_le, and_assoc]
 
 theorem outcome (wire policy : List Word) (control : Word) (b : Budget)
     (calls : Nat) (host : List Word → Bool) :
@@ -165,7 +166,7 @@ theorem execute (wire policy : List Word) (control steps cells frames calls : Wo
     go {} = expected ∧ go (r.client.parsed.watch r.plan [wire,policy] [control]) = expected ∧
       fee.Le cap ∧ cap.Le bound.toCost := by
   exact (r.execute_pair wire policy [control] steps cells frames calls mem host n p
-    d.count d.arity d.limit (d.admitted ..) (d.outcome ..) loaded).metered
+    d.count d.arity d.limit d.uniform (d.admitted ..) (d.outcome ..) loaded).metered
 
 theorem invoke (wire policy : List Word) (control steps cells frames calls : Word)
     (mem : Memory.Words) (host : List Word → Bool)

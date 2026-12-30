@@ -27,6 +27,10 @@ structure Entry where
   of each reader in signature order. -/
   caps : List Nat := []
 
+/-- The local reservation includes any private input handed to this pass. -/
+abbrev Entry.maxWidth (e : Entry) := Caps.maxWidth e.provider e.caps e.limit
+abbrev Entry.maxCost (e : Entry) := Caps.maxCost e.provider e.caps e.limit
+
 /-- The argument position is part of a client's admission contract. -/
 def Entry.wordIndex (e : Entry) : Option Nat := e.handoff.map Subtype.val
 

@@ -147,6 +147,7 @@ theorem signature (fast once : Bool) :
     c.first.provider.stepRates = none ∧ c.first.provider.widthRates = none ∧
     c.first.provider.work.bill = .add (.mul (.lit 8) .size) (.lit 7) ∧
     c.first.provider.output.bill = .size ∧
+    c.caps = [] ∧
     c.first.provider.run = (if fast then Frames.fast.provider.run else Frames.decoder.provider.run) := by
   dsimp only
   simp only [← Prod.mk.injEq]

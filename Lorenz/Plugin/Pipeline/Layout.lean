@@ -18,13 +18,14 @@ structure Buffers where
   origin : Nat
   dest : Nat
   spare : Nat
+  caps : List Nat
 
-def Buffers.next (b : Buffers) : Buffers := ⟨b.stride,b.dest,b.spare,b.dest⟩
+def Buffers.next (b : Buffers) : Buffers := ⟨b.stride,b.dest,b.spare,b.dest,b.caps⟩
 
 def Buffers.place (b : Buffers) (s : Slots) : Placement :=
-  .routed b.origin s.prior b.stride b.dest
+  .routed b.origin s.prior b.stride b.dest b.caps
 
-def buffers (c : Pipeline) : Buffers := ⟨c.limit,0,c.intermediate,c.second⟩
+def buffers (c : Pipeline) : Buffers := ⟨c.limit,0,c.intermediate,c.second,c.caps⟩
 
 inductive Lowered : Pipeline → Type where
   | last {e} (a : Plugin.Prepared e) : Lowered (.last e)
@@ -38,12 +39,6 @@ def Lowered.route {c} (g : Plan) (s : Slots) (b : Buffers) : Lowered c → Route
   | .more a rest => .more (atCall a s b g.pages)
       (rest.route g (s.next g.arity a.plan) b.next)
 
-/-- Routed passes currently share one stride. A helper specialized to
-smaller per-reader limits needs those limits tested by its wrapper. -/
-def uniform : Pipeline → Bool
-  | .last e => e.caps.isEmpty
-  | .more e t => e.caps.isEmpty && t.uniform
-
 /-- The resource checks separate the logical source bill from the
 address limits of the selected physical layout. -/
 structure Prepared (c : Pipeline) where
@@ -55,7 +50,6 @@ structure Prepared (c : Pipeline) where
   fees : c.prices share = some ⟨saves.all,steps,cells⟩
   early : saves.late = [] ∨ readsBelow (c.arity + saves.early.length) steps = true
   sized : c.Sized
-  stride : c.uniform = true
   clock : c.work < 2^32
   address : c.second < 2^30
   memory : c.pages ≤ 65536 ∧ c.footprint ≤ c.pages * 16384
@@ -65,7 +59,7 @@ namespace Prepared
 variable {c : Pipeline} (a : Prepared c)
 
 def gate : Plan :=
-  ⟨c.readers,c.arity,c.arity+a.saves.all.length,0,c.limit,c.pages,a.steps,a.cells,.skip,.dense,[]⟩
+  ⟨c.readers,c.arity,c.arity+a.saves.all.length,0,c.limit,c.pages,a.steps,a.cells,.skip,.dense,c.caps⟩
 
 def image : Image :=
   ⟨a.gate,a.saves,a.code.route a.gate (Slots.start a.gate) c.buffers⟩
@@ -77,9 +71,8 @@ theorem room : c.footprint < 2^32 := by
 
 include a in
 theorem first_lt : c.limit < 2^32 := by
-  have h := a.address
-  unfold second at h
-  omega
+  cases a.code with
+  | last h | more h _ => exact h.limit_fits
 
 end Prepared
 end Lorenz.Plugin.Pipeline

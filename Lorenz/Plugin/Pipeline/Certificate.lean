@@ -51,7 +51,6 @@ def schedules (c : Pipeline) (baseline : Bool) : List (Pricing c) :=
 
 def prepareWith {c : Pipeline} (pr : Pricing c) (code : Lowered c) :
     Except String (Prepared c) := do
-  let ⟨stride⟩ ← need (c.uniform = true) "pipeline helpers require a common reader limit"
   let ⟨sized⟩ ← need c.Sized "inconsistent intermediate reader limit"
   let ⟨_⟩ ← need (c.arity + 2 ≤ Wasm.maxLocals) "too many combined plugin parameters"
   let ⟨clock⟩ ← need (c.work < 2^32) "combined step budget exceeds a 32-bit word"
@@ -65,7 +64,7 @@ def prepareWith {c : Pipeline} (pr : Pricing c) (code : Lowered c) :
       "too many combined plugin price locals"
     let ⟨batches,eq,ready⟩ := schedule pr.delay c.arity saves time
     return ⟨code,batches,time,cells,pr.share,by rw [eq]; exact pr.ran.trans fees,ready,
-      sized,stride,clock,address,space,by rw [eq]; exact limit⟩
+      sized,clock,address,space,by rw [eq]; exact limit⟩
 
 def prepare {c : Pipeline} (code : Lowered c) : Except String (Prepared c) :=
   let first := pricing c false

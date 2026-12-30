@@ -152,23 +152,46 @@ private def narrow (f : Stream.Func) :
     return some ⟨i,h⟩
   throw s!"cannot prove '{f.name}' scratch width <= arg({i}) for every input"
 
-/-- A scalar gives every reader the same limit. In a tuple each capacity
-belongs to one reader position, including positions of capacity zero. -/
-private def capacities (readers : List String) : Parser (Nat × List Nat) := do
+def stageLimit := 64
+
+private def arityError (n : Nat) := s!"expected {n} reader capacities after 'upto'"
+
+/-- Recover names only on a malformed tuple, before the later headers
+have been parsed. Use the same header parser for aliases and omit each
+private handoff. Never use this lookahead to validate a program. -/
+private def capacityError (lib : Modules.Library) (readers : List String)
+    (index : Option Nat := none) : Parser α := do
+  let mut rest ← get
+  let mut names := readers.reverse
+  for _ in [:stageLimit - 1] do
+    let _ :: tail := rest.dropWhile (· != "then") | break
+    let .ok ((f,labels),after) := (header lib).run tail | break
+    let external := (if labels.isEmpty then f.readers else labels).tail
+    names := external.reverse ++ names
+    rest := after
+  if let some reader := index.bind (names.reverse[·]?) then
+    throw s!"expected a 32-bit input word count for reader '{reader}'"
+  throw (arityError names.length)
+
+/-- A tuple includes the external readers of later stages. Check its
+arity once all headers have been read. An empty list always denotes
+a scalar limit, so an explicit tuple must contain at least one word. -/
+private def capacities (lib : Modules.Library) (readers : List String) : Parser (Nat × List Nat) := do
   unless ← accept "(" do
     let some bound := Scalar.word? (← pop) | throw "expected a 32-bit input word count"
     return (bound.toNat, [])
-  let arity := s!"expected {readers.length} reader capacities after 'upto'"
   let mut caps := []
-  for reader in readers do
-    if !caps.isEmpty then
-      unless ← accept "," do throw arity
-    if (← get).head? == some ")" then throw arity
+  for _ in (← get) do
+    if (← get).head? == some ")" then return ← capacityError lib readers
     let some bound := Scalar.word? (← pop)
-      | throw s!"expected a 32-bit input word count for reader '{reader}'"
+      | return ← capacityError lib readers (some caps.length)
     caps := bound.toNat :: caps
-  unless ← accept ")" do throw arity
-  return (span caps, caps.reverse)
+    if ← accept ")" then return (span caps, caps.reverse)
+    unless ← accept "," do return ← capacityError lib readers
+  capacityError lib readers
+
+def checkArity (caps : List Nat) (readers : Nat) : Parser Unit := do
+  unless caps.isEmpty || caps.length == readers do throw (arityError readers)
 
 /-- The stage's limit comes from the client, independently of its prices. -/
 def stage (f : Stream.Func) (readers : List String) (limit : Nat) (caps : List Nat := []) :
@@ -184,7 +207,7 @@ private def source (lib : Modules.Library) (next : Entry → Parser α) : Parser
   expect "plugin"
   let (f,readers) ← header lib
   expect "upto"
-  let (limit,caps) ← capacities (if readers.isEmpty then f.readers else readers)
+  let (limit,caps) ← capacities lib (if readers.isEmpty then f.readers else readers)
   let first ← stage f readers limit caps
   let client ← next first.val
   expect "publish"
@@ -205,6 +228,7 @@ end Syntax
 def parse (root : Modules.Project) : Except String Entry :=
   Syntax.read root fun e => do
     if (← get).head? == some "then" then throw "expected a single stream plugin, found a chain"
+    Syntax.checkArity e.caps e.provider.readers.length
     return e
 
 /-- Check the entry itself after rebuilding its import graph. The

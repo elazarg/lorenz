@@ -31,20 +31,17 @@ structure Passed (e : Entry) (p : Plan) (rs : Stream.Readers) (args : List Word)
 theorem pass {e : Entry} (a : Plugin.Prepared e) (place : Placement) (pages : Nat)
     (address : (a.plan.atSite place pages).scratch < 2^30)
     (space : pages ≤ 65536 ∧
-      (a.plan.atSite place pages).scratch + e.provider.width e.limit ≤ pages * 16384)
+      (a.plan.atSite place pages).scratch + e.maxWidth ≤ pages * 16384)
     (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word) (mem : Words)
     (count : rs.length = e.provider.readers.length)
-    (arity : args.length = e.provider.params.length) (size : span (sizes rs) ≤ e.limit)
-    (uniform : e.caps = [])
+    (arity : args.length = e.provider.params.length) (size : Within (sizes rs) e.limit e.caps)
     (loaded : Memory.Staged (a.plan.atSite place pages) mem rs)
-    (layout : Memory.Separate (a.plan.atSite place pages) rs (e.provider.width e.limit)) :
+    (layout : Memory.Separate (a.plan.atSite place pages) rs e.maxWidth) :
     ∃ r out, Passed e (a.plan.atSite place pages) rs args steps cells frames calls mem r out := by
-  have limit := a.limit_fits
-  obtain ⟨r,src,words,status,buffer,width⟩ := a.pass rs args steps cells frames calls count arity
-    ⟨size,by rw [uniform]; rfl⟩
+  obtain ⟨r,src,words,status,buffer,_⟩ := a.pass rs args steps cells frames calls count arity size
   obtain ⟨out,_,ok,flag,quota,payload⟩ := Memory.routed_sound a place pages address space
-    rs args steps cells frames calls mem (Nat.lt_of_le_of_lt size limit) count arity
-    size loaded layout src width
+    rs args steps cells frames calls mem (Nat.lt_of_le_of_lt size.1 a.limit_fits) count arity
+    size loaded layout src buffer
   refine ⟨r,out,src,words,status,?_,?_,?_,flag.trans status,quota,
     fun i h => ok.untouched i (.inl h),?_⟩
   · rw [← buffer]
