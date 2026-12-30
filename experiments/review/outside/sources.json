@@ -1,0 +1,50 @@
+{
+  "zlib/adler32.c": {
+    "url": "https://raw.githubusercontent.com/madler/zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/adler32.c",
+    "sha256": "9cd1443a24ff2a3053961695bd432035c58347386a420d3388232376ebabe211"
+  },
+  "zlib/crc32.c": {
+    "url": "https://raw.githubusercontent.com/madler/zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/crc32.c",
+    "sha256": "8fd16f0a7714d51c89c2eb37eb98ec15e8a4dc57ba343e7b7398b19144039fda"
+  },
+  "zlib/zlib.h": {
+    "url": "https://raw.githubusercontent.com/madler/zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zlib.h",
+    "sha256": "8a5579af72ea4f427ff00a4150f0ccb3fc5c1e4379f726e101133b1ab9fc600c"
+  },
+  "zlib/zutil.h": {
+    "url": "https://raw.githubusercontent.com/madler/zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zutil.h",
+    "sha256": "dddb2dc7a1dc339ecf2c8e089b366f08bb731c0839c7110240d17ce731bb4fea"
+  },
+  "zlib/zconf.h": {
+    "url": "https://raw.githubusercontent.com/madler/zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/zconf.h",
+    "sha256": "f5134250a67d57459234b63858f0d9d3ef8dcc48e9e1028d3f4fdcf6eae677ae"
+  },
+  "zlib/crc32.h": {
+    "url": "https://raw.githubusercontent.com/madler/zlib/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf/crc32.h",
+    "sha256": "9a2223575183ac2ee8a247f20bf3ac066e8bd0140369556bdbdffc777435749e"
+  },
+  "utf8/utf8.h": {
+    "url": "https://raw.githubusercontent.com/sheredom/utf8.h/7b5bb1c6da23e990769c81c55d90a7ee6a42cedc/utf8.h",
+    "sha256": "dbc4d308376feff819d0931a316598f90029306300d3042d9fe90315ba8081d5"
+  },
+  "pico/picohttpparser.c": {
+    "url": "https://raw.githubusercontent.com/h2o/picohttpparser/dd573d8fa9264c646a400e96ce9f07dea6f156e4/picohttpparser.c",
+    "sha256": "8aacb701e60a3a5c600f51845d9554463773eafed88f9c4f47472ed5dac6a942"
+  },
+  "pico/picohttpparser.h": {
+    "url": "https://raw.githubusercontent.com/h2o/picohttpparser/dd573d8fa9264c646a400e96ce9f07dea6f156e4/picohttpparser.h",
+    "sha256": "1fc9074dd12418b2b91e55ef3a8279bccf8d3577b790dea6f2f908ab2a157f1c"
+  },
+  "jsmn/jsmn.h": {
+    "url": "https://raw.githubusercontent.com/zserge/jsmn/fdcef3ebf886fa210d14956d3c068a653e76a24e/jsmn.h",
+    "sha256": "1ed6154dedf009212a08a397e9c4ed50a0ce31d5a8301bb294e137ae3188c13b"
+  },
+  "lz4/lz4.c": {
+    "url": "https://raw.githubusercontent.com/lz4/lz4/ebb370ca83af193212df4dcbadcc5d87bc0de2f0/lib/lz4.c",
+    "sha256": "9396f7de527bc8435de9c7569fb7998e56545a84b4f3c2d808c0235c01774539"
+  },
+  "lz4/lz4.h": {
+    "url": "https://raw.githubusercontent.com/lz4/lz4/ebb370ca83af193212df4dcbadcc5d87bc0de2f0/lib/lz4.h",
+    "sha256": "26b82efc53d1570f3b54eef02e9c4764c1ad374ff03cac04e2ced5ea4d4c552f"
+  }
+}
