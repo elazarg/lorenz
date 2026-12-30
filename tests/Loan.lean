@@ -18,6 +18,15 @@ example : Compare.verify searchWork (.add .size (.lit 14)) 4 = false := by decid
 example : searchWork.fits (.add .size (.lit 14)) = true := by decide +kernel
 example : searchWork.fits (.add .size (.lit 13)) = false := by decide +kernel
 example : (Bound.mul .depth .size).fits (.mul .size .size) = true := by decide +kernel
+-- A counted scan has one fewer possible zero test at saturation.
+-- Either envelope may win. Neither may drop a visit at the boundary.
+private def visits : Bound :=
+  .add (.mul (.lit 9) (.capped 7)) (.mul (.lit 2) (.capped 6))
+
+example : visits.fits (.mul (.lit 11) .size) = true := by decide +kernel
+example : visits.fits (.mul (.lit 10) .size) = false := by decide +kernel
+example : visits.fits (.lit 75) = true := by decide +kernel
+example : visits.fits (.lit 74) = false := by decide +kernel
 example : (Bound.mul .depth (.lit 0)).growth = .zero := by decide +kernel
 example : (Bound.join (.mul .depth .depth) (.mul .size .depth)).growth =
     .term 1 1 := by decide +kernel

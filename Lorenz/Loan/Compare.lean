@@ -264,6 +264,32 @@ theorem aligned_sound {x y : Bound} (h : aligned x y = true) (n : Nat) :
     · exact Nat.max_le.mpr ⟨Nat.le_trans (p h.1) (Nat.le_max_right ..),
         Nat.le_trans (q h.2) (Nat.le_max_left ..)⟩
 
+/-- For a linear or polynomial offer, a capped length may be cheaper
+to bound by the input length than by the cap. Try this second envelope
+only if the comparison using the finite tail has failed. -/
+private def byLength : Bound → Bound
+  | .capped _ => .size
+  | .add a b => .add (byLength a) (byLength b)
+  | .mul a b => .mul (byLength a) (byLength b)
+  | .join a b => .join (byLength a) (byLength b)
+  | a => a
+
+private theorem le_byLength (a : Bound) (n : Nat) :
+    a.eval n ≤ (byLength a).eval n := by
+  induction a with
+  | lit | size | depth => exact Nat.le_refl _
+  | capped => exact Nat.min_le_left ..
+  | add _ _ h k => exact Nat.add_le_add h k
+  | mul _ _ h k => exact Nat.mul_le_mul h k
+  | join _ _ h k =>
+    exact Nat.max_le.mpr ⟨Nat.le_trans h (Nat.le_max_left ..),
+      Nat.le_trans k (Nat.le_max_right ..)⟩
+
+private def usesCap : Bound → Bool
+  | .capped _ => true
+  | .mul a b | .add a b | .join a b => usesCap a || usesCap b
+  | _ => false
+
 end Compare
 
 def Bound.fits (a b : Bound) : Bool :=
@@ -271,17 +297,19 @@ def Bound.fits (a b : Bound) : Bool :=
     (!decide (b.growth < a.growth) &&
       ([0,1,2,4,8].any (Compare.verify a b) ||
         ((Compare.usesDepth a || Compare.usesDepth b) &&
-          [0,1,2,3].any (Compare.verifyCoupled a b))))
+          [0,1,2,3].any (Compare.verifyCoupled a b)) ||
+        (Compare.usesCap a && Compare.verify (Compare.byLength a) b 0)))
 
 theorem Bound.fits_sound {a b : Bound} (h : a.fits b = true) (n : Nat) :
     a.eval n ≤ b.eval n := by
   simp only [fits, Bool.or_eq_true, Bool.and_eq_true] at h
-  rcases h with same | ⟨_,checked | ⟨_,coupled⟩⟩
+  rcases h with same | ⟨_,(checked | ⟨_,coupled⟩) | ⟨_,expanded⟩⟩
   · exact Compare.aligned_sound same n
   · obtain ⟨_, _, ok⟩ := List.any_eq_true.mp checked
     exact Compare.verify_sound ok n
   · obtain ⟨_, _, ok⟩ := List.any_eq_true.mp coupled
     exact Compare.verifyCoupled_sound ok n
+  · exact Nat.le_trans (Compare.le_byLength a n) (Compare.verify_sound expanded n)
 
 /-- Early rejection by growth loses no possible all-length comparison. -/
 theorem Bound.growth_refutes {a b : Bound} (h : b.growth < a.growth) :
