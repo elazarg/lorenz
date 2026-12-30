@@ -759,8 +759,7 @@ private def target (op path : String) (args : List String) (limits : Limits) :
   | some (key,limit), _ =>
     if !swap.changes.isEmpty then return .error "--replace requires a plugin target"
     withSource path (fun _ => .error "--owner requires a procedure library") fun root => do
-      let entry ← Owner.target root key limit
-      Plugin.Command.targetEntry (.inl entry) req limits bytes extra
+      Owner.withTarget root key limit fun a => Plugin.Command.owner a req limits bytes extra
   | none,none => withProvider path swap compile fun root =>
     if root.tail.head? == some "plugin" then Plugin.Command.target root req limits bytes extra else
     match Named.parsePool root with

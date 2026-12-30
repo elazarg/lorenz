@@ -258,7 +258,7 @@ def check(tmp):
     # Reuse the same name and signature, but alter the allocation policy.
     invoke("certify", LOG / "buffered.lorlib", tmp / "direct-appendSamples.wasm",
            "--owner", "appendSamples", "--upto", LIMIT, reject=True)
-    for name in ("insort_right", "frame"):
+    for name in ("sortWords", "frame"):
         error = invoke("target", DRIVER / "cases.lorlib", "--owner", name, "--upto", LIMIT,
                        reject=True)
         expect("unsupported", error)

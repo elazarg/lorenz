@@ -1,7 +1,7 @@
 # Return a live owner on fresh input
 
 [Automatic compilation](../../../docs/Owners.md) now handles `preallocate`,
-`appendPair` and both log providers. Use this evaluator as an independent
+`appendPair`, `insort_right`, `encodeFrom` and both log providers. Use this evaluator as an independent
 source reference. The frame experiment below also covers a stream
 transformation and a retry.
 

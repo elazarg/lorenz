@@ -2,7 +2,7 @@ import Lorenz.Owner.Plan
 import Lorenz.Owner.Quantity
 
 /-!
-# Symbolic owners retain the original prefix
+# Symbolic owners before and after a measured scan
 
 Each path through an append-only procedure leaves the caller's dense
 input intact. A run records its count and its repeated word. The
@@ -35,25 +35,37 @@ theorem Runs.size_eval (n : Quantity) (rs : Runs) (v : Env) :
       eval rs v ++ List.replicate (w.eval v) (BitVec.ofNat 32 (x.eval v)) := by
   simp [eval]
 
+/-- A scan replaces the initialized words and preserves their length.
+A selected path must separately justify the replacement and its charge. -/
+structure Rewrite where
+  apply : List Word → List Word
+  size : ∀ ws, (apply ws).length = ws.length
+
+def Rewrite.keep : Rewrite := ⟨id,fun _ => rfl⟩
+
 inductive Symbol where
   | atom (x : Quantity)
   | words (runs : Runs)
+  | changed (tail : List Word)
   | pair (x y : Symbol)
   | inl (x : Symbol)
   | inr (x : Symbol)
 
 namespace Symbol
 
-def eval (xs : List Word) (v : Env) : Symbol → Fact.Tree
+def eval (xs : List Word) (v : Env) (a : Symbol) (μ : Rewrite := .keep) : Fact.Tree :=
+  match a with
   | .atom x => .atom (x.eval v)
   | .words rs => .words (xs ++ Runs.eval rs v)
-  | .pair a b => .pair (eval xs v a) (eval xs v b)
-  | .inl x => .inl (eval xs v x)
-  | .inr x => .inr (eval xs v x)
+  | .changed tail => .words (μ.apply (xs ++ tail))
+  | .pair a b => .pair (eval xs v a μ) (eval xs v b μ)
+  | .inl x => .inl (eval xs v x μ)
+  | .inr x => .inr (eval xs v x μ)
 
 def amount (n : Quantity) : Symbol → Quantity
   | .atom x => x
   | .words rs => Runs.size n rs
+  | .changed tail => n.add (.lit tail.length)
   | _ => .lit 0
 
 def first : Symbol → Symbol
@@ -64,18 +76,18 @@ def second : Symbol → Symbol
   | .pair _ b => b
   | _ => .atom (.lit 0)
 
-variable {xs : List Word} {v : Env} {n : Quantity}
+variable {xs : List Word} {v : Env} {n : Quantity} {μ : Rewrite}
 
 theorem amount_eval (len : n.eval v = xs.length) (a : Symbol) :
-    (a.amount n).eval v = (a.eval xs v).get [] := by
-  cases a <;> simp [amount,eval,Fact.Tree.get,Runs.size_eval,len]
+    (a.amount n).eval v = (a.eval xs v μ).get [] := by
+  cases a <;> simp [amount,eval,Fact.Tree.get,Runs.size_eval,len,μ.size]
 
 private theorem first_get (a : Symbol) :
-    (a.first.eval xs v).get [] = (a.eval xs v).get [.fst] := by
+    (a.first.eval xs v μ).get [] = (a.eval xs v μ).get [.fst] := by
   cases a <;> rfl
 
 private theorem second_get (a : Symbol) :
-    (a.second.eval xs v).get [] = (a.eval xs v).get [.snd] := by
+    (a.second.eval xs v μ).get [] = (a.eval xs v μ).get [.snd] := by
   cases a <;> rfl
 
 abbrev Names := String → Quantity
@@ -106,14 +118,14 @@ theorem values_put (m : Names) (k : String) (x : Quantity) (v : Env) :
   split <;> rfl
 
 theorem names_eval (len : n.eval v = xs.length) (fs : List (String × Static.Kind)) (a : Symbol) :
-    values (names n fs a) v = Plan.env fs (a.eval xs v) := by
+    values (names n fs a) v = Plan.env fs (a.eval xs v μ) := by
   induction fs generalizing a with
   | nil => funext j; simp [values,names,Plan.env]
   | cons f fs ih =>
     rcases f with ⟨k,t⟩
     cases a with
     | pair a b =>
-      cases t <;> simp only [names,values_put,ih,amount_eval len,first_get,second_get,
+      cases t <;> simp only [names,values_put,ih,amount_eval (μ := μ) len,first_get,second_get,
         eval, Plan.env]
     | _ => funext j; simp [values,names,Plan.env,eval]
 

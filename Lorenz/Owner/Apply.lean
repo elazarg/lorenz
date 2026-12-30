@@ -88,6 +88,28 @@ theorem loaded {keys : List String} {args : List Scalar.Word} (xs : List Scalar.
 
 def observeResult {β : Type} (j : Account β) (r : β × Usage) : Observation := (j.view r.1,r.2)
 
+theorem Witness.staged_result {α β : Type} {i : Account α} {j : Account β}
+    {code : Prog Op α β} (w : Witness i j code) (a : α) (n : Nat) (b : Budget)
+    (r : Observation) (h : w.plan.eval (i.view a) (b.cells - (n+1)) = some r) :
+    result b (stage n) r = (staged code n a b).map (observeResult j) := by
+  rw [w.sound] at h
+  cases hr : code.run sem a (b.cells - (n+1)) with
+  | mk out work =>
+    change some (j.view (code.run sem a (b.cells - (n+1))).1,
+      (code.run sem a (b.cells - (n+1))).2) = some r at h
+    rw [hr] at h
+    cases h
+    rw [staged_of_run _ _ _ _ hr]
+    simp only [result]
+    split <;> rfl
+
+theorem read_size (v : Env) {limit n : Nat} (bound : n ≤ limit) (fits : n < 2^32)
+    (read : v "len(input)" = BitVec.ofNat 32 n) : (size limit).eval v = n := by
+  change ((Quantity.read (.var "len(input)")).cap limit).eval _ = _
+  rw [Quantity.eval_cap,Quantity.eval_read]
+  change min (v "len(input)").toNat limit = _
+  rw [read,BitVec.toNat_ofNat,Nat.mod_eq_of_lt fits,Nat.min_eq_left bound]
+
 /-- The attempted payload, prior to any host decision, gives the complete
 observation and price of the original staged call. A missing offer is
 equivalent to a denied procedure grant. -/
@@ -103,29 +125,13 @@ theorem Witness.offer_staged {α β : Type} {i : Account α} {j : Account β}
       ((staged code xs.length a ⟨fuel.toNat,space.toNat,depth.toNat⟩).map (observeResult j)) := by
   let v := register keys xs fuel space depth args
   obtain ⟨money,read,data⟩ := loaded xs fuel space depth unique arity
-  have len : (size limit).eval v = xs.length := by
-    change ((Quantity.read (.var "len(input)")).cap limit).eval _ = _
-    rw [Quantity.eval_cap,Quantity.eval_read]
-    change min (register keys xs fuel space depth args "len(input)").toNat limit = _
-    rw [read,BitVec.toNat_ofNat,Nat.mod_eq_of_lt fits,Nat.min_eq_left limit_ok]
+  have len := read_size v limit_ok fits read
   obtain ⟨r,step,obs⟩ := Plan.compile_ok len w.plan (initial keys) generated
   have model : (initial keys).eval xs v = i.view a := data.trans packed.symm
-  rw [model,w.sound] at step
+  rw [model] at step
   dsimp only [v] at step obs
   rw [money] at step obs
-  let b : Budget := ⟨fuel.toNat,space.toNat,depth.toNat⟩
-  cases hr : code.run sem a (b.cells - (xs.length+1)) with
-  | mk out work =>
-    change some (j.view (code.run sem a (b.cells - (xs.length+1))).1,
-      (code.run sem a (b.cells - (xs.length+1))).2) = some r at step
-    rw [hr] at step
-    cases step
-    rw [Script.offer,staged_of_run _ _ _ _ hr]
-    change Reports xs (script.eval (register keys xs fuel space depth args))
-      ((if ((stage xs.length).seq work).Fits b then some (out,(stage xs.length).seq work)
-        else none).map (observeResult j))
-    change Reports xs _ (if ((stage xs.length).seq work).Fits b then
-      some (j.view out,(stage xs.length).seq work) else none) at obs
-    split <;> rename_i h <;> simpa [h,observeResult] using obs
+  rw [Script.offer,← w.staged_result a xs.length _ r step]
+  exact obs
 
 end Lorenz.Owner

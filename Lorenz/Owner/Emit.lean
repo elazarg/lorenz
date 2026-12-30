@@ -178,26 +178,29 @@ private theorem runs_run (rs : Readers) (s : List (Expr × Expr)) (k : Nat) (env
     rw [ih t active next tailFresh,out]
     simp [g,output_write]
 
-private theorem correct (rs : Readers) (p : Script) (f : Frame)
-    (live : f.stopped = false) (empty : f.output = []) :
+/-- The script appends a successful reply to any existing output.
+Failure clears the validity flag, leaving earlier output unpublished. -/
+theorem append (rs : Readers) (p : Script) (f : Frame)
+    (live : f.stopped = false) :
     let t := exec rs p.body f
-    (t.output.reverse,t.env "$result") = answer (p.eval f.env) := by
+    let reply := answer (p.eval f.env)
+    (t.output.reverse,t.env "$result") = (f.output.reverse ++ reply.1,reply.2) := by
   induction p generalizing f with
   | deny =>
     change ((f.write "$result" 0).output.reverse,(f.write "$result" 0).env "$result") = _
-    simp [output_write,Frame.env_write,empty,eval,answer]
+    simp [output_write,Frame.env_write,eval,answer]
   | bind key e next ih =>
     let g := f.write key (e.eval f.env)
     have vars : g.env = put f.env key (e.eval f.env) :=
       funext (fun x => f.env_write key x _)
     simp only [body,exec_seq,Block.exits,Bool.false_and,Bool.false_eq_true,ite_false,exec_step,
       Act.apply,eval]
-    exact (ih g live empty).trans (by rw [vars])
+    exact (ih g live).trans (by rw [vars]; rfl)
   | branch test yes no l r =>
     simp only [body,exec_if,eval]
     split
-    · exact l f live empty
-    · exact r f live empty
+    · exact l f live
+    · exact r f live
   | reply h suffix =>
     let g := exec rs (header h) f
     let t := exec rs (runs (longest suffix) suffix) g
@@ -208,14 +211,14 @@ private theorem correct (rs : Readers) (p : Script) (f : Frame)
       Bool.false_eq_true,ite_false,exec_step,Act.apply,Frame.env_write,output_write,ite_true]
     change (t.output.reverse,(1 : Word)) = _
     rw [words]
-    simp [g,out,empty,eval,answer]
+    simp [g,out,eval,answer]
 
 /-- The generated stream never emits a partial reply. A rejected
 operation leaves both an empty output and a zero validity flag. -/
 theorem run (p : Script) (params : List String) (maxInput : Nat) (xs args : List Word) :
     (p.entry params maxInput).provider.run [xs] args =
       answer (p.eval (Frame.start ["input"] params [xs] args).env) :=
-  correct [xs] p (Frame.start ["input"] params [xs] args) rfl rfl
+  append [xs] p (Frame.start ["input"] params [xs] args) rfl
 
 theorem offer (p : Script) (params : List String) (maxInput : Nat) (xs args : List Word) :
     (p.entry params maxInput).offer [xs] args =

@@ -10,9 +10,9 @@ function current(handle) {
   return state
 }
 
-// A fresh handle has a dense prefix. A returned handle holds that same
-// snapshot plus the reported suffix, which may itself be empty.
-function handle(prefix, capacity, suffix = null) {
+// A fresh handle has a dense prefix. A return can either replace the
+// prefix or retain it and add a suffix. Both require explicit restaging.
+function handle(prefix, offer = null) {
   const owner = Object.freeze({
     get length() {
       const {prefix, suffix} = current(this)
@@ -28,12 +28,15 @@ function handle(prefix, capacity, suffix = null) {
     compact() {
       const {prefix, suffix} = current(this)
       const words = suffix?.length ? Object.freeze(prefix.concat(suffix)) : prefix
-      const next = handle(words, words.length)
+      const next = handle(words)
       owners.delete(this)
       return next
     }
   })
-  owners.set(owner, {prefix, capacity, suffix, busy: false})
+  owners.set(owner, {
+    prefix, capacity: offer?.capacity ?? prefix.length, suffix: offer?.suffix,
+    fresh: offer === null, busy: false
+  })
   return owner
 }
 
@@ -47,20 +50,22 @@ export function dense(values) {
     throw TypeError('expected an array of words')
   }
   const words = Object.freeze(Array.from(values, u32))
-  return handle(words, words.length)
+  return handle(words)
 }
 
-// Owner.Report encodes the peak and refund for each logical resource.
-// Only an initialized suffix crosses the boundary, including on a right return.
-function decode(packet, length) {
-  const [code, capacity, s, sr, c, cr, f, fr, ...suffix] = packet
-  if (packet.length < 8 || code > 2 || capacity < length + suffix.length) {
+// The same eight report words precede an appended suffix or follow a
+// complete rewritten array. The certificate determines the layout.
+function decode(packet, length, rewrite) {
+  const [code, capacity, s, sr, c, cr, f, fr] = rewrite ? packet.slice(-8) : packet
+  const words = rewrite ? packet.slice(0, -8) : packet.slice(8)
+  const initialized = rewrite ? words.length : length + words.length
+  if (packet.length < 8 || code > 2 || capacity < initialized) {
     throw Error('invalid owner report')
   }
   const gate = (peak, refund) => Object.freeze({peak, refund})
   const usage = Object.freeze({steps: gate(s, sr), cells: gate(c, cr), frames: gate(f, fr)})
   const tag = ['array', 'left', 'right'][code]
-  return Object.freeze({tag, capacity, usage, suffix: Object.freeze(suffix)})
+  return Object.freeze({tag, capacity, usage, [rewrite ? 'data' : 'suffix']: Object.freeze(words)})
 }
 
 // Certify once for a fixed input length. The logical request is
@@ -70,24 +75,24 @@ export function loadOwner(bytes, source, {name, upto, length}) {
   const flags = ['--owner', name, '--upto', String(u32(upto))]
   const execute = loadCertified(bytes, source, [length], flags)
   const {quote} = execute
-  if (!Object.hasOwn(quote, 'ownerABI') || quote.ownerABI !== 'append-v1' ||
-      !Number.isInteger(quote.wordCount) || quote.wordCount < 3) {
-    throw Error('expected a certified append-v1 owner procedure')
+  if (!Object.hasOwn(quote, 'ownerABI') || !['append-v1', 'rewrite-v1'].includes(quote.ownerABI)) {
+    throw Error('expected a certified owner procedure')
   }
+  const rewrite = quote.ownerABI === 'rewrite-v1'
   let active = false
   function run(input, request, outer = quote.source, publish = () => true) {
     if (active) throw Error('cannot reenter this plugin instance')
     const state = current(input)
-    if (state.suffix !== null) throw Error('compact the returned owner before staging it again')
+    if (!state.fresh) throw Error('compact the returned owner before staging it again')
     active = state.busy = true
     try {
       const args = [outer.steps, outer.cells, outer.frames, outer.calls, ...request]
       let offer = null
       const receipt = execute(state.prefix, args, packet => {
-        offer = decode(packet, state.prefix.length)
+        offer = decode(packet, state.prefix.length, rewrite)
         return publish(offer)
       })
-      const owner = receipt.status === 4 ? handle(state.prefix, offer.capacity, offer.suffix) : null
+      const owner = receipt.status === 4 ? handle(rewrite ? offer.data : state.prefix, offer) : null
       if (owner) owners.delete(input)
       return Object.freeze({...receipt, offer, owner})
     } finally {

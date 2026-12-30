@@ -395,8 +395,8 @@ function certify(binary, check, required) {
     throw Error('invalid or unrepresentable certified plugin quote')
   }
   if (Object.hasOwn(quote, 'ownerABI') &&
-      (quote.ownerABI !== 'append-v1' || !options.includes('--owner') ||
-       required.length !== 1 || quote.wordCount < 3)) {
+      (!['append-v1', 'rewrite-v1'].includes(quote.ownerABI) || !options.includes('--owner') ||
+       required.length !== 1 || !Number.isInteger(quote.wordCount) || quote.wordCount < 3)) {
     throw Error('invalid owner certificate')
   }
   Object.freeze(quote.lengths)
@@ -419,8 +419,8 @@ function prepare(bytes, check) {
 }
 
 function instantiate({ binary, required, quote }) {
-  // Only an owner certificate permits retaining the entire prefix in
-  // host memory. Ordinary plugins and unchecked bytes still get a copy.
+  // Append procedures only need the input length. Rewriting procedures
+  // need the initialized prefix on every admitted call.
   const keepPrefix = quote && Object.hasOwn(quote, 'ownerABI') && quote.ownerABI === 'append-v1'
   const module = new WebAssembly.Module(binary)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')

@@ -51,11 +51,17 @@ def request : Option Observation :=
   (staged p.invoke.code xs.length x b).map (observeResult (layout p.body.ys).measure)
 
 theorem offer (len : xs.length ≤ limit) (fits : xs.length < 2^32) :
-    Reports xs (a.entry.offer [xs] (fuel::space::depth::args))
-      (a.request xs args arity fuel space depth) := by
-  rw [entry,Script.improve_offer]
-  exact a.source.offer_staged a.generated a.unique xs len fits args arity _
-    (pack xs args arity _ a.layoutOk).property fuel space depth
+    (a.entry.offer [xs] (fuel::space::depth::args)).map (a.format.read xs) =
+      (a.request xs args arity fuel space depth).map some := by
+  unfold entry format
+  cases a.code with
+  | append s generated =>
+    rw [Lowering.entry,Script.improve_offer]
+    exact a.source.offer_staged generated a.unique xs len fits args arity _
+      (pack xs args arity _ a.layoutOk).property fuel space depth
+  | rewrite b safe generated =>
+    exact a.source.offer_transform generated a.unique safe xs len fits args arity _
+      (pack xs args arity _ a.layoutOk).property fuel space depth
 
 end Artifact
 end Lorenz.Owner

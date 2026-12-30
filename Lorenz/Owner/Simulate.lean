@@ -10,13 +10,13 @@ including refunds and truncation at zero.
 namespace Lorenz.Owner
 open Scalar
 
-variable {xs : List Word} {v : Env} {n : Quantity} (len : n.eval v = xs.length)
+variable {xs : List Word} {v : Env} {μ : Rewrite} {n : Quantity} (len : n.eval v = xs.length)
 include len
 
 private theorem reserve_ok (spare w : Quantity) (rs : Runs) (s : Space)
     (pack : Symbol → Symbol) (put : Fact.Tree → Fact.Tree)
-    (same : ∀ a, (pack a).eval xs v = put (a.eval xs v)) :
-    ((Paths.reserve n spare w rs s pack).pick v).map (Leaf.eval xs v) =
+    (same : ∀ a, (pack a).eval xs v μ = put (a.eval xs v μ)) :
+    ((Paths.reserve n spare w rs s pack).pick v xs μ).map (Leaf.eval xs v μ) =
       some (Plan.reserveAt (spare.eval v) (xs ++ Runs.eval rs v) (w.eval v) (s.eval v) put) := by
   simp only [Paths.reserve,Paths.pick_choose,Space.threshold_le,Plan.reserveAt,
     Quantity.eval_add,Quantity.eval_max,Runs.size_eval,len,List.length_append,Nat.two_mul]
@@ -25,8 +25,8 @@ private theorem reserve_ok (spare w : Quantity) (rs : Runs) (s : Space)
   · split <;> simp [Paths.pick,Leaf.eval,same,Symbol.eval,Runs.size_eval,len]
 
 private theorem push_ok (spare x : Quantity) (rs : Runs) (s : Space) :
-    ((Paths.push n spare x rs).pick v).map (Leaf.eval xs v) =
-      Plan.push.eval ((Symbol.pair (.pair (.atom spare) (.words rs)) (.atom x)).eval xs v)
+    ((Paths.push n spare x rs).pick v xs μ).map (Leaf.eval xs v μ) =
+      Plan.push.eval ((Symbol.pair (.pair (.atom spare) (.words rs)) (.atom x)).eval xs v μ)
         (s.eval v) := by
   simp only [Paths.push,Paths.pick_choose,Quantity.eval_lit,Symbol.eval,Plan.eval]
   by_cases h : 1 ≤ spare.eval v
@@ -36,8 +36,8 @@ private theorem push_ok (spare x : Quantity) (rs : Runs) (s : Space) :
 
 set_option maxHeartbeats 1800000 in
 theorem Plan.paths_ok (p : Plan) (a : Symbol) (s : Space) {r : Leaf}
-    (ok : (p.paths n a s).pick v = some r) :
-    p.eval (a.eval xs v) (s.eval v) = some (r.eval xs v) := by
+    (ok : (p.paths n a s).pick v xs μ = some r) :
+    p.eval (a.eval xs v μ) (s.eval v) = some (r.eval xs v μ) := by
   induction p, a, s using Plan.paths.induct n generalizing r with
   | case3 p q a s ihq ihp =>
     simp only [paths,Paths.pick_follow,Option.bind_eq_some_iff,Paths.pick,Option.some.injEq] at ok
@@ -68,11 +68,11 @@ theorem Plan.paths_ok (p : Plan) (a : Symbol) (s : Space) {r : Leaf}
   | case20 fs e a s z h =>
     simp only [paths,h,Paths.pick,Option.some.injEq] at ok
     subst r
-    simp only [Plan.eval,Symbol.substitute_ok len fs a e h,Leaf.eval,Symbol.eval,scalar_eval,
+    simp only [Plan.eval,Symbol.substitute_ok (μ := μ) len fs a e h,Leaf.eval,Symbol.eval,scalar_eval,
       Charges.eval_tick,Quantity.eval_lit]
   | case21 fs e a s h => simp [paths,h,Paths.pick] at ok
   | case24 k spare rs s =>
-    have eq := reserve_ok len spare (.lit k) rs s id id (fun _ => rfl)
+    have eq := reserve_ok (μ := μ) len spare (.lit k) rs s id id (fun _ => rfl)
     rw [paths] at ok
     rw [ok] at eq
     exact eq.symm
@@ -81,8 +81,8 @@ theorem Plan.paths_ok (p : Plan) (a : Symbol) (s : Space) {r : Leaf}
     simp only [Symbol.eval,Plan.eval]
     by_cases paid : w.eval v ≤ k
     · erw [ite_eq_left paid] at ok
-      have eq := reserve_ok len spare (w.cap k) rs s (fun a => .pair a t)
-        (fun a => .pair a (t.eval xs v)) (fun _ => rfl)
+      have eq := reserve_ok (μ := μ) len spare (w.cap k) rs s (fun a => .pair a t)
+        (fun a => .pair a (t.eval xs v μ)) (fun _ => rfl)
       rw [ok,Quantity.eval_cap,Nat.min_eq_left paid] at eq
       rw [ite_eq_left paid]
       exact eq.symm
@@ -94,11 +94,35 @@ theorem Plan.paths_ok (p : Plan) (a : Symbol) (s : Space) {r : Leaf}
     cases ok
     simp [Symbol.eval,Plan.eval,Leaf.eval]
   | case28 spare rs x s =>
-    have eq := push_ok len spare x rs s
+    have eq := push_ok (μ := μ) len spare x rs s
     rw [paths] at ok
     rw [ok] at eq
     exact eq.symm
-  | case29 => simp only [paths, *, Paths.pick,reduceCtorEq] at ok
+  | case29 spare rs s safe =>
+    simp only [paths,safe,ite_true,Paths.pick,Option.some.injEq] at ok
+    subst r
+    have read : BitVec.ofNat 32 (spare.eval v) = spare.emit.eval v := by
+      rw [← Quantity.emit_ok safe v,BitVec.ofNat_toNat]
+      rfl
+    simp only [Plan.eval,Symbol.eval,Leaf.eval,read,Quantity.eval_read,Charges.eval_zero]
+  | case30 | case31 => simp [paths, *, Paths.pick] at ok
+  | case32 f fs key args spare rs a s q h =>
+    simp only [paths, h, Paths.pick] at ok
+    split at ok
+    · rename_i paid
+      cases ok
+      simp only [Scan.prepare,Bind.bind,Option.bind_eq_some_iff,pure,Option.some.injEq] at h
+      obtain ⟨tail,ht,es,he,rfl⟩ := h
+      have hw := Symbol.arguments_ok _ v _ he
+      rw [Symbol.values_put,Symbol.names_eval (μ := μ) len, Quantity.eval_add,
+        Quantity.eval_lit,len,← List.length_append] at hw
+      obtain ⟨data,meter⟩ := paid
+      simp only [Scan.words] at data meter
+      simp only [Symbol.eval, Plan.eval, Runs.literals_ok _ _ v ht,hw,data,meter,Leaf.eval,
+        Charges.eval_seq,Charges.eval_invoke,Charges.eval_tick,Quantity.eval_lit]
+      rfl
+    · contradiction
+  | case33 => simp only [paths, *, Paths.pick,reduceCtorEq] at ok
   | _ => cases ok; rfl
 
 end Lorenz.Owner

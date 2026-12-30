@@ -1,4 +1,4 @@
-import Lorenz.Owner.Substitute
+import Lorenz.Owner.Scan
 import Lorenz.Owner.Charges
 
 /-!
@@ -16,19 +16,21 @@ structure Leaf where
   out : Symbol
   cost : Charges
 
-def Leaf.eval (xs : List Word) (v : Env) (a : Leaf) : Fact.Tree × Usage :=
-  (a.out.eval xs v, a.cost.eval v)
+def Leaf.eval (xs : List Word) (v : Env) (μ : Rewrite) (a : Leaf) : Fact.Tree × Usage :=
+  (a.out.eval xs v μ, a.cost.eval v)
 
 inductive Paths where
   | done (out : Symbol) (cost : Charges)
   | fork (x y : Quantity) (yes no : Paths)
+  | observe (q : Scan) (next : Paths)
   | unsupported
 
 namespace Paths
 
-def pick (v : Env) : Paths → Option Leaf
+def pick (v : Env) (xs : List Word) (μ : Rewrite) : Paths → Option Leaf
   | .done a u => some ⟨a,u⟩
-  | .fork x y yes no => if x.eval v ≤ y.eval v then pick v yes else pick v no
+  | .fork x y yes no => if x.eval v ≤ y.eval v then pick v xs μ yes else pick v xs μ no
+  | .observe q k => if q.Agrees xs v μ then pick v xs μ k else none
   | .unsupported => none
 
 /-- Eliminate choices known before deployment. -/
@@ -37,8 +39,8 @@ def choose : Quantity → Quantity → Paths → Paths → Paths
   | .lit 0, _, yes, _ => yes
   | x, y, yes, no => .fork x y yes no
 
-@[simp] theorem pick_choose (v : Env) (x y : Quantity) (yes no : Paths) :
-    (choose x y yes no).pick v = if x.eval v ≤ y.eval v then yes.pick v else no.pick v := by
+@[simp] theorem pick_choose (v : Env) (xs : List Word) (μ : Rewrite) (x y : Quantity) (yes no : Paths) :
+    (choose x y yes no).pick v xs μ = if x.eval v ≤ y.eval v then yes.pick v xs μ else no.pick v xs μ := by
   unfold choose
   split <;> simp [pick]
   split <;> rename_i h <;> simp [h]
@@ -46,13 +48,17 @@ def choose : Quantity → Quantity → Paths → Paths → Paths
 def follow (next : Symbol → Charges → Paths) : Paths → Paths
   | .done a u => next a u
   | .fork x y yes no => .fork x y (follow next yes) (follow next no)
+  | .observe q k => .observe q (follow next k)
   | .unsupported => .unsupported
 
-@[simp] theorem pick_follow (v : Env) (p : Paths) (k : Symbol → Charges → Paths) :
-    (follow k p).pick v =
-      (p.pick v).bind (fun a => (k a.out a.cost).pick v) := by
+@[simp] theorem pick_follow (v : Env) (xs : List Word) (μ : Rewrite) (p : Paths) (k : Symbol → Charges → Paths) :
+    (follow k p).pick v xs μ =
+      (p.pick v xs μ).bind (fun a => (k a.out a.cost).pick v xs μ) := by
   induction p with
   | done | unsupported => rfl
+  | observe q k ih =>
+    simp only [follow,pick,ih]
+    split <;> rfl
   | fork x y yes no ih jh =>
     simp only [follow,pick,ih,jh]
     split <;> rfl
@@ -129,6 +135,17 @@ def Plan.paths (n : Quantity) : Plan → Symbol → Space → Paths
     .done (.pair (.atom (spare.sub w)) (.words (rs ++ [(w,x)]))) .zero
   | .cancel, .pair (.atom w) buf, _ => .done buf ⟨⟨.lit 0,w⟩,.zero,.zero⟩
   | .push, .pair (.pair (.atom spare) (.words rs)) (.atom x), _ => .push n spare x rs
+  | .snapshot, .pair (.atom spare) (.words rs), _ =>
+    if spare.safe then
+      .done (.pair (.pair (.atom spare) (.words rs)) (.atom (.read spare.emit))) .zero
+    else .unsupported
+  | .scan f fs key args, .pair (.pair (.atom spare) (.words rs)) a, _ =>
+    match Scan.prepare n fs key args rs a f with
+    | none => .unsupported
+    | some q =>
+      let out := Symbol.pair (.atom (.lit 0)) (.pair (.pair (.atom spare) (.changed q.tail)) a)
+      let call := (Charges.tick q.steps).invoke
+      .observe q (.done out ((Charges.tick (.lit args.cost)).seq call))
   | _, _, _ => .unsupported
 
 end Lorenz.Owner

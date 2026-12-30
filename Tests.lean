@@ -55,7 +55,8 @@ def main : IO Unit := do
     IO.print result.stdout
     IO.eprint result.stderr
     unless result.exitCode == 0 do throw (IO.userError s!"{file} tests failed")
-  for file in ["embedded.py", "source.py", "contracts.py", "owners.py", "owner_compile.py", "owner_host.py", "library.py", "insert.py", "stack.py",
+  for file in ["embedded.py", "source.py", "contracts.py", "owners.py", "owner_compile.py", "owner_host.py",
+      "owner_transform.py", "owner_transform_host.py", "library.py", "insert.py", "stack.py",
       "extents.py", "drain.py", "duet.py", "named.py", "log.py", "pop.py", "graph.py",
       "profile.py", "quotas.py", "portable_outputs.py", "debits.py", "growth.py", "plugins.py",
       "plugin_csv.py", "plugin_records.py", "plugin_width.py", "plugin_readers.py", "plugin_lookup.py",

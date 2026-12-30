@@ -90,11 +90,59 @@ The default accepts.
 | 4 | Host accepted the offer | 1 | `reply.owner` |
 
 A throwing callback raises `PublicationError` with a charged `.receipt`.
-`reply.offer` contains a tag, suffix, capacity and usage when publication
-was attempted. Only acceptance moves the input handle. `read()` gives a
+`reply.offer` contains a tag, capacity, usage and either the appended
+suffix or the complete replacement when publication was attempted. Only acceptance moves the input handle. `read()` gives a
 copy. Use `reply.owner.compact()` to consume the result and make a new dense
 handle for another call. This discards spare capacity and the new call pays
 staging again. Independent arrays held by JavaScript remain independent.
+
+## Insert into a sorted array
+
+The [insertion procedure](../lib/insert.lorlib) has a different shape.
+It tries to reserve one word, appends the largest unsigned value, then
+visits the array from left to right carrying the value to insert. The
+new last word must participate in the scan.
+
+```sh
+src=experiments/review/owners/cases.lorlib
+"$LORENZ" compile "$src" "$dir/insert.wasm" --owner insort_right \
+  --upto 4096 --pages 1 --lengths 2
+node --input-type=module - "$dir" "$src" <<'JS'
+import {readFileSync} from 'node:fs'
+import {dense, loadOwner} from './tools/owner.mjs'
+
+const insert = loadOwner(readFileSync(process.argv[2] + '/insert.wasm'),
+  process.argv[3], {name: 'insort_right', upto: 4096, length: 2})
+for (const [xs, steps, cells] of [
+  [[1, 6], 44, 7], [[5, 6], 44, 7], [[5, 6], 50, 7], [[1, 6], 11, 6]
+]) {
+  const input = dense(xs)
+  const r = insert(input, [steps, cells, 2, 4])
+  console.log(r.status, r.offer?.tag ?? 'denied', (r.owner ?? input).read(), r.spent)
+}
+JS
+```
+
+| Input | Steps | Cells | Outcome | Credits spent |
+|---|---:|---:|---|---:|
+| `[1,6]` | 44 | 7 | left `[1,4,6]` | 1 |
+| `[5,6]` | 44 | 7 | Procedure denied, original retained | 0 |
+| `[5,6]` | 50 | 7 | left `[4,5,6]` | 1 |
+| `[1,6]` | 11 | 6 | right `[1,6]` | 1 |
+
+All four requests use the same binary and the same transport grant.
+Moving the carry past the first item costs six extra steps for `[5,6]`.
+The last request fails the reservation before entering the scan. With
+one more cell and the same 11 steps the reservation succeeds, then the
+procedure runs out of steps. The host never sees a partial publication.
+
+The [measured pass](../Lorenz/Loan/Measured/Source.lean) accounts for the
+branch actually taken at every item. Its [stream](../Lorenz/Loan/Measured/Stream.lean)
+writes transformed words and tallies steps in one traversal. The
+[bound](../Lorenz/Owner/Visit.lean) rules out counter wrap. The sorted
+input condition belongs to the algorithm's specification. Execution on
+other words still follows the exact source, so inserting 4 into `[6,1]`
+produces `[4,1,6]`.
 
 ## Inspect the wire
 
@@ -123,15 +171,31 @@ The [deployment theorem](../Lorenz/Owner/Deployment.lean) permits arbitrary
 initial guest memory. It establishes the result and cost bounds without
 assuming the input words were copied there.
 
+For `rewrite-v1` the certified host stages the initialized input on every
+admitted transport. The guest emits the **complete initialized result**
+followed by the same eight receipt words. The host exposes `offer.data`.
+A right return also carries the full array. Guest scratch can contain
+unpublished data if the logical grant fails. Denial at the transport
+gate precedes the input copy and every guest memory access.
+
+The distinction affects deployment. One 64 KiB page holds a maximum of
+8,188 input words for `encodeFrom`, an equally long output and the eight
+receipt words. `insort_right` needs room for one more output word, so
+the corresponding limit is 8,187. `--pages 1` rejects the next length
+in both cases.
+
 ## Compiler boundary
 
 `--owner` selects an exported procedure with one leading array, zero
 or more word parameters and one array or `(array | array)` result.
 The [source witness](../Lorenz/Owner/Witness.lean) follows the actual
 typed operations, including supported nested procedure calls. The
-[generator](../Lorenz/Owner/Export.lean) checks that the prefix survives
-and the additions, receipt and output bounds fit. It rejects unhandled
-operations such as array edits, scans and loops. The
+[generator](../Lorenz/Owner/Export.lean) first tries an append-only
+translation. It also supports a path that ends in one forward mutable
+scan with scalar assignments and conditions, optionally preceded by a
+scalar prelude and up to 64 appended literal words. Other paths may
+return the original array unchanged. Nested loops, multiple scans and
+loans with additional readers remain outside this translation. The
 [owning frame encoder](../experiments/review/owners/README.md) still uses
 a separately proved implementation. Symbolic expansion and expanded
 script size have independent limits of 32,768 visits and nodes.
@@ -158,4 +222,6 @@ behavior, run the following with Node and WABT installed.
 ```sh
 python3 -B tests/owner_compile.py
 python3 -B tests/owner_host.py
+python3 -B tests/owner_transform.py
+python3 -B tests/owner_transform_host.py
 ```

@@ -67,6 +67,7 @@ checks a different client from the exported procedure through the
 compiled implementation. It separates the grant for delivery, the cost
 of the implementation, and the host's decision to accept the result.
 [Automatic compilation](Owners.md) now derives the translation from the
-typed procedure for one dense array that retains its input prefix. A
-stronger test is to derive it for a procedure that also transforms
-existing words, where length and capacity alone cannot describe the result.
+typed procedure for a dense array, including an insertion that grows
+the array and rewrites old words. The same length can give different
+admission decisions. A remaining test is to compile the frame encoder
+automatically, including its second reservation after a refusal.

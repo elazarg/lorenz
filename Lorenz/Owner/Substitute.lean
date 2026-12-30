@@ -51,10 +51,25 @@ def substitute (m : Names) (e : Expr) : Option Expr :=
   (expand m e).filter fun r => (r.visitTree.run 32768).isSome
 
 theorem substitute_ok {xs : List Word} {v : Env} {n : Quantity} (len : n.eval v = xs.length)
-    (fs : List (String × Static.Kind)) (a : Symbol) (e : Expr) {r : Expr}
+    (fs : List (String × Static.Kind)) (a : Symbol) (e : Expr) {r : Expr} {μ : Rewrite}
     (ok : substitute (names n fs a) e = some r) :
-    e.run (Plan.env fs (a.eval xs v)) = (r.eval v,e.cost) := by
+    e.run (Plan.env fs (a.eval xs v μ)) = (r.eval v,e.cost) := by
   rw [← names_eval len]
   exact subst_run _ v e (Option.filter_eq_some_iff.mp ok).1
+
+def arguments (m : Names) : Args → Option (List Expr)
+  | .nil => some []
+  | .cons x rest => return (← substitute m x) :: (← arguments m rest)
+
+theorem arguments_ok (m : Names) (v : Env) (xs : Args) {es : List Expr}
+    (ok : arguments m xs = some es) :
+    (xs.run (values m v)).1 = es.map (·.eval v) := by
+  cases xs with
+  | nil => cases ok; rfl
+  | cons e xs =>
+    simp only [arguments, Bind.bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at ok
+    obtain ⟨r,hr,ys,hy,rfl⟩ := ok
+    simp only [Args.run, subst_run m v e (Option.filter_eq_some_iff.mp hr).1,
+      List.map_cons, arguments_ok m v xs hy]
 
 end Lorenz.Owner.Symbol
