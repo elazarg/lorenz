@@ -99,7 +99,7 @@ def arithmetic(op, a, b, fresh):
     """Overapproximate Word operations with linear constraints.
 
     For unhandled expressions drop their value, keeping the stack effect.
-    Division and remainder by constants and low-bit masks stay exact.
+    Division and remainder by constants and contiguous masks stay exact.
     """
     if op in (70, 71, 73, 75, 77, 79):
         p = {70: a == b, 71: a != b, 73: a < b,
@@ -119,8 +119,15 @@ def arithmetic(op, a, b, fresh):
             return a / k
         if op == 112 and k:
             return a % k
-        if op == 113 and k & (k+1) == 0:
-            return a % (k+1)
+        if op == 113:
+            if k & (k+1) == 0:
+                return a % (k+1)
+            # Extract an aligned field, including the rounded endpoint
+            # of a loop unrolled by a power of two.
+            unit = k & -k
+            field = k // unit
+            if field & (field+1) == 0:
+                return ((a / unit) % (field+1)) * unit
         if op == 116:
             return word(a * (1 << (k % 32)))
         if op == 118:
@@ -320,6 +327,14 @@ class Search:
                     continue
                 if step > 1:
                     yield ("eq", ("mod", x, step), 0)
+                    # A != exit needs both cursors aligned. Subject all
+                    # proposed congruences to the same induction checks.
+                    for i in stable:
+                        if f"x{i}" in live:
+                            yield ("eq", ("mod", f"x{i}", step), 0)
+                            # A negated endpoint can be tested by adding
+                            # the cursor and comparing the result to zero.
+                            yield ("le", ("add", x, f"x{i}"), WORD)
                 for y, stride in updates.items():
                     if x == y or stride != 1 or y not in live:
                         continue
@@ -375,6 +390,13 @@ class Search:
                     continue
                 bounds = [maximize(g, p.out[i]) for p, g in zip(incoming, guards)]
                 b = max((u for u in bounds if u is not None), default=WORD-1)
+                if i in stable and WORD//2 <= b < WORD-1:
+                    lower = [maximize(g, -p.out[i]) for p, g in zip(incoming, guards)]
+                    floor = -max((v for v in lower if v is not None), default=0)
+                    if floor >= WORD//2:
+                        f = ("le", floor, f"x{i}")
+                        self.facts[h].append(f)
+                        self.pred[f] = expr(f, self.xs)
                 if b < WORD-1:
                     f = ("le", f"x{i}", b)
                     if i in stable:
