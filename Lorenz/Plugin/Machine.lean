@@ -13,8 +13,8 @@ An update borrows one word in the currently pending segment.
 The same execution succeeds with a watch on every load and store. The
 reader mask permits reads from initialized input. The store mask covers
 the largest scratch prefix reached, including discarded segments. A
-separate watch on updates checks both the load and the store against
-the current checkpoint and length.
+separate watch checks each pending load and any replacement store
+against the current checkpoint and length.
 -/
 namespace Lorenz.Plugin.Memory
 open Wasm (Word Env Cost)
@@ -160,8 +160,8 @@ def Machine.emit (m : Machine) (p : Plan) (a : Access) (v : Word) : Option Machi
   if a.store i then some ({ m with mem := Wasm.store m.mem i v }.inc p.slots) else none
 
 /-- Form the actual aligned address and give the pending watch both
-live bounds. Each update does this once for its load and again for its
-store, after binding the old word. -/
+live bounds. A replacement repeats the check for its store after
+binding the old word. -/
 def Machine.pendingAt (m : Machine) (p : Plan) (a : Access) (cur : Nat) : Option Nat := do
   let i ← index p.pages p.scratch (m.env cur)
   if a.pending (m.env (p.slots+1)).toNat (m.env p.slots).toNat i then some i else none
@@ -184,7 +184,7 @@ def addressedCost (e : Cost) : Cost :=
 /-- The tee saves the index once. Both unsigned bounds are tested
 before either shift, so even a wrapping miss cannot reach memory. -/
 def Machine.update (m : Machine) (p : Plan) (a : Access) (cur : Nat)
-    (e : Wasm.Expr) (old : Nat) (value : Wasm.Expr) (hit : Nat) : Option Machine × Cost :=
+    (e : Wasm.Expr) (old : Nat) (value : Option Wasm.Expr) (hit : Nat) : Option Machine × Cost :=
   let cost := e.spent m.env
   match e.eval m.env with
   | none => (none,cost)
@@ -196,15 +196,32 @@ def Machine.update (m : Machine) (p : Plan) (a : Access) (cur : Nat)
       | none => (none,test.enter ⟨4,2,0⟩)
       | some i =>
         let u := t.set old (t.mem i)
-        let ready := appendCost ⟨5,2,0⟩ (addressedCost (value.spent u.env))
-        match value.eval u.env with
-        | none => (none,test.enter ready)
-        | some v =>
-          let stored := appendCost ready ⟨1,2,0⟩
-          match u.put p a cur v with
-          | none => (none,test.enter stored)
-          | some done => (some (done.set hit 1),test.enter (appendCost stored ⟨2,1,0⟩))
+        match value with
+        | none => (some (u.set hit 1),test.enter (appendCost ⟨5,2,0⟩ ⟨2,1,0⟩))
+        | some value =>
+          let ready := appendCost ⟨5,2,0⟩ (addressedCost (value.spent u.env))
+          match value.eval u.env with
+          | none => (none,test.enter ready)
+          | some v =>
+            let stored := appendCost ready ⟨1,2,0⟩
+            match u.put p a cur v with
+            | none => (none,test.enter stored)
+            | some done => (some (done.set hit 1),test.enter (appendCost stored ⟨2,1,0⟩))
     else (some (t.set hit 0),test.enter ⟨2,1,0⟩)
+
+/-- A pending read still consults the window watch. Disallowing every
+store does not change its result or its bill, and all memory is preserved. -/
+theorem Machine.read_only (m : Machine) (p : Plan) (a : Access) (cur : Nat)
+    (e : Wasm.Expr) (old hit : Nat) :
+    let r := m.update p a cur e old none hit
+    m.update p {a with store := fun _ => false} cur e old none hit = r ∧
+      ∀ t, r.1 = some t → t.mem = m.mem := by
+  refine ⟨rfl, fun t ok => ?_⟩
+  simp only [Machine.update] at ok
+  split at ok <;> try contradiction
+  split at ok
+  · split at ok <;> cases ok; rfl
+  · cases ok; rfl
 
 theorem count_lt_first (p : Plan) : p.slots < p.first := by unfold Plan.first; omega
 

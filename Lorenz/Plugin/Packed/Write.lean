@@ -40,7 +40,7 @@ def check (slots : Nat) (known : List Nat) : Code → Bool
   | .skip | .stop | .finish _ => true
   | .set i e => decide (i ∉ known) || small known e
   | .emit e => small known e
-  | .update _ i e _ => decide (i < slots) && small (i::known) e
+  | .update _ i e _ => decide (i < slots) && e.all (small (i::known))
   | .seq x y | .branch _ x y => check slots known x && check slots known y
   | .probe _ i _ y n =>
     decide (i < slots) && check slots (i::known) y && check slots known n
@@ -52,7 +52,7 @@ private def clip (e : Expr) : Expr := .bin .band e (.const 255)
 flow, address calculation, and access watches stay on the original machine. -/
 def narrow : Code → Code
   | .emit e => .emit (clip e)
-  | .update j i e hit => .update j i (clip e) hit
+  | .update j i e hit => .update j i (e.map clip) hit
   | .seq x y => .seq (narrow x) (narrow y)
   | .branch e x y => .branch e (narrow x) (narrow y)
   | .probe r i e y n => .probe r i e (narrow y) (narrow n)
@@ -229,12 +229,12 @@ private theorem loop_ok {t : Traversal} {f g : Machine → Option Machine}
         rw [ite_eq_right resume]
         exact ih (after.forget.next fresh t) rest
 
-/-- On a hit the old value is a byte only inside the replacement
-expression. A miss bypasses that expression and both memory accesses. -/
-private theorem update_ok {j e : Expr} {hit : Nat}
-    (slot : i < p.slots) (ok : small (i::known) e) (fresh : p.slots ≤ cur) :
+/-- On a hit the old value is a byte inside any replacement expression.
+An absent replacement performs only the load and the two local writes. -/
+private theorem update_ok {j : Expr} {e : Option Expr} {hit : Nat}
+    (slot : i < p.slots) (ok : e.all (small (i::known))) (fresh : p.slots ≤ cur) :
     Correct p.slots known (execute p a (.update j i e hit) cur)
-      (execute p a (.update j i (clip e) hit) cur) := by
+      (execute p a (.update j i (e.map clip) hit) cur) := by
   intro m out safe run
   simp only [execute,Machine.update] at run ⊢
   split at run <;> try contradiction
@@ -246,15 +246,21 @@ private theorem update_ok {j e : Expr} {hit : Nat}
       split at run <;> try contradiction
       next pos _ =>
         have old := saved.bindByte slot (saved.1 pos)
-        split at run <;> try contradiction
-        next w value =>
-          have byte := small_ok old.2 ok value
-          simp only [clip_eval value byte]
+        cases e with
+        | none =>
+          cases run
+          exact ⟨(old.forget (xs := [i])).set (.inr (by decide)), rfl⟩
+        | some e =>
+          simp only [Option.map] at run ⊢
           split at run <;> try contradiction
-          next t written =>
-            cases run
-            have done := (old.put byte written).forget (xs := [i])
-            exact ⟨done.set (.inr (by decide)), rfl⟩
+          next w value =>
+            have byte := small_ok old.2 ok value
+            simp only [clip_eval value byte]
+            split at run <;> try contradiction
+            next t written =>
+              cases run
+              have done := (old.put byte written).forget (xs := [i])
+              exact ⟨done.set (.inr (by decide)), rfl⟩
     · next miss =>
       cases run
       exact ⟨saved.set (.inr (by decide)), by simp only [ite_eq_right miss]⟩

@@ -253,7 +253,7 @@ class _Function:
         return slot
 
     def update_site(self, pc):
-        """Identify the guarded cursor and corresponding write-back site."""
+        """Identify the guarded cursor and any corresponding write-back site."""
         if pc < 11 or pc-4 not in self.alts:
             raise ValueError("unguarded scratch load")
         cur = self.code[pc-3][1]
@@ -265,9 +265,20 @@ class _Function:
                  ("local.get", cur), ("local.get", self.count), ("i32.lt_u", 0),
                  ("i32.and", 0), ("if", 0), ("local.get", cur),
                  ("i32.const", scale), (operation, 0)]
+        if cur <= self.count+1 or self.code[pc-11:pc] != guard:
+            raise ValueError("malformed pending update")
         store = self.alts[pc-4] - 3  # store, const 1, set hit, else
-        if (cur <= self.count+1 or self.code[pc-11:pc] != guard or
-                store <= pc or self.code[store] != (store_op, self.code[pc][1])):
+        if store == pc+1:
+            # Only a load and binding before the success flag. Keep checking
+            # both arms so an incomplete update cannot masquerade as a read.
+            old, flag = self.code[pc+1], self.code[pc+3]
+            if (old[0] != "local.set" or flag[0] != "local.set" or
+                    old[1] >= self.count or flag[1] >= self.count or
+                    self.code[pc+2:pc+8] != [("i32.const", 1), flag, ("else", 0),
+                                             ("i32.const", 0), flag, ("end", 0)]):
+                raise ValueError("malformed pending read")
+            return cur, None
+        if store <= pc or self.code[store] != (store_op, self.code[pc][1]):
             raise ValueError("malformed pending update")
         return cur, store
 
@@ -675,7 +686,8 @@ class Module:
                     if pending and arg == memory.base and memory.base < memory.store_end:
                         cur, store = fn.update_site(pc)
                         count, mark = slots[fn.count], slots[fn.count+1]
-                        writeback = store, stack[-1], count, mark
+                        if store is not None:
+                            writeback = store, stack[-1], count, mark
                         stack[-1] = memory.load_pending(stack[-1], mark, slots[cur], count, reads)
                     else:
                         stack[-1] = memory.load(stack[-1], arg, reads)

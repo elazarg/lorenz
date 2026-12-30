@@ -63,7 +63,7 @@ def lower (slot : String → Option Nat) (base readers : Nat) (capacity : Nat �
   | .step (.finish e) => do return .finish (← lowerExpr slot e)
   | .step (.update index old value hit) => do
     return .update (← lowerExpr slot index) (← destination slot readers old)
-      (← lowerExpr slot value) (← destination slot readers hit)
+      (some (← lowerExpr slot value)) (← destination slot readers hit)
   | .step _ => .error "stream plugin does not support explicit cursor operations"
   | .seq a b => do return .seq (← lower slot base readers capacity a) (← lower slot base readers capacity b)
   | .branch (.cond e) y n => do

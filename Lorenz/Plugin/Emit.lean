@@ -107,7 +107,7 @@ private def body (k : Packing) (p : Plan) (exit : Nat) : Code → Nat → ByteAr
     let lower := (getLocal saved (p.slots+1)).push 0x4f
     let inside := getLocal (getLocal lower cur) p.slots ++ ByteArray.mk #[0x49,0x71,0x04,0x40]
     let loaded := loadAt k.output inside cur (k.scratch p) old
-    let stored := storeScratch k p loaded cur value
+    let stored := value.elim loaded (storeScratch k p loaded cur)
     let yes := localSet (lit stored 1) hit
     (localSet (lit (yes.push 0x05) 0) hit).push 0x0b
   | .finish e, _, out =>

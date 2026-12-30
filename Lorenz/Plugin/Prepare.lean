@@ -17,7 +17,7 @@ def Code.scoped (readers slots : Nat) : Code → Bool
   | .emit e | .finish e => readsBelow slots e
   | .update index old value hit =>
     decide (4 + readers ≤ old ∧ old < slots) && decide (4 + readers ≤ hit ∧ hit < slots) &&
-      readsBelow slots index && readsBelow slots value
+      readsBelow slots index && value.all (readsBelow slots)
   | .seq a b => a.scoped readers slots && b.scoped readers slots
   | .branch t a b => readsBelow slots t && a.scoped readers slots && b.scoped readers slots
   | .probe r i e a b =>
@@ -76,7 +76,7 @@ private def requireValue (v : Option α) (msg : String) : Except String {x // v 
 
 /-- Recheck layout, prices and local access for the transformed body.
 All other correctness arguments use evaluation equality below. -/
-private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Code)
+private def prepareWith (specialize elide : Bool) (e : Entry) (transform : Code → Code)
     (sound : ∀ p rs s, (transform p).eval rs s = p.eval rs s) :
     Except String (Prepared e) := do
   let f := e.provider
@@ -96,10 +96,16 @@ private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Co
   let body ← match ok : lower (slot keys) (keys.length + 4) f.readers.length (e.searchLimit specialize) f.body with
     | .error msg => throw msg
     | .ok p => pure (⟨p,ok⟩ : {p // lower (slot keys) (keys.length + 4) f.readers.length (e.searchLimit specialize) f.body = .ok p})
+  let done := transform body.val
+  let code := if elide then done.elideStores else done
+  have correct : ∀ rs s, code.eval rs s = body.val.eval rs s := by
+    intro rs s
+    unfold code
+    split <;> simp only [Code.elideStores_correct,done,sound]
   let layout : Plan :=
     ⟨f.readers.length,4+f.readers.length+f.params.length,max (keys.length+4) body.val.extent,
      result,e.limit,pages,
-     .const 0,.const 0,transform body.val,.dense,e.caps,e.maxWidth⟩
+     .const 0,.const 0,code,.dense,e.caps,e.maxWidth⟩
   let ⟨steps,ts⟩ ← requireValue (workPrice layout e)
     "plugin step gate exceeds the expression size or depth limit"
   let ⟨cells,cs⟩ ← requireValue (roomPrice layout e)
@@ -109,33 +115,40 @@ private def prepareWith (specialize : Bool) (e : Entry) (transform : Code → Co
     s!"plugin requires {p.locals} locals (maximum {Wasm.maxLocals})"
   let ⟨safe⟩ ← requireProof (p.body.scoped p.readers p.slots = true) "invalid plugin local access"
   let ⟨closed⟩ ← requireProof (p.body.exits = false) "break outside plugin scan"
-  return ⟨p,rfl,rfl,rfl,rfl,rfl,shape,fits,Nat.le_max_left ..,locals,found,safe,closed,⟨specialize,body.val,body.property,sound body.val⟩,
+  return ⟨p,rfl,rfl,rfl,rfl,rfl,shape,fits,Nat.le_max_left ..,locals,found,safe,closed,⟨specialize,body.val,body.property,correct⟩,
     valid,ts,cs,clock,rfl,length,space⟩
 
-private def plain (specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e id (fun _ _ _ => rfl)
+private def plain (specialize elide : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize elide e id (fun _ _ _ => rfl)
 
-private def optimized (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e (Code.optimizeWith bits) (Code.optimizeWith_correct bits)
+private def optimized (bits specialize elide : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize elide e (Code.optimizeWith bits) (Code.optimizeWith_correct bits)
 
-private def predicated (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e (fun p => (p.optimizeWith bits).predicate) fun p rs s =>
+private def predicated (bits specialize elide : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize elide e (fun p => (p.optimizeWith bits).predicate) fun p rs s =>
     ((p.optimizeWith bits).predicate_correct rs s).trans (p.optimizeWith_correct bits rs s)
 
-private def counted (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e (fun p => p.countdown.optimizeWith bits) fun p rs s =>
+private def counted (bits specialize elide : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize elide e (fun p => p.countdown.optimizeWith bits) fun p rs s =>
     (p.countdown.optimizeWith_correct bits rs s).trans (p.countdown_correct rs s)
 
-private def unrolled (bits specialize : Bool) (e : Entry) : Except String (Prepared e) :=
-  prepareWith specialize e (fun p => (p.countdown.optimizeWith bits).unroll) fun p rs s =>
+private def unrolled (bits specialize elide : Bool) (e : Entry) : Except String (Prepared e) :=
+  prepareWith specialize elide e (fun p => (p.countdown.optimizeWith bits).unroll) fun p rs s =>
     ((p.countdown.optimizeWith bits).unroll_correct rs s).trans
       ((p.countdown.optimizeWith_correct bits rs s).trans (p.countdown_correct rs s))
 
-abbrev prepare := plain false
-abbrev prepareOptimized := optimized false true
-abbrev preparePredicated := predicated false true
-abbrev prepareCountdown := counted false true
-abbrev prepareUnrolled := unrolled false true
+-- Keep the original explicit replay hints for previously checked images.
+abbrev prepare := plain false false
+abbrev prepareOptimized := optimized false true false
+abbrev preparePredicated := predicated false true false
+abbrev prepareCountdown := counted false true false
+abbrev prepareUnrolled := unrolled false true false
+
+def hasUpdate : Stream.Block → Bool
+  | .step (.update ..) => true
+  | .seq a b | .branch _ a b => hasUpdate a || hasUpdate b
+  | .scan _ b => hasUpdate b
+  | _ => false
 
 def hasQuery : Stream.Block → Bool
   | .call _ => true
@@ -158,13 +171,15 @@ private def hasLiteral : Stream.Block → Bool
 
 /-- The same menu drives generation and replay. Single-pass generation
 enables one-bit tests, while pipelines and replay of earlier single-pass
-images use the original optimizations. Only consider repeated-loop
-variants when a stage contains a candidate. -/
-def implementations (baseline : Bool) (body : Stream.Block) (specialize := true) (bits := false) :
+images keep the original conditions. Elide stores after all rewrites,
+with a separate replay menu for earlier store-emitting plans. -/
+def implementations (baseline : Bool) (body : Stream.Block) (specialize := true) (bits := false)
+    (elide := true) :
     List ((e : Entry) → Except String (Prepared e)) :=
   if baseline then [prepare] else
-  let common := [plain specialize,optimized bits specialize,predicated bits specialize]
-  let timed := if hasCountdown body then common ++ [counted bits specialize] else common
-  if hasLiteral body then timed ++ [unrolled bits specialize] else timed
+  let reads := elide && hasUpdate body
+  let common := [plain specialize reads,optimized bits specialize reads,predicated bits specialize reads]
+  let timed := if hasCountdown body then common ++ [counted bits specialize reads] else common
+  if hasLiteral body then timed ++ [unrolled bits specialize reads] else timed
 
 end Lorenz.Plugin

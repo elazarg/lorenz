@@ -133,8 +133,9 @@ inductive Code where
   | set (i : Nat) (e : Wasm.Expr)
   | emit (e : Wasm.Expr)
   | finish (e : Wasm.Expr)
-  /-- Replace one pending word. Only a hit binds the old value. -/
-  | update (index : Wasm.Expr) (old : Nat) (value : Wasm.Expr) (hit : Nat)
+  /-- Bind one pending word and optionally replace it. Only a hit
+  binds the old value and runs the replacement expression. -/
+  | update (index : Wasm.Expr) (old : Nat) (value : Option Wasm.Expr) (hit : Nat)
   | seq (first second : Code)
   | branch (test : Wasm.Expr) (yes no : Code)
   | probe (reader i : Nat) (index : Wasm.Expr) (yes no : Code)
@@ -179,6 +180,7 @@ def Code.eval (rs : Stream.Readers) : Code → State → Option State
     | none => return s.write hit 0
     | some w =>
       let t := s.write old w
+      let some value := value | return t.write hit 1
       let v ← value.eval t.env
       return ({t with sink := s.sink.put k.toNat v} : State).write hit 1
   | .seq a b, s => (a.eval rs s).bind fun t =>

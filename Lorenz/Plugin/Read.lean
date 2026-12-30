@@ -216,7 +216,7 @@ private def commands (k : Packing) (p : Plan) (cursor exit : Nat) : Code → Par
     localGet p.slots
     literal [0x49,0x71,0x04,0x40]
     loadAt k.output cursor (k.scratch p) old
-    storeScratch k p cursor value
+    if let some v := value then storeScratch k p cursor v
     constant 1
     localSet hit
     tag 0x05

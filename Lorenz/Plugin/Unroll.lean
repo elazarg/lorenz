@@ -24,7 +24,8 @@ private def body : Code → Nat → Option Nat
   | _, 0 | .loop .., _ => none
   | .skip, k+1 | .stop, k+1 => some k
   | .set _ e, k+1 | .emit e, k+1 | .finish e, k+1 => expr e k
-  | .update index _ value _, k+1 => do expr value (← expr index k)
+  | .update index _ none _, k+1 => expr index k
+  | .update index _ (some value) _, k+1 => do expr value (← expr index k)
   | .seq a b, k+1 => do body b (← body a k)
   | .branch e a b, k+1 | .probe _ _ e a b, k+1 => do body b (← body a (← expr e k))
 

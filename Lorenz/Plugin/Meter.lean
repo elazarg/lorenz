@@ -39,6 +39,10 @@ def updateTrap (c : Cost) : Cost := ⟨c.ops + 8, max 2 (1 + c.stack), c.control
 
 def updateHit (c : Cost) : Cost := ⟨c.ops + 11, max 2 (1 + c.stack), c.control⟩
 
+/-- A read-only hit binds the old word (five instructions) and
+sets the hit flag (two). There is no address for a store. -/
+def readHit : Cost := ⟨7,2,0⟩
+
 def updateMiss : Cost := ⟨2,1,0⟩
 
 /-- Keep the address on the stack while evaluating the stored value.
@@ -121,7 +125,8 @@ def Code.cost (n : Nat) : Code → Cost
   | .set _ e => e.cost.unary
   | .emit e => emitCost e.cost
   | .finish e => e.cost.enter ⟨2,1,0⟩
-  | .update index _ value _ => (updateTest index.cost).branch (updateHit value.cost) updateMiss
+  | .update index _ value _ =>
+    (updateTest index.cost).branch (value.elim readHit fun v => updateHit v.cost) updateMiss
   | .seq a b => appendCost (a.cost n) (b.cost n)
   | .branch t y z => t.cost.branch (y.cost n) (z.cost n)
   | .probe _ _ e y z => (probeTest e.cost).branch (probeHit (y.cost n)) (z.cost n)
@@ -170,12 +175,15 @@ def Code.meterWith (rs : Stream.Readers) (load : Nat → Nat → Option Word) : 
       | none => (some (s.write hit 0), (updateTest c).enter updateMiss)
       | some w =>
         let t := s.write old w
-        let v := value.spent t.env
-        match value.eval t.env with
-        | none => (none, (updateTest c).enter (updateTrap v))
-        | some x =>
-          (some (({t with sink := s.sink.put k.toNat x} : State).write hit 1),
-            (updateTest c).enter (updateHit v))
+        match value with
+        | none => (some (t.write hit 1), (updateTest c).enter readHit)
+        | some value =>
+          let v := value.spent t.env
+          match value.eval t.env with
+          | none => (none, (updateTest c).enter (updateTrap v))
+          | some x =>
+            (some (({t with sink := s.sink.put k.toNat x} : State).write hit 1),
+              (updateTest c).enter (updateHit v))
   | .seq a b, s =>
     let r := meterWith rs load a s
     match r.1 with
@@ -254,8 +262,11 @@ theorem Code.meter_eval (rs : Stream.Readers) (p : Code) (s : State) :
       cases pos : s.sink.pending? k.toNat with
       | none => simp [meterWith, Code.eval, h, pos]
       | some w =>
-        cases v : value.eval (s.write old w).env <;>
-          simp only [meterWith, Code.eval, h, pos, bind, Option.bind, v] <;> rfl
+        cases value with
+        | none => simp [meterWith, Code.eval, h, pos]
+        | some value =>
+          cases v : value.eval (s.write old w).env <;>
+            simp only [meterWith, Code.eval, h, pos, bind, Option.bind, v] <;> rfl
   | seq a b ha hb =>
     cases h : a.eval rs s with
     | none => simp [meterWith, Code.eval, ha, h]
@@ -336,9 +347,13 @@ theorem Code.spent_le (rs : Stream.Readers) (p : Code) (s : State) {n : Nat} (le
     · split
       · exact test.enter ((Cost.Le.refl updateMiss).right _)
       · rename_i w _
-        have v := value.spent_le (s.write old w).env
-        split <;> simp only [Cost.Le, Cost.enter, Cost.branch, updateTrap, updateHit] at v test ⊢ <;>
-          omega
+        cases value with
+        | none => exact test.enter (Cost.Le.refl readHit)
+        | some value =>
+          have v := value.spent_le (s.write old w).env
+          simp only [Option.elim]
+          split <;> simp only [Cost.Le, Cost.enter, Cost.branch, updateTrap, updateHit] at v test ⊢ <;>
+            omega
   | seq a b ha hb =>
     have h := ha s
     have done : (a.meter rs s).2.Le (appendCost (a.cost n) (b.cost n)) := by

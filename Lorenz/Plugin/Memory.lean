@@ -818,14 +818,13 @@ private theorem visits_sound {b : Code}
       simpa only [visitBody a watch,halted,Bool.false_eq_true,ite_false] using finish a watch
 
 /-- A miss changes only the saved index and the hit flag. On a hit
-the old-word binding cannot change the saved index. Both memory
-instructions therefore reach the same live word, even when the source
-expression mentions a local overwritten by this update. -/
-private theorem update_sound {old hit : Nat} {e value : Wasm.Expr}
+the old-word binding cannot change the saved index. A read stops
+there, and any replacement reaches exactly the same live word. -/
+private theorem update_sound {old hit : Nat} {e : Wasm.Expr} {value : Option Wasm.Expr}
     (high : d.p.first ≤ cur) (inside : cur < d.p.locals) (enabled : d.p.body.needsMark = true)
     (binding : 4 + d.p.readers ≤ old ∧ old < d.p.slots)
     (flag : 4 + d.p.readers ≤ hit ∧ hit < d.p.slots)
-    (read : readsBelow d.p.slots e = true) (write : readsBelow d.p.slots value = true) :
+    (read : readsBelow d.p.slots e = true) (write : value.all (readsBelow d.p.slots) = true) :
     Sim d cur ((Code.update e old value hit).meter d.rs)
       (fun a => executeMeter d.p a (.update e old value hit) cur) := by
   intro s r fee run
@@ -850,31 +849,50 @@ private theorem update_sound {old hit : Nat} {e value : Wasm.Expr}
         tee.mark enabled,index,tee.count,ite_eq_right miss,pending_guard_cost,updateMiss]
     | some w =>
       obtain ⟨lo,hi,found⟩ := (s.sink.pending?_eq_some_iff _ _).mp lookup
-      cases result : value.eval (s.write old w).env with
-      | none => simp only [key,lookup,result,Prod.mk.injEq,reduceCtorEq,false_and] at run
-      | some x =>
-        simp only [key,lookup,result,Prod.mk.injEq,Option.some.injEq] at run
+      cases value with
+      | none =>
+        simp only [key,lookup,Prod.mk.injEq,Option.some.injEq] at run
         obtain ⟨rfl,rfl⟩ := run
         refine ⟨Nat.le_refl _,?_⟩
         intro m known _ fits
         have tee := known.cursor d.reserved high k
         have bound := (tee.bound cur).bind high binding w
-        have done := bound.ok.put lo hi x
-        have kept : Keeps d.p cur m (overwrite ((m.set cur k).set old w) d.p k.toNat x) :=
-          (saved m).trans bound.keep
-        refine ⟨_,done.set flag 1,kept.trans (Keeps.set _ _ _ (.inl (Nat.le_of_lt flag.2))),?_⟩
+        refine ⟨_,bound.ok.set flag 1,(saved m).trans
+          (bound.keep.trans (Keeps.set _ _ _ (.inl (Nat.le_of_lt flag.2)))),?_⟩
         intro a watch
         have load := pendingAt_eq tee enabled watch (index m) lo hi fits
         have word := tee.scratch _ _ found
-        have dest := pendingAt_eq bound.ok enabled watch (bound.one.trans (index m)) lo hi fits
-        have store : ((m.set cur k).set old w).put d.p a cur x =
-            some (overwrite ((m.set cur k).set old w) d.p k.toNat x) := by
-          have room := Nat.lt_of_lt_of_le hi (Nat.le_trans s.sink.bounded fits)
-          simp [Machine.put,dest,watch.2.1 _ room,overwrite]
         simp only [executeMeter,Machine.update,eval_eq read known.locals,key,spent_eq read known.locals,
           tee.mark enabled,index,tee.count,ite_eq_left (And.intro lo hi),load,word,
-          eval_eq write bound.ok.locals,result,spent_eq write bound.ok.locals,store,
-          pending_guard_cost,pending_hit_cost]
+          pending_guard_cost]
+        rfl
+      | some value =>
+        have write : readsBelow d.p.slots value = true := write
+        cases result : value.eval (s.write old w).env with
+        | none => simp only [key,lookup,result,Prod.mk.injEq,reduceCtorEq,false_and] at run
+        | some x =>
+          simp only [key,lookup,result,Prod.mk.injEq,Option.some.injEq] at run
+          obtain ⟨rfl,rfl⟩ := run
+          refine ⟨Nat.le_refl _,?_⟩
+          intro m known _ fits
+          have tee := known.cursor d.reserved high k
+          have bound := (tee.bound cur).bind high binding w
+          have done := bound.ok.put lo hi x
+          have kept : Keeps d.p cur m (overwrite ((m.set cur k).set old w) d.p k.toNat x) :=
+            (saved m).trans bound.keep
+          refine ⟨_,done.set flag 1,kept.trans (Keeps.set _ _ _ (.inl (Nat.le_of_lt flag.2))),?_⟩
+          intro a watch
+          have load := pendingAt_eq tee enabled watch (index m) lo hi fits
+          have word := tee.scratch _ _ found
+          have dest := pendingAt_eq bound.ok enabled watch (bound.one.trans (index m)) lo hi fits
+          have store : ((m.set cur k).set old w).put d.p a cur x =
+              some (overwrite ((m.set cur k).set old w) d.p k.toNat x) := by
+            have room := Nat.lt_of_lt_of_le hi (Nat.le_trans s.sink.bounded fits)
+            simp [Machine.put,dest,watch.2.1 _ room,overwrite]
+          simp only [executeMeter,Machine.update,eval_eq read known.locals,key,spent_eq read known.locals,
+            tee.mark enabled,index,tee.count,ite_eq_left (And.intro lo hi),load,word,
+            eval_eq write bound.ok.locals,result,spent_eq write bound.ok.locals,store,
+            pending_guard_cost,pending_hit_cost]
 
 /-- The tee writes the temporary on both paths. A miss does no load, even
 for an index whose byte shift would wrap. Both arms can reuse the temporary. -/

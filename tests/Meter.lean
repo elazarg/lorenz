@@ -1,10 +1,34 @@
 import Lorenz.Borrow
+import Lorenz.Plugin.Meter
+import Lorenz.Stream.RowAccess
 
 /-! Compare the path meter with executable reference receipts on small
 inputs. The large live branches are only run with a small allowance. -/
 
 open Lorenz
 open Scalar (Word)
+
+-- Removing a pending write-back saves only the five instructions on
+-- a hit. The index, both guards and the miss path have identical cost.
+section
+open Plugin
+
+example {e : Wasm.Expr} (rs : Stream.Readers) (s : Plugin.State) (old hit : Nat) {k w : Word}
+    (key : e.eval s.env = some k) (ok : s.sink.pending? k.toNat = some w) :
+    let before := (Code.update e old (some (.get old)) hit).meter rs s
+    let after := (Code.update e old none hit).meter rs s
+    before.1 = after.1 ∧ before.2 = {after.2 with ops := after.2.ops + 5} := by
+  simp [Code.meter, Code.meterWith, key, ok, Wasm.Expr.eval, Wasm.Expr.spent, Wasm.store,
+    Stream.Sink.put_pending ok, Wasm.Cost.enter, readHit, updateHit]
+  rfl
+
+example {e : Wasm.Expr} (rs : Stream.Readers) (s : Plugin.State) (old hit : Nat) {k : Word}
+    (key : e.eval s.env = some k) (ok : s.sink.pending? k.toNat = none) :
+    (Code.update e old (some (.get old)) hit).meter rs s =
+    (Code.update e old none hit).meter rs s := by
+  simp [Code.meter, Code.meterWith, key, ok]
+
+end
 
 private def kernel (src : String) : IO Loan.Func := do
   let "fn" :: tokens ← IO.ofExcept (Scalar.lex src) | throw (IO.userError "expected fn")

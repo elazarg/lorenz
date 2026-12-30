@@ -92,14 +92,20 @@ still repeats work for each distinct payee.
 | Payment variant | Grouped | Cycle of 16 | Distinct | Guest ceiling for 256 pairs | Steps for three pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Rows | 753,130 | 286,978 | 2,874,538 | 3,396,780 | 577 |
-| Table | 44,376 | 131,638 | 1,627,558 | 3,201,192 | 597 |
-| Bounded table | 42,848 | 122,998 | 1,496,998 | 2,939,048 | 570 |
+| Table | 42,466 | 120,838 | 1,464,358 | 2,873,512 | 597 |
+| Bounded table | 40,938 | 112,198 | 1,333,798 | 2,611,368 | 570 |
 
-In the telemetry case the bounded table takes 47,845 instructions
-on grouped devices and 1,465,673 on distinct devices. The original
+In the telemetry case the bounded table takes 45,935 instructions
+on grouped devices and 1,302,473 on distinct devices. The original
 scan takes 752,299 and 2,845,513 respectively. All twelve variants
 agree on 146 requests in each application. A smaller ceiling does
 not imply a cheaper contract at every length. At one pair the bounded
 payment table needs 159 source steps and the scan needs 153. Both
 table variants fit the original payment client. Neither satisfies
 the tighter scan contract.
+
+Each successful read used to write the value back unchanged. The
+[compiler](../../../Lorenz/Plugin/Optimize.lean) now proves the store
+redundant. On 256 distinct payees this removes 32,640 stores from the
+bounded table and cuts its instruction count from 1,496,998 to 1,333,798.
+On two grouped payees it saves 382 stores. Neither source price changes.

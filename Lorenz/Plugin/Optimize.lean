@@ -1,5 +1,6 @@
 import Lorenz.BitTest
 import Lorenz.Plugin.Code
+import Lorenz.Stream.RowAccess
 import Lorenz.Wasm.Analyze
 
 /-!
@@ -273,7 +274,7 @@ def Code.optimizeWith (bits : Bool) : Code → Code
   | .set i x => .set i (scalar x)
   | .emit x => .emit (scalar x)
   | .finish x => .finish (scalar x)
-  | .update index old value hit => .update (scalar index) old (scalar value) hit
+  | .update index old value hit => .update (scalar index) old (value.map scalar) hit
   | .seq a b => Optimize.seq (a.optimizeWith bits) (b.optimizeWith bits)
   | .branch t y n =>
     let t' := scalar t
@@ -294,6 +295,7 @@ theorem Code.optimizeWith_correct (bits : Bool) (p : Code) (rs : Stream.Readers)
   | loop t b ih =>
     rw [optimizeWith, eval, eval, funext ih, visits_ok]
     cases t <;> rfl
+  | update _ _ v _ => cases v <;> simp only [optimizeWith, Option.map, eval, scalar_ok]
   | _ => simp_all only [optimizeWith, seq_ok, eval, scalar_ok]
 
 abbrev Code.optimize := Code.optimizeWith false
@@ -380,5 +382,34 @@ theorem Code.predicate_correct (p : Code) (rs : Stream.Readers) (s : State) :
   induction p generalizing s with
   | loop t b ih => rw [predicate, eval, eval, funext ih]
   | _ => simp_all only [predicate, predicateBranch_ok, chain_ok, eval]
+
+/-- A guarded load already binds the requested local. No store is needed
+when the simplified replacement is exactly that local. -/
+def Code.elideStores : Code → Code
+  | .update e old v hit => .update e old (if v = some (.get old) then none else v) hit
+  | .seq a b => .seq a.elideStores b.elideStores
+  | .branch t a b => .branch t a.elideStores b.elideStores
+  | .probe r i e a b => .probe r i e a.elideStores b.elideStores
+  | .loop t b => .loop t b.elideStores
+  | c => c
+
+theorem Code.elideStores_correct (p : Code) (rs : Stream.Readers) (s : State) :
+    p.elideStores.eval rs s = p.eval rs s := by
+  induction p generalizing s with
+  | update e old v hit =>
+    rw [elideStores]
+    split
+    · next h =>
+      subst v
+      simp only [eval]
+      cases e.eval s.env with
+      | none => rfl
+      | some k =>
+        cases found : s.sink.pending? k.toNat with
+        | none => simp [found]
+        | some w => simp [found, Expr.eval, Wasm.store, Stream.Sink.put_pending found]; rfl
+    · rfl
+  | loop t b ih => rw [elideStores, eval, eval, funext ih]
+  | _ => simp_all only [elideStores, eval]
 
 end Lorenz.Plugin

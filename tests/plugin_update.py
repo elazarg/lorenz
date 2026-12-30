@@ -5,9 +5,10 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from plugin_chain import compare, compile_checked as compile_chain
-from plugin_meter import MASK
+from plugin_meter import MASK, Module
+from plugin_meter_test import reject
 from plugin_readers import compile_checked, request_ops
-from plugins import EX, NODE, engine, expect, invoke
+from plugins import EX, NODE, WABT, engine, expect, invoke, report
 
 
 HIST = EX / "histogram.lor"
@@ -103,6 +104,96 @@ def guard(tmp):
     print(f"Checked {len(rows)} guarded requests")
 
 
+def identity(tmp):
+    # Both the probe and an arithmetic identity simplify to guarded reads.
+    # A miss at row two appends that row, so the update can then hit.
+    src = tmp / "identity.lor"
+    src.write_text("""stream sample(mut array dst {id,b}, array src, word i) returns word steps infer {
+  emit dst {id = 42, b = 7};
+  emit dst {id = 13, b = 129};
+  if index x = i in dst.b { emit dst {id = 1, b = x & 255}; }
+  else { emit dst {id = 0, b = 9}; }
+  let ok = 0;
+  update dst[i].id as old = 0 + old into ok;
+  return 1;
+}
+plugin sample upto 5 publish with quota(Calls);
+""")
+    for layout, flags in enumerate([(), ("--packed",), ("--byte-input",)]):
+        for legacy in (False, True):
+            wasm = tmp / f"identity-{layout}-{legacy}.wasm"
+            built = invoke("compile", src, wasm, *flags, *(["--baseline"] if legacy else []))
+            assert built == invoke("certify", src, wasm, *flags)
+            assert report(built)["ops"] == (155 if legacy else 141)
+            meter = Module(wasm.read_bytes()) if WABT else None
+            rows, replies = [], []
+            for i in (0, 1, 2, 3, 1 << 31, MASK):
+                result = [42, 7, 13, 129, int(i < 2), (7, 129)[i] if i < 2 else 9]
+                args = [60, 6, 1, 1, i]
+                rows.append(([], args, True))
+                replies.append(dict(status=4, sent=result, spent=1, remaining=0))
+                text = invoke("trace", src, "--wasm", wasm, "-", *args)
+                expect("sent=" + str(result).replace(" ", ""), text)
+                if meter:
+                    r = meter.run([], [0, *args], pending=True)
+                    hits = int(i < 2) + int(i < 3)
+                    assert r.sent == result and r.loads == hits and r.stores == 6 + legacy*hits
+                    expect(f"ops={r.ops} stack={r.stack} control={r.control}", text)
+            if NODE:
+                assert engine(wasm, rows) == replies
+    # A load, old-word binding and a forged miss still type-check as Wasm.
+    image = tmp / "identity-0-False.wasm"
+    raw = image.read_bytes()
+    hit = bytes.fromhex("28 02 14 21 08 41 01")
+    assert raw.count(hit) == 1
+    bad = tmp / "false-miss.wasm"
+    bad.write_bytes(raw.replace(hit, hit[:-1] + b"\x00"))
+    invoke("certify", src, bad, reject=True)
+    if WABT:
+        meter = Module(bad.read_bytes())
+        reject(lambda: meter.run([], [0, 60, 6, 1, 1, 0], pending=True), "malformed pending read")
+    # The same guarded load cannot implement a real replacement.
+    src.write_text(src.read_text().replace("0 + old", "1 + old"))
+    invoke("certify", src, image, reject=True)
+
+
+def prior(tmp):
+    # Reconstruct the previous optimized implementation without pinning
+    # a binary. It folded +0 and kept the store. A fixed source price
+    # makes this the reference binary of the hand-simplified provider.
+    src = tmp / "echo.lor"
+    for stages in (1, 4):
+        prev, fresh = (tmp / f"{name}-{stages}.wasm" for name in ("old", "new"))
+        program = """stream echo(mut array dst, array src) returns word budget steps 64 width 2 {
+  emit dst 11;
+  let hit = 0;
+  update dst[0] as old = old + 0 into hit;
+  if (hit & 1) == 1 { emit dst 12; }
+  return hit;
+}
+plugin echo upto 4""" + " then echo"*(stages-1) + " publish with quota(Calls);"
+        simple = program.replace("old + 0", "old")
+        src.write_text(simple)
+        older = [(prev, invoke("compile", src, prev, "--baseline"))]
+        if stages == 1:
+            # Only single-pass images also folded one-bit comparisons.
+            bits = tmp / "bits.wasm"
+            src.write_text(simple.replace("(hit & 1) == 1", "hit & 1"))
+            older.append((bits, invoke("compile", src, bits, "--baseline")))
+            assert report(older[0][1])["ops"] == report(older[1][1])["ops"] + 2
+        src.write_text(program)
+        new = invoke("compile", src, fresh)
+        cap = report(new)["ops"]
+        assert report(older[-1][1])["ops"] == cap + 5*stages
+        for path, text in [*older, (fresh, new)]:
+            assert text == invoke("certify", src, path)
+            if path != fresh:
+                invoke("certify", src, path, "--ops", cap, reject=True)
+            trace = invoke("trace", src, "--wasm", path, "-", 512, 8, 1, 1)
+            expect("sent=[11,12]", trace)
+            expect(f'ops={report(text)["ops"]} ', trace)
+
+
 def twice(tmp):
     # The producer and consumer use distinct scratch arrays. On underflow
     # a bin wraps to 2^32-1 and the consumer must treat it as a miss.
@@ -189,6 +280,8 @@ def main():
         tmp = Path(folder)
         dynamic(tmp)
         guard(tmp)
+        identity(tmp)
+        prior(tmp)
         twice(tmp)
 
 

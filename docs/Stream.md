@@ -127,6 +127,14 @@ if index x = i in dst { set answer = x; }
 The [read proof](../Lorenz/Stream/RowAccess.lean) uses an update that
 puts back the same word. A hit leaves the segment unchanged. A miss
 cannot expose a committed word, a discarded word or an earlier request.
+
+When the replacement simplifies to the old word, the Wasm compiler
+[omits the store](../Lorenz/Plugin/Optimize.lean). The load, hit flag
+and miss behavior stay the same. This saves five guest instructions on
+a hit and leaves the source price unchanged. The
+[table experiment](../experiments/review/grouping/README.md#reusing-pending-records-as-a-table)
+measures the difference on payments and device reports.
+
 For a record array, use [a named field](PluginRows.md) such as
 `if index prior = i in dst.payee { ... }`. The index then counts records.
 

@@ -109,9 +109,12 @@ theorem keeps_ok {i : Nat} {b : Code} {rs : Stream.Readers} {s t : State}
     split at result
     · cases result
       simp [Wasm.store, ok.2]
-    · obtain ⟨_,_,finish⟩ := Option.bind_eq_some_iff.mp result
-      cases finish
-      simp [Wasm.store, ok.1, ok.2]
+    · cases value with
+      | none => cases result; simp [Wasm.store, ok.1, ok.2]
+      | some _ =>
+        obtain ⟨_,_,finish⟩ := Option.bind_eq_some_iff.mp result
+        cases finish
+        simp [Wasm.store, ok.1, ok.2]
   | seq a b ha hb =>
     obtain ⟨left,right⟩ := Bool.and_eq_true_iff.mp ok
     obtain ⟨u,h,tail⟩ := Option.bind_eq_some_iff.mp run

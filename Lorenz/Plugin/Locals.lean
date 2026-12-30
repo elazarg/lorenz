@@ -86,9 +86,12 @@ theorem Code.eval_scoped {readers slots : Nat} {rs : Stream.Readers} {s t : Stat
     split at arm
     · cases arm
       exact before.write safe.1.1.2 _
-    · obtain ⟨v,_,done⟩ := Option.bind_eq_some_iff.mp arm
-      cases done
-      exact (before.write safe.1.1.1 _).write safe.1.1.2 _
+    · cases value with
+      | none => cases arm; exact (before.write safe.1.1.1 _).write safe.1.1.2 _
+      | some _ =>
+        obtain ⟨v,_,done⟩ := Option.bind_eq_some_iff.mp arm
+        cases done
+        exact (before.write safe.1.1.1 _).write safe.1.1.2 _
   | seq a b ha hb =>
     simp only [Code.scoped,Bool.and_eq_true] at safe
     obtain ⟨u,left,right⟩ := Option.bind_eq_some_iff.mp run

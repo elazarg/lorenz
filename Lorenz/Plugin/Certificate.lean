@@ -241,12 +241,14 @@ def validatePorts (ports : Ports) (k : Packing) (e : Entry) (bytes : ByteArray) 
   -- Baseline lowering uses the full word range for every reader. Both
   -- row loops and queries can use a smaller limit in an optimized plan.
   -- Replay the baseline independently of which constructs specialize.
-  let past := if hasQuery body then implementations false body false else []
-  -- Older optimized images retain explicit equality tests on one-bit masks.
-  -- Skip the unchanged plain plan on the second attempt.
-  let current := implementations false body (bits := true)
-  let previous := (implementations false body).tail
-  for plan in current ++ previous ++ past ++ implementations true body do
+  let past := if hasQuery body then implementations false body false (elide := false) else []
+  -- Replay both forms of one-bit tests, skipping the unchanged plain plan.
+  -- Older images can also contain a write-back, with its original charge.
+  let optimized (elide : Bool) :=
+    implementations false body (bits := true) (elide := elide) ++
+      (implementations false body (elide := elide)).tail
+  let stores := if hasUpdate body then optimized false else []
+  for plan in optimized true ++ stores ++ past ++ implementations true body do
     match (plan e).bind (certifyPorts ports k · bytes) with
     | .ok c => return c
     | .error msg => if failure.isNone then failure := some msg

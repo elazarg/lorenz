@@ -250,7 +250,7 @@ plugin probe upto 4 publish with quota(Calls);
             loads = [] if offset is None else [(-1, 4*(4+offset))]
             for r, seen in compare_single(src, wasm, (), meter, bill, rows, replies, [[]], [i],
                                           price, out, full=i == 1, pending=True):
-                assert seen == loads and r.stores == writes + len(loads)
+                assert seen == loads and r.stores == writes
         if NODE:
             assert engine(wasm, rows) == replies
 
