@@ -25,21 +25,36 @@ structure Agrees (p : Plan) (before : Machine) (s : State) (m : Machine) : Prop 
 
 variable {p : Plan} {before m t u : Machine} {s : State}
 
-/-- The input prefix ends before scratch even for the final reader. -/
-private theorem reader_end {rs : Stream.Readers} (size : span (sizes rs) ≤ p.limit)
-    {reader : Nat} (valid : reader < p.readers) :
-    p.base reader + (Stream.readAt rs reader).length ≤ p.scratch := by
-  have lt := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) size
-  apply Nat.le_trans (Nat.add_le_add_left lt _)
-  exact p.reader_end valid
+/-- Each initialized reader fits in memory, either below or above every
+word the pass can write. Read-only inputs need no mutual separation. -/
+def Separate (p : Plan) (rs : Stream.Readers) (width : Nat) : Prop :=
+  ∀ r, r < p.readers →
+    let n := (Stream.readAt rs r).length
+    p.base r + n ≤ p.pages * 16384 ∧
+      (p.base r + n ≤ p.scratch ∨ p.scratch + width ≤ p.base r)
+
+theorem Separate.mono {rs : Stream.Readers} {width high : Nat}
+    (h : Separate p rs width) (fits : high ≤ width) : Separate p rs high := by
+  intro r valid
+  obtain ⟨room,side⟩ := h r valid
+  exact ⟨room,side.imp_right (Nat.le_trans (Nat.add_le_add_left fits _))⟩
+
+/-- Legacy layouts reserve all reader slots before the output. -/
+theorem Separate.of_ordered {rs : Stream.Readers} {width : Nat}
+    (ordered : p.placement.ordered) (size : span (sizes rs) ≤ p.limit)
+    (room : p.scratch + width ≤ p.pages * 16384) : Separate p rs width := by
+  intro r valid
+  have length := Nat.le_trans (Stream.length_readAt rs r _ (bounded rs)) size
+  have below := Nat.le_trans (Nat.add_le_add_left length _) (p.reader_end valid ordered)
+  exact ⟨Nat.le_trans below (Nat.le_trans (Nat.le_add_right ..) room),.inl below⟩
 
 theorem Agrees.input {rs : Stream.Readers} (ok : Agrees p before s m)
-    (loaded : Staged p before.mem rs) (size : span (sizes rs) ≤ p.limit) :
+    (loaded : Staged p before.mem rs) (layout : Separate p rs s.sink.high) :
     Staged p m.mem rs := by
   intro reader valid i v hv
   have lt := (List.getElem?_eq_some_iff.mp hv).choose
-  have bound := reader_end size valid
-  exact (ok.untouched _ (.inl (by omega))).trans (loaded reader valid _ _ hv)
+  have side := (layout reader valid).2
+  exact (ok.untouched _ (by omega)).trans (loaded reader valid _ _ hv)
 
 theorem Agrees.result (ok : Agrees p before s m) (valid : p.result < p.slots) :
     m.env p.result = s.env p.result := ok.locals _ valid
@@ -209,8 +224,7 @@ private structure Setup where
   before : Machine
   width : Nat
   reserved : 4 + p.readers ≤ p.slots
-  size : span (sizes rs) ≤ p.limit
-  address : p.scratch < 2^30
+  layout : Separate p rs width
   pages : p.pages ≤ 65536
   room : p.scratch + width ≤ p.pages * 16384
   loaded : Staged p before.mem rs
@@ -258,15 +272,15 @@ private theorem length_eq (ok : Agrees d.p d.before s m)
     cases reader <;> simp only [lenSlot] <;> omega
   rw [ok.header _ header,d.length _ valid]
 
-private theorem load_eq (ok : Agrees d.p d.before s m) {a : Access} (watch : Allowed d a)
+private theorem load_eq (ok : Agrees d.p d.before s m) (fits : s.sink.high ≤ d.width)
+    {a : Access} (watch : Allowed d a)
     {reader : Nat} (valid : reader < d.p.readers)
     {v : Word} (hit : (Stream.readAt d.rs reader)[(m.env cur).toNat]? = some v) :
     m.load d.p a reader cur = some v := by
   have lt := (List.getElem?_eq_some_iff.mp hit).choose
-  have bound := reader_end d.size valid
-  have room := d.room
+  have bound := (d.layout reader valid).1
   have loc := (address_exact (base := d.p.base reader) (i := m.env cur) d.pages (by omega)).word
-  have val := ok.input d.loaded d.size reader valid _ _ hit
+  have val := ok.input d.loaded (d.layout.mono fits) reader valid _ _ hit
   have size : (sizes d.rs)[reader]?.getD 0 = (Stream.readAt d.rs reader).length := by
     simp only [sizes,Stream.readAt,List.getElem?_map]
     cases d.rs[reader]? <;> rfl
@@ -359,8 +373,8 @@ private theorem Position.inc {r : Nat} {xs : List Word}
     (eq : t.env cur = m.env cur) : Position d r cur xs.tail (t.inc cur) := by
   have size := pos.1
   have small : (m.env cur).toNat < 2^30 := by
-    have := reader_end d.size valid
-    have := d.address
+    have := (d.layout r valid).1
+    have := d.pages
     omega
   have next : ((t.inc cur).env cur).toNat = (m.env cur).toNat + 1 := by
     simp only [Machine.inc,Machine.set,Wasm.store,ite_true,eq,increment_exact small]
@@ -548,7 +562,7 @@ private temporaries, leaving the shadowed logical registers unchanged. -/
 private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v : State}
     (high : d.p.first ≤ cur) (space : cur+4 ≤ d.p.locals)
     (safe : (Traversal.merge r q x y e i).scoped d.p.readers d.p.slots = true)
-    (ok : Agrees d.p d.before s m)
+    (ok : Agrees d.p d.before s m) (fits : s.sink.high ≤ d.width)
     (pos : Progress d (.merge r q x y e i) cur (k+1) rest m)
     (step : (Traversal.merge r q x y e i).advance rest s k = some (tail,v)) :
     Advanced d (.merge r q x y e i) cur k rest s m tail v := by
@@ -567,7 +581,7 @@ private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v 
     have go : (m.env cur).toNat < (m.env (lenSlot r)).toNat := by
       rw [length_eq ok vr]; omega
     have first (a) (watch : Allowed d a) : m.load d.p a r cur = some left :=
-      load_eq ok watch vr (l.hit live)
+      load_eq ok fits watch vr (l.hit live)
     have yes : rest.1.isEmpty = false := by simp [List.length_pos_iff.mp live]
     by_cases more : 0 < rest.2.length
     · let mr := ml.set (cur+3) right
@@ -575,7 +589,7 @@ private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v 
       have has : (ml.env (cur+1)).toNat < (ml.env (lenSlot q)).toNat := by
         rw [length_eq saved.ok vq,saved.two]; omega
       have second (a) (watch : Allowed d a) : ml.load d.p a q (cur+1) = some right :=
-        load_eq saved.ok watch vq ((r'.same saved.two).hit more)
+        load_eq saved.ok fits watch vq ((r'.same saved.two).hit more)
       have yes' : rest.2.isEmpty = false := by simp [List.length_pos_iff.mp more]
       have valL : mr.env (cur+2) = left := by simp [mr,ml,Machine.set,Wasm.store]
       have valR : mr.env (cur+3) = right := by simp [mr,Machine.set,Wasm.store]
@@ -633,7 +647,7 @@ private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v 
     cases step
     apply (saved.bind high binding right).right high space vq more pos
     intro a watch
-    have read : m.load d.p a q (cur+1) = some right := load_eq ok watch vq (r'.hit more)
+    have read : m.load d.p a q (cur+1) = some right := load_eq ok fits watch vq (r'.hit more)
     have value : (m.set (cur+3) right).env (cur+3) = right := by simp [Machine.set,Wasm.store]
     simp only [Machine.advance,ite_eq_right done,read,bind,Option.bind_some,value,
       Traversal.advanceFee,no,ite_true]
@@ -642,10 +656,11 @@ private theorem merge_sound {r q x y i : Nat} {e : Wasm.Expr} {tail : Tails} {v 
 private theorem advance_sound {tail : Tails} {v : State}
     (high : d.p.first ≤ cur) (space : cur+tr.temps ≤ d.p.locals)
     (safe : tr.scoped d.p.readers d.p.slots = true) (ok : Agrees d.p d.before s m)
-    (pos : Progress d tr cur (k+1) rest m) (step : tr.advance rest s k = some (tail,v)) :
+    (fits : s.sink.high ≤ d.width) (pos : Progress d tr cur (k+1) rest m)
+    (step : tr.advance rest s k = some (tail,v)) :
     Advanced d tr cur k rest s m tail v := by
   cases tr with
-  | merge => exact merge_sound high space safe ok pos step
+  | merge => exact merge_sound high space safe ok fits pos step
   | each r i =>
     obtain ⟨valid,binding⟩ := of_decide_eq_true safe
     obtain ⟨l,remaining⟩ := pos
@@ -656,7 +671,7 @@ private theorem advance_sound {tail : Tails} {v : State}
     · simp only [List.length_tail]
       omega
     · intro a watch
-      simp only [Machine.advance,load_eq ok watch valid (l.hit live)]
+      simp only [Machine.advance,load_eq ok fits watch valid (l.hit live)]
       rfl
   | zip r q x y =>
     obtain ⟨vr,vq,xlo,xhi,bindY⟩ := of_decide_eq_true safe
@@ -673,8 +688,8 @@ private theorem advance_sound {tail : Tails} {v : State}
         simp [Machine.inc,Machine.set,Wasm.store]
       simp only [Machine.next,preserve,out.two,cached]
     · intro a watch
-      have second := load_eq first.ok watch vq ((r'.same first.one).hit more)
-      simp only [Machine.advance,load_eq ok watch vr (l.hit live),bind,Option.bind_some,second]
+      have second := load_eq first.ok fits watch vq ((r'.same first.one).hit more)
+      simp only [Machine.advance,load_eq ok fits watch vr (l.hit live),bind,Option.bind_some,second]
       rfl
   | times n =>
     have small : n < 2^32 := of_decide_eq_true safe
@@ -764,7 +779,8 @@ private theorem visits_sound {b : Code}
             if u.stopped then (some {w with stopped := false},done)
             else loopMeter d.p a tr cur (executeMeter d.p a b (cur+tr.temps))
               k (w.next tr cur) more := by
-      obtain ⟨n,hn,advanceKeep,pending,advance⟩ := advance_sound high space safe known pos move
+      obtain ⟨n,hn,advanceKeep,pending,advance⟩ :=
+        advance_sound high space safe known (Nat.le_trans first fit) pos move
       obtain ⟨w,hw,keep,visitBody⟩ := executeBody hn trivial fit
       refine ⟨w,hw,advanceKeep.trans keep.down,pending.resume high keep,?_⟩
       intro a watch
@@ -895,7 +911,7 @@ private theorem probe_sound {reader i : Nat} {e : Wasm.Expr} {y n : Code}
       refine ⟨t,ok,(saved m).trans (write.trans kept),?_⟩
       intro a watch
       have load : (m.set cur k).load d.p a reader cur = some v :=
-        load_eq tee watch valid (by simpa [Machine.set,Wasm.store] using lookup)
+        load_eq tee (Nat.le_trans size fits) watch valid (by simpa [Machine.set,Wasm.store] using lookup)
       simp only [executeMeter,eval_eq read known.locals,value,spent_eq read known.locals,
         length_eq tee valid,ite_eq_left hit,load,finish a watch]
 
@@ -1091,22 +1107,22 @@ theorem Result.checked {ns : List Nat} {r : State} {out : Machine} {fee : Cost}
   (meter_run p before (regions p ns r.sink.high)).symm.trans
     (congrArg Prod.fst h.watched)
 
-/-- A successful logical pass with enough room runs on every memory
-containing the initialized input. User locals, budgets, scratch contents
+/-- A successful logical pass runs on every memory containing the
+initialized readers apart from the scratch prefix it actually uses. User locals, budgets, scratch contents
 and the count and optional mark are recovered from the same machine. -/
 theorem run_sound (p : Plan) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) {r : State}
     (safe : p.body.scoped p.readers p.slots = true) (positive : 0 < p.readers)
     (len : span (sizes rs) < 2^32) (count : rs.length = p.readers)
-    (arity : 4 + p.readers + args.length ≤ p.slots) (size : span (sizes rs) ≤ p.limit)
-    (address : p.scratch < 2^30) (pages : p.pages ≤ 65536) (loaded : Staged p mem rs)
+    (arity : 4 + p.readers + args.length ≤ p.slots) (layout : Separate p rs r.sink.high)
+    (pages : p.pages ≤ 65536) (loaded : Staged p mem rs)
     (logical : p.body.eval rs (initial rs args steps cells frames calls) = some r)
     (room : p.scratch + r.sink.high ≤ p.pages * 16384) :
     let before := start rs args steps cells frames calls mem
     ∃ out, run p before = some out ∧ Result p before (sizes rs) r out
       (p.body.spent rs (initial rs args steps cells frames calls)) := by
   let before := start rs args steps cells frames calls mem
-  let d : Setup := ⟨p,rs,before,r.sink.high,by omega,size,address,pages,room,loaded,
+  let d : Setup := ⟨p,rs,before,r.sink.high,by omega,layout,pages,room,loaded,
     fun reader valid => length_at rs args steps cells frames calls reader (by rwa [count]) len⟩
   have billed : p.body.meter rs (initial rs args steps cells frames calls) =
       (some r,p.body.spent rs (initial rs args steps cells frames calls)) :=
@@ -1123,8 +1139,45 @@ theorem run_sound (p : Plan) (rs : Stream.Readers) (args : List Word)
 
 /-- Discharge the layout obligations using preparation and a logical
 pass bound. These three readbacks feed the terminal decision and call. -/
-theorem placed_sound {e : Entry} (c : Prepared e)
+theorem routed_sound {e : Entry} (c : Prepared e)
     (place : Placement) (pages : Nat)
+    (address : (c.plan.atSite place pages).scratch < 2^30)
+    (space : pages ≤ 65536 ∧ (c.plan.atSite place pages).scratch + e.provider.width e.limit ≤ pages * 16384)
+    (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) (mem : Words) {r : State}
+    (len : span (sizes rs) < 2^32) (count : rs.length = e.provider.readers.length)
+    (arity : args.length = e.provider.params.length) (funded : span (sizes rs) ≤ e.limit)
+    (loaded : Staged (c.plan.atSite place pages) mem rs)
+    (layout : Separate (c.plan.atSite place pages) rs (e.provider.width e.limit))
+    (logical : c.plan.body.eval rs (initial rs args steps cells frames calls) = some r)
+    (width : r.sink.high ≤ e.provider.width (span (sizes rs))) :
+    let before := start rs args steps cells frames calls mem
+    ∃ out, run (c.plan.atSite place pages) before = some out ∧ Result (c.plan.atSite place pages) before (sizes rs) r out
+      (c.plan.body.spent rs (initial rs args steps cells frames calls)) ∧
+      out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
+      slice out.mem ((BitVec.ofNat 32 (4 * (c.plan.atSite place pages).scratch)).toNat / 4) (out.env c.plan.slots).toNat =
+        r.output.reverse := by
+  have positive : 0 < c.plan.readers := by rw [c.readers]; exact e.positive
+  have params : 4 + c.plan.readers + args.length ≤ c.plan.slots := by
+    rw [c.readers,arity,← c.arity]
+    exact c.regs.1
+  have high := Nat.le_trans width (e.provider.width_mono funded)
+  have room := Nat.le_trans (Nat.add_le_add_left high _) space.2
+  obtain ⟨out,run,ok⟩ := run_sound (c.plan.atSite place pages) rs args steps cells frames calls mem
+    c.safe positive len (count.trans c.readers.symm) params (layout.mono high) space.1 loaded
+    logical room
+  have valid : c.plan.result < c.plan.slots := by
+    rw [c.slots]
+    exact slot_lt _ _ _ c.result
+  refine ⟨out,run,ok,ok.result valid,?_,ok.payload address⟩
+  rw [ok.header 4 (by change 4 < 4 + c.plan.readers; omega)]
+  simp only [start,initial_env]
+  rfl
+
+/-- Dense and two-stage wrappers establish separation from the input
+limit and their placement convention. -/
+theorem placed_sound {e : Entry} (c : Prepared e)
+    (place : Placement) (pages : Nat) (ordered : place.ordered)
     (address : (c.plan.atSite place pages).scratch < 2^30)
     (space : pages ≤ 65536 ∧ (c.plan.atSite place pages).scratch + e.provider.width e.limit ≤ pages * 16384)
     (rs : Stream.Readers) (args : List Word)
@@ -1140,23 +1193,10 @@ theorem placed_sound {e : Entry} (c : Prepared e)
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
       slice out.mem ((BitVec.ofNat 32 (4 * (c.plan.atSite place pages).scratch)).toNat / 4) (out.env c.plan.slots).toNat =
         r.output.reverse := by
-  have positive : 0 < c.plan.readers := by rw [c.readers]; exact e.positive
-  have params : 4 + c.plan.readers + args.length ≤ c.plan.slots := by
-    rw [c.readers,arity,← c.arity]
-    exact c.regs.1
-  have room : (c.plan.atSite place pages).scratch + r.sink.high ≤ pages * 16384 :=
-    Nat.le_trans (Nat.add_le_add_left
-      (Nat.le_trans width (e.provider.width_mono funded)) _) space.2
-  obtain ⟨out,run,ok⟩ := run_sound (c.plan.atSite place pages) rs args steps cells frames calls mem c.safe positive len
-    (count.trans c.readers.symm) params (by change _ ≤ c.plan.limit; rwa [c.limit])
-    address space.1 loaded logical room
-  have valid : c.plan.result < c.plan.slots := by
-    rw [c.slots]
-    exact slot_lt _ _ _ c.result
-  refine ⟨out,run,ok,ok.result valid,?_,ok.payload address⟩
-  rw [ok.header 4 (by change 4 < 4 + c.plan.readers; omega)]
-  simp only [start,initial_env]
-  rfl
+  have layout : Separate (c.plan.atSite place pages) rs (e.provider.width e.limit) :=
+    Separate.of_ordered ordered (by change _ ≤ c.plan.limit; rwa [c.limit]) space.2
+  exact routed_sound c place pages address space rs args steps cells frames calls mem len count
+    arity funded loaded layout logical width
 
 theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args : List Word)
     (steps cells frames calls : Word) (mem : Words) {r : State}
@@ -1171,7 +1211,7 @@ theorem prepared_sound {e : Entry} (c : Prepared e) (rs : Stream.Readers) (args 
       out.env c.plan.result = r.env c.plan.result ∧ out.env 4 = calls ∧
       slice out.mem ((BitVec.ofNat 32 (4 * c.plan.scratch)).toNat / 4) (out.env c.plan.slots).toNat =
         r.output.reverse :=
-  placed_sound c c.plan.placement c.plan.pages c.address c.memory.2 rs args steps cells frames calls
-    mem len count arity funded loaded logical width
+  placed_sound c c.plan.placement c.plan.pages (by rw [c.dense]; trivial) c.address c.memory.2
+    rs args steps cells frames calls mem len count arity funded loaded logical width
 
 end Lorenz.Plugin.Memory

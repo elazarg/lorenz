@@ -10,3 +10,8 @@ import Lorenz.Plugin.Chain.Relink
 import Lorenz.Plugin.Chain.Replay
 import Lorenz.Plugin.Pipeline.Two
 import Lorenz.Plugin.Pipeline.Compare
+import Lorenz.Plugin.Pipeline.Handoff
+import Lorenz.Plugin.Pipeline.Gate
+import Lorenz.Plugin.Pipeline.Meter
+import Lorenz.Plugin.Pipeline.Read
+import Lorenz.Plugin.Pipeline.Emit

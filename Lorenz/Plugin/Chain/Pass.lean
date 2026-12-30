@@ -29,7 +29,7 @@ structure Passed (e : Entry) (p : Plan) (rs : Stream.Readers) (args : List Word)
   finish : ∀ host, Memory.finish p out host =
     settle (e.provider.run rs args).1 (e.provider.run rs args).2 calls.toNat host
 
-theorem pass {e : Entry} (a : Plugin.Prepared e) (place : Placement) (pages : Nat)
+theorem pass {e : Entry} (a : Plugin.Prepared e) (place : Placement) (pages : Nat) (ordered : place.ordered)
     (address : (a.plan.atSite place pages).scratch < 2^30)
     (space : pages ≤ 65536 ∧
       (a.plan.atSite place pages).scratch + e.provider.width e.limit ≤ pages * 16384)
@@ -39,7 +39,7 @@ theorem pass {e : Entry} (a : Plugin.Prepared e) (place : Placement) (pages : Na
     (loaded : Memory.Staged (a.plan.atSite place pages) mem rs) :
     ∃ r out, Passed e (a.plan.atSite place pages) rs args steps cells frames calls mem r out := by
   obtain ⟨r,src,words,status,buffer,width⟩ := a.pass rs args steps cells frames calls count arity
-  obtain ⟨out,_,ok,flag,quota,payload⟩ := Memory.placed_sound a place pages address space
+  obtain ⟨out,_,ok,flag,quota,payload⟩ := Memory.placed_sound a place pages ordered address space
     rs args steps cells frames calls mem (Nat.lt_of_le_of_lt size limit) count arity
     size loaded src width
   refine ⟨r,out,src,words,status,?_,?_,?_,flag.trans status,quota,

@@ -45,7 +45,7 @@ theorem staged_back {rs : Readers} {mem after : Words} {xs : List Word}
     have hj : j < c.limit :=
       Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp h).choose
         (Nat.le_trans (Stream.length_readAt rs _ _ (bounded rs)) valid)
-    have before := a.image.gate.reader_end (r := c.cut+r) ok
+    have before := a.image.gate.reader_end (r := c.cut+r) ok trivial
     have endAt : a.image.gate.scratch = c.intermediate := rfl
     rw [endAt,← a.front] at before
     rw [kept _ (Nat.lt_of_lt_of_le (Nat.add_lt_add_left hj _) before)]
@@ -72,7 +72,7 @@ theorem front_pass :
     have := c.width_le
     unfold capacity output at *
     omega
-  exact pass a.first (.front (c.last.provider.readers.length-1)) c.pages pos
+  exact pass a.first (.front (c.last.provider.readers.length-1)) c.pages trivial pos
     ⟨a.memory.1,room⟩ _ _ _ _ _ _ _ a.first_lt
     (List.length_take_of_le (count.symm ▸ Nat.le_add_right ..))
     (List.length_take_of_le (arity.symm ▸ Nat.le_add_right ..))
@@ -95,7 +95,7 @@ theorem back_pass {r : State} {out : Machine}
     dsimp only [mid,Stream.Func.run,Stream.Frame.output]
     rw [List.length_reverse,Stream.Sink.length_eq]
     exact Nat.le_trans (Nat.le_trans (Stream.Sink.bounded _) hi) (c.middle_le valid)
-  exact pass a.last (.back c.cut c.limit) c.pages
+  exact pass a.last (.back c.cut c.limit) c.pages trivial
     (show a.image.last.scratch < 2^30 by rw [a.back]; exact a.address)
     ⟨a.memory.1,room⟩ _ _ _ _ _ _ _ (Nat.lt_trans a.limit_lt (by decide))
     (by rw [List.length_cons,List.length_drop,count,readers]; have := c.last.positive; omega)
