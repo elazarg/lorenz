@@ -40,7 +40,8 @@ done
 
 Status 2 can follow a refusal. Check `attempts` before deciding whether
 a host saw the report. Status 0 (budget denial) and 1 (invalid input)
-always leave the list empty.
+leave the publication list empty. If a [lookup](PluginLookup.md) precedes
+validation, status 1 can still carry a query log and charge credits.
 
 ## Register the callbacks
 

@@ -37,6 +37,7 @@ for proof files, experiments, trials, tests and optional LLVM and GPU tools.
 
 | Guide | What it covers |
 | --- | --- |
+| [Typed replies](PluginLookup.md) | Query a host table under a shared call grant |
 | [Fallback delivery](PluginDelivery.md) | Check attempt order, credit use and callback failures |
 | [Plugin host](PluginHost.md) | Run certified bytes with request budgets, file inputs and callbacks |
 | [Plugin compiler](PluginCompiler.md) | Select and trace a WebAssembly build under target limits |

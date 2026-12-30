@@ -2,8 +2,9 @@
 
 Use `then` to pass one stage's output to the next and `accept` to
 choose which results can proceed. Each stage can also take fresh
-readers and word arguments. Only the last stage can offer data to
-the host. The examples below build up to a three-stage request.
+readers and word arguments. The last stage can publish the report.
+A [lookup](PluginLookup.md) can also request a word from the host
+for each record of the first intermediate result.
 
 Run the blocks in order from the root of the [download or checkout](../README.md).
 Keep one shell open and use Node.js for host commands. Proofs, tests and
@@ -238,6 +239,8 @@ source result for all four decoder and payout combinations.
 For `k` stages, add the stage prices, including any client tests, and
 `2*k + 2` steps for dispatches, flag tests, one split and one host call.
 Each [fallback destination](PluginDelivery.md) adds two steps.
+A [lookup](PluginLookup.md) reserves `1 + 4*limit` additional steps
+and uses the existing intermediate buffer.
 Price the first reader of each later stage at the preceding width ceiling.
 Add the external input lengths once. For scratch, reserve the largest
 sum of two consecutive width ceilings. A single pass needs only its

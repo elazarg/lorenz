@@ -213,18 +213,51 @@ private theorem next {e : Entry} {t : Pipeline} (h : Inputs e.limit stride (more
 
 end Inputs
 
-private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : Slots)
+/-- The producer's retained result fits the request width. The suffix
+budget covers any replacement up to the retained length and any remaining
+call balance. Other grants and arguments stay fixed. -/
+def Route.Bounded (r : Route) (steps cells frames calls : Word) (rs : Readers)
+    (args : List Word) (width : Nat) (cap : Cost) : Prop :=
+  match r with
+  | .last a => ((Route.last a).tally steps cells frames calls rs args).Le cap
+  | .more a tail =>
+    let left := rs.take a.plan.readers
+    let init := initial left (args.take a.params) steps cells frames calls
+    let v := a.plan.body.meter left init
+    let out := v.1.getD init
+    ∃ budget, (a.forward v.2 budget).Le cap ∧ ret.Le budget ∧
+      out.output.reverse.length ≤ width ∧
+      ∀ ys : List Word, ys.length ≤ out.output.reverse.length → ∀ balance : Word,
+        (tail.tally steps cells frames balance (ys :: rs.drop a.plan.readers)
+          (args.drop a.params)).Le budget
+
+private theorem Route.Bounded.tally_le {r : Route} {steps cells frames calls : Word}
+    {rs : Readers} {args : List Word} {width : Nat} {cap : Cost}
+    (h : r.Bounded steps cells frames calls rs args width cap) :
+    (r.tally steps cells frames calls rs args).Le cap := by
+  cases r with
+  | last => exact h
+  | more a tail =>
+    obtain ⟨budget,whole,stop,_,next⟩ := h
+    rw [Route.tally]
+    refine (forward_mono a (.refl _) ?_).trans whole
+    split
+    · exact stop
+    · exact next _ (Nat.le_refl _) _
+
+private theorem Lowered.bounded {c : Pipeline} (d : Lowered c) (g : Plan) (s : Slots)
     (b : Buffers) (prior : Option Nat) (steps cells frames calls : Word)
     (xs : List Word) (rs : Readers) (args : List Word) (n : Nat)
     (sized : c.Sized)
     (count : (xs :: rs).length = c.readers) (arity : args.length = c.params)
     (fit : Inputs c.limit g.limit c.caps prior xs rs n)
     (priced : List Word) (agree : priced = [] ∨ priced = args) :
-    ((d.route g s b).tally steps cells frames calls (xs :: rs) args).Le
+    (d.route g s b).Bounded steps cells frames calls (xs :: rs) args
+      (requestWidth c.first ((n :: sizes rs).take c.cut) priced)
       (d.ceiling g s b prior (some (n :: sizes rs)) priced) := by
-  induction d generalizing s b prior xs rs args n priced with
+  induction d generalizing s b prior calls xs rs args n priced with
   | last a =>
-    simp only [route,Route.tally,ceiling]
+    simp only [route,Route.Bounded,Route.tally,ceiling]
     exact settle_mono _ (fit.spent a.plan.body _ _ _ _ _ count) _ _
   | @more e t a rest ih =>
     obtain ⟨k,cut⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
@@ -244,20 +277,25 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
       omega
     have arityOut : (args.drop e.provider.params.length).length = t.params := by
       rw [List.length_drop,arity,Nat.add_sub_cancel_left]
-    simp only [route,Route.tally,ceiling,Option.map_some,readers,params,cut,
+    simp only [route,Route.Bounded,ceiling,Option.map_some,readers,params,Pipeline.cut,first,cut,
       List.take_succ_cons,List.drop_succ_cons,
       show (sizes rs).take k = sizes (rs.take k) from List.map_take.symm,
       show (sizes rs).drop k = sizes (rs.drop k) from List.map_drop.symm]
-    refine forward_mono _ ((fit.take sized cut).spent a.plan.body _ _ _ _ _ (countIn.trans cut)) ?_
-    split
-    · exact rest.ret_le ..
+    have work := (fit.take sized cut).spent a.plan.body (args.take e.provider.params.length)
+      steps cells frames calls (countIn.trans cut)
+    refine ⟨_,forward_mono _ work (.refl _),rest.ret_le ..,?_⟩
     obtain ⟨r,ran,out,_⟩ := a.pass _ _ steps cells frames calls countIn arityIn
       (fit.take sized cut).actual
     have result : (atCall a s b g.pages).plan.body.eval (xs :: rs.take k)
         (initial (xs :: rs.take k) (args.take e.provider.params.length) steps cells frames calls)
         = some r := ran
     simp only [Code.meter_eval,result,Option.getD_some,out]
-    apply ih _ _ _ _ _ _ _ sized.2 (countOut _) arityOut (fit.next sized cut args priced agree) _
+    have next := fit.next sized cut args priced agree
+    refine ⟨next.size,?_⟩
+    intro ys shorter balance
+    apply Route.Bounded.tally_le
+    refine ih _ _ _ balance ys _ _ _ sized.2 (countOut ys) arityOut
+      ⟨Nat.le_trans shorter next.size,next.valid,next.head,next.tail⟩ _ ?_
     rcases agree with eq | eq <;> simp [eq]
 
 namespace Prepared
@@ -270,19 +308,24 @@ theorem boundAt_le (ns : List Nat) (priced : List Word := []) : (a.boundAt ns pr
 
 /-- The wrapper checks the whole request before entering the first helper.
 A rejected request requires no bound on a helper's input lengths. -/
-theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : Word)
+theorem path_bound (rs : Readers) (args : List Word) (steps cells frames calls : Word)
     (len : span (sizes rs) < 2^32) (count : rs.length = c.readers) (arity : args.length = c.params)
     (priced : List Word) (agree : priced = [] ∨ priced = args) :
-    (a.image.tally rs args steps cells frames calls).Le (a.boundAt (sizes rs) priced) := by
+    let g := Memory.gateMeter a.image.gate (initial rs args steps cells frames calls).env a.image.saves
+    if g.1 = some true then
+      ∃ cap, a.image.route.Bounded steps cells frames calls rs args
+        (requestWidth c.first ((sizes rs).take c.cut) priced) cap ∧
+        (appendCost g.2 cap).Le (a.boundAt (sizes rs) priced)
+    else g.2.Le (a.boundAt (sizes rs) priced) := by
   have gate := gate_path a.image.gate (initial rs args steps cells frames calls).env a.image.saves
   dsimp only at gate
-  simp only [Image.tally,boundAt]
+  simp only [boundAt]
   split
   · rename_i pass
     rw [ite_eq_left pass] at gate
     rw [a.gateMeter rs args steps cells frames calls len count arity,Option.some.injEq] at pass
     have valid := ((c.admitted_iff _ _ _).mp pass).1
-    apply append_mono gate
+    refine ⟨_,?_,append_mono gate (.refl _)⟩
     cases rs with
     | nil =>
       have := c.readers_pos
@@ -290,11 +333,26 @@ theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : W
       omega
     | cons xs rs =>
       obtain ⟨head,tail⟩ := Nat.max_le.mp valid.1
-      exact a.code.tally_le a.gate (Slots.start a.gate) c.buffers none steps cells frames calls
+      exact a.code.bounded a.gate (Slots.start a.gate) c.buffers none steps cells frames calls
         xs rs args xs.length a.sized count arity ⟨Nat.le_refl _,valid,head,tail⟩ priced agree
   · rename_i deny
     rw [ite_eq_right deny] at gate
     exact gate.trans (append_mono (.refl _) (a.code.ret_le ..))
+
+theorem tally_le (rs : Readers) (args : List Word) (steps cells frames calls : Word)
+    (len : span (sizes rs) < 2^32) (count : rs.length = c.readers) (arity : args.length = c.params)
+    (priced : List Word) (agree : priced = [] ∨ priced = args) :
+    (a.image.tally rs args steps cells frames calls).Le (a.boundAt (sizes rs) priced) := by
+  have path := a.path_bound rs args steps cells frames calls len count arity priced agree
+  dsimp only at path
+  simp only [Image.tally]
+  split
+  · rename_i hit
+    rw [ite_eq_left hit] at path
+    obtain ⟨_,route,cap⟩ := path
+    exact (append_mono (.refl _) route.tally_le).trans cap
+  · rename_i miss
+    rwa [ite_eq_right miss] at path
 
 end Prepared
 end Lorenz.Plugin.Pipeline

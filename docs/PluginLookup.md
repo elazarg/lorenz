@@ -1,0 +1,114 @@
+# Ask the host for a word
+
+The [allowance plugin](../examples/plugins/allowance.lor) checks payments
+against a policy table that can be much larger than guest memory. A
+payment is a pair of words, the payee and a positive amount. The caller
+also supplies the expected batch total. This plugin produces a report.
+It never transfers funds.
+
+```v
+use "allowance.lorlib";
+
+plugin groupPayments upto 512
+  lookup limits stride 3 key 0 into 2 upto 256
+  then reportAllowance
+  publish with quota(Calls);
+```
+
+1. [`groupPayments`](../examples/plugins/allowance.lorlib) checks the whole
+   batch, including the total, before revealing any keys. It combines
+   repeated payees in first-appearance order and emits one three-word
+   record per payee, `[id,total,0]`.
+2. The guest calls `limits(id)` and replaces field 2 with the returned
+   limit. Field numbers start at zero.
+3. `reportAllowance` rejects any amount over the limit. Otherwise the
+   guest offers `[id,total,limit-total]` for each payee in one publication.
+
+## Follow a request
+
+Run both blocks in one shell from the [download or checkout](../README.md).
+Payee 501 receives 2,500 and 700. A limit of 3,500 leaves 300.
+
+```sh
+if [ -x ./lorenz ]; then
+  export LORENZ=./lorenz
+else
+  lake build lorenz
+  export LORENZ=.lake/build/bin/lorenz
+fi
+src=examples/plugins/allowance.lor
+wasm=$(mktemp -d)/allowance.wasm
+"$LORENZ" compile "$src" "$wasm" --pages 1 --lengths 6 --words 4400
+"$LORENZ" trace "$src" --wasm "$wasm" 501,2500,733,1200,501,700 \
+  2109 30 1 3 4400 --lookup 501=3500,733=1200
+```
+
+The guest asks for 501 and 733, then publishes `[501,3200,300,733,1200,0]`.
+This path uses 538 source steps, 18 cells and 1,197 guest instructions.
+Each lookup or publication spends one credit from the same `Calls` grant.
+
+| Change to the request | Result | Credits spent |
+| --- | --- | ---: |
+| Grant 2,108 steps | Budget denied, status 0 | 0 |
+| Change the control to 4,401 | Invalid batch, status 1 | 0 |
+| Grant just two credits | Both queries succeed, no credit to publish, status 2 | 2 |
+| Leave 733 out of the table | Missing key, status 5 | 2 |
+| Set 501's limit to zero | Both queries succeed, consumer rejects, status 1 | 2 |
+| Add `--refuse` | Host refuses the report, status 3 | 3 |
+| Keep the original request | Host accepts, status 4 | 3 |
+
+Inspect `queries` and `attempts` for the calls made before a stop. In
+particular, a consumer can return status 1 **after** a successful read.
+The simulator treats an unlisted key as missing. Use `733=abort` to
+simulate an interrupted call.
+
+## Bind a snapshot
+
+```sh
+node --input-type=module - "$src" "$wasm" <<'JS'
+import {readFileSync} from 'node:fs'
+import {loadCertified} from './tools/plugin.mjs'
+
+const limits = new Map([[501,3500], [733,1200]])
+const run = loadCertified(readFileSync(process.argv[3]), process.argv[2],
+  [6], ['--words','4400','--pages','1','--request-ops','2222'])
+const {steps,cells,frames,calls} = run.quote.source
+const receipt = run([501,2500,733,1200,501,700], [steps,cells,frames,calls,4400], {
+  limits: id => limits.get(id) ?? null,
+  publish(report) { console.log(report); return true }
+})
+console.log(receipt.queries, receipt.spent, receipt.remaining)
+JS
+```
+
+The host provides a stable snapshot throughout the call. Return a
+synchronous unsigned 32-bit number or `null`. Zero and 4,294,967,295
+are both values. The loader calls and charges for each record, even
+for repeated keys. If the answer to a repeated key changes, the callback
+throws or an answer is invalid, the loader raises `LookupError` before
+publication. See `error.receipt` for the interrupted attempt. The next
+request can use a fresh snapshot. Publication errors also keep the query
+log. The host must bound its own work and keep guest memory unchanged
+during callbacks.
+
+## Apply the rule to another program
+
+Put one `lookup` after the first producer and before `then`. The guest
+rejects an incomplete record or an oversized list before calling the
+host. Each record causes at most one query. The producer decides which
+keys to emit and whether to remove duplicates. A missing value stops
+the scan. The reply can overwrite the key itself. Later passes see the
+filled prefix and can [publish to a backup](PluginDelivery.md).
+
+The deployment in this example fits one page for all 512 input words.
+It can spend up to 256 credits on lookups and one on publication.
+For six words the producer reserves 12 output words. At most four
+complete records fit, so the request quote is five credits and 2,222
+guest instructions. The source gate still reserves one shape check
+and four steps per declared record. It charges only executed work.
+
+The [compiled proof](../Proofs/Allowance.lean) and
+[policy theorem](../Proofs/AllowancePolicy.lean) cover all inputs and
+snapshots under these assumptions. A [comparison with a second
+reader](../experiments/review/lookup/README.md#asking-the-host-for-limits)
+shows how moving key selection into the host changes the resource bill.

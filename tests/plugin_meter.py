@@ -10,9 +10,11 @@ Each private call can read its own external prefixes and the retained output
 of its predecessor. Scratch alternates between two regions and is initially
 unwritten on every visit. Only the last helper can publish. After refusal
 the same initialized payload can be offered to the next port.
+An optional lookup scans the first retained prefix before the second
+helper. Its calls and all publication attempts share the original grant.
 """
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import accumulate
@@ -38,13 +40,17 @@ MEMORY = WORDS + BYTES
 
 @dataclass(frozen=True)
 class Result:
-    status: int
+    status: int | None  # None if a host attempt aborted
     sent: list[int] | None  # attempted payload, including a refused publication
     ops: int
     stack: int
     control: int
     loads: int
     stores: int
+
+
+class _Abort(Exception):
+    """Stop at the host call, before any result or further instruction."""
 
 
 def _instruction(line):
@@ -152,6 +158,14 @@ class _Memory:
         # Even on reuse, a pass starts with no initialized output.
         self.base, self.store_end = self.buffers[self.index % 2]
         self.output = bytearray()
+
+    def field(self, spec, row, field, offset, address):
+        # Validate the actual relative address before a load or store.
+        # The first producer may have written past its retained length.
+        if (self.index != 1 or offset != self.origin or not 0 <= row < spec["limit"] or
+                address != 4*(row*spec["stride"] + spec[field]) or
+                address + 4 > len(self.intermediate)):
+            raise ValueError("lookup outside retained record")
 
     def load(self, address, offset, reads):
         # An effective address does not wrap at 32 bits. A cursor cannot
@@ -318,12 +332,48 @@ def _chain_prices(gate, readers, pc, stop):
         raise ValueError("invalid chain frame guard")
 
 
-def _chain_cuts(gate, helpers, readers, prices, ports):
+def _lookup(code, name, index, length, base):
+    """Recover repeated immediates and check the wrapper's entire record loop."""
+    def stop(status):
+        return [("if", 0), ("i32.const", status), ("return", 0), ("end", 0)]
+
+    def field(which):
+        return [("local.get", 0), ("i32.const", which), ("i32.add", 0),
+                ("i32.const", 2), ("i32.shl", 0)]
+
+    size = [("local.get", length), ("i32.const", "stride")]
+    expected = [
+        *size, ("i32.rem_u", 0), *size, ("i32.div_u", 0), ("i32.const", "limit"),
+        ("i32.gt_u", 0), ("i32.or", 0), *stop(1),
+        ("i32.const", 0), ("local.set", 0), ("block", 0), ("loop", 0),
+        ("local.get", 0), ("local.get", length), ("i32.eq", 0), ("br_if", 1),
+        ("local.get", 4), ("i32.eqz", 0), *stop(2),
+        ("local.get", 4), ("i32.const", 1), ("i32.sub", 0), ("local.set", 4),
+        *field("slot"), *field("key"), ("i32.load", base), ("call", index),
+        ("i32.eqz", 0), *stop(5), ("i32.store", base),
+        ("local.get", 0), ("i32.const", "stride"), ("i32.add", 0), ("local.set", 0),
+        ("br", 0), ("end", 0), ("end", 0)]
+    spec = {"name": name}
+    if len(code) != len(expected):
+        raise ValueError("invalid lookup loop length")
+    for (op, arg), (want, value) in zip(code, expected):
+        if isinstance(value, str):
+            value = spec.setdefault(value, arg)
+        if (op, arg) != (want, value):
+            raise ValueError("invalid lookup loop")
+    if not (0 <= spec["key"] < spec["stride"] <= 2**30 and
+            0 <= spec["slot"] < spec["stride"] and 0 <= spec["limit"] <= 2**30):
+        raise ValueError("invalid lookup record")
+    return spec
+
+
+def _chain_cuts(gate, helpers, readers, prices, ports, lookup, base):
     """Check every call and recover the cumulative external reader counts."""
-    sites = [(pc, arg) for pc, (op, arg) in enumerate(gate.code) if op == "call"]
-    first = ports + 1  # the wrapper follows the publication imports
+    sites = [(pc, arg) for pc, (op, arg) in enumerate(gate.code)
+             if op == "call" and not (lookup and arg == ports)]
+    first = ports + int(bool(lookup)) + 1
     if ([i for _, i in sites] != list(range(first, first + len(helpers))) or
-            any(op in ("i32.load", "i32.store") for op, _ in gate.code)):
+            (lookup and len(helpers) < 2)):
         raise ValueError("invalid chain call structure")
 
     # After the head length and four grants come consecutive slices of
@@ -333,8 +383,9 @@ def _chain_cuts(gate, helpers, readers, prices, ports):
     length, word = 5, words
     start = sites[0][0] - helpers[0].arity
     expected = []
+    spec = None
     for (pc, i), fn in zip(sites, helpers):
-        last = i == ports + len(helpers)
+        last = i == first + len(helpers) - 1
         calls = [arg for op, arg in fn.code if op == "call"]
         if calls != (list(range(ports)) if last else []):
             raise ValueError("invalid chain call structure")
@@ -348,13 +399,17 @@ def _chain_cuts(gate, helpers, readers, prices, ports):
         if not last:
             expected.extend([("local.set", gate.arity), ("i32.eqz", 0), ("if", 0),
                              ("i32.const", 1), ("return", 0), ("end", 0)])
+        if lookup and i == first:
+            block = gate.code[start+len(expected):sites[1][0]-helpers[1].arity]
+            spec = _lookup(block, lookup, ports, gate.arity, base)
+            expected.extend(block)
         length += n
         word += k
         cuts.append(length - 4)
     if start < 0 or length != words or word != gate.arity or gate.code[start:] != expected:
         raise ValueError("invalid chain forwarding")
     _chain_prices(gate, readers, prices, start)
-    return tuple(cuts)
+    return tuple(cuts), spec
 
 
 def _buffers(helpers, low, gap, final, end):
@@ -391,7 +446,7 @@ class Module:
             raise ValueError(proc.stderr.decode())
         text = re.sub(r"\s*\(;.*?;\)|;;.*$", "", proc.stdout.decode(), flags=re.M)
         types, imports, exports, funcs = [], [], set(), []
-        scratch = None
+        scratch = lookup = None
         self.pages = 0
         for raw in text.strip().removesuffix(")").splitlines():
             line = raw.strip()
@@ -401,7 +456,11 @@ class Module:
                 types.append(line)
             elif imp := re.fullmatch(
                     r'\(import "lorenz" "([A-Za-z_][A-Za-z0-9_]*)" \(func \(type (\d+)\)\)\)', line):
-                if imp[2] != "0" or types[0] != "(type (func (param i32 i32) (result i32)))":
+                if lookup:
+                    raise ValueError("lookup must be the final import")
+                if types[int(imp[2])] == "(type (func (param i32) (result i32 i32)))":
+                    lookup = imp[1]
+                elif imp[2] != "0" or types[0] != "(type (func (param i32 i32) (result i32)))":
                     raise ValueError("invalid publication signature")
                 imports.append(imp[1])
             elif fn := re.fullmatch(r"\(func \(type \d+\) \(param((?: i32){5,})\) \(result( i32(?: i32)?)\)", line):
@@ -432,11 +491,13 @@ class Module:
         if self.chain and len(funcs) < 2:
             raise ValueError("expected a private helper")
         results = [1] + [2] * (len(funcs)-2) + [1] if self.chain else [1]
-        if (not 1 <= len(imports) <= 16 or len(set(imports)) != len(imports) or
+        self.ports = imports[:-1] if lookup else imports
+        self.lookup = None
+        if (not 1 <= len(self.ports) <= 16 or len(set(imports)) != len(imports) or
+                (lookup and not self.chain) or
                 not entry or entry[2] == "1" or int(entry[3]) != len(imports) or
                 [f.results for f in funcs] != results or not self.pages):
             raise ValueError("expected a Lorenz publishing plugin")
-        self.ports = imports
         self.packed = bool(entry[1])
         if self.packed and self.chain:
             raise ValueError("packed plugins require a single pass")
@@ -464,7 +525,8 @@ class Module:
         if max(low, self.scratch) > min(MASK, end):
             raise ValueError("input regions exceed memory")
         if self.chain:
-            self.cuts = _chain_cuts(gate, funcs[1:], self.readers, prices, len(imports))
+            self.cuts, self.lookup = _chain_cuts(gate, funcs[1:], self.readers, prices,
+                                                  len(self.ports), lookup, low)
         else:
             calls = [arg for op, arg in gate.code if op == "call"]
             # The original control-only fixtures have one unused import.
@@ -492,11 +554,15 @@ class Module:
                 start = stop
 
     def run(self, words, args, accept=True, *, limit=None, reads=None, writes=None,
-            pending=False, attempts=None):
+            pending=False, attempts=None, lookup=None, queries=None):
         """Use one flat vector or N vectors. Supply the raw guest arguments
         [length0, steps, cells, frames, calls, *other_lengths, *parameters].
         Supply a single boolean or a list of booleans in self.ports order.
         Pass a list as attempts to record each (port name, accepted) in order.
+        A lookup takes a mapping or function of a key to an unsigned word
+        or None for a miss. Pass queries to log (key, reply) in order.
+        The reply "abort" stops on either kind of call. Both traces count
+        attempts, including misses, refusals and aborts.
         Pass a list as reads to record each (reader, byte offset within reader).
         Reader self.readers + i denotes the retained output of helper i
         (numbered from zero), regardless of physical buffer reuse.
@@ -507,17 +573,23 @@ class Module:
         if len(args) != self.arity or any(not isinstance(n, int) or not 0 <= n <= MASK for n in args):
             raise ValueError("expected unsigned plugin arguments")
         ports = len(self.ports)
-        replies = [accept] * ports if isinstance(accept, bool) else accept
-        if (not isinstance(replies, list) or len(replies) != ports or
-                not all(isinstance(b, bool) for b in replies)):
+        imports = ports + int(self.lookup is not None)
+        replies = [accept] * ports if not isinstance(accept, list) else accept
+        if len(replies) != ports or not all(isinstance(b, bool) or b == "abort" for b in replies):
             raise ValueError("expected one boolean reply per publication port")
+        if lookup is None:
+            lookup = {}
+        query = lookup.get if isinstance(lookup, Mapping) else lookup
+        if not callable(query):
+            raise ValueError("expected a lookup mapping or function")
         memory = _Memory(self, words, args)
         sent = None
-        next_port = 0
+        next_port = queried = 0
         ops = peak = control = loads = stores = 0
 
         def execute(fn, params):
-            nonlocal sent, next_port, ops, peak, control, loads, stores
+            nonlocal sent, next_port, queried, ops, peak, control, loads, stores
+            filling = self.lookup is not None and fn is self.functions[0]
             slots = list(params) + [0] * (fn.locals - fn.arity)
             stack, labels = [], []
             writeback = None
@@ -569,6 +641,8 @@ class Module:
                     loads += 1
                     if writeback is not None:
                         raise ValueError("nested load during pending update")
+                    if filling:
+                        memory.field(self.lookup, queried, "key", arg, stack[-1])
                     # At zero stride a zero-width destination can share
                     # the previous reader's base. It has no update sites.
                     if pending and arg == memory.base and memory.base < memory.store_end:
@@ -583,26 +657,46 @@ class Module:
                         raise ValueError("store after publication attempt")
                     stores += 1
                     value, address = stack.pop(), stack.pop()
-                    if writeback is not None:
+                    if filling:
+                        memory.field(self.lookup, queried-1, "slot", arg, address)
+                        struct.pack_into("<I", memory.intermediate, address, value)
+                    elif writeback is not None:
                         if (pc, address, slots[fn.count], slots[fn.count+1]) != writeback:
                             raise ValueError("pending update changed address or bounds")
                         writeback = None
                     elif pending and (arg != memory.base or address != self.itemsize*slots[fn.count]):
                         raise ValueError("expected append at scratch counter")
-                    memory.store(address + arg, value)
+                    if not filling:
+                        memory.store(address + arg, value)
                     if writes is not None:
                         writes.append(address + arg)
-                elif op == "call" and arg >= ports:
-                    helper = self.functions[arg-ports]
+                elif op == "call" and arg >= imports:
+                    helper = self.functions[arg-imports]
                     if labels or len(stack) != helper.arity:
                         raise ValueError("unexpected stack at helper call")
                     stack = execute(helper, stack)
                     if helper.results == 2:
                         memory.seal(stack[-1])
+                elif op == "call" and arg == ports:
+                    queried += 1
+                    if not filling or slots[4] + queried != args[4]:
+                        raise ValueError("unfunded lookup attempt")
+                    key = stack.pop()
+                    try:
+                        value = query(key)
+                    except Exception:
+                        value = "abort"
+                    if queries is not None:
+                        queries.append((key, value))
+                    if value == "abort":
+                        raise _Abort
+                    if value is not None and (type(value) is not int or not 0 <= value <= MASK):
+                        raise ValueError("expected unsigned lookup reply")
+                    stack.extend((value or 0, int(value is not None)))
                 elif op == "call":
                     if arg != next_port or (arg and replies[arg-1]):
                         raise ValueError("unexpected publication attempt")
-                    if ports > 1 and arg >= args[4]:
+                    if imports > 1 and queried + arg >= args[4]:
                         raise ValueError("unfunded publication attempt")
                     length, offset = stack.pop(), stack.pop()
                     if sent is None:
@@ -611,6 +705,8 @@ class Module:
                         raise ValueError("publication payload changed")
                     if attempts is not None:
                         attempts.append((self.ports[arg], replies[arg]))
+                    if replies[arg] == "abort":
+                        raise _Abort
                     next_port += 1
                     stack.append(int(replies[arg]))
                 else:
@@ -622,5 +718,8 @@ class Module:
                 raise ValueError("missing pending update store")
             return stack[-fn.results:]
 
-        status, = execute(self.functions[0], args)
+        try:
+            status, = execute(self.functions[0], args)
+        except _Abort:
+            status = None
         return Result(status, sent, ops, peak, control, loads, stores)

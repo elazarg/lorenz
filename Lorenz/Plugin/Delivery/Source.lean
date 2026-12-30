@@ -35,11 +35,18 @@ private def ports : Parser Ports := do
     throw s!"a plugin accepts at most {maxPorts} publication destinations"
   return ⟨first,rest.reverse⟩
 
+/-- The first handoff may carry an operation on the producer's validated
+records. All other stages and publication destinations share this parser. -/
+def readWith (root : Modules.Project) (edge : Parser α) (accept : α → Client → Parser β) :
+    Except String β :=
+  Syntax.readWith root (fun e => do return (← edge, ← Pipeline.checkedStages root e))
+    fun (choice,chain) => do
+      let p ← ports
+      match chain.val with
+      | .last e => accept choice ⟨if e.wordIndex.isSome then .inr (.last e) else .inl e,p⟩
+      | .more e t => accept choice ⟨.inr (.more e t),p⟩
+
 def parse (root : Modules.Project) : Except String Client :=
-  Pipeline.readStages root fun chain => do
-    let p ← ports
-    match chain.val with
-    | .last e => return ⟨if e.wordIndex.isSome then .inr (.last e) else .inl e,p⟩
-    | .more e t => return ⟨.inr (.more e t),p⟩
+  readWith root (pure ()) fun _ c => pure c
 
 end Lorenz.Plugin.Delivery

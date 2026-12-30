@@ -3,7 +3,7 @@ import Lorenz.Demo
 import Lorenz.Growth
 import Lorenz.Plugin.Command
 import Lorenz.Owner.Relink
-import Lorenz.Plugin.Delivery.Relink
+import Lorenz.Plugin.Lookup.Relink
 import Lorenz.Wasm.Command
 import Lorenz.Wasm.Source
 import Lorenz.Gpu.Command
@@ -35,6 +35,7 @@ private def usage : String := String.intercalate "\n" [
   "lorenz run FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   run a plugin",
   "lorenz trace FILE CSV STEPS CELLS FRAMES CALLS [WORD ...] [--refuse]   include work and Wasm costs",
   "Use --decline PORT,PORT to simulate refusals at specific publication destinations.",
+  "Use --lookup KEY=VALUE,... for a lookup table. Unlisted keys are missing.",
   "For plugin run and trace, replace CSV with --bytes PATH or --u32le PATH (little-endian words).",
   "For trace, put --wasm MODULE before the plugin inputs to meter those checked bytes.",
   "Use --reader CSV for additional CSVs. For files, mix --reader-bytes PATH and --reader-u32le PATH.",
@@ -565,7 +566,7 @@ private def relinkPool {files provider key} (s : Named.Rebuilt files provider ke
 identifies unchanged admission gates. -/
 private def relinkPlugin {files provider key} (s : Named.Rebuilt files provider key)
     (strict : Bool) : Except String Bool :=
-  Plugin.Delivery.relink s strict
+  Plugin.Lookup.relink s strict
 
 private def relink (client old new : String) (limits : Limits) (strict := false) : IO (Except String String) :=
   withSwap client old new fun s _ msg => do
@@ -678,9 +679,9 @@ private def sourceCommand (mode path : String) (args : List String) (limits : Li
       let file :: options := more | return .error s!"expected {flag} PATH"
       let need := Except.error s!"{flag} input requires a plugin"
       match ← withProvider path swap (fun _ => need)
-          (fun root => if root.tail.head? == some "plugin" then Plugin.Delivery.parse root else need) with
+          (fun root => if root.tail.head? == some "plugin" then Plugin.Lookup.parse root else need) with
       | .error msg => return .error msg
-      | .ok e => return ← Plugin.Command.fileAny e.priced (mode == "trace") file options limits bytes format e.ports
+      | .ok e => return ← Plugin.Command.fileAny e.priced (mode == "trace") file options limits bytes format e.ports e.lookup
   if bytes.isSome then
     let need := Except.error "--wasm requires a plugin"
     return ← withProvider path swap (fun _ => need) fun root =>

@@ -47,7 +47,7 @@ private def binary : Parser Wasm.Bin := do
   | 0x72 => return .bor | 0x73 => return .xor | 0x74 => return .shl | 0x76 => return .shr
   | _ => reject "expected an i32 binary instruction"
 
-private def constant (n : Nat) : Parser Unit := do
+def constant (n : Nat) : Parser Unit := do
   tag 0x41
   need ((← signed).toNat == n) "incorrect i32 constant"
 
@@ -356,29 +356,35 @@ structure Definition where
   results : Nat
   code : Parser Unit
 
+private def host (port : String) (typeIndex : Nat) : Parser Unit := do
+  name "lorenz"
+  name port
+  tag 0
+  count typeIndex
+
 /-- The plan fixes every count, including the private functions, the
 optional global and the export directory. Never loop on a submitted count. -/
-private def module (ports : Ports) (k : Packing) (p : Plan) (entry : Parser Unit)
-    (helpers : List Definition) (scratch : Option Nat) : Parser Unit := do
+private def module (ports : Ports) (lookup : Option String) (k : Packing) (p : Plan)
+    (entry : Parser Unit) (helpers : List Definition) (scratch : Option Nat) : Parser Unit := do
   let defs := ⟨p.arity,1,entry⟩ :: helpers
+  let hostTypes := 1 + lookup.isSome.toNat
+  let hostCount := ports.count + lookup.isSome.toNat
   literal [0,97,115,109,1,0,0,0]
   tag 1
   sized do
-    count (defs.length + 1)
+    count (defs.length + hostTypes)
     signature 2 1
+    if lookup.isSome then signature 1 2
     for f in defs do signature f.arity f.results
   tag 2
   sized do
-    count ports.count
-    for port in ports.names do
-      name "lorenz"
-      name port
-      tag 0
-      count 0
+    count hostCount
+    for port in ports.names do host port 0
+    if let some port := lookup then host port 1
   tag 3
   sized do
     count defs.length
-    for i in [:defs.length] do count (i+1)
+    for i in [:defs.length] do count (i+hostTypes)
   tag 5
   sized do
     count 1
@@ -397,7 +403,7 @@ private def module (ports : Ports) (k : Packing) (p : Plan) (entry : Parser Unit
     count (if scratch.isSome then 3 else 2)
     name (k.exportName p)
     tag 0
-    count ports.count
+    count hostCount
     name "memory"
     tag 2
     count 0
@@ -412,9 +418,14 @@ private def module (ports : Ports) (k : Packing) (p : Plan) (entry : Parser Unit
   let r ← get
   need (r.pos == r.bytes.size) "trailing bytes"
 
+def checkModuleImports (ports : Ports) (lookup : Option String) (k : Packing) (p : Plan)
+    (entry : Parser Unit) (helpers : List Definition) (scratch : Option Nat)
+    (bytes : ByteArray) : Except String Unit :=
+  ((module ports lookup k p entry helpers scratch).run {bytes}).map Prod.fst
+
 def checkModulePorts (ports : Ports) (k : Packing) (p : Plan) (entry : Parser Unit)
     (helpers : List Definition) (scratch : Option Nat) (bytes : ByteArray) : Except String Unit :=
-  ((module ports k p entry helpers scratch).run {bytes}).map Prod.fst
+  checkModuleImports ports none k p entry helpers scratch bytes
 
 def checkModule (p : Plan) (entry : Parser Unit) (helpers : List Definition)
     (scratch : Option Nat) (bytes : ByteArray) : Except String Unit :=

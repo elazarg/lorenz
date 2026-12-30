@@ -1,5 +1,7 @@
 # What does a checked table lookup buy?
 
+For a policy too large to stage, see [asking the host for limits](#asking-the-host-for-limits).
+
 The [plugin](../../../examples/plugins/gather.lor) takes a table and a
 list of requested positions. It preserves duplicates and order. One miss
 invalidates the whole request. With no requests it can publish an empty
@@ -73,3 +75,77 @@ They share a one-page limit, a 206-step and 10-cell gate on the sample,
 the same one-cell-short denial and the same response to a miss. A client
 asking for the second width rejects the original provider's product
 price. Remove the `break` and the scan can no longer prove the new width.
+
+## Asking the host for limits
+
+The [allowance plugin](../../../examples/plugins/allowance.lor) checks
+a batch of payments against a fixed snapshot of 100,000 payees. It
+offers a report of payee, combined amount and unused allowance.
+It makes no payments. Staging the entire policy as pairs of words
+would take 800,000 bytes before any scratch space.
+
+Run the [comparison](compare.mjs) from the checkout root with Node.js
+and a built compiler. Set `LORENZ` to use a different compiler.
+
+```sh
+node experiments/review/lookup/compare.mjs
+```
+
+The script generates the snapshot locally, compiles each plugin once
+under `--pages 1` and certifies those bytes at each input shape. It
+checks the actual callbacks, reports and receipts against a separate
+JavaScript model using exact integer sums.
+
+* **Guest lookup.** The [first stream](../../../examples/plugins/allowance.lorlib)
+  checks complete pairs, positive amounts and the control total before
+  requesting anything. It emits one triple per payee in first-appearance
+  order. The guest queries `limits` once per triple, filling its last
+  slot. The second stream checks caps and subtracts totals. The host
+  supplies the values and decides whether to accept the report.
+* **Host projection.** JavaScript checks the batch, collects distinct
+  IDs, reads their caps and stages just those pairs as a second reader.
+  The [payout plugin](../../../examples/plugins/payout-lengths.lor)
+  checks the batch and caps and offers pairs of IDs and totals.
+  JavaScript computes the remaining allowances in that callback.
+  If validation fails or a key is missing, the wrapper stops before
+  invoking the plugin.
+
+For `[501,2500,733,1200,501,700]` and control `4400`, the queries are
+`501 → 3500` and `733 → 1200`. Both report
+`[501,3200,300,733,1200,0]`. Guest lookup records those two reads and
+one attempted publication, even on host refusal. The projection receipt
+covers only the attempt to publish `[501,3200,733,1200]`. The wrapper
+must account for the two reads separately.
+
+### Full batches
+
+Both batches have 512 words and 256 payments of one unit each. One
+repeats ID 7 throughout. The other uses IDs 0 through 255. Steps,
+cells and Wasm instructions are certified request ceilings. Reads and
+debits are observed counts on successful calls. Both reserve one source
+frame and one Wasm page. Guest lookup uses two live Wasm activations
+for the entry and a helper. Projection needs one.
+
+| Payees | Method | Steps | Cells | Wasm instructions | Snapshot reads | Guest calls spent |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| One | Host projection | 5,534,239 | 1,026 | 8,971,353 | 1 | 1 |
+| One | Guest lookup | 5,530,665 | 2,560 | 8,983,944 | 1 | 2 |
+| 256 | Host projection | 8,145,439 | 1,536 | 14,715,993 | 256 | 1 |
+| 256 | Guest lookup | 5,530,665 | 2,560 | 8,983,944 | 256 | 257 |
+
+Projection uses fewer guest cells in both cases. With one payee it also
+has a slightly lower instruction ceiling. With 256 payees the cost of
+scanning the projected policy raises that ceiling. Guest lookup can quote
+the request from batch length alone. Projection needs the host to count
+distinct payees first to obtain its tighter quote. Neither quote includes
+the cost of indexing the snapshot, running callbacks or preparing the
+readers on the host.
+
+### When the report is withheld
+
+A missing key returns `null` and stops queries immediately with status 5.
+A cap of zero is a successful read. Later payees are still queried before
+the second stream rejects the report with status 1. Both paths charge the
+reads already attempted. A malformed batch makes no queries. The script
+also checks a wrapped total, empty input, maximum words, exhaustion before
+each call in the sample, and a one-unit shortage in each execution grant.

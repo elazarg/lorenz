@@ -100,8 +100,9 @@ data. The last two present a valid empty payload.
 
 ## Read the receipt
 
-For one destination the possible receipts are as follows. A
-[backup destination](PluginDelivery.md) adds a record of attempts.
+The table covers a single publication. A [backup destination](PluginDelivery.md)
+adds a record of attempts. A [lookup](PluginLookup.md) can spend credits
+before validation finishes and records each query separately.
 
 | Status | Meaning | Attempted payload | Calls spent |
 | --- | --- | --- | ---: |
@@ -205,7 +206,7 @@ instructions even though it has zero source charge.
 Each stage can be a stream or a [mutable scan](PluginScans.md#reuse-an-in-place-scan-on-new-data).
 By default a nonzero return word means acceptance. The [client can set
 its own test](PluginPipelines.md#choose-what-a-return-word-means).
-If every stage accepts and the host supplied a `Calls` unit, the guest
+If every stage accepts and a `Calls` unit remains, the guest
 tries to publish the final output. A refusal can pass the offer to a
 named backup. The gates, scans, loads, stores and calls run in WebAssembly.
 
@@ -215,6 +216,7 @@ named backup. The gates, scans, loads, stores and calls run in WebAssembly.
 | <a name="reuse-an-in-place-scan-on-new-data"></a><a name="zip-or-merge-two-inputs"></a>Reuse a codec, repeat, stop early, zip or merge | [Array scans](PluginScans.md) |
 | <a name="keep-policy-separate-from-the-batch"></a>Validate a batch against a policy and frame a reply | [Pipelines](PluginPipelines.md) |
 | <a name="read-a-table-by-index"></a><a name="call-a-read-only-array-function"></a>Look up positions or call a search library | [Table queries](PluginQueries.md) |
+| Query a large host table before publishing | [Typed replies](PluginLookup.md) |
 | Offer a packet to a backup after refusal | [Named callbacks](PluginDelivery.md) |
 | Select the largest readings or limit a packet | [Report sizes](PluginWidth.md) |
 | <a name="choose-an-algorithm-under-both-grants"></a><a name="check-the-guest-budget-for-one-request"></a>Bind inputs, budget a queue or select an algorithm | [JavaScript host](PluginHost.md) |

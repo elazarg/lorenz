@@ -221,10 +221,18 @@ and even-numbered outputs respectively. The scalar layout also reserves
 at least one input stride for the first buffer. With a tuple either
 buffer can have zero width. Only the initialized reader prefixes
 and the required scratch count toward the source reservation. The target
-page bill covers every reserved region in full. The only import
-for the default route is `lorenz.publish(byteOffset,elementCount) -> i32`.
+page bill covers every reserved region in full. The default publication
+import is `lorenz.publish(byteOffset,elementCount) -> i32`.
 [Named routes](PluginDelivery.md) import `lorenz.NAME` for each
 specified destination with the same signature. A zero reply refuses.
+
+A [typed lookup](PluginLookup.md) adds one final import
+`lorenz.NAME(key) -> (value,present)`. The two i32 results encode
+a word and a flag. Return `[0,0]` for a miss or `[word,1]` for a hit.
+In Node supply an object of callbacks, one per import, and return
+`null` or the word from the lookup callback. The quote's `lookup.limit`
+is the deployment limit. Its `source.calls` is the request ceiling
+including publication attempts. All these calls share the same grant.
 
 [Packed modules](PluginFiles.md#pack-input-and-output-bytes) export
 `runBytes`, `runBytes2` and so on, with the same arguments. Each reader

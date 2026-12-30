@@ -1,5 +1,6 @@
 import Lorenz.Plugin.Pipeline.Ceiling
 import Lorenz.Plugin.Pipeline.Read
+import Lorenz.Plugin.Lookup.Meter
 
 /-!
 # One certificate for the sequence of private calls
@@ -70,16 +71,33 @@ def prepare {c : Pipeline} (code : Lowered c) : Except String (Prepared c) :=
   let first := pricing c false
   prepareWith (if first.schedule.isSome then first else pricing c true) code
 
-structure Certificate (c : Pipeline) (bytes : ByteArray) (ports : Ports := {}) extends Prepared c where
-  parsedPorts : readPorts ports toPrepared.image bytes = .ok ()
+def readFor (ports : Ports) (lookup : Option Lookup.Spec) : Image → ByteArray → Except String Unit :=
+  match lookup with
+  | none => readPorts ports
+  | some s => readLookup ports s
+
+def charge (ports : Ports) (lookup : Option Lookup.Spec) : Wasm.Cost → Wasm.Cost :=
+  match lookup with
+  | none => ports.meter
+  | some s => s.meter ports
+
+structure Certificate (c : Pipeline) (bytes : ByteArray) (ports : Ports := {})
+    (lookup : Option Lookup.Spec := none) extends Prepared c where
+  parsed : readFor ports lookup toPrepared.image bytes = .ok ()
+
+theorem Certificate.parsedPorts {c bytes ports} (a : Certificate c bytes ports) :
+    readPorts ports a.image bytes = .ok () := a.parsed
+
+theorem Certificate.parsedLookup {c bytes ports s} (a : Certificate c bytes ports (some s)) :
+    readLookup ports s a.image bytes = .ok () := a.parsed
 
 theorem Certificate.decoded {c : Pipeline} {bytes : ByteArray} (a : Certificate c bytes) :
     read a.image bytes = .ok () := a.parsedPorts
 
-def certifyPorts {c : Pipeline} (ports : Ports) (a : Prepared c) (bytes : ByteArray) :
-    Except String (Certificate c bytes ports) :=
+def certifyPorts {c : Pipeline} (ports : Ports) (a : Prepared c) (bytes : ByteArray)
+    (lookup : Option Lookup.Spec := none) : Except String (Certificate c bytes ports lookup) :=
   if bytes.size > Wasm.maxModuleBytes then .error "WebAssembly module too large" else
-  match ok : readPorts ports a.image bytes with
+  match ok : readFor ports lookup a.image bytes with
   | .error why => .error why
   | .ok () => .ok ⟨a,ok⟩
 
@@ -87,7 +105,7 @@ def certify {c : Pipeline} (a : Prepared c) (bytes : ByteArray) :
     Except String (Certificate c bytes) := certifyPorts {} a bytes
 
 def Certificate.bill {c : Pipeline} {bytes : ByteArray} {ports : Ports}
-    (a : Certificate c bytes ports) : Wasm.Bill :=
-  ⟨ports.meter a.bound,a.image.gate.locals + a.image.route.locals,c.pages,bytes.size⟩
+    {lookup} (a : Certificate c bytes ports lookup) : Wasm.Bill :=
+  ⟨charge ports lookup a.bound,a.image.gate.locals + a.image.route.locals,c.pages,bytes.size⟩
 
 end Lorenz.Plugin.Pipeline

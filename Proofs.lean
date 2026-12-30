@@ -12,6 +12,7 @@ import Proofs.RangesBytes
 import Proofs.TelemetryBytes
 import Proofs.Alarms
 import Proofs.AlarmFallback
+import Proofs.AllowancePolicy
 import Proofs.Receive
 import Proofs.GatherFrame
 import Proofs.FrequenciesBytes

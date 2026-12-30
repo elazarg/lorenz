@@ -6,9 +6,10 @@
 
 **Lorenz compiles programs to WebAssembly and checks their resource
 budgets in Lean 4.** A [plugin](docs/Plugins.md) can read new input,
-process it in a loop and spend one credit per host call. If the first
-call is refused, it can [try a backup](docs/PluginDelivery.md). You can
-check the compiled bytes against the source and
+process it in a loop and [query its host](docs/PluginLookup.md) before
+publishing a result. Each call costs a credit, including a
+[backup attempt](docs/PluginDelivery.md). You can check the compiled
+bytes against the source and
 [replace a library](docs/Owners.md#replace-an-imported-stream) without
 editing the client.
 

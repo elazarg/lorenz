@@ -11,16 +11,18 @@ implementations. Compare complete modules at the requested lengths.
 -/
 namespace Lorenz.Plugin.Pipeline
 
-structure Artifact (c : Pipeline) (ports : Ports := {}) where
+structure Artifact (c : Pipeline) (ports : Ports := {}) (lookup : Option Lookup.Spec := none) where
   bytes : ByteArray
-  checked : Certificate c bytes ports
+  checked : Certificate c bytes ports lookup
 
-def Artifact.bill {c ports} (a : Artifact c ports) := a.checked.bill
-def Artifact.opsAt {c ports} (a : Artifact c ports) (ns : List Nat) (priced : List Wasm.Word) :=
-  (ports.meter (a.checked.boundAt ns priced)).ops
+def Artifact.bill {c ports lookup} (a : Artifact c ports lookup) := a.checked.bill
+def Artifact.opsAt {c ports lookup} (a : Artifact c ports lookup) (ns : List Nat) (priced : List Wasm.Word) :=
+  let edge := lookup.map (·.forRequest c ns priced)
+  (charge ports edge (a.checked.boundAt ns priced)).ops
 
 structure Selection (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
-    (priced : List Wasm.Word) (ports : Ports := {}) extends Artifact c ports where
+    (priced : List Wasm.Word) (ports : Ports := {}) (lookup : Option Lookup.Spec := none)
+    extends Artifact c ports lookup where
   within : toArtifact.bill.Fits (req.limit toArtifact.bill)
   request : toArtifact.opsAt ns priced ≤ ops.getD (toArtifact.opsAt ns priced)
 
@@ -40,12 +42,13 @@ private def plans (c : Pipeline) (baseline : Bool) (replay : Bool := false) : Li
 
 /-- Keep one diagnosis per gate layout. A mismatch in the number of
 locals on one layout must not obscure a bad instruction on the other. -/
-def validatePorts (ports : Ports) (c : Pipeline) (bytes : ByteArray) : Except String (Certificate c bytes ports) := do
+def validatePorts (ports : Ports) (c : Pipeline) (bytes : ByteArray)
+    (lookup : Option Lookup.Spec := none) : Except String (Certificate c bytes ports lookup) := do
   let mut failures := []
   for group in plans c false true do
     let mut failure := none
     for plan in group do
-      match plan.bind (certifyPorts ports · bytes) with
+      match plan.bind (certifyPorts ports · bytes lookup) with
       | .ok checked => return checked
       | .error msg => if failure.isNone then failure := some msg
     if let some msg := failure then failures := msg :: failures
@@ -55,17 +58,19 @@ def validatePorts (ports : Ports) (c : Pipeline) (bytes : ByteArray) : Except St
 def validate (c : Pipeline) (bytes : ByteArray) : Except String (Certificate c bytes) :=
   validatePorts {} c bytes
 
-private def generate {c : Pipeline} (ports : Ports) (p : Prepared c) :
-    Except String (Artifact c ports) := do
-  let bytes := emitPorts ports p.image
-  return ⟨bytes,← certifyPorts ports p bytes⟩
+private def generate {c : Pipeline} (ports : Ports) (lookup : Option Lookup.Spec) (p : Prepared c) :
+    Except String (Artifact c ports lookup) := do
+  let bytes := match lookup with
+    | some s => emitLookup ports s p.image
+    | none => emitPorts ports p.image
+  return ⟨bytes,← certifyPorts ports p bytes lookup⟩
 
 def selectPorts (ports : Ports) (c : Pipeline) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
-    (input : Option ByteArray) (extra : List Wasm.Proposal) (priced : List Wasm.Word := []) :
-    Except String (Selection c req ns ops priced ports) := do
-  let ⟨a,h,r⟩ ← Search.choose (Artifact.bill (c := c) (ports := ports)) (fun a ns => a.opsAt ns priced)
-    (fun bytes => return ⟨bytes,← validatePorts ports c bytes⟩)
-    (fun baseline => (plans c baseline).flatten.map (·.bind (generate ports)))
+    (input : Option ByteArray) (extra : List Wasm.Proposal) (priced : List Wasm.Word := [])
+    (lookup : Option Lookup.Spec := none) : Except String (Selection c req ns ops priced ports lookup) := do
+  let ⟨a,h,r⟩ ← Search.choose (Artifact.bill (c := c) (ports := ports) (lookup := lookup)) (fun a ns => a.opsAt ns priced)
+    (fun bytes => return ⟨bytes,← validatePorts ports c bytes lookup⟩)
+    (fun baseline => (plans c baseline).flatten.map (·.bind (generate ports lookup)))
     req ns ops input extra
   return ⟨a,h,r⟩
 

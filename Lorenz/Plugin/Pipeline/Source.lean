@@ -38,7 +38,7 @@ private def stagesFrom (lib : Modules.Library) (e : Entry) (fuel : Nat) :
     let next ← Syntax.stage f names limit caps
     return .more here (← stagesFrom lib next.val fuel)
 
-private def checkedStages (root : Modules.Project) (e : Entry) : Parser {c : Pipeline // c.Sized} := do
+def checkedStages (root : Modules.Project) (e : Entry) : Parser {c : Pipeline // c.Sized} := do
   let c ← stagesFrom root.lib e (stageLimit - 1)
   Syntax.checkArity e.caps c.readers
   if sized : c.Sized then return ⟨c,sized⟩

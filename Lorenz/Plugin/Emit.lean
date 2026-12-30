@@ -16,7 +16,7 @@ open Wasm
 def localSet (out : ByteArray) (i : Nat) := putNat (out.push 0x21) i
 private def localTee (out : ByteArray) (i : Nat) := putNat (out.push 0x22) i
 def getLocal (out : ByteArray) (i : Nat) := (Expr.get i).encode out
-private def lit (out : ByteArray) (n : Nat) := (Expr.const (BitVec.ofNat 32 n)).encode out
+def lit (out : ByteArray) (n : Nat) := (Expr.const (BitVec.ofNat 32 n)).encode out
 private def inc (out : ByteArray) (i : Nat) :=
   localSet ((lit (getLocal out i) 1).push 0x6a) i
 
@@ -204,30 +204,45 @@ structure Definition where
   results : Nat
   code : ByteArray
 
-/-- Publication imports share type zero. Definitions keep type indices
-starting at one, while their function indices follow all the imports.
-The optional scratch global gives the final buffer's byte offset. -/
-def assemblePorts (ports : Ports) (k : Packing) (p : Plan) (entry : ByteArray)
-    (helpers : List Definition) (scratch : Option Nat) : ByteArray :=
+private def signature (out : ByteArray) (arity results : Nat) :=
+  types (types (out.push 0x60) arity) results
+
+private def host (out : ByteArray) (name : String) (typeIndex : Nat) :=
+  putNat ((sized (sized out "lorenz".toUTF8) name.toUTF8).push 0) typeIndex
+
+/-- Publication imports share type zero. An optional lookup follows
+them with type one, returning a value and a presence flag. Function
+and type indices for definitions start after their respective imports. -/
+def assembleImports (ports : Ports) (lookup : Option String) (k : Packing) (p : Plan)
+    (entry : ByteArray) (helpers : List Definition) (scratch : Option Nat) : ByteArray :=
   let defs := ⟨p.arity,1,entry⟩ :: helpers
   let start := ByteArray.mk #[0,0x61,0x73,0x6d,1,0,0,0]
-  let hostType := putNat .empty (defs.length + 1) ++ ByteArray.mk #[0x60,2,0x7f,0x7f,1,0x7f]
-  let signatures := defs.foldl (fun out f => types (types (out.push 0x60) f.arity) f.results) hostType
-  let hosts := ports.names.foldl (fun out name =>
-    sized (sized out "lorenz".toUTF8) name.toUTF8 ++ ByteArray.mk #[0,0]) (putNat .empty ports.count)
+  let hostTypes := 1 + lookup.isSome.toNat
+  let hostCount := ports.count + lookup.isSome.toNat
+  let pubs := signature (putNat .empty (defs.length + hostTypes)) 2 1
+  let sigs := if lookup.isSome then signature pubs 1 2 else pubs
+  let signatures := defs.foldl (fun out f => signature out f.arity f.results) sigs
+  let hosts := ports.names.foldl (fun out port => host out port 0) (putNat .empty hostCount)
+  let hosts := match lookup with
+    | some name => host hosts name 1
+    | none => hosts
   let imports := putSection (putSection start 1 signatures) 2 hosts
   let count := putNat .empty defs.length
-  let fn := putSection imports 3 ((List.range' 1 defs.length).foldl putNat count)
+  let fn := putSection imports 3 ((List.range' hostTypes defs.length).foldl putNat count)
   let pages := k.pages p
   let mem := putSection fn 5 (putNat (putNat (ByteArray.mk #[1,1]) pages) pages)
   let globals := match scratch with
     | none => mem
     | some offset => putSection mem 6 ((lit (ByteArray.mk #[1,0x7f,0]) offset).push 0x0b)
   let n := putNat .empty (if scratch.isSome then 3 else 2)
-  let run := putNat ((sized n (k.exportName p).toUTF8).push 0) ports.count
+  let run := putNat ((sized n (k.exportName p).toUTF8).push 0) hostCount
   let exports := sized run "memory".toUTF8 ++ ByteArray.mk #[2,0]
   let names := if scratch.isSome then sized exports "scratch".toUTF8 ++ ByteArray.mk #[3,0] else exports
   putSection (putSection globals 7 names) 10 (defs.foldl (fun out f => sized out f.code) count)
+
+def assemblePorts (ports : Ports) (k : Packing) (p : Plan) (entry : ByteArray)
+    (helpers : List Definition) (scratch : Option Nat) : ByteArray :=
+  assembleImports ports none k p entry helpers scratch
 
 def assemble (p : Plan) (entry : ByteArray) (helpers : List Definition)
     (scratch : Option Nat) : ByteArray :=

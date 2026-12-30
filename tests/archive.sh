@@ -39,6 +39,26 @@ run_bundled "$node" tools/plugin.mjs alarm.wasm 24,104,17,99 3992 8 1 2 80 4 \
 printf '\000\001\003' | cmp - alerts
 grep -q '"spent":2' delivery.json
 
+test -s docs/PluginLookup.md
+run_bundled ./lorenz compile examples/plugins/allowance.lor allowance.wasm --pages 1
+run_bundled "$node" --input-type=module - <<'JS'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {loadCertified} from './tools/plugin.mjs'
+const run = loadCertified(readFileSync('allowance.wasm'), 'examples/plugins/allowance.lor',
+  [6], ['--words','4400','--pages','1','--request-ops','2222'])
+const {steps,cells,frames,calls} = run.quote.source
+assert.equal(calls, 5)
+const snapshot = new Map([[501,3500],[733,1200]])
+const r = run([501,2500,733,1200,501,700], [steps,cells,frames,3,4400], {
+  limits: key => snapshot.get(key) ?? null,
+  publish: report => report.length === 6
+})
+assert.deepEqual(r.queries, [{key:501,value:3500},{key:733,value:1200}])
+assert.deepEqual(r.sent, [501,3200,300,733,1200,0])
+assert.deepEqual([r.status,r.spent,r.remaining], [4,3,0])
+JS
+
 run_bundled ./lorenz check experiments/review/request/packet.lor
 run_bundled ./lorenz compile experiments/review/owners/cases.lorlib insert.wasm --owner insort_right --upto 4096
 run_bundled ./lorenz compile examples/log/direct.lorlib append.wasm --owner appendSamples --upto 4096 --resume 2

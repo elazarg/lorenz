@@ -340,6 +340,19 @@ roots = ["Proofs.AlarmsBytes", "Proofs.AlarmFallback"]
 needs = ["alarmsStream", "alarmsClient", "alarmFallback"]
 
 [[input_file]]
+name = "allowanceStream"
+path = "examples/plugins/allowance.lorlib"
+
+[[input_file]]
+name = "allowanceClient"
+path = "examples/plugins/allowance.lor"
+
+[[lean_lib]]
+name = "AllowanceSources"
+roots = ["Proofs.AllowanceSource", "Proofs.AllowanceBytes"]
+needs = ["allowanceStream", "allowanceClient"]
+
+[[input_file]]
 name = "ownerFrame"
 path = "examples/owners/frame.lorlib"
 

@@ -16,7 +16,7 @@ open Lorenz.Stream (Readers)
 variable {c : Pipeline} {s : Slots} {b : Buffers} {rs : Readers} {args : List Word}
   {steps cells frames calls : Word} {mem : Words} {w : Env}
 
-private theorem head_pass (a : Plugin.Prepared c.first) {mid pages : Nat}
+theorem head_pass (a : Plugin.Prepared c.first) {mid pages : Nat}
     (sized : c.Sized)
     (slots : s.Ready mid w rs args steps cells frames calls)
     (ready : b.Ready s c pages mem rs) (size : Within (sizes rs) c.limit c.caps)
@@ -44,7 +44,7 @@ private theorem head_pass (a : Plugin.Prepared c.first) {mid pages : Nat}
     (by rw [sizes,List.map_take]; exact c.first_le sized size (by simp [ready.count])) (ready.staged a) (ready.separate a)⟩
   simp only [Call.enter,atCall,Memory.start,initial_env,matchArgs]
 
-private theorem result_width (e : Entry) (rs : Readers) (args : List Word)
+theorem result_width (e : Entry) (rs : Readers) (args : List Word)
     (size : Within (sizes rs) e.limit e.caps) :
     (e.provider.run rs args).1.length ≤ e.maxWidth := by
   have room := (e.pass_priced rs args).2
@@ -52,7 +52,7 @@ private theorem result_width (e : Entry) (rs : Readers) (args : List Word)
   exact Nat.le_trans (Stream.Sink.bounded _) (Nat.le_trans room
     (Caps.width_le _ size))
 
-private def finish (x : Option (List Word)) (calls : Word) (host : List Word → Bool) : Outcome :=
+def finish (x : Option (List Word)) (calls : Word) (host : List Word → Bool) : Outcome :=
   ((x.map Publication.offer).getD .invalid).finish calls.toNat host
 
 private theorem last_finish (e : Entry) (rs : Readers) (args : List Word)
@@ -64,7 +64,7 @@ private theorem last_finish (e : Entry) (rs : Readers) (args : List Word)
 
 /-- The physical route follows the source offer on both ordinary memory
 and memory restricted to each stage's actual access regions. -/
-private theorem execute (d : Lowered c) (g : Plan) (host : List Word → Bool) (mask : Watch)
+theorem execute (d : Lowered c) (g : Plan) (host : List Word → Bool) (mask : Watch)
     (sized : c.Sized)
     (slots : s.Ready g.arity w rs args steps cells frames calls)
     (ready : b.Ready s c g.pages mem rs) (size : Within (sizes rs) c.limit c.caps)

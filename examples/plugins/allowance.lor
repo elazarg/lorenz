@@ -1,0 +1,6 @@
+use "allowance.lorlib";
+
+plugin groupPayments upto 512
+  lookup limits stride 3 key 0 into 2 upto 256
+  then reportAllowance
+  publish with quota(Calls);

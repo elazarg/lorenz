@@ -6,25 +6,36 @@ import {
 } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-function receipt(status, {sent, calls, spent, attempts}) {
+function receipt(status, {sent, calls, spent, attempts, queries}) {
   const result = {status, sent, spent, remaining: calls - spent}
   if (!attempts) return result
+  if (queries) result.queries = Object.freeze(queries)
   return Object.freeze({...result, attempts: Object.freeze(attempts)})
 }
 
-// Each publication attempt spends a credit, including one that throws.
+// Each attempted call spends a credit, including one that throws.
 // For nested calls, the cause may have its own receipt.
-export class PublicationError extends Error {
-  constructor(cause, sent, calls, attempts) {
-    const spent = attempts?.length ?? 1
-    const debit = spent === 1 ? 'one call credit' : spent + ' call credits'
-    super('host publication failed after spending ' + debit, { cause })
-    this.name = 'PublicationError'
+class HostError extends Error {
+  constructor(operation, cause, state) {
+    const debit = state.spent === 1 ? 'one call credit' : state.spent + ' call credits'
+    super('host ' + operation + ' failed after spending ' + debit, { cause })
+    this.name = new.target.name
     Object.defineProperty(this, 'receipt', {
-      value: Object.freeze(receipt(null, {sent, calls, spent, attempts})),
+      value: Object.freeze(receipt(null, state)),
       enumerable: true
     })
   }
+}
+
+export class PublicationError extends HostError {
+  constructor(cause, sent, calls, attempts, queries) {
+    const spent = (attempts?.length ?? 1) + (queries?.length ?? 0)
+    super('publication', cause, {sent, calls, spent, attempts, queries})
+  }
+}
+
+export class LookupError extends HostError {
+  constructor(cause, state) { super('lookup', cause, state) }
 }
 
 function word(n) {
@@ -44,7 +55,7 @@ function sizeBytes(n) {
 // Run just the four admission gates before accessing any input. Copy the
 // original instructions into a function with no memory or imports. This
 // keeps threshold choices, bit lengths and i32 arithmetic in WebAssembly.
-function preflight(bytes, readers, arity, output, elementBytes, portCount) {
+function preflight(bytes, readers, arity, output, elementBytes, names) {
   let pos = 8, end = bytes.length
   function require(ok) {
     if (!ok) throw Error('unexpected Lorenz plugin header')
@@ -132,29 +143,43 @@ function preflight(bytes, readers, arity, output, elementBytes, portCount) {
     pos += n
   }
 
-  // Every publication import uses type zero. The wrapper immediately
-  // follows the ports in function index order, then the private stages.
+  // Publication imports use type zero. Only the final import can take
+  // one key and return a word and a presence flag.
+  function fields() {
+    const n = leb()
+    for (let i = 0; i < n; i++) expect(0x7f)
+    return n
+  }
   const typesEnd = section(1)
-  require(leb() > 0)
-  expect(0x60)
-  require(leb() === 2)
-  expect(0x7f, 0x7f)
-  require(leb() === 1)
-  expect(0x7f)
-  pos = typesEnd
+  const replies = new Set()
+  const typeCount = leb()
+  for (let i = 0; i < typeCount; i++) {
+    expect(0x60)
+    const params = fields(), results = fields()
+    if (i === 0) require(params === 2 && results === 1)
+    if (params === 1 && results === 2) replies.add(i)
+  }
+  require(pos === typesEnd)
   const importsEnd = section(2)
-  require(leb() === portCount)
-  for (let i = 0; i < portCount; i++) {
+  require(leb() === names.length)
+  let typed = false
+  for (let i = 0; i < names.length; i++) {
     skipName()
     skipName()
     expect(0)
-    require(leb() === 0)
+    const type = leb()
+    if (type !== 0) {
+      require(i > 0 && i === names.length - 1 && replies.has(type))
+      typed = true
+    }
   }
-  require(pos === importsEnd)
+  const ports = typed ? names.slice(0, -1) : names
+  require(pos === importsEnd && ports.length <= 16)
   const functionsEnd = section(3)
   const count = leb()
   require(count > 0 && count <= functionsEnd - pos)
   const stages = count - 1
+  require(!typed || stages >= 2)
   require(!stages || elementBytes === 4)
   pos = functionsEnd
   pos = section(5)
@@ -174,7 +199,7 @@ function preflight(bytes, readers, arity, output, elementBytes, portCount) {
   for (let i = 0; i < exports; i++) {
     skipName()
     const kind = bytes[pos++]
-    require(leb() === (kind === 0 ? portCount : 0))
+    require(leb() === (kind === 0 ? names.length : 0))
   }
   require(pos === exportsEnd)
   require(section(10) === bytes.length)
@@ -250,6 +275,71 @@ function preflight(bytes, readers, arity, output, elementBytes, portCount) {
 
   require(pos < end)
   const gateEnd = pos
+  const base = elementBytes * offsets[readers]
+
+  // The first helper has returned a length in local arity. Check the
+  // whole record shape and one debited query per row, including the
+  // exact fields and byte offsets used to read the key and write a value.
+  function constant(value) {
+    expect(0x41)
+    const n = leb(true)
+    require(value === undefined || n === value)
+    return n
+  }
+  function index() {
+    get(0)
+    const field = constant()
+    expect(0x6a)
+    constant(2)
+    expect(0x74)
+    return field
+  }
+  function lookupLoop() {
+    get(arity)
+    const stride = constant()
+    expect(0x70)
+    get(arity)
+    constant(stride)
+    expect(0x6e)
+    const limit = constant()
+    expect(0x4b, 0x72)
+    exitIf(1)
+    constant(0)
+    set(0)
+    expect(0x02, 0x40, 0x03, 0x40)
+    get(0)
+    get(arity)
+    expect(0x46, 0x0d)
+    require(leb() === 1)
+    get(4)
+    expect(0x45)
+    exitIf(2)
+    get(4)
+    constant(1)
+    expect(0x6b)
+    set(4)
+    const slot = index(), key = index()
+    expect(0x28)
+    require(leb() === 2 && leb() === base)
+    expect(0x10)
+    require(leb() === ports.length)
+    expect(0x45)
+    exitIf(5)
+    expect(0x36)
+    require(leb() === 2 && leb() === base)
+    get(0)
+    constant(stride)
+    expect(0x6a)
+    set(0)
+    expect(0x0c)
+    require(leb() === 0)
+    expect(0x0b, 0x0b)
+    const spec = {name: names.at(-1), stride, key, slot, limit}
+    require(validLookup(spec, ports))
+    return spec
+  }
+
+  let lookup
   if (stages) {
     // Each helper consumes the previous length, the four grants, then
     // successive external lengths and word parameters in source order.
@@ -271,11 +361,12 @@ function preflight(bytes, readers, arity, output, elementBytes, portCount) {
         }
       }
       expect(0x10)
-      require(leb() === portCount + 1 + i)
+      require(leb() === names.length + 1 + i)
       if (i + 1 < stages) {
         set(arity)
         expect(0x45)
         exitIf(1)
+        if (i === 0 && typed) lookup = lookupLoop()
       }
     }
     expect(0x0b)
@@ -284,7 +375,6 @@ function preflight(bytes, readers, arity, output, elementBytes, portCount) {
   // Odd stages write immediately after the inputs. The checker verifies
   // the first buffer's exact width. A shaped pipeline can reserve zero
   // words there, while a scalar pipeline reserves at least one stride.
-  const base = elementBytes * offsets[readers]
   const scratch = stages ? output.value >>> 0 : base
   if (stages && stages % 2 === 0) {
     const minimum = shaped ? base : base + 4 * limit
@@ -307,7 +397,7 @@ function preflight(bytes, readers, arity, output, elementBytes, portCount) {
   packed.set(gates, header.length)
   packed.set(success, header.length + gates.length)
   const module = new WebAssembly.Module(packed)
-  return { offsets, scratch, admitted: new WebAssembly.Instance(module).exports.ok }
+  return { offsets, scratch, ports, lookup, admitted: new WebAssembly.Instance(module).exports.ok }
 }
 
 // Admission counts elements. File width and guest storage width can differ.
@@ -402,10 +492,24 @@ function sameVector(actual, expected) {
 }
 
 const defaultPorts = ['publish']
-function validPorts(names) {
-  return Array.isArray(names) && names.length > 0 && names.length <= 16 &&
+function validPorts(names, max = 16) {
+  return Array.isArray(names) && names.length > 0 && names.length <= max &&
     names.every(name => typeof name === 'string' && /^[A-Za-z_][A-Za-z_0-9]*$/.test(name)) &&
     new Set(names).size === names.length
+}
+
+const lookupFields = ['name', 'stride', 'key', 'slot', 'limit']
+function validLookup(spec, ports) {
+  if (!spec || Object.keys(spec).length !== lookupFields.length) return false
+  const {name, stride, key, slot, limit} = spec
+  return validPorts([name]) && !ports.includes(name) &&
+    [stride, key, slot, limit].every(x => Number.isInteger(x) && x >= 0 && x <= 2 ** 30) &&
+    key < stride && slot < stride
+}
+
+function sameLookup(a, b) {
+  if (a === undefined || b === undefined) return a === b
+  return lookupFields.every(k => a[k] === b[k])
 }
 
 // Resolve the entire table once, before a reader or an earlier callback
@@ -413,7 +517,7 @@ function validPorts(names) {
 function handlers(ports, table) {
   const keys = table && typeof table === 'object' ? Reflect.ownKeys(table) : []
   if (keys.length !== ports.length || keys.some(k => !ports.includes(k))) {
-    throw TypeError('expected exactly these publication ports (' + ports.join(', ') + ')')
+    throw TypeError('expected exactly these host ports (' + ports.join(', ') + ')')
   }
   return ports.map(name => {
     const f = Object.getOwnPropertyDescriptor(table, name)?.value
@@ -450,10 +554,17 @@ function certify(binary, check, required) {
       quote.elementBytes !== (options.includes('--packed') ? 1 : undefined) ||
       (words === null ? quote.words !== undefined : !sameVector(quote.words, words)) ||
       (quote.ports !== undefined && (!validPorts(quote.ports) || sameVector(quote.ports, defaultPorts))) ||
-      !fields(quote.source, [...limits, 'calls']) || quote.source.calls !== (quote.ports ?? defaultPorts).length ||
+      !fields(quote.source, [...limits, 'calls']) ||
       !fields(quote.guest, guestFields) ||
       quote.guest.bytes !== binary.length || !fields(quote.guest.denialOps, limits)) {
     throw Error('invalid or unrepresentable certified plugin quote')
+  }
+  const ports = quote.ports ?? defaultPorts
+  if ((quote.lookup !== undefined && (!validLookup(quote.lookup, ports) || quote.elementBytes === 1 ||
+       Object.hasOwn(quote, 'ownerABI'))) ||
+      quote.source.calls < ports.length ||
+      quote.source.calls > ports.length + (quote.lookup?.limit ?? 0)) {
+    throw Error('invalid certified plugin lookup or call allowance')
   }
   if (quote.ownerMaxSpare !== maxSpare || (maxSpare !== undefined && !Object.hasOwn(quote, 'ownerABI'))) {
     throw Error('invalid owner resume certificate')
@@ -466,6 +577,7 @@ function certify(binary, check, required) {
   }
   Object.freeze(quote.lengths)
   if (quote.ports) Object.freeze(quote.ports)
+  if (quote.lookup) Object.freeze(quote.lookup)
   if (words !== null) Object.freeze(quote.words)
   Object.freeze(quote.source)
   Object.freeze(quote.guest.denialOps)
@@ -490,14 +602,10 @@ function instantiate({ binary, required, quote }) {
   const keepPrefix = quote && Object.hasOwn(quote, 'ownerABI') && quote.ownerABI === 'append-v1'
   const module = new WebAssembly.Module(binary)
   const imports = WebAssembly.Module.imports(module)
-  const ports = imports.map(entry => entry.name)
-  if (!validPorts(ports) || imports.some(entry => entry.kind !== 'function' || entry.module !== 'lorenz')) {
-    throw Error('invalid plugin publication ports')
+  const services = imports.map(entry => entry.name)
+  if (!validPorts(services, 17) || imports.some(entry => entry.kind !== 'function' || entry.module !== 'lorenz')) {
+    throw Error('invalid plugin host ports')
   }
-  if (quote && !sameVector(ports, quote.ports ?? defaultPorts)) {
-    throw Error('certified ports differ from the plugin imports')
-  }
-  const named = !sameVector(ports, defaultPorts)
   const names = WebAssembly.Module.exports(module).filter(e => e.kind === 'function')
   const match = names.length === 1 && /^run(Bytes)?([1-9][0-9]*)?$/.exec(names[0].name)
   if (!match || match[2] === '1') throw Error('expected run or runBytes with optional reader count')
@@ -507,8 +615,39 @@ function instantiate({ binary, required, quote }) {
     throw Error('certified reader count or element size differs from the plugin export')
   }
   let active
+  function query(i, raw) {
+    if (!active?.queries || i !== ports.length || active.status !== undefined || active.sent !== null ||
+        active.spent >= active.calls || active.queries.length >= queryLimit) {
+      throw Error('unexpected or unfunded lookup')
+    }
+    const key = raw >>> 0
+    const read = active.callbacks[i]
+    active.spent++
+    let value
+    try {
+      value = read(key)
+      if (value !== null) value = word(value) >>> 0
+      // The proved host is a function of the key. Validate a repeated
+      // observation without skipping the call or refunding its credit.
+      if (active.snapshot.has(key) && active.snapshot.get(key) !== value) {
+        throw Error('lookup changed within the request snapshot')
+      }
+      active.snapshot.set(key, value)
+    } catch (cause) {
+      active.queries.push(Object.freeze({key, aborted: true}))
+      throw new LookupError(cause, active)
+    }
+    active.queries.push(Object.freeze({key, value}))
+    if (value === null) {
+      active.status = 5
+      return [0, 0]
+    }
+    return [value, 1]
+  }
+
   function deliver(i, address, count) {
-    if (!active || i !== active.spent || i >= active.calls || active.status !== undefined) {
+    if (!active || i !== (active.attempts?.length ?? active.spent) ||
+        active.spent >= active.calls || active.status !== undefined) {
       throw Error('unexpected or unfunded publication port')
     }
     const offset = address >>> 0, size = count >>> 0
@@ -532,15 +671,16 @@ function instantiate({ binary, required, quote }) {
       if (typeof accepted !== 'boolean') throw new TypeError('the host must return a synchronous Boolean reply')
     } catch (cause) {
       attempts?.push(Object.freeze({port, accepted: null}))
-      throw new PublicationError(cause, sent, calls, attempts)
+      throw new PublicationError(cause, sent, calls, attempts, active.queries)
     }
     attempts?.push(Object.freeze({port, accepted}))
     if (accepted) active.status = 4
-    else if (active.spent === ports.length) active.status = 3
+    else if (i + 1 === ports.length) active.status = 3
     else if (active.spent === calls) active.status = 2
     return Number(accepted)
   }
-  const lorenz = Object.fromEntries(ports.map((name, i) => [name, (p, n) => deliver(i, p, n)]))
+  const lorenz = Object.fromEntries(services.map((name, i) =>
+    [name, (x, n) => n === undefined ? query(i, x) : deliver(i, x, n)]))
   const instance = new WebAssembly.Instance(module, {lorenz})
   const { memory, [match[0]]: run } = instance.exports
   if (readers + 4 > run.length) throw Error('plugin has too few parameters for its readers')
@@ -549,8 +689,14 @@ function instantiate({ binary, required, quote }) {
       (quote?.words && quote.words.length !== params)) {
     throw Error('certified word count differs from the plugin signature')
   }
-  const { offsets, scratch, admitted } =
-    preflight(binary, readers, run.length, instance.exports.scratch, elementBytes, ports.length)
+  const { offsets, scratch, ports, lookup, admitted } =
+    preflight(binary, readers, run.length, instance.exports.scratch, elementBytes, services)
+  if (quote && !sameVector(ports, quote.ports ?? defaultPorts)) {
+    throw Error('certified ports differ from the plugin imports')
+  }
+  if (quote && !sameLookup(quote.lookup, lookup)) throw Error('certified lookup differs from the plugin')
+  const queryLimit = quote ? quote.source.calls - ports.length : lookup?.limit
+  const named = lookup !== undefined || !sameVector(ports, defaultPorts)
   if (scratch > memory.buffer.byteLength) throw Error('plugin input regions exceed memory')
 
   function invoke(inputs, args, publish = () => true, files = false) {
@@ -569,8 +715,9 @@ function instantiate({ binary, required, quote }) {
       if (quote?.ownerMaxSpare !== undefined && words[3] > quote.ownerMaxSpare) {
         throw Error('owner spare exceeds the certified resume limit')
       }
-      const callbacks = named ? handlers(ports, publish) : [publish]
+      const callbacks = named ? handlers(services, publish) : [publish]
       const attempts = named ? [] : undefined
+      const queries = lookup ? [] : undefined
       const sources = Array.from({ length: readers }, (_, i) => inputs[i])
       const lengths = sources.map(input => files ? fileLength(input) : word(input.length))
       if (required && !sameVector(lengths, required)) {
@@ -579,7 +726,7 @@ function instantiate({ binary, required, quote }) {
       const params = [lengths[0], steps, cells, frames, calls, ...lengths.slice(1), ...words]
       if (!admitted(...params)) {
         if (run(...params) !== 0) throw Error('inconsistent plugin admission')
-        return receipt(0, {sent: null, calls, spent: 0, attempts})
+        return receipt(0, {sent: null, calls, spent: 0, attempts, queries})
       }
       if (!keepPrefix) {
         const view = new DataView(memory.buffer)
@@ -598,24 +745,28 @@ function instantiate({ binary, required, quote }) {
           }
         }
       }
-      active = {input: lengths.reduce((a, b) => a + b, 0), cells, calls, callbacks, attempts, spent: 0, sent: null}
+      active = {input: lengths.reduce((a, b) => a + b, 0), cells, calls, callbacks,
+                attempts, queries, snapshot: lookup ? new Map() : undefined, spent: 0, sent: null}
       const status = run(...params)
-      if (active.spent ? status !== active.status : status !== 1 && !(status === 2 && !calls)) {
-        throw Error('inconsistent plugin reply')
-      }
+      // A consumer may still reject after every query has succeeded.
+      // Exhaustion may also occur before the next query or publication.
+      const stopped = status === 1 || (status === 2 && active.spent === calls)
+      const valid = active.status === undefined ? active.sent === null && stopped : status === active.status
+      if (!valid) throw Error('inconsistent plugin reply')
       return receipt(status, active)
     } finally {
       active = undefined
     }
   }
-  return { readers, invoke, quote, ports }
+  return { readers, invoke, quote, ports, lookup }
 }
 
 // One reader takes a flat vector as before. Multi-reader plugins take
 // one vector per reader, in the order of the stream signature.
-// Named ports take an object with one callback per imported name.
-// Asynchronous callbacks are unsupported. A throw or a non-Boolean reply
-// raises PublicationError with the debit for this invocation.
+// Named ports and lookups take an object with one callback per import.
+// A synchronous lookup returns an unsigned word or null for a missing key.
+// A throw or malformed reply raises LookupError or PublicationError with
+// a receipt for all credits spent by this invocation.
 function runner({ readers, invoke, quote }) {
   const run = (input, args, publish) => invoke(readers === 1 ? [input] : input, args, publish)
   if (quote) Object.defineProperty(run, 'quote', { value: quote, enumerable: true })
@@ -676,13 +827,15 @@ export function selectCertified(candidates, lengths, args, limits = {}) {
   if (!sizes.length || grant.length < 4) throw Error('expected reader lengths and four grants')
   const words = grant.slice(4)
   const caps = guestLimits(limits)
-  let best = null, index, ports
+  let best = null, index, ports, lookup
   for (const [i, item] of Array.from(candidates).entries()) {
     const prepared = candidate(item, sizes, words)
     const { source, guest } = prepared.quote
     const names = prepared.quote.ports ?? defaultPorts
     if (ports && !sameVector(names, ports)) throw Error('candidate publication ports differ')
+    if (ports && !sameLookup(lookup, prepared.quote.lookup)) throw Error('candidate lookups differ')
     ports = names
+    lookup = prepared.quote.lookup
     if (source.steps > grant[0] || source.cells > grant[1] || source.frames > grant[2] ||
         caps.some(([name, value]) => guest[name] > value)) continue
     if (!best || guest.ops < best.quote.guest.ops) {
@@ -726,9 +879,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     const sources = files ? inputs.map((path, i) => ({ path, width: widths[i] }))
       : inputs.map(s => s === '-' ? [] : s.split(',').map(parse))
-    const { invoke, ports } = instantiate(prepare(readFileSync(path), check && {
+    const { invoke, ports, lookup } = instantiate(prepare(readFileSync(path), check && {
       source: check[0], lengths: sources.map(s => files ? fileLength(s) : s.length), options: check.slice(1)
     }))
+    if (lookup) throw Error('lookup requires explicit callbacks through load or loadCertified')
     const named = !sameVector(ports, defaultPorts)
     const decline = args.indexOf('--decline')
     let refused = []
