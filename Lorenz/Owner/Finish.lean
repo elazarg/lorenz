@@ -1,4 +1,4 @@
-import Lorenz.Owner.Report
+import Lorenz.Owner.Prune
 import Lorenz.Owner.Simulate
 import Lorenz.Owner
 
@@ -75,7 +75,7 @@ theorem staging_ok : (staging n).eval v = stage xs.length := by
 def Plan.compile (p : Plan) (n : Quantity) (a : Symbol) : Option Script :=
   let prior := staging n
   let space := (Space.start (.read (.var "$space"))).after prior.cells
-  (p.paths n a space).lower n prior
+  (p.paths n a space).prune.lower n prior
 
 theorem Plan.compile_ok (p : Plan) (a : Symbol) {script : Script}
     (ok : p.compile n a = some script) :
@@ -84,6 +84,7 @@ theorem Plan.compile_ok (p : Plan) (a : Symbol) {script : Script}
   unfold compile at ok
   dsimp only at ok
   obtain ⟨r,h,obs⟩ := Paths.lower_ok len _ _ ok
+  rw [Paths.pick_prune] at h
   have step := Plan.paths_ok len p a _ h
   rw [staging_ok len] at obs
   refine ⟨_,?_,obs⟩

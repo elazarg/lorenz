@@ -1,4 +1,5 @@
 import Lorenz.Owner.Optimize
+import Lorenz.Owner.Prune
 import Lorenz.Stream.Measured.Checkpoint
 import Lorenz.Stream.Measured.Instrument
 import Lorenz.Stream.Measured.Same
@@ -87,5 +88,18 @@ private def peak (keep : Expr) (n : Nat) :=
 example : peak (.lit 0) 5 = 5 ∧ peak (.lit 0) 1 = 3 ∧
     peak (.lit 1) 5 = 8 ∧ peak (.var "keep") 5 = 8 := by decide +kernel
 end
+
+-- A repeated width test has one reachable arm after the first choice.
+-- A comparison against a different amount of spare capacity stays live.
+private def retry : Paths :=
+  let w := Quantity.read (.var "w")
+  let good := Paths.done (.atom (.lit 0)) .zero
+  let enough := Paths.fork w (.lit 8) good .unsupported
+  let less := Paths.fork w (.lit 7) good .unsupported
+  .fork w (.lit 8) (.fork w (.lit 6) enough less) (.fork w (.lit 8) .unsupported good)
+
+example : (match retry.prune with
+  | .fork _ _ (.fork _ _ (.done ..) (.fork ..)) (.done ..) => true
+  | _ => false) = true := by decide +kernel
 
 def main : IO Unit := pure ()

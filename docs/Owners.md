@@ -188,6 +188,12 @@ still pays its source price. A right return [discards the tentative
 output](../Lorenz/Owner/Rollback.lean) and copies the original before
 attaching its receipt. A denied call publishes neither.
 
+The [path simplifier](../Lorenz/Owner/Prune.lean) remembers comparison
+results during a retry. The width and wire limit are unchanged, so it
+removes repeated width tests. The balance after releasing the count
+can differ, so it retains that test. For this procedure the number of
+return paths falls from seven to four.
+
 The source caps the wire at 4,096 words. The transport must still fit
 the largest *tentative* output, including a width refusal. With `n`
 input words it needs `2*n + 2` tentative words and eight receipt words,

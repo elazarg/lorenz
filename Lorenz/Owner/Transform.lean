@@ -49,7 +49,7 @@ def changes (p : Plan) (keys : List String) (limit : Nat) : Option Change :=
   let n := size limit
   let prior := staging n
   let space := (Space.start (.read (.var "$space"))).after prior.cells
-  (p.paths n (initial keys) space).change n prior
+  (p.paths n (initial keys) space).prune.change n prior
 
 def transform (b : Change) (keys : List String) (limit : Nat) : Plugin.Entry where
   provider := {
@@ -129,6 +129,7 @@ theorem Witness.offer_transform {α β : Type} {i : Account α} {j : Account β}
     rw [← money]
     change grant v = grant s.env
     simp only [grant,same "$fuel" (by decide),same "$space" (by decide),same "$depth" (by decide)]
+  rw [Paths.pick_prune] at pick
   have step := Plan.paths_ok (len _ same) w.plan _ _ pick
   have paid := staging_ok (len _ same)
   have balance : ((Space.start (.read (.var "$space"))).after
