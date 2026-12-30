@@ -130,8 +130,8 @@ work and the meter's own instructions are excluded.
 
 C used fewer instructions in all 48 pairs. Lorenz supplied a checked
 ceiling below the common external limit in all 48 cases. C ran with
-that external limit. The trial did not seek the smallest safe C
-reservation. Loop structure, state representation and compiler output
+that external limit. The trial assigned C a single cutoff per length. It did not seek
+the smallest safe C reservation. Loop structure, state representation and compiler output
 differ. No wall-clock comparison follows.
 
 For seat 8 the same ceiling covers 20,247 instructions on one payee
@@ -139,6 +139,27 @@ and 2,864,262 on distinct payees. The first reservation is 168 times
 the use, rounded. Seat 6 also shows how expensive a window miss can
 be. After the first 32 payments to one payee, each unmarked duplicate
 searches its prefix. The continued cost is invisible in the length.
+
+## Five manual C estimates
+
+A second review caught a limitation of the comparison above. The
+cutoff given to C comes from the harness. Five authors included
+considerably smaller formulas in their notes. At `m` payments they
+estimated the following instruction limits for their clang builds.
+
+| Seat | Author's formula | C estimate at 3 | C estimate at 256 | Lorenz ceiling at 256 |
+| --- | --- | ---: | ---: | ---: |
+| [1](attempts/1/NOTE.md) | 115 + 180(m+1) + 42(m+1)² | 1,507 | 2,820,433 | 3,396,780 |
+| [2](attempts/2/NOTE.md) | 300 + 200m + 40m² | 1,260 | 2,672,940 | 3,396,780 |
+| [4](attempts/4/NOTE.md) | 107 + 156m + 19m² | 746 | 1,285,227 | 2,872,234 |
+| [6](attempts/6/NOTE.md) | 134 + 137m + 57m² | 1,058 | 3,770,758 | 3,921,834 |
+| [8](attempts/8/NOTE.md) | 131 + 168m + 18m² | 797 | 1,222,787 | 3,397,544 |
+
+All five formulas give a lower figure than Lorenz at 256 payments and
+four do at three. This is a post-trial arithmetic comparison. We have
+not proved the authors' loop counts or these bounds from the modules.
+The frozen scorer used the larger cutoff throughout. It cannot support
+a claim that C needs a larger reservation.
 
 ## Cost of the fixed parts
 
