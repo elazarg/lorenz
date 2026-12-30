@@ -1,10 +1,33 @@
 # Roadmap for a checked application
 
-**Can a host use a checked instruction ceiling to finish more work
-under a hard grant, without risking a cutoff after an effect?** The
-host can already reject an unaffordable plugin before it reads input.
-The question is what that guarantee buys compared with a careful
-host running metered Wasm.
+**What can a caller count on after it pays for a call?** For guest
+instructions alone, we now favor checking the compiled Wasm directly.
+Keep Lorenz as the place to express and prove stronger contracts about
+ownership, refusal, observable results and the balance left to the next
+call. A host might meet its own needs with fuel and deferred publication.
+We need evidence for what the additional guarantees buy.
+
+## What changed the direction
+
+Five payment authors [estimated smaller C reservations](../experiments/review/suppliers/RESULTS.md#five-manual-c-estimates)
+than Lorenz certified at 256 payments. Could we recover such a bound
+from the bytes without trusting the author?
+
+We [froze two analyses](../experiments/review/ceilings/RESULTS.md) and
+tested them on eight unchanged C payment policies and four new AI
+submissions. Both methods priced all eight policies below Lorenz at
+**all 513 lengths**. Both priced two of four new submissions. The
+single permitted follow-up priced all four at the cost of about
+15 minutes of analysis across the full study. The two warehouses were
+one binary. This changed our engineering priority. It gives us no
+general result about C or human demand.
+
+The comparison used experimental analyzers. A separate
+[proof on literal module bytes](../Lorenz/Wasm/Ceiling/Certificate.lean)
+lets a solver propose how many instructions to leave at the next loop.
+Lean checks that every path pays the next balance. Even a refusal,
+a trap or an interrupted host call consumes instructions. A bound
+alone cannot promise that the guest will produce a useful result.
 
 ## What the supplier trial changed
 
@@ -108,16 +131,12 @@ changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 
-1. **Test whether the language is needed for the ceiling.** Five authors
-   [estimated smaller reservations](../experiments/review/suppliers/RESULTS.md#five-manual-c-estimates)
-   for ordinary clang output than Lorenz certified at 256 payments.
-   Check whether the loop bounds can be recovered from the bytes.
-   Use the existing controls for development, then freeze the analysis
-   before scoring all eight submitted C implementations and new frame
-   and warehouse programs. Count unproved loops as refusals. Compare
-   with the corresponding Lorenz ceilings and measure actual execution.
-   A checker that works across algorithms and applications at competitive
-   prices is a reason to move the deployment work to ordinary Wasm.
+1. **Turn the Wasm result into a reusable guarantee.** Check proposed
+   instruction balances against the exact deployment bytes and compare
+   the resulting proof with an independent interpreter. Recover a
+   price as a function of the public length so a small request can
+   leave capacity for the next call. Measure proof time and slack on
+   a new workload. Keep the original trial scores frozen.
 2. **Reduce the trusted instruction model.** Independent decoders
    [check direct admission](../Lorenz/Plugin/Prefix.lean) and
    [pipeline admission](../Lorenz/Plugin/Pipeline/Admission.lean).

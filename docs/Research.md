@@ -190,6 +190,13 @@ It calls itself the first published tool to bound the worst-case cost of WebAsse
 
 **Suggested action.** Do not claim to be first at static WebAssembly bounds. Compare on proof and on whole programs.
 
+**Project follow-up, 30 December.** We [tested two analyses of our own](../experiments/review/ceilings/RESULTS.md)
+on clang output. The [prefix theorem](../Lorenz/Wasm/Ceiling/Certificate.lean)
+addresses one invocation with arbitrary import results. The
+[worker proof](../Proofs/BatchAccount.lean) separately covers several
+Lorenz modules and a modeled host. We have yet to run Wanalyze on this
+corpus.
+
 I confirmed the first-tool, upper-bound and future-work statements; one agent read the rest. [Source](https://systemf.epfl.ch/etc/vstte2025/preprints/Bounding%20the%20Execution%20Cost%20of%20WebAssembly%20Functions.pdf)
 
 ### Scheduling theory has the same surprise

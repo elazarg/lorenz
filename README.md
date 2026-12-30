@@ -95,8 +95,14 @@ a new body even when its published price is higher. You can combine both.
 The behavior check has a narrow reach. In a [trial of eight payment
 suppliers](experiments/review/suppliers/RESULTS.md), all eight proved
 the client's prices. Only two proved the same behavior. Both compiled
-to the reference bytes. Use the [plugin guide](docs/Plugins.md) to write
-a validator and the [roadmap](docs/Roadmap.md) to see what remains open.
+to the reference bytes.
+
+Does an instruction budget alone require a new source language?
+[Ordinary C compiled to Wasm](experiments/review/ceilings/RESULTS.md)
+received lower experimental bounds at every tested payment length.
+The harder question is what a funded call promises to do, including
+what happens when memory or a host request is refused. See the
+[plugin guide](docs/Plugins.md) and the [roadmap](docs/Roadmap.md).
 
 <details>
 <summary>A larger example with host lookups and a retained audit</summary>
