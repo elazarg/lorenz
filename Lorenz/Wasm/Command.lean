@@ -34,6 +34,12 @@ private def request (review : Bool) : List String → Except String Request
     return {r with limits := (key,k) :: r.limits}
   | [flag] => throw s!"unknown or incomplete target option '{flag}'"
 
+/-- An additional check for one vector of lengths. Module-wide limits
+still cover every call, including those at other lengths. -/
+structure Invocation where
+  lengths : List Nat
+  ops : Option Nat
+
 structure Options where
   word : Option String
   result : Option Nat
@@ -41,6 +47,7 @@ structure Options where
   candidates : List String
   suggest : Bool
   fromHeader : Bool := false
+  invocation : Option Invocation := none
 
 private def take (flag : String) (args : List String) : Except String (List String × Option String) := do
   let (before,after) := args.span (· != flag)
@@ -65,6 +72,15 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   if rest.count "--from-header" > 1 then throw "duplicate --from-header"
   let (args,word) ← take "--word" (rest.erase "--from-header")
   if fromHeader && word.isSome then throw "--from-header requires a named pool, incompatible with --word"
+  let (args,sizes) ← take "--lengths" args
+  let (args,budget) ← take "--request-ops" args
+  let mut invocation := none
+  if let some raw := sizes then
+    if word.isSome || fromHeader then throw "--lengths requires a plugin"
+    let ns := (← CLI.parseArray raw).data.map BitVec.toNat
+    let ops ← budget.mapM (CLI.natural "request operation limit")
+    invocation := some ⟨ns,ops⟩
+  else if budget.isSome then throw "--request-ops requires --lengths"
   let (args,bound) ← take "--result" args
   let mut result := none
   if let some n := bound then
@@ -76,7 +92,7 @@ def parse (review : Bool) (args : List String) : Except String Options := do
   let search ← request review (args.erase "--suggest")
   if word.isSome && search.receiptBytes.isSome then throw "--receipt-bytes requires a pool"
   if search.baseline && !extra.isEmpty then throw "choose --baseline or --candidate"
-  return ⟨word,result,search,extra.reverse,suggest,fromHeader⟩
+  return ⟨word,result,search,extra.reverse,suggest,fromHeader,invocation⟩
 
 structure Result where
   message : String
@@ -101,6 +117,7 @@ def poolSolution (p : Verify.Program) (req : Request) (input : Option ByteArray)
 
 def pool (p : Verify.Program) (opt : Options) (list : Bool) (input : Option ByteArray)
     (submitted : List Proposal) : Except String Result := do
+  if opt.invocation.isSome then throw "--lengths requires a plugin"
   if opt.fromHeader then throw "--from-header requires a named pool with explicit steps, cells and frames"
   let s ← poolSolution p opt.search input submitted
   return report s "pool" list
@@ -108,6 +125,7 @@ def pool (p : Verify.Program) (opt : Options) (list : Bool) (input : Option Byte
 def namedPool {root} (p : Named.Parsed root) (opt : Options) (limits : Option Store.Spending)
     (check : Unit → Except String { _msg : String // p.Honors })
     (list : Bool) (input : Option ByteArray) (submitted : List Proposal) : Except String Result := do
+  if opt.invocation.isSome then throw "--lengths requires a plugin"
   if opt.fromHeader then
     let d ← Pool.deployFromHeader p opt.search limits check fun start => do
       let t ← Pool.partitionFrom p.block.code start

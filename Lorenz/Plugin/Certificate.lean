@@ -23,6 +23,11 @@ control depths fit within the first comparison. The four checks cost
 def Plan.bound (p : Plan) (n : Nat) : Cost :=
   totalCost p.steps.cost p.cells.cost (p.body.ceiling n) (p.overhead + 25)
 
+/-- Bound a call using the lengths of its individual readers. The gate
+and settlement allowances remain those of the deployment. -/
+def Plan.boundAt (p : Plan) (ns : List Nat) : Cost :=
+  totalCost p.steps.cost p.cells.cost (p.body.ceilingAt p.limit ns) (p.overhead + 25)
+
 private def empty : Cost := ⟨0,0,0⟩
 
 private theorem empty_le (c : Cost) : empty.Le c := by simp [Cost.Le, empty]
@@ -31,6 +36,9 @@ private theorem total_le {a b c x y z : Cost} {k limit : Nat} (left : a.Le x) (r
     (body : c.Le z) (ops : k ≤ limit) : (totalCost a b c k).Le (totalCost x y z limit) := by
   simp only [totalCost,Cost.Le] at *
   omega
+
+theorem Plan.boundAt_le (p : Plan) (ns : List Nat) : (p.boundAt ns).Le (p.bound p.limit) :=
+  total_le (Cost.Le.refl _) (Cost.Le.refl _) (p.body.ceilingAt_le p.limit ns) (Nat.le_refl _)
 
 /-- Count gates, statements and the path taken through settlement.
 `getD` is only a totalization for plans that would trap. `Prepared.gates`
@@ -50,15 +58,18 @@ def Plan.tally (p : Plan) (rs : Stream.Readers) (args : List Word)
   let tail := if flag = 0 then 5 else if calls = 0 then 8 else 12
   totalCost a b pass.2 (p.overhead + 13 + tail)
 
-theorem Plan.tally_le (p : Plan) (rs : Stream.Readers) (args : List Word)
-    (steps cells frames calls : Word)
-    {n : Nat} (le : span (sizes rs) ≤ n ∨ p.limit < span (sizes rs)) :
-    (p.tally rs args steps cells frames calls).Le (p.bound n) := by
+/-- Only an admitted call needs an allowance for the body. -/
+private theorem Plan.tally_le_total (p : Plan) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) {c : Cost}
+    (body : span (sizes rs) ≤ p.limit →
+      (p.body.spent rs (initial rs args steps cells frames calls)).Le c) :
+    (p.tally rs args steps cells frames calls).Le
+      (totalCost p.steps.cost p.cells.cost c (p.overhead + 25)) := by
   let s := initial rs args steps cells frames calls
   let v := p.gateEnv s.env
   have left := p.steps.spent_le v
   have right := p.cells.spent_le v
-  unfold tally bound
+  unfold tally
   dsimp only
   split
   · exact total_le (empty_le _) (empty_le _) (empty_le _) (by omega)
@@ -68,8 +79,19 @@ theorem Plan.tally_le (p : Plan) (rs : Stream.Readers) (args : List Word)
   · exact total_le left right (empty_le _) (by omega)
   split
   · exact total_le left right (empty_le _) (by omega)
-  exact total_le left right (p.body.spent_le_ceiling rs s (n := n) (by omega))
-    (by split <;> (try split) <;> omega)
+  exact total_le left right (body (by omega)) (by split <;> (try split) <;> omega)
+
+theorem Plan.tally_le (p : Plan) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word)
+    {n : Nat} (le : span (sizes rs) ≤ n ∨ p.limit < span (sizes rs)) :
+    (p.tally rs args steps cells frames calls).Le (p.bound n) :=
+  p.tally_le_total rs args steps cells frames calls fun _ =>
+    p.body.spent_le_ceiling rs _ (n := n) (by omega)
+
+theorem Plan.tally_le_boundAt (p : Plan) (rs : Stream.Readers) (args : List Word)
+    (steps cells frames calls : Word) :
+    (p.tally rs args steps cells frames calls).Le (p.boundAt (sizes rs)) :=
+  p.tally_le_total rs args steps cells frames calls (p.body.spent_le_ceilingAt rs _)
 
 def Plan.bill (p : Plan) (size : Nat) : Bill :=
   ⟨p.bound p.limit,p.locals,p.pages,size⟩

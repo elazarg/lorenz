@@ -204,6 +204,18 @@ theorem invokeMeter_tally_for (a : Access)
   rw [Code.meter_eval,src]
   exact flag
 
+/-- Specialize a certified deployment to the lengths of this invocation.
+The cost at these lengths covers every path including early denial and
+stays within the module's unrestricted bill. -/
+theorem invokeMeter_boundAt (a : Access)
+    (cover : e.admitted (sizes rs) (allowance steps cells frames) = true →
+      a.Covers c.plan (sizes rs) (e.provider.pass rs args).1.sink.high) :
+    let bound := c.plan.boundAt (sizes rs)
+    (invokeMeter c.plan bytes mem ((sizes rs).map (BitVec.ofNat 32)) steps cells frames calls
+      args host a).2.Le bound ∧ bound.Le c.bill.toCost := by
+  rw [invokeMeter_tally_for c rs args steps cells frames calls mem host len count arity loaded a cover]
+  exact ⟨c.plan.tally_le_boundAt rs args steps cells frames calls, c.plan.boundAt_le _⟩
+
 /-- Physical costs agree with the logical bill on both ordinary memory
 and a watch that traps on reads from padding or out-of-range stores. -/
 theorem invokeMeter_tally :

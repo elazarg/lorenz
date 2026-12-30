@@ -129,6 +129,43 @@ def payout_price(source, b, p):
     return 31*n*n + 37*n + 31, b+p+n
 
 
+def request_ops(source, wasm, ns, extra=()):
+    raw = ",".join(map(str, ns))
+    text = invoke("certify", source, wasm, *extra, "--lengths", raw)
+    cap = int(text.split("guest_ops<=")[1])
+    assert cap <= report(text)["ops"]
+    return cap
+
+
+def check_requests(tmp):
+    wasm = tmp / "payout-lengths.wasm"
+    opts = ["--lengths", "4,128"]
+    small = request_ops(LENGTHS, wasm, [4, 128])
+    large = request_ops(LENGTHS, wasm, [128, 4])
+    assert request_ops(LENGTHS, wasm, [0, 512]) < small < large
+    assert request_ops(LENGTHS, wasm, [512, 512]) == report(invoke("target", LENGTHS))["ops"]
+    exact = [*opts, "--request-ops", small]
+    fixed = tmp / "limited.wasm"
+    assert invoke("target", LENGTHS, *exact) == invoke("compile", LENGTHS, fixed, *exact)
+    assert fixed.read_bytes() == wasm.read_bytes()
+    expect("guest_ops<=" + str(small), invoke("certify", LENGTHS, wasm, *exact))
+    for args, msg in [
+            ([*opts, "--request-ops", small-1], "--request-ops allows"),
+            (["--lengths", "128,4", "--request-ops", small], "--request-ops allows"),
+            ([*opts, "--ops", small], "plugin exceeds target limits"),
+            (["--request-ops", small], "requires --lengths"),
+            (["--lengths", "4"], "expected 2"),
+            (["--lengths", "4,513"], "exceeds plugin limit"),
+            ([*opts, *opts], "duplicate --lengths"),
+            ([*exact, "--request-ops", small], "duplicate --request-ops")]:
+        expect(msg, invoke("certify", LENGTHS, wasm, *args, reject=True))
+    bad = tmp / "over.wasm"
+    invoke("compile", LENGTHS, bad, *opts, "--request-ops", small-1, reject=True)
+    assert not bad.exists()
+    expect("requires a plugin", invoke("target", EX.parent / "ingest.lor", *opts, reject=True))
+    print("Checked per-request ceilings, unchanged bytes and independent module limits")
+
+
 def check_payout(tmp, source, extra=()):
     wasm = tmp / (source.stem + ("-once.wasm" if extra else ".wasm"))
     meter, bill = compile_checked(source, wasm, 2, extra)
@@ -139,6 +176,7 @@ def check_payout(tmp, source, extra=()):
         payload = payout(batch, policy, total)
         if index < 16:
             expect(f"steps<={steps} cells<={cells} frames<=1", invoke("price", source, b, p, *extra))
+        cap = request_ops(source, wasm, [b, p], extra) if index < 16 else bill['ops']
         grants = [(steps, cells, 1, 1, True)]
         if index < 5:
             grants += [(steps-1, cells, 1, 1, True), (steps, cells-1, 1, 1, True),
@@ -158,7 +196,7 @@ def check_payout(tmp, source, extra=()):
                               *([] if ack else ["--refuse"]), *extra)
                 value = "none" if sent is None else json.dumps(sent, separators=(",", ":"))
                 expect(f"status={status} sent={value} spent={spent} remaining={calls-spent}", text)
-            compare_meter(meter, bill, [batch, policy], args, ack, status, sent, text)
+            compare_meter(meter, dict(bill, ops=cap), [batch, policy], args, ack, status, sent, text)
     if NODE:
         assert engine(wasm, rows) == replies
     print(f"Checked {len(rows)} requests for {wasm.name}")
@@ -396,5 +434,6 @@ if __name__ == "__main__":
             expect("identical admission gates", invoke("relink", client, ORIGINAL, REPLACEMENT))
             old = check_payout(tmp, client)
             assert check_payout(tmp, client, SWAP) == old
+        check_requests(tmp)
         check_prices(tmp)
         check_triple(tmp)

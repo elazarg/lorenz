@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from plugin_meter import MASK
-from plugin_readers import compile_checked, wire
+from plugin_readers import compile_checked, request_ops, wire
 from plugins import EX, NODE, engine, expect, invoke
 
 GATHER = EX / "gather.lor"
@@ -76,7 +76,8 @@ def check(source, wasm, limit, cases):
         if meter:
             reads = []
             raw = [len(inputs[0]), *args, len(inputs[1])]
-            r = meter.run(inputs, raw, ack, limit=bill["ops"], reads=reads)
+            bound = request_ops(source, wasm, list(map(len, inputs))) if all(len(a) <= limit for a in inputs) else bill["ops"]
+            r = meter.run(inputs, raw, ack, limit=bound, reads=reads)
             assert (r.status, r.sent, r.loads, r.stores) == (status, sent, len(words), stores)
             assert reads == [(reader, 4*i) for reader, i in words]
             assert r.stack <= bill["stack"] and r.control <= bill["control"]

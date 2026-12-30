@@ -166,6 +166,14 @@ same enclosing scan cursors. [`Stream.Index`](../Lorenz/Stream/Index.lean)
 equates lazy, array-backed lookups with the specification's list indexing
 for the source evaluator, the fuel check and the trace interpreter.
 
+[`Plan.tally_le_boundAt`](../Lorenz/Plugin/Certificate.lean) refines the
+deployment ceiling for each vector of reader lengths. It charges each
+scan for the length of its own reader, including short paths that exit
+via `break`. [`Memory.invokeMeter_boundAt`](../Lorenz/Plugin/MemoryMeter.lean)
+carries the bound to the checked bytes for access policies that permit
+the required reads and writes, given the same staging and arity conditions. `--lengths` exposes this bound.
+The host must check which request and bytes it covers.
+
 For independent inputs, [`Block.rates_ok`](../Lorenz/Stream/ByReader.lean)
 bounds a pass at every vector of lengths. [`Entry.pass_priced`](../Lorenz/Plugin/Entry.lean)
 relates that charge to actual work and peak scratch. The proof of

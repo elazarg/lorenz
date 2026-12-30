@@ -92,6 +92,9 @@ private def early : IO Unit := do
   let onlyFirst := Code.scan 0 5 (.seq .stop (.emit (.get 5)))
   check ((onlyFirst.ceiling 0).ops == 8 && (onlyFirst.ceiling 1).ops == 14 &&
     (onlyFirst.ceiling 1000000).ops == 14) "unreachable suffix increased the ceiling"
+  check ((onlyFirst.ceilingAt 4096 [0,4096]).ops == 8 &&
+    (onlyFirst.ceilingAt 4096 [1,0]).ops == 14 &&
+    (onlyFirst.ceilingAt 4096 [4096,0]).ops == 14) "wrong reader or exit in request ceiling"
   -- Admit 4,096 words but trap on every access except the first load.
   let attempt := fun reads => Memory.invokeMeter p bytes (fun _ => 0) [4096]
     122904 8192 1 1 [10,5000] (fun _ => true) (Memory.regions p [reads] 0)

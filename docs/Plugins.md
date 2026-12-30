@@ -249,6 +249,30 @@ the byte offset. Only a hit can load a word and bind the name.
 [Measurements](../experiments/review/lookup/README.md) compare this
 with a scan that breaks at the requested position.
 
+## Check the guest budget for one request
+
+The source price controls admission. A host can also require a limit on
+the **Wasm instructions** the guest can execute. Use the same certified
+module for every request, and pass lengths in reader order.
+
+```sh
+"$l" certify "$client" "$dir/by-length.wasm" --lengths 4,128 --request-ops 13000
+"$l" target "$client" --lengths 128,4
+"$l" target "$client" --lengths 4,128 \
+  --replace "$p/summarize.lorlib" "$p/summarize-once.lorlib"
+```
+
+The first check succeeds with `guest_ops<=12183`. Swapping the lengths
+raises the ceiling to 577,499. The replacement needs a ceiling of 13,235
+at the original lengths despite its identical source gate. A failed
+check means the bound is too high to certify. Many paths cost less.
+
+`--ops` still limits the whole deployment (14,716,507 for this client).
+`--request-ops` checks a bound for the given lengths. It does not add a
+runtime gate or change the bytes. Before relying on a request bound,
+match the actual lengths and binary to the ones certified. Both counts
+exclude the cost of the host callback.
+
 ## Set a portable price
 
 ```text

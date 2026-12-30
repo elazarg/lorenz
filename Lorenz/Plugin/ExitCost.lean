@@ -59,14 +59,16 @@ private theorem visits_succ (p : Paths) (n : Nat) :
   | succ n =>
     cases h : p.fall <;> simp [visits, bill, h, Nat.succ_mul] <;> omega
 
-private def price (n : Nat) : Code → Paths
+/-- A scan charges its own reader's allowance. Other instruction costs
+are independent of the input lengths. -/
+private def price (len : Nat → Nat) : Code → Paths
   | .stop => ⟨1, none⟩
-  | .seq a b => (price n a).seq (price n b)
-  | .branch e a b => branch (e.cost.ops + 1) (price n a) (price n b)
+  | .seq a b => (price len a).seq (price len b)
+  | .branch e a b => branch (e.cost.ops + 1) (price len a) (price len b)
   | .probe _ _ e a b =>
-    branch ((probeTest e.cost).ops + 1) ((plain 5).seq (price n a)) (price n b)
-  | .scan _ _ b => plain (8 + (price n b).visits n)
-  | p => plain (p.cost n).ops
+    branch ((probeTest e.cost).ops + 1) ((plain 5).seq (price len a)) (price len b)
+  | .scan reader _ b => plain (8 + (price len b).visits (len reader))
+  | p => plain (p.cost 0).ops
 
 /-- A trap or an already stopped state cannot run the suffix. -/
 private def suffix : Option State → Nat → Nat
@@ -106,17 +108,17 @@ private theorem visits_le (i : Nat) (body : State → Option State × Cost) (p :
           simp only [appendCost]
           omega
 
-private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (n k : Nat)
-    (le : span (sizes rs) ≤ n) :
-    (p.meter rs s).2.ops + suffix (p.meter rs s).1 k ≤ (price n p).bill k := by
+private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (len : Nat → Nat) (k : Nat)
+    (le : ∀ i, (Stream.readAt rs i).length ≤ len i) :
+    (p.meter rs s).2.ops + suffix (p.meter rs s).1 k ≤ (price len p).bill k := by
   induction p generalizing s k with
   | skip | set | emit | finish =>
     simp [price, plain_bill]
-    exact Nat.add_le_add (Code.spent_le rs _ s le).1 (suffix_le _ _)
+    exact Nat.add_le_add (Code.spent_le rs _ s (Nat.le_refl _)).1 (suffix_le _ _)
   | stop => simp [Code.meter, Code.meterWith, suffix, price, bill]
   | seq a b ha hb =>
     rw [price, seq_bill]
-    have first := ha s ((price n b).bill k)
+    have first := ha s ((price len b).bill k)
     rw [Code.meter, Code.meterWith, ← Code.meter]
     cases state : (a.meter rs s).1 with
     | none => simpa [state, suffix] using first
@@ -153,25 +155,54 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (n k : Nat
         omega
   | scan reader i b hb =>
     rw [price, plain_bill, Code.meter, Code.meterWith, ← Code.meter]
-    have len := Nat.le_trans (Stream.length_readAt rs reader _ (bounded rs)) le
-    have visits := visits_le i (b.meter rs) (price n b) hb (Stream.readAt rs reader) s ⟨8,2,2⟩ n len
+    have visits := visits_le i (b.meter rs) (price len b) hb (Stream.readAt rs reader) s
+      ⟨8,2,2⟩ (len reader) (le reader)
     exact Nat.add_le_add visits (suffix_le _ _)
 
 end Paths
 
-/-- Retain the existing stack and label bounds. Only the instruction
-count changes when an exit can skip work. -/
-def Code.ceiling (n : Nat) (p : Code) : Cost :=
-  let c := p.cost n
-  { c with ops := min c.ops ((Paths.price n p).bill 0) }
+/-- Retain the stack and label bounds while tightening the instruction
+count for paths through the supplied reader lengths. -/
+private def Code.withPaths (p : Code) (len : Nat → Nat) (c : Cost) : Cost :=
+  { c with ops := min c.ops ((Paths.price len p).bill 0) }
 
-theorem Code.ceiling_le (p : Code) (n : Nat) : (p.ceiling n).Le (p.cost n) := by
-  exact ⟨Nat.min_le_left .., Nat.le_refl _, Nat.le_refl _⟩
+private theorem Code.withPaths_le (p : Code) (len : Nat → Nat) (c : Cost) :
+    (p.withPaths len c).Le c :=
+  ⟨Nat.min_le_left .., Nat.le_refl _, Nat.le_refl _⟩
+
+private theorem Code.spent_le_withPaths (rs : Stream.Readers) (p : Code) (s : State)
+    {len : Nat → Nat} {c : Cost} (basic : (p.spent rs s).Le c)
+    (le : ∀ i, (Stream.readAt rs i).length ≤ len i) :
+    (p.spent rs s).Le (p.withPaths len c) := by
+  have path := Paths.price_le rs p s len 0 le
+  exact ⟨Nat.le_min.mpr ⟨basic.1, Nat.le_trans (Nat.le_add_right ..) path⟩, basic.2⟩
+
+/-- The deployment ceiling assumes every reader may reach the limit. -/
+def Code.ceiling (n : Nat) (p : Code) : Cost :=
+  p.withPaths (fun _ => n) (p.cost n)
+
+theorem Code.ceiling_le (p : Code) (n : Nat) : (p.ceiling n).Le (p.cost n) :=
+  p.withPaths_le _ _
 
 theorem Code.spent_le_ceiling (rs : Stream.Readers) (p : Code) (s : State) {n : Nat}
-    (le : span (sizes rs) ≤ n) : (p.spent rs s).Le (p.ceiling n) := by
-  have basic := p.spent_le rs s le
-  have path := Paths.price_le rs p s n 0 le
-  exact ⟨Nat.le_min.mpr ⟨basic.1, Nat.le_trans (Nat.le_add_right ..) path⟩, basic.2⟩
+    (le : span (sizes rs) ≤ n) : (p.spent rs s).Le (p.ceiling n) :=
+  p.spent_le_withPaths rs s (p.spent_le rs s le) fun i =>
+    Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) le
+
+/-- Tighten the deployment ceiling using each scan's actual reader length.
+A missing reader behaves like the empty list in `Stream.readAt`. -/
+def Code.ceilingAt (n : Nat) (ns : List Nat) (p : Code) : Cost :=
+  p.withPaths (fun i => ns[i]?.getD 0) (p.ceiling n)
+
+theorem Code.ceilingAt_le (p : Code) (n : Nat) (ns : List Nat) :
+    (p.ceilingAt n ns).Le (p.ceiling n) :=
+  p.withPaths_le _ _
+
+theorem Code.spent_le_ceilingAt (rs : Stream.Readers) (p : Code) (s : State) {n : Nat}
+    (le : span (sizes rs) ≤ n) : (p.spent rs s).Le (p.ceilingAt n (sizes rs)) := by
+  apply p.spent_le_withPaths rs s (p.spent_le_ceiling rs s le)
+  intro i
+  simp only [Stream.readAt, sizes, List.getElem?_map]
+  cases rs[i]? <;> exact Nat.le_refl _
 
 end Lorenz.Plugin

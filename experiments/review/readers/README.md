@@ -51,6 +51,24 @@ Each cell of the table gives **steps / cells**.
 | 32/1 | 111,509 / 132 | 129,375 / 130 | 89,695 / 130 |
 | 32/32 | 414,627 / 256 | 129,375 / 192 | 129,375 / 192 |
 
+## What can the host certify before reading the contents?
+
+With `certify --lengths` the host can check an instruction allowance
+against the actual lengths. The same module covers every row. The table
+gives guest instruction **ceilings** for the two by-length builds.
+
+| Payments / policy | Original | Replacement |
+| --- | ---: | ---: |
+| Sample | 2,269 | 2,385 |
+| 2/64 | 12,183 | 13,235 |
+| 32/1 | 146,715 | 155,159 |
+| 32/32 | 234,011 | 250,391 |
+
+At 2/64 the original passes `--lengths 4,128 --request-ops 13000`.
+The replacement fails that check despite having the same source gate.
+The count depends on the bytes and lengths. A low instruction count
+on some data is insufficient to certify the whole row.
+
 ## What runs?
 
 The separate-reader columns below use actual lengths at admission.

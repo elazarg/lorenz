@@ -8,7 +8,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tests"))
 from plugin_meter import Module, MASK
-from plugin_readers import LENGTHS, PAYOUT, SWAP, payout, payout_price, wire
+from plugin_readers import LENGTHS, PAYOUT, SWAP, payout, payout_price, request_ops, wire
 from plugins import engine, invoke, report
 
 TARGETS = [("frame", HERE / "framed.lor", ()),
@@ -55,7 +55,7 @@ def main():
             plans.append((wasm, report(target), Module(wasm.read_bytes())))
         # All binaries are fixed before generating the runtime requests.
         uniform = {}
-        print("case provider steps cells work borrowed ops loads stores")
+        print("case provider steps cells work borrowed ops loads stores ceiling")
         for (name, source, extra), (wasm, bill, meter) in zip(TARGETS, plans, strict=True):
             rows, answers = [], []
             def add(batch, policy, total, label=None):
@@ -81,7 +81,8 @@ def main():
                 price = invoke("price", source, *lengths, *extra)
                 assert f"steps<={steps} cells<={cells} frames<=1" in price, price
                 raw = [lengths[0], *budget[:4], *lengths[1:], *words]
-                result = meter.run(host_input, raw, limit=bill["ops"])
+                ceiling = request_ops(source, wasm, lengths, extra)
+                result = meter.run(host_input, raw, limit=ceiling)
                 assert (result.status, result.sent) == (status, want)
                 text = invoke("trace", source, *wire(arrays), *budget, *extra)
                 assert f"ops={result.ops} stack={result.stack} control={result.control}" in text
@@ -98,7 +99,7 @@ def main():
                     saved = 10*b*(b-p) if b >= p else (p-b)*(31*p + 21*b + 37)
                     assert old_steps - steps == saved
                     assert old_cells - cells == max(p-b, 0)
-                print(label, name, steps, cells, work, used, result.ops, result.loads, result.stores)
+                print(label, name, steps, cells, work, used, result.ops, result.loads, result.stores, ceiling)
 
             for label, *params in cases():
                 add(*params, label)

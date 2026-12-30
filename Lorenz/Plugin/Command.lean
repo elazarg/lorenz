@@ -133,6 +133,15 @@ def file (e : Entry) (trace : Bool) (first : System.FilePath) (args : List Strin
   | .error msg => pure (.error msg)
   | .ok (paths,q) => files e trace paths q
 
+private def quoteAt (e : Entry) (ns : List Nat) : Except String String := do
+  unless ns.length == e.provider.readers.length do
+    throw s!"expected {e.provider.readers.length} plugin input lengths"
+  let n := span ns
+  unless n ≤ e.limit do throw s!"length exceeds plugin limit {e.limit}"
+  let b := e.quote ns
+  let detail := if ns.length == 1 then "" else s!"lengths={ns} "
+  return s!"{detail}n={n} steps<={b.steps} cells<={b.cells} frames<=1 Calls<=1"
+
 def source (root : Modules.Project) (mode : String) (args : List String)
     (caps : Option Store.Spending) : Except String String := do
   let e ← parse root
@@ -143,17 +152,22 @@ def source (root : Modules.Project) (mode : String) (args : List String)
     return ← simulate e (mode == "trace") rs q
   authorize caps 1
   if mode == "price" then
-    unless args.length == e.provider.readers.length do
-      throw s!"expected {e.provider.readers.length} plugin input lengths"
     let ns ← args.mapM (CLI.natural "input length")
-    let n := span ns
-    unless n ≤ e.limit do throw s!"length exceeds plugin limit {e.limit}"
-    let b := e.quote ns
-    let detail := if ns.length == 1 then "" else s!"lengths={ns} "
-    return s!"plugin {e.provider.name} {detail}n={n} steps<={b.steps} cells<={b.cells} frames<=1 Calls<=1"
+    return s!"plugin {e.provider.name} {← quoteAt e ns}"
   unless args.isEmpty && (mode == "check" || mode == "portable" || mode == "interface") do
     throw "expected a plugin command"
   return summary e
+
+/-- Query the same certified module for one invocation. No change to
+the guest, the admission policy, or the global certification request. -/
+private def priceRequest {e : Entry} {bytes : ByteArray} (a : Certificate e bytes)
+    (r : Wasm.Command.Invocation) : Except String String := do
+  let bill ← quoteAt e r.lengths
+  let guest := a.plan.boundAt r.lengths
+  if let some limit := r.ops then
+    unless guest.ops ≤ limit do
+      throw s!"request at lengths={r.lengths} needs a ceiling of {guest.ops} guest operations, --request-ops allows {limit}"
+  return s!"\nrequest {bill} guest_ops<={guest.ops}"
 
 def target (root : Modules.Project) (opt : Wasm.Command.Options)
     (caps : Option Store.Spending) (input : Option ByteArray) (extra : List Proposal) :
@@ -171,7 +185,10 @@ def target (root : Modules.Project) (opt : Wasm.Command.Options)
   let cap := opt.search.limit a.bill
   unless a.bill.Fits cap do
     throw s!"plugin exceeds target limits {cap.describe}\nrequires {a.bill.describe}"
+  let detail ← match opt.invocation with
+    | none => pure ""
+    | some r => priceRequest a r
   return ⟨s!"certified {summary e}\n{a.bill.describe} input_offset=0 " ++
-    s!"scratch_offset={4 * c.plan.scratch} import=lorenz.publish",best⟩
+    s!"scratch_offset={4 * c.plan.scratch} import=lorenz.publish{detail}",best⟩
 
 end Lorenz.Plugin.Command

@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tests"))
 from plugin_lookup import GATHER
 from plugin_meter import MASK, Module
-from plugin_readers import wire
+from plugin_readers import request_ops, wire
 from plugins import engine, expect, invoke, report
 
 SCAN = HERE / "scan.lor"
@@ -64,7 +64,8 @@ def main():
                     return
                 text = invoke("trace", src, *wire(inputs), *args)
                 loads = n + (len(hits) if src == GATHER else sum(min(i+1, t) for i in keys))
-                r = meter.run(inputs, [t, *args, n], limit=bill["ops"])
+                cap = request_ops(src, wasm, [t, n])
+                r = meter.run(inputs, [t, *args, n], limit=cap)
                 assert (r.status, r.sent, r.loads, r.stores) == (status, sent, loads, len(hits))
                 expect(f"status={status} ", text)
                 expect(f"ops={r.ops} stack={r.stack} control={r.control}", text)
