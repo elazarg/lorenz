@@ -118,7 +118,7 @@ private def describe (p : Procedure) (n : Nat) : Outcome → String
     let name := match tag with | .array => "array" | .left => "left" | .right => "right"
     let u := start.seq call
     let next := cut.elim "-" toString
-    let linked := if p.body.code.weight > 65536 then "-" else peaks (p.quote n)
+    let linked := if p.body.code.weight > Static.linkedWeightLimit then "-" else peaks (p.quote n)
     s!"{name} data={CLI.words y} cap={y.cap} stage={peaks start} call={peaks call}" ++
       s!" total={peaks u} work={u.steps.net} live={u.cells.net} refused={refused} next={next}" ++
       s!" linked={linked} public={peaks (p.bill.demand n)}"

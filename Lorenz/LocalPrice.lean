@@ -24,6 +24,9 @@ theorem Usage.le_meet {u x y : Usage} (h : u.Le x) (k : u.Le y) : u.Le (x.meet y
 namespace Static
 open Store
 
+/-- Bound the amount of linked code inspected by local pricing. -/
+def linkedWeightLimit := 65536
+
 namespace LocalPrice
 open Fact
 

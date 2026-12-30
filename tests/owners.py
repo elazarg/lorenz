@@ -56,7 +56,7 @@ def paired_booking():
     path = EXAMPLES / "paired-booking.lor"
     quote(path, 57, 32, 2)
     threshold(path, 35, 7, 2, "7,7,7")
-    expect("steps<=13 cells<=11 frames<=1", invoke("price", path, "bookPair", 0))
+    expect("linked steps<=10 cells<=5 frames<=1", invoke("price", path, "bookPair", 0))
     for cells, grant, work, peak in [(2, 17, 16, 2), (5, 23, 20, 5), (7, 35, 35, 7)]:
         run(path, cells, grant, work, peak, 2)
     for cells in range(2, 10):

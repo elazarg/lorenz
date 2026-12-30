@@ -120,6 +120,18 @@ uses the maximum over its readers for each pass. A repeated reader does
 not increase the maximum. A procedure's public polynomial instead uses
 the sum of the input lengths and pending widths, plus its declared growth.
 
+The linked `price` of a procedure starts that analysis with the size
+supplied by the caller. Each live input buffer and pending width is
+bounded by that size. Spare capacity, active alternatives and scalar
+values remain unknown. On the linked body, a stream can therefore
+reserve at most the smaller of its output bound and the call's `upto`
+limit. [`Procedure.quote_le`](../Lorenz/Pool.lean) proves that no
+component exceeds the earlier estimate from the structural and public
+prices. Both calculations include dispatch. At size zero, `bookPair` in
+[paired booking](../examples/paired-booking.lor) costs at most 10 steps,
+five extra cells and one frame on the linked body. Its public ceiling
+remains 20 steps, 15 extra cells and one frame.
+
 For example, sorting a two-word array can use a bound of two even with
 an unrelated 64-word array live. If a buffer's length is unknown the
 checker can use the enclosing size bound. Dropping the last array resets

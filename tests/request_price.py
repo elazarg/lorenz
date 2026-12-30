@@ -40,6 +40,13 @@ def append(tmp):
 
     wide, lib = client("wide", 4096)
     tight, other = client("tight", 2)
+    # For every split of at most two input words between dst and src,
+    # the two linked procedures have the same reachable widths. Their
+    # public contracts still cover different limits on larger inputs.
+    for size in (0, 2):
+        public, linked = invoke("price", lib, "appendAll", size).splitlines()
+        capped, local = invoke("price", other, "appendAll", size).splitlines()
+        assert public != capped and linked == local
     quote(wide, 40, 12, 2)
     assert invoke("check", wide) == invoke("check", tight)
     assert invoke("explore", wide, 0) == invoke("explore", tight, 0)

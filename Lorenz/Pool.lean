@@ -713,10 +713,49 @@ def procedures (lib : Library) (tokens : Tokens) (initial : List Procedure := []
     input := rest
   throw "more than 128 procedures"
 
-/-- Both calculations include dispatch. The linked estimate can reuse
-any better bound already established by the public bill. -/
+/-- Logical size bounds the initialized prefix of every live buffer
+and any outstanding ticket. It says nothing about spare capacity,
+which arm of a sum is live, or the values of scalar parameters. -/
+private def sizeMark (n : Nat) : Kind → Fact.Mark
+  | .buffer => .pair .unknown (.words (Transfer.atMost .unknown n) none)
+  | .pending => .pair (Transfer.atMost .unknown n)
+      (.pair .unknown (.words (Transfer.atMost .unknown n) none))
+  | .pair k l => .pair (sizeMark n k) (sizeMark n l)
+  | .sealed _ k => sizeMark n k
+  | _ => .unknown
+
+private theorem sizeMark_ok (k : Kind) (a : k.denote) {n : Nat} (size : k.measure.size a ≤ n) :
+    Fact.Holds (.atom 0) (sizeMark n k) (k.measure.view a) := by
+  induction k with
+  | buffer => exact ⟨trivial,Transfer.atMost_ok trivial size,Fact.untracked _ _⟩
+  | pending =>
+    change a.buf.data.length + a.width ≤ n at size
+    exact ⟨Transfer.atMost_ok trivial (by omega),trivial,
+      Transfer.atMost_ok trivial (by omega),Fact.untracked _ _⟩
+  | pair k l x y =>
+    change k.measure.size a.1 + l.measure.size a.2 ≤ n at size
+    exact ⟨x a.1 (by omega),y a.2 (by omega)⟩
+  | sealed _ _ ih => exact ih a size
+  | _ => trivial
+
+/-- Include dispatch in every estimate. Within the linked expansion
+budget, price operations at their local extents when buffers can enter
+or grow. Keep any better structural estimate or public guarantee. -/
 def Procedure.quote (p : Procedure) (n : Nat) : Usage :=
-  ((infer p.body.code.code).cost n).invoke.meet (p.bill.demand n)
+  let direct := ((infer p.body.code.code).cost n).invoke
+  let linked :=
+    if p.body.code.weight ≤ linkedWeightLimit ∧ (p.body.code.growth ≠ 0 ∨ (layout p.params).storage.arrays) then
+      direct.meet (p.body.code.localPrice.call.cost .linked n [sizeMark n (layout p.params)]).direct
+    else direct
+  linked.meet (p.bill.demand n)
+
+theorem Procedure.quote_le (p : Procedure) (n : Nat) :
+    (p.quote n).Le (((infer p.body.code.code).cost n).invoke.meet (p.bill.demand n)) := by
+  unfold quote
+  split
+  · simp only [Usage.Le,Usage.meet,Demand.Le,Demand.meet]
+    omega
+  · exact .refl _
 
 theorem Procedure.quote_fits (p : Procedure) (n : Nat) :
     (p.quote n).Fits (p.bill.budget n) :=
@@ -725,9 +764,17 @@ theorem Procedure.quote_fits (p : Procedure) (n : Nat) :
 theorem Procedure.sound (p : Procedure) (a : Value p.params) (s n : Nat)
     (size : (layout p.params).measure.size a ≤ n) :
     ((Prog.call p.body.code.code).run sem a s).2.Le (p.quote n) := by
-  apply Usage.le_meet (Usage.invoke_mono (p.body.code.sound a s n size))
-  simpa only [implementation, signature, p.body.code.original, Prog.run] using
-    ((p.implementation .original).isolated n a s size).1
+  have direct := Usage.invoke_mono (p.body.code.sound a s n size)
+  apply Usage.le_meet
+  · split
+    · apply Usage.le_meet direct
+      simpa only [PriceMode.target,p.body.code.original,Prog.run] using
+        (p.body.code.localPrice.call.sound .linked .original a s n (.atom 0)
+          [sizeMark n (layout p.params)] size
+          ⟨_,List.mem_singleton_self _,sizeMark_ok _ a size⟩).1
+    · exact direct
+  · simpa only [implementation, signature, p.body.code.original, Prog.run] using
+      ((p.implementation .original).isolated n a s size).1
 
 private def poolBody (lib : Library) (ps : List Procedure) (ts : Types) (site : Site)
     (grants : List Grant) (input : Tokens) :

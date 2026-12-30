@@ -419,7 +419,7 @@ private def namedCommand (mode : String) (root : Modules.Project) (args : List S
     if let some p := ps.find? (·.key == fn) then
       let b := p.bill.budget n
       let published := s!"proc {fn} size={n} steps<={b.steps} cells<={b.cells} frames<={b.frames}"
-      if p.body.code.weight > 65536 then return published
+      if p.body.code.weight > Static.linkedWeightLimit then return published
       let u := p.quote n
       return published ++ "\n" ++
         s!"linked steps<={u.steps.peak} cells<={u.cells.peak} frames<={u.frames.peak}"

@@ -36,7 +36,7 @@ theorem Block.portable_bound (p : Block unitSize unitSize) (env : Providers) (s 
 /-- Both estimates hold on the original binding. Keep the better bound
 for each resource, including reuse proved at a typed loop boundary. -/
 def Block.quote (p : Block unitSize unitSize) : Usage :=
-  let linked := if p.weight ≤ 65536 then (p.localPrice.cost .linked 0 [.unknown]).direct
+  let linked := if p.weight ≤ Static.linkedWeightLimit then (p.localPrice.cost .linked 0 [.unknown]).direct
     else p.plan.atSize p.growth
   linked.meet p.portableQuote
 
