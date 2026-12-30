@@ -42,7 +42,7 @@ theorem decoded_iff (xs : List Word) :
     (run r mem).decoded = some xs ↔
       Varint.Funded r.wire.length r.decode.budget ∧ 0 < r.calls.toNat ∧
       r.words = Varint.encode xs := by
-  simp only [run,Receipt.decoded,unpack_eq]
+  simp only [run,runWith,Receipt.decoded,unpack_eq]
   split
   · rw [Option.bind_some,received,Varint.offer_iff,r.length]
   · rename_i large
@@ -51,7 +51,7 @@ theorem decoded_iff (xs : List Word) :
 private theorem unpack_spent :
     ((unpack r mem).map Outcome.spent).getD 0 =
       if (run r mem).decoded.isSome then 1 else 0 := by
-  simp only [run,Receipt.decoded,unpack_eq]
+  simp only [run,runWith,Receipt.decoded,unpack_eq]
   split
   · rw [Option.bind_some,received]
     rfl
@@ -77,7 +77,7 @@ theorem independent (other : Stale) : run r mem = run r other := by
     by_cases small : xs.length ≤ 512
     · rw [(invoked r mem xs small).1,(invoked r other xs small).1]
     · simp [query,small]
-  rw [run,run,unpack_eq,unpack_eq,same]
+  rw [run,run,runWith,runWith,unpack_eq,unpack_eq,same]
 
 private def Accepted (a : Lookup.Receipt) : Prop :=
   release a = a.publication.sent ∧

@@ -107,9 +107,38 @@ procedure must also pay 19 steps to replay the six-word copy. A denial
 leaves the audit alone and makes no offer. On publication the old
 three-cell payload is released.
 
+## Replace the policy under a target limit
+
+Run `node experiments/review/batch/providers.mjs` with the same
+`LORENZ`. The driver certifies the two policy images against the
+specified physical limits before accepting a batch. It prefers the
+lower source price if both fit. The decoder, owner, client and host
+callbacks are identical in both deployments.
+
+| Policy constraint | Choice | Module bytes | Maximum operations | Control depth |
+| --- | --- | ---: | ---: | ---: |
+| Depth at most 7 | Original | 881 | 8,983,956 | 7 |
+| Operations at most 8 million | Replacement | 894 | 7,935,380 | 8 |
+| Both constraints | Neither image fits | | | |
+
+This search is limited to the two checked images. Each has its own
+upper bound. For the twelve-byte example the length reserve changes from
+4,414 to 3,262 source steps and from 8,289 to 7,713 guest operations.
+Both versions spend five credits and leave the same audit. Charging
+the actual six decoded words reduces the policy grant from 1,101 to
+813 source steps. Paying 813 to the original denies the request after
+the decoder has spent one credit.
+
+[The swap proof](../../../Proofs/BatchSwap.lean) covers every input,
+stale memory and synchronous reply when both policy grants suffice.
+It proves equal worker receipts, including refusals and credit histories.
+[The budget proof](../../../Proofs/BatchSwapBudget.lean) gives sufficient
+grants from the wire length alone. The host's debug traces also include
+private prices and meter readings, which may differ.
+
 ## What the check covers
 
-The 45 fixed requests and 128 generated requests (seed `0x2b1d703a`)
+For each provider, the 45 fixed requests and 128 generated requests (seed `0x2b1d703a`)
 compare audit contents, offers, policy reads, credits, stage grants,
 outcomes and owner receipts. Cases include malformed tails, a wrapped
 control sum, a missing limit, cancellation, one unit short on each
@@ -119,8 +148,8 @@ unchanged. The model checks the guest ceiling selected for each stage
 against its certificate. It does not predict instruction counts.
 
 [Replay the same binaries](../../compiler/talos/README.md) over 42
-fixed requests in Node, Talos and WABT. This part runs in a checkout
-and checks 91 actual guest calls. The maximum-size case and JavaScript
+fixed requests per provider in Node, Talos and WABT. This part runs
+in a checkout and checks 182 actual guest calls. The maximum-size case and JavaScript
 exceptions stay in the Node run.
 
 ## What is proved

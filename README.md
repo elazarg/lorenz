@@ -87,6 +87,12 @@ growth. This message uses five calls and appends `[501,3200,300,733,1200,0]`.
 Try [changing the grant by one cell](experiments/review/batch/README.md#predict-the-next-call)
 to see how a paid refusal becomes a denial and then a successful write.
 
+[Replace the grouping algorithm](experiments/review/batch/README.md#replace-the-policy-under-a-target-limit)
+and the same message length needs 3,262 transport steps. The replacement
+uses 13 more bytes of code and one more level of control nesting.
+The [proof](Proofs/BatchSwap.lean) covers every batch funded for both
+versions, including the order of lookups and the report on refusal.
+
 ## When more memory costs more steps
 
 For a closed program Lorenz can find the exact budget and the result

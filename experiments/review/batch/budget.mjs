@@ -9,7 +9,9 @@ function natural(n) {
 
 // See Proofs/BatchBudget.lean. The policy step reserve uses the published
 // handoff width. Actual calls and the final append use complete pairs.
-export function quoteBatch(bytes, audit = 0) {
+export function quoteBatch(bytes, audit = 0, provider = 'original') {
+  if (!['original','fast'].includes(provider)) throw RangeError('unknown policy provider')
+  const fast = provider === 'fast'
   if (natural(bytes) > 13104 || natural(audit) > 4096) throw RangeError('batch size outside deployment')
   // Even a five-byte encoding of every allowed word ends by byte
   // 2,560. A longer message can reach only the decoder.
@@ -19,7 +21,7 @@ export function quoteBatch(bytes, audit = 0) {
     calls:1, guestOps:58*bytes+49
   }
   const n = Math.min(512, bytes), keys = Math.floor(n/2), report = 3*keys
-  const policy = n*(21*n+48) + 41 + 4*Math.min(256, Math.floor(2*n/3))
+  const policy = n*((fast ? 13 : 21)*n+48) + 41 + 4*Math.min(256, Math.floor(2*n/3))
   const source = {
     steps:42*bytes + 13 + policy + 3*report + 170,
     cells:Math.max(2*bytes, 5*n, 2*report+8),
@@ -31,7 +33,7 @@ export function quoteBatch(bytes, audit = 0) {
   const owner = {steps:t === 0 ? d+12 : 2*d+8*t+12, cells:d+t+2+grow, frames:2}
   // The deployment can append 4,096 words, but the grouped report
   // has at most 768. Use the reachable lengths for all three ceilings.
-  const policyOps = 34*n*n + 123*n + 148 + 31*Math.min(256, Math.floor(2*n/3))
+  const policyOps = (fast ? 30 : 34)*n*n + 123*n + 148 + 31*Math.min(256, Math.floor(2*n/3))
   const guestOps = 58*bytes+49 + policyOps + 23*report+362
   return {source, owner, calls:keys+3, guestOps}
 }
@@ -62,17 +64,17 @@ function reservations(stages) {
   return {source, guestOps}
 }
 
-export function openFunded(initial = []) {
-  const worker = openBatch(initial)
+export function openFunded(initial = [], provider = 'original') {
+  const worker = openBatch(initial, null, provider)
   let d = worker.read().length, busy = false
   return {
     read:worker.read,
-    quote:bytes => quoteBatch(bytes, d),
+    quote:bytes => quoteBatch(bytes, d, provider),
     run(request, grant, publish = () => true) {
       if (busy) throw Error('cannot reenter a funded batch')
       busy = true
       try {
-        const bytes = request.bytes, length = bytes.length, quote = quoteBatch(length, d)
+        const bytes = request.bytes, length = bytes.length, quote = quoteBatch(length, d, provider)
         const short = shortfall(grant, quote)
         if (short) return {reason:'unfunded', short, quote, spent:0}
         // Copy exactly the priced extent, even if the caller's array

@@ -96,9 +96,11 @@ def query (r : Request) (mem : Stale) (xs : List Word) : Option Lookup.Receipt :
       r.next (stageWords xs mem.words) r.lookup (fun _ _ => .accept)
   else none
 
-def run (r : Request) (mem : Stale) : Receipt :=
+def runWith (r : Request) (mem : Stale) (policy : List Word → Option Lookup.Receipt) : Receipt :=
   let first := unpack r mem
-  ⟨first,(first.bind receive).bind (query r mem)⟩
+  ⟨first,(first.bind receive).bind policy⟩
+
+def run (r : Request) (mem : Stale) := runWith r mem (query r mem)
 
 /-- All conditions for a report, expressed without any intermediate
 machine state. Each distinct payee costs one lookup in addition to the

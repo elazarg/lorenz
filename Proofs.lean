@@ -19,6 +19,7 @@ import Proofs.BatchBudget
 import Proofs.BatchExample
 import Proofs.BatchMeter
 import Proofs.BatchForecast
+import Proofs.BatchSwapBudget
 import Proofs.Receive
 import Proofs.GatherFrame
 import Proofs.FrequenciesBytes

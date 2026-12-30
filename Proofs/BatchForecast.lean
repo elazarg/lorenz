@@ -16,21 +16,33 @@ open Scalar BatchOperations
 open Batch (maxDecoded maxReport)
 
 /-- Reserve before inspecting the input or learning any intermediate lengths. -/
-def ops (b : Nat) := decode b + policy (maxDecoded b) + audit (maxReport b)
+private def total (rate : Nat → Nat) (b : Nat) :=
+  decode b + rate (maxDecoded b) + audit (maxReport b)
 
-theorem ops_mono {a b : Nat} (h : a ≤ b) : ops a ≤ ops b := by
+def ops (b : Nat) := decode b + policy (maxDecoded b) + audit (maxReport b)
+def Fast.ops (b : Nat) := decode b + fastPolicy (maxDecoded b) + audit (maxReport b)
+
+private theorem total_mono (rate : Nat → Nat)
+    (mono : ∀ {a b}, a ≤ b → rate a ≤ rate b) {a b : Nat} (h : a ≤ b) :
+    total rate a ≤ total rate b := by
   have words : maxDecoded a ≤ maxDecoded b := by unfold maxDecoded; omega
   have report : maxReport a ≤ maxReport b := by unfold maxReport Batch.maxGroups; omega
-  exact Nat.add_le_add (Nat.add_le_add (decode_mono h) (policy_mono words)) (audit_mono report)
+  exact Nat.add_le_add (Nat.add_le_add (decode_mono h) (mono words)) (audit_mono report)
+
+theorem ops_mono {a b : Nat} (h : a ≤ b) : ops a ≤ ops b :=
+  total_mono policy @policy_mono h
+
+theorem Fast.ops_mono {a b : Nat} (h : a ≤ b) : Fast.ops a ≤ Fast.ops b :=
+  total_mono fastPolicy @fastPolicy_mono h
 
 theorem maximum : ops 13104 = 9762063 := by decide
 theorem at_policy_limit : ops 2560 = 9150511 := by decide
 
 private def wireOps (n : Nat) := if n ≤ 13104 then decode n else 0
 
-private def policyOps : Option (List Word) → Nat
+private def policyOps (rate : Nat → Nat) : Option (List Word) → Nat
   | none => 0
-  | some xs => if xs.length ≤ 512 then policy xs.length else 0
+  | some xs => if xs.length ≤ 512 then rate xs.length else 0
 
 private def auditOps (d : Nat) : Option (List Word) → Nat
   | none => 0
@@ -38,13 +50,17 @@ private def auditOps (d : Nat) : Option (List Word) → Nat
 
 /-- Reprice only attempted invocations from their actual payload lengths.
 A denied grant still incurs the quote for its attempted invocation. -/
-def quote (r : Batch.Request) (x : Batch.Receipt) :=
-  wireOps r.input.wire.length + policyOps x.initial.decoded + auditOps r.audit.length x.initial.sent
+private def priced (rate : Nat → Nat) (r : Batch.Request) (x : Batch.Receipt) :=
+  wireOps r.input.wire.length + policyOps rate x.initial.decoded + auditOps r.audit.length x.initial.sent
 
-theorem quote_le (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
-    (wire : r.input.wire.length ≤ b) : quote r (Batch.run r m) ≤ ops b := by
+def quote (r : Batch.Request) (x : Batch.Receipt) := priced policy r x
+def Fast.quote (r : Batch.Request) (x : Batch.Receipt) := priced fastPolicy r x
+
+private theorem price_le (rate : Nat → Nat) (mono : ∀ {a b}, a ≤ b → rate a ≤ rate b)
+    (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
+    (wire : r.input.wire.length ≤ b) : priced rate r (Batch.run r m) ≤ total rate b := by
   have h := Batch.lengths r m wire
-  unfold quote ops
+  unfold priced total
   refine Nat.add_le_add (Nat.add_le_add ?_ ?_) ?_
   · unfold wireOps
     split
@@ -55,7 +71,7 @@ theorem quote_le (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
     | some xs =>
       simp only [policyOps]
       split
-      · exact policy_mono (Nat.le_min.mpr ⟨by assumption,h.decoded seen⟩)
+      · exact mono (Nat.le_min.mpr ⟨by assumption,h.decoded seen⟩)
       · exact Nat.zero_le _
   · cases sent : (Batch.run r m).initial.sent with
     | none => exact Nat.zero_le _
@@ -65,11 +81,20 @@ theorem quote_le (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
       · exact audit_mono (h.report sent)
       · exact Nat.zero_le _
 
+theorem quote_le (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
+    (wire : r.input.wire.length ≤ b) : quote r (Batch.run r m) ≤ ops b :=
+  price_le policy @policy_mono r m wire
+
+theorem Fast.quote_le (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) {b : Nat}
+    (wire : r.input.wire.length ≤ b) : Fast.quote r (Batch.Swap.run r m fuel) ≤ Fast.ops b := by
+  rw [BatchMeter.Fast.same_receipt]
+  exact price_le fastPolicy @fastPolicy_mono (BatchMeter.Fast.atOriginalRate r m fuel) m wire
+
 /-- Oversize wires never reach the decoder, so the whole guest bill is zero. -/
 theorem oversize (r : Batch.Request) (m : Batch.MemoryState) (h : 13104 < r.input.wire.length) :
     let t := BatchMeter.measure r m
     t.bill = BatchMeter.zero ∧ t.quote = 0 ∧ t.calls = 0 := by
-  simp only [BatchMeter.measure,BatchMeter.decode,ite_eq_right (Nat.not_le.mpr h)]
+  simp only [BatchMeter.measure,BatchMeter.measureWith,BatchMeter.decode,ite_eq_right (Nat.not_le.mpr h)]
   exact ⟨rfl,rfl,rfl⟩
 
 private theorem decoder_quote (r : BatchPrefix.Request) (m : BatchPrefix.Stale) :
@@ -81,20 +106,6 @@ private theorem decoder_quote (r : BatchPrefix.Request) (m : BatchPrefix.Stale) 
     rw [decode_eq _ h]
     exact Nat.min_eq_left (decode_mono h)
   · rfl
-
-private theorem policy_quote (r : BatchPrefix.Request) (m : BatchPrefix.Stale)
-    (xs : Option (List Word)) :
-    (BatchMeter.policy r m xs).quote = policyOps xs := by
-  cases xs with
-  | none => rfl
-  | some ys =>
-    simp only [BatchMeter.policy,policyOps]
-    split
-    · rename_i h
-      change min (BatchMeter.policyBound ys.length r.control).ops Allowance.cap.ops = _
-      rw [BatchMeter.policyBound,policy_eq _ h]
-      exact Nat.min_eq_left (policy_mono h)
-    · rfl
 
 private theorem audit_quote (r : Batch.Request) (mem : Plugin.Memory.Words)
     (p : BatchPrefix.Receipt) :
@@ -111,11 +122,40 @@ private theorem audit_quote (r : Batch.Request) (mem : Plugin.Memory.Words)
       exact Nat.min_eq_left (audit_mono h)
     · rfl
 
+private theorem quote_using {c : Plugin.Pipeline} {bs : ByteArray}
+    (a : Plugin.Pipeline.Certificate c bs {} (some Allowance.spec))
+    {cap : Wasm.Bill} (bill : a.bill = cap) (rate : Nat → Nat)
+    (eq : ∀ n, n ≤ 512 → ∀ control, (BatchMeter.policyBoundFor a n control).ops = rate n)
+    (le : ∀ {n}, n ≤ 512 → rate n ≤ cap.ops)
+    (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) :
+    let select := BatchMeter.policyWith a bill r.input m.input fuel
+    let t := BatchMeter.measureWith r m select
+    t.quote = priced rate r t.receipt := by
+  have middle (xs : Option (List Word)) :
+      (BatchMeter.policyWith a bill r.input m.input fuel xs).quote = policyOps rate xs := by
+    cases xs with
+    | none => rfl
+    | some ys =>
+      simp only [BatchMeter.policyWith,policyOps]
+      split
+      · rename_i h
+        change min (BatchMeter.policyBoundFor a ys.length r.input.control).ops cap.ops = _
+        rw [eq _ h,Nat.min_eq_left (le h)]
+      · rfl
+  simp only [BatchMeter.Trace.quote,BatchMeter.measureWith,decoder_quote,middle,audit_quote]
+  rfl
+
 theorem quote_eq (r : Batch.Request) (m : Batch.MemoryState) :
     (BatchMeter.measure r m).quote = quote r (Batch.run r m) := by
   rw [← (BatchMeter.checked r m).receipt]
-  simp only [BatchMeter.Trace.quote,BatchMeter.measure,decoder_quote,policy_quote,audit_quote]
-  rfl
+  exact quote_using Allowance.certificate Allowance.bill policy policy_eq
+    (fun h => policy_mono h) r m r.input.policy.steps
+
+theorem Fast.quote_eq (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) :
+    (BatchMeter.Fast.measure r m fuel).quote = Fast.quote r (Batch.Swap.run r m fuel) := by
+  rw [← (BatchMeter.Fast.checked r m fuel).receipt]
+  exact quote_using Allowance.Fast.certificate Allowance.Fast.bill fastPolicy fastPolicy_eq
+    (fun h => fastPolicy_mono h) r m fuel
 
 /-- Every grant, memory and host response is allowed. Even a failed
 lookup or a declined audit is included in the measured guest work. -/
@@ -128,6 +168,21 @@ theorem checked (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
     exact quote_le r m wire
   · exact Nat.le_trans (ops_mono fit) (Nat.le_of_eq maximum)
 
+private theorem skipped {r : Batch.Request} {m : Batch.MemoryState} {t : BatchMeter.Trace}
+    {middle limit : Wasm.Bill} {x : Batch.Receipt}
+    (ok : BatchMeter.Checked r m t middle limit x)
+    (absent : x.initial.report = none) (missing : x.reply = none) :
+    t.policy.result = none ∧ t.audit.result = none ∧ t.quote = t.decode.quote := by
+  have idle : t.policy.result = none := by
+    change t.receipt.initial.report = none
+    rw [ok.receipt,absent]
+  have finish : t.audit.result = none := by
+    change t.receipt.reply = none
+    rw [ok.receipt,missing]
+  refine ⟨idle,finish,?_⟩
+  simp only [BatchMeter.Trace.quote,(ok.policy.skipped idle).2.2,
+    (ok.audit.skipped finish).2.2,Nat.add_zero]
+
 /-- A wire beyond the policy's maximum encoded width can incur only
 the decoder quote. Both following stages are skipped. -/
 theorem decoder_only (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
@@ -136,20 +191,28 @@ theorem decoder_only (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
     t.policy.result = none ∧ t.audit.result = none ∧ t.quote = decode b := by
   subst b
   obtain ⟨absent,missing,_⟩ := Batch.tooLong r m large
-  have ok := BatchMeter.checked r m
-  have idle : (BatchMeter.measure r m).policy.result = none := by
-    change (BatchMeter.measure r m).receipt.initial.report = none
-    rw [ok.receipt,absent]
-  have skipped : (BatchMeter.measure r m).audit.result = none := by
-    change (BatchMeter.measure r m).receipt.reply = none
-    rw [ok.receipt,missing]
-  refine ⟨idle,skipped,?_⟩
-  rw [BatchMeter.Trace.quote,(ok.policy.skipped idle).2.2,(ok.audit.skipped skipped).2.2]
+  obtain ⟨idle,finish,charge⟩ := skipped (BatchMeter.checked r m) absent missing
+  refine ⟨idle,finish,charge.trans ?_⟩
+  change (BatchMeter.decode r.input m.input).quote = _
+  rw [decoder_quote,wireOps,ite_eq_left fit]
+
+theorem Fast.decoder_only (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) {b : Nat}
+    (size : r.input.wire.length = b) (large : 2560 < b) (fit : b ≤ 13104) :
+    let t := BatchMeter.Fast.measure r m fuel
+    t.policy.result = none ∧ t.audit.result = none ∧ t.quote = decode b := by
+  subst b
+  obtain ⟨absent,missing,_⟩ := Batch.tooLong (BatchMeter.Fast.atOriginalRate r m fuel) m large
+  rw [← BatchMeter.Fast.same_receipt] at absent missing
+  obtain ⟨idle,finish,charge⟩ := skipped (BatchMeter.Fast.checked r m fuel) absent missing
+  refine ⟨idle,finish,charge.trans ?_⟩
   change (BatchMeter.decode r.input m.input).quote = _
   rw [decoder_quote,wireOps,ite_eq_left fit]
 
 /-- Use the observed byte count before running a guest. The price falls
 when the length rules out every downstream invocation. -/
+private def estimate (budget : Nat → Nat) (b : Nat) :=
+  if b ≤ 2560 then budget b else wireOps b
+
 def atLength (b : Nat) := if b ≤ 2560 then ops b else if b ≤ 13104 then decode b else 0
 
 theorem observed (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
@@ -165,19 +228,24 @@ theorem observed (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
     · exact Nat.le_of_eq (decoder_only r m size (by omega) (by assumption)).2.2
     · exact Nat.le_of_eq (oversize r m (by omega)).2.1
 
+private theorem estimate_le (budget : Nat → Nat)
+    (mono : ∀ {a b}, a ≤ b → budget a ≤ budget b)
+    (dominates : decode 13104 ≤ budget 2560) {n b : Nat} (wire : n ≤ b) :
+    estimate budget n ≤ budget (min b 2560) := by
+  unfold estimate wireOps
+  split
+  · exact mono (Nat.le_min.mpr ⟨wire,by assumption⟩)
+  · rw [Nat.min_eq_right (show 2560 ≤ b by omega)]
+    split
+    · exact Nat.le_trans (decode_mono (show n ≤ 13104 by assumption)) dominates
+    · exact Nat.zero_le _
+
 /-- An upper bound on the length still permits shorter wires that run
 all three guests. Reserve for those up to the last possible policy call. -/
 theorem reserve (r : Batch.Request) (m : Batch.MemoryState) {b : Nat}
     (wire : r.input.wire.length ≤ b) :
-    (BatchMeter.measure r m).quote ≤ ops (min b 2560) := by
-  refine Nat.le_trans (observed r m rfl).2 ?_
-  unfold atLength
-  split
-  · exact ops_mono (Nat.le_min.mpr ⟨wire,by assumption⟩)
-  · rw [Nat.min_eq_right (show 2560 ≤ b by omega)]
-    split
-    · exact Nat.le_trans (decode_mono (show r.input.wire.length ≤ 13104 by assumption)) (by decide)
-    · exact Nat.zero_le _
+    (BatchMeter.measure r m).quote ≤ ops (min b 2560) :=
+  Nat.le_trans (observed r m rfl).2 (estimate_le ops @ops_mono (by decide) wire)
 
 /-- A uniform bound for arbitrary wires. Static dimensions are still
 per active invocation. -/
@@ -188,5 +256,79 @@ theorem bounded (r : Batch.Request) (m : Batch.MemoryState) :
   have peak := ops_mono (Nat.min_le_right r.input.wire.length 2560)
   rw [at_policy_limit] at peak
   exact ⟨Nat.le_trans ok.charged (Nat.le_trans plan peak),ok.fits.2⟩
+
+namespace Fast
+
+def atLength (b : Nat) := if b ≤ 2560 then ops b else if b ≤ 13104 then decode b else 0
+
+theorem at_policy_limit : ops 2560 = 8101935 := by decide
+
+/-- The cheaper implementation changes the policy quote only when the
+policy actually runs. This comparison concerns ceilings, even on denial. -/
+def reduction (x : Batch.Receipt) := policyOps (fun n => 4*n*n) x.initial.decoded
+
+private theorem difference (r : Batch.Request) (x : Batch.Receipt) :
+    BatchForecast.quote r x = quote r x + reduction x := by
+  unfold BatchForecast.quote quote reduction priced
+  cases x.initial.decoded with
+  | none => rfl
+  | some xs =>
+    simp only [policyOps]
+    split
+    · rw [policy_saving]
+      omega
+    · rfl
+
+/-- When both plans are funded, all three payloads agree. The quote
+falls by four operations per possible inner visit. -/
+theorem saving (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word)
+    (paid : ∀ xs, Batch.Swap.Reaches r m xs →
+      Allowance.Funded xs.length r.input.policy.budget ∧ Allowance.Fast.Funded xs.length
+        (Plugin.allowance fuel r.input.policy.cells r.input.policy.frames)) :
+    (BatchMeter.measure r m).quote =
+      (BatchMeter.Fast.measure r m fuel).quote + reduction (Batch.run r m) := by
+  rw [BatchForecast.quote_eq,quote_eq,Batch.Swap.replacement r m fuel paid]
+  exact difference r _
+
+theorem oversize (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word)
+    (h : 13104 < r.input.wire.length) :
+    let t := BatchMeter.Fast.measure r m fuel
+    t.bill = BatchMeter.zero ∧ t.quote = 0 ∧ t.calls = 0 := by
+  simp only [BatchMeter.Fast.measure,BatchMeter.measureWith,BatchMeter.decode,
+    ite_eq_right (Nat.not_le.mpr h)]
+  exact ⟨rfl,rfl,rfl⟩
+
+/-- The selected image runs at its own grant, including when that grant
+would be insufficient for the original. Longer wires rule out the same
+two downstream invocations under both policies. -/
+theorem observed (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) {b : Nat}
+    (size : r.input.wire.length = b) :
+    let t := BatchMeter.Fast.measure r m fuel
+    t.bill.ops ≤ t.quote ∧ t.quote ≤ atLength b := by
+  refine ⟨(BatchMeter.Fast.checked r m fuel).charged,?_⟩
+  unfold atLength
+  split
+  · rw [quote_eq]
+    exact quote_le r m fuel (Nat.le_of_eq size)
+  · split
+    · exact Nat.le_of_eq (decoder_only r m fuel size (by omega) (by assumption)).2.2
+    · exact Nat.le_of_eq (oversize r m fuel (by omega)).2.1
+
+theorem reserve (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) {b : Nat}
+    (wire : r.input.wire.length ≤ b) :
+    (BatchMeter.Fast.measure r m fuel).quote ≤ ops (min b 2560) :=
+  Nat.le_trans (observed r m fuel rfl).2 (estimate_le ops @ops_mono (by decide) wire)
+
+/-- The replacement has a smaller ceiling and one more level of control
+nesting. Its own checked bill supplies every fixed dimension. -/
+theorem bounded (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) :
+    (BatchMeter.Fast.measure r m fuel).bill.Fits {BatchMeter.Fast.cap with ops := 8101935} := by
+  have ok := BatchMeter.Fast.checked r m fuel
+  have plan := reserve r m fuel (Nat.le_refl _)
+  have peak := ops_mono (Nat.min_le_right r.input.wire.length 2560)
+  rw [at_policy_limit] at peak
+  exact ⟨Nat.le_trans ok.charged (Nat.le_trans plan peak),ok.fits.2⟩
+
+end Fast
 
 end Lorenz.Library.BatchForecast

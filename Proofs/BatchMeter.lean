@@ -1,4 +1,4 @@
-import Proofs.Batch
+import Proofs.BatchSwap
 
 /-!
 # Metering one complete batch
@@ -93,43 +93,69 @@ private theorem decode_exact (r : BatchPrefix.Request) (m : BatchPrefix.Stale) :
     · exact recorded ran ⟨limit.1,limit.2.1,limit.2.2.1⟩ per.1 rfl
   · exact ⟨rfl,skipped ..⟩
 
-def policyBound (n : Nat) (control : Word) : Wasm.Cost :=
-  (Allowance.spec.forRequest Allowance.pipeline [n] [control]).meter {}
-    (Allowance.certificate.boundAt [n] [control])
+section
+variable {c : Pipeline} {bs : ByteArray}
+    (a : Pipeline.Certificate c bs {} (some Allowance.spec))
 
-def policy (r : BatchPrefix.Request) (m : BatchPrefix.Stale)
-    (decoded : Option (List Word)) : Stage Lookup.Receipt :=
+def policyBoundFor (n : Nat) (control : Word) : Wasm.Cost :=
+  (Allowance.spec.forRequest c [n] [control]).meter {} (a.boundAt [n] [control])
+
+private def query (r : BatchPrefix.Request) (m : BatchPrefix.Stale) (fuel : Word)
+    (xs : List Word) :=
+  Lookup.invoke Allowance.spec {} a.image bs (stageWords xs m.words)
+    [BitVec.ofNat 32 xs.length] fuel r.policy.cells r.policy.frames
+    r.next [r.control] r.lookup (fun _ _ => .accept)
+
+/-- Both policies use the same ABI. The certificate determines the
+actual image, the request price and the fixed module bill. -/
+def policyWith {cap : Wasm.Bill} (_ : a.bill = cap)
+    (r : BatchPrefix.Request) (m : BatchPrefix.Stale) (fuel : Word) (decoded : Option (List Word)) : Stage Lookup.Receipt :=
   match decoded with
   | none => skip
   | some xs =>
     if xs.length ≤ 512 then
-      record Allowance.cap (policyBound xs.length r.control) id Lookup.Receipt.spent
-        (Lookup.invoke Allowance.spec {} Allowance.plan Allowance.bytes (stageWords xs m.words)
-          [BitVec.ofNat 32 xs.length] r.policy.steps r.policy.cells r.policy.frames
-          r.next [r.control] r.lookup (fun _ _ => .accept))
+      record cap (policyBoundFor a xs.length r.control) id Lookup.Receipt.spent
+        (query a r m fuel xs)
     else skip
 
-private theorem policy_exact (r : BatchPrefix.Request) (m : BatchPrefix.Stale)
+private theorem policy_exact {cap : Wasm.Bill} (bill : a.bill = cap)
+    (count : c.readers = 1) (arity : c.params = 1)
+    (r : BatchPrefix.Request) (m : BatchPrefix.Stale) (fuel : Word)
     (decoded : Option (List Word)) :
-    (policy r m decoded).result = decoded.bind (BatchPrefix.query r m) ∧
-    (policy r m decoded).Safe Allowance.cap Lookup.Receipt.spent := by
+    let x := policyWith a bill r m fuel decoded
+    x.result = decoded.bind (fun xs =>
+      if xs.length ≤ 512 then (query a r m fuel xs).1 else none) ∧
+    x.Safe cap Lookup.Receipt.spent := by
   cases decoded with
   | none => exact ⟨rfl,skipped ..⟩
   | some xs =>
-    simp only [policy,Option.bind_some,BatchPrefix.query]
+    simp only [policyWith,Option.bind_some]
     split
-    · have len : xs.length < 2^32 := by omega
-      obtain ⟨ran,_,limit,_⟩ := Allowance.execute xs r.control r.policy.steps r.policy.cells
-        r.policy.frames r.next (stageWords xs m.words) r.lookup (fun _ _ => .accept)
-        len (fun _ => staged xs m.words)
-      obtain ⟨_,_,_,_,_,_,count,arity,_⟩ := Allowance.signature
-      have per := Lookup.request Allowance.spec {} Allowance.certificate.toPrepared [xs]
-        [r.control] r.policy.steps r.policy.cells r.policy.frames r.next r.lookup
-        (fun _ _ => .accept) (by simpa [span,sizes]) count.symm arity.symm [r.control] (Or.inr rfl)
-      simp only [sizes,List.map_cons,List.map_nil,Allowance.outcome] at per
-      refine ⟨?_,recorded ran limit per.1.1 rfl⟩
-      simp only [record,Option.map_id_fun,id_eq,Allowance.invoke]
+    · have len : span (sizes [xs]) < 2^32 := by simp [span,sizes]; omega
+      obtain ⟨ran,_,fee,limit,_⟩ := Lookup.deployed a [xs] [r.control] fuel r.policy.cells
+        r.policy.frames r.next len count.symm arity.symm (stageWords xs m.words) r.lookup
+        (fun _ _ => .accept) (fun _ => Allowance.staged a xs _ count (staged xs m.words))
+        [r.control] (Or.inr rfl)
+      have per := Lookup.request Allowance.spec {} a.toPrepared [xs] [r.control] fuel
+        r.policy.cells r.policy.frames r.next r.lookup (fun _ _ => .accept) len
+        count.symm arity.symm [r.control] (Or.inr rfl)
+      rw [bill] at limit
+      refine ⟨?_,recorded ran (fee.trans limit) per.1.1 rfl⟩
+      simp only [record,Option.map_id_fun,id_eq]
     · exact ⟨rfl,skipped ..⟩
+
+end
+
+def policyBound (n : Nat) (control : Word) : Wasm.Cost :=
+  policyBoundFor Allowance.certificate n control
+
+def policy (r : BatchPrefix.Request) (m : BatchPrefix.Stale)
+    (decoded : Option (List Word)) : Stage Lookup.Receipt :=
+  policyWith Allowance.certificate Allowance.bill r m r.policy.steps decoded
+
+def Fast.policy (r : BatchPrefix.Request) (m : BatchPrefix.Stale) (fuel : Word)
+    (decoded : Option (List Word)) : Stage Lookup.Receipt :=
+  policyWith Allowance.Fast.certificate Allowance.Fast.bill r m fuel decoded
 
 def audit (r : Batch.Request) (mem : Memory.Words) (p : BatchPrefix.Receipt) : Stage Batch.Reply :=
   match p.sent with
@@ -164,10 +190,17 @@ structure Trace where
   policy : Stage Lookup.Receipt
   audit : Stage Batch.Reply
 
-def measure (r : Batch.Request) (m : Batch.MemoryState) : Trace :=
+def measureWith (r : Batch.Request) (m : Batch.MemoryState)
+    (select : Option (List Word) → Stage Lookup.Receipt) : Trace :=
   let a := decode r.input m.input
-  let b := policy r.input m.input (a.result.bind BatchPrefix.receive)
+  let b := select (a.result.bind BatchPrefix.receive)
   ⟨a,b,audit r m.append ⟨a.result,b.result⟩⟩
+
+def measure (r : Batch.Request) (m : Batch.MemoryState) : Trace :=
+  measureWith r m (policy r.input m.input)
+
+def Fast.measure (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) : Trace :=
+  measureWith r m (Fast.policy r.input m.input fuel)
 
 def Trace.receipt (t : Trace) : Batch.Receipt :=
   ⟨⟨t.decode.result,t.policy.result⟩,t.audit.result⟩
@@ -191,44 +224,133 @@ def Trace.bill (t : Trace) := combine (combine t.decode.bill t.policy.bill) t.au
 
 def cap : Wasm.Bill := ⟨⟨760081 + 8983956 + 94570,10,7⟩,27,1,1467⟩
 
-structure Checked (r : Batch.Request) (m : Batch.MemoryState) (t : Trace) : Prop where
-  receipt : t.receipt = Batch.run r m
-  calls : t.calls = (Batch.run r m).spent
+structure Checked (r : Batch.Request) (m : Batch.MemoryState) (t : Trace)
+    (middle : Wasm.Bill := Allowance.cap) (limit : Wasm.Bill := cap)
+    (answer : Batch.Receipt := Batch.run r m) : Prop where
+  receipt : t.receipt = answer
+  calls : t.calls = answer.spent
   credits : t.calls ≤ r.input.calls.toNat ∧ t.calls ≤ 259
   decode : t.decode.Safe Varint.decoderCap Outcome.spent
-  policy : t.policy.Safe Allowance.cap Lookup.Receipt.spent
+  policy : t.policy.Safe middle Lookup.Receipt.spent
   audit : t.audit.Safe BatchAppend.cap BatchAppend.spent
   charged : t.bill.ops ≤ t.quote
-  bounded : t.quote ≤ cap.ops
-  fits : t.bill.Fits cap
+  bounded : t.quote ≤ limit.ops
+  fits : t.bill.Fits limit
+
+private theorem schedule (r : Batch.Request) (m : Batch.MemoryState) (middle : Wasm.Bill)
+    (select : Option (List Word) → Stage Lookup.Receipt)
+    (ask : List Word → Option Lookup.Receipt)
+    (policy_ok : ∀ decoded, (select decoded).result = decoded.bind ask ∧
+      (select decoded).Safe middle Lookup.Receipt.spent)
+    (credits : let x := Batch.finish r m (BatchPrefix.runWith r.input m.input ask)
+      x.spent ≤ r.input.calls.toNat ∧ x.spent ≤ 259) :
+    Checked r m (measureWith r m select) middle
+      (combine (combine Varint.decoderCap middle) BatchAppend.cap)
+      (Batch.finish r m (BatchPrefix.runWith r.input m.input ask)) := by
+  let a := decode r.input m.input
+  let b := select (a.result.bind BatchPrefix.receive)
+  let p : BatchPrefix.Receipt := ⟨a.result,b.result⟩
+  let c := audit r m.append p
+  obtain ⟨ra,ha⟩ := decode_exact r.input m.input
+  obtain ⟨rb,hb⟩ := policy_ok (a.result.bind BatchPrefix.receive)
+  obtain ⟨rc,hc⟩ := audit_exact r m.append p
+  have initial : p = BatchPrefix.runWith r.input m.input ask := by
+    change BatchPrefix.Receipt.mk a.result b.result = _
+    rw [rb,ra]
+    rfl
+  let answer := Batch.finish r m (BatchPrefix.runWith r.input m.input ask)
+  have result : (measureWith r m select).receipt = answer := by
+    change Batch.Receipt.mk p c.result = _
+    rw [rc,initial]
+    rfl
+  have spent : (measureWith r m select).calls = answer.spent := by
+    rw [← result]
+    change a.calls + b.calls + c.calls = _
+    rw [ha.calls,hb.calls,hc.calls]
+    rfl
+  exact ⟨result,spent,spent.symm ▸ credits,ha,hb,hc,
+    Nat.add_le_add (Nat.add_le_add ha.charged hb.charged) hc.charged,
+    Nat.add_le_add (Nat.add_le_add ha.bounded hb.bounded) hc.bounded,
+    combine_fits (combine_fits ha.fits hb.fits) hc.fits⟩
 
 /-- Status, packets, lookup log and spent credits agree with the compiled
 schedule. The sum of the checked request bounds covers the measured
 operations, including those on interrupted and denied paths. -/
 theorem checked (r : Batch.Request) (m : Batch.MemoryState) : Checked r m (measure r m) := by
-  let a := decode r.input m.input
-  let b := policy r.input m.input (a.result.bind BatchPrefix.receive)
-  let p : BatchPrefix.Receipt := ⟨a.result,b.result⟩
-  let c := audit r m.append p
-  obtain ⟨ra,ha⟩ := decode_exact r.input m.input
-  obtain ⟨rb,hb⟩ := policy_exact r.input m.input (a.result.bind BatchPrefix.receive)
-  obtain ⟨rc,hc⟩ := audit_exact r m.append p
-  have initial : p = BatchPrefix.run r.input m.input := by
-    change BatchPrefix.Receipt.mk a.result b.result = _
-    rw [rb,ra]
-    rfl
-  have result : (measure r m).receipt = Batch.run r m := by
-    change Batch.Receipt.mk p c.result = _
-    rw [rc,initial]
-    rfl
-  have spent : (measure r m).calls = (Batch.run r m).spent := by
-    rw [← result]
-    change a.calls + b.calls + c.calls = _
-    rw [ha.calls,hb.calls,hc.calls]
-    rfl
-  exact ⟨result,spent,spent.symm ▸ Batch.conserved r m,ha,hb,hc,
-    Nat.add_le_add (Nat.add_le_add ha.charged hb.charged) hc.charged,
-    Nat.add_le_add (Nat.add_le_add ha.bounded hb.bounded) hc.bounded,
-    combine_fits (combine_fits ha.fits hb.fits) hc.fits⟩
+  obtain ⟨_,_,_,_,_,_,count,arity,_⟩ := Allowance.signature
+  exact schedule r m Allowance.cap (policy r.input m.input) (BatchPrefix.query r.input m.input)
+    (policy_exact Allowance.certificate Allowance.bill count arity r.input m.input
+      r.input.policy.steps) (Batch.conserved r m)
+
+namespace Fast
+
+/-- Translate a step grant only to reuse the established *receipt* laws.
+The meter always runs the selected byte image with its own grant. -/
+private def originalSteps (n : Nat) (fuel : Word) :=
+  BitVec.ofNat 32 (min (2^32-1) (fuel.toNat + 8*n*n))
+
+private theorem same_gate (n : Nat) (h : n ≤ 512) (fuel cells frames : Word) :
+    Allowance.Funded n (allowance (originalSteps n fuel) cells frames) ↔
+      Allowance.Fast.Funded n (allowance fuel cells frames) := by
+  have := Nat.mul_le_mul h h
+  have word : min (2^32-1) (fuel.toNat + 8*n*n) < 2^32 :=
+    Nat.lt_of_le_of_lt (Nat.min_le_left ..) (by decide)
+  have value : (originalSteps n fuel).toNat = min (2^32-1) (fuel.toNat + 8*n*n) := by
+    rw [originalSteps,BitVec.toNat_ofNat,Nat.mod_eq_of_lt word]
+  simp only [Allowance.Funded,Allowance.Fast.Funded,allowance,value,
+    Nat.mul_add,Nat.mul_left_comm n 13 n,
+    Nat.mul_left_comm n 21 n,Nat.mul_assoc]
+  omega
+
+def atOriginalRate (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) : Batch.Request :=
+  let payload := (BatchPrefix.unpack r.input m.input).bind BatchPrefix.receive
+  let n := (payload.getD []).length
+  {r with input := {r.input with policy := {r.input.policy with steps := originalSteps n fuel}}}
+
+private theorem same_policy (b : BatchPrefix.Request) (m : BatchPrefix.Stale)
+    (fuel : Word) (ys : Option (List Word)) :
+    ys.bind (Batch.Swap.query b m fuel) =
+      ys.bind (BatchPrefix.query
+        {b with policy := {b.policy with steps := originalSteps (ys.getD []).length fuel}} m) := by
+  cases ys with
+  | none => simp only [Option.bind_none]
+  | some xs =>
+    simp only [Option.bind_some,Option.getD_some,Batch.Swap.query,BatchPrefix.query]
+    by_cases h : xs.length ≤ 512
+    · have len : xs.length < 2^32 := by omega
+      simp only [ite_eq_left h,Allowance.Fast.receipt _ _ _ _ _ _ _ _ _ len
+        (fun _ => staged xs m.words), Allowance.receipt _ _ _ _ _ _ _ _ _ len
+        (fun _ => staged xs m.words),Allowance.Fast.decision,Allowance.decision,
+        same_gate xs.length h]
+      rfl
+    · simp only [ite_eq_right h]
+
+/-- Pricing exactly the decoded payload at the original step rate
+gives the same grant decision in both directions, even if both deny.
+The wire, cells, credits, host and owner parameters stay fixed. -/
+theorem same_receipt (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) :
+    Batch.Swap.run r m fuel = Batch.run (atOriginalRate r m fuel) m := by
+  apply congrArg (Batch.finish r m)
+  exact congrArg (BatchPrefix.Receipt.mk (BatchPrefix.unpack r.input m.input))
+    (same_policy r.input m.input fuel
+      ((BatchPrefix.unpack r.input m.input).bind BatchPrefix.receive))
+
+def cap := combine (combine Varint.decoderCap Allowance.Fast.cap) BatchAppend.cap
+
+/-- The three stages include the actual replacement image and its own
+step grant. The receipt comparison only supplies the shared credit law. -/
+theorem checked (r : Batch.Request) (m : Batch.MemoryState) (fuel : Word) :
+    Checked r m (measure r m fuel) Allowance.Fast.cap cap (Batch.Swap.run r m fuel) := by
+  obtain ⟨_,_,_,_,_,count,arity,_⟩ := Allowance.Fast.signature
+  have credit : (Batch.Swap.run r m fuel).spent ≤ r.input.calls.toNat ∧
+      (Batch.Swap.run r m fuel).spent ≤ 259 := by
+    rw [same_receipt]
+    exact Batch.conserved (atOriginalRate r m fuel) m
+  exact schedule r m Allowance.Fast.cap (policy r.input m.input fuel)
+    (Batch.Swap.query r.input m.input fuel)
+    (policy_exact Allowance.Fast.certificate Allowance.Fast.bill count arity
+      r.input m.input fuel) credit
+
+end Fast
 
 end Lorenz.Library.BatchMeter

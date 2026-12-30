@@ -1,6 +1,6 @@
 // LORENZ=.lake/build/bin/lorenz node experiments/review/batch/driver.mjs
 // This is host orchestration. Each certificate ends at one plugin boundary.
-import {execFileSync} from 'node:child_process'
+import {execFileSync, spawnSync} from 'node:child_process'
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -15,16 +15,21 @@ const specs = {
   append: ['lib/append.lorlib', '--owner', 'appendAll', '--upto', String(upto)]
 }
 const axes = ['steps','cells','frames']
-let images
+const compiled = new Map()
+const replacement = ['--replace','examples/plugins/allowance.lorlib',
+  'examples/plugins/allowance-fast.lorlib']
+const fromRoot = path => fileURLToPath(new URL('../../../' + path, import.meta.url))
 
-function compile() {
+function compile(provider) {
   const dir = mkdtempSync(join(tmpdir(), 'lorenz-batch-'))
   try {
-    return Object.fromEntries(Object.entries(specs).map(([name, [file, ...flags]]) => {
-      const src = fileURLToPath(new URL('../../../' + file, import.meta.url))
+    return Object.fromEntries(Object.entries(specs).map(([name, [file, ...options]]) => {
+      const src = fromRoot(file)
+      if (name === 'allowance' && provider === 'fast') options.push(...replacement)
+      const flags = options.map(x => x.endsWith('.lorlib') ? fromRoot(x) : x)
       const wasm = join(dir, name + '.wasm')
       execFileSync(process.env.LORENZ || 'lorenz', ['compile', src, wasm, ...flags])
-      return [name, {src, bytes:readFileSync(wasm), flags}]
+      return [name, {src, bytes:readFileSync(wasm), flags, options}]
     }))
   } finally {
     rmSync(dir, {recursive:true, force:true})
@@ -33,7 +38,35 @@ function compile() {
 
 // Reuse the compiled bytes across sessions. Each session keeps at most
 // eight certified instances per stage, keyed by exact input length.
-function bind(name) {
+function imagesFor(provider) {
+  if (!['original','fast'].includes(provider)) throw RangeError('unknown policy provider')
+  if (!compiled.has(provider)) compiled.set(provider, compile(provider))
+  return compiled.get(provider)
+}
+
+// Choose among the two deployed policy images. A shorter source bill
+// wins ties. Let the checker decide whether these exact bytes fit.
+export function selectPolicy(limits = {}) {
+  const args = []
+  for (const [key, value] of Object.entries(limits)) {
+    if (!['ops','control','stack','bytes','locals','pages'].includes(key) ||
+        !Number.isSafeInteger(value) || value < 0) throw RangeError('invalid policy limit')
+    args.push('--' + key, String(value))
+  }
+  for (const provider of ['fast','original']) {
+    const {src,bytes,flags} = imagesFor(provider).allowance
+    const check = spawnSync(process.env.LORENZ || 'lorenz',
+      ['certify', src, '-', ...flags, ...args], {input:bytes, encoding:'utf8'})
+    if (check.error) throw check.error
+    if (check.status === 0) return provider
+    if (check.status !== 1 || !check.stderr.includes('plugin exceeds target limits')) {
+      throw Error(check.stderr.trim() || 'policy certification failed')
+    }
+  }
+  return null
+}
+
+function bind(images, name) {
   const {src, bytes, flags} = images[name], cache = new Map()
   return length => {
     if (!cache.has(length)) {
@@ -58,15 +91,15 @@ function word(x) {
 // preserves the audit, but cannot undo effects performed by the sink.
 // Optional test capture. Pass an empty object to receive copies of the
 // compiled images and one raw publication (or null) per executed stage.
-export function openBatch(initial = [], capture = null) {
+export function openBatch(initial = [], capture = null, provider = 'original') {
   if (initial.length > upto) throw RangeError('audit too long')
-  images ??= compile()
+  const images = imagesFor(provider)
   if (capture) {
     capture.packets ??= []
     capture.images ??= Object.fromEntries(Object.entries(images).map(([name, image]) =>
-      [name, {source:specs[name][0], flags:[...image.flags], bytes:image.bytes.toString('base64')}]))
+      [name, {source:specs[name][0], flags:[...image.options], bytes:image.bytes.toString('base64')}]))
   }
-  const runners = Object.fromEntries(Object.keys(specs).map(name => [name, bind(name)]))
+  const runners = Object.fromEntries(Object.keys(specs).map(name => [name, bind(images, name)]))
   let audit = dense(initial), busy = false
 
   function execute({bytes, control, limits, calls, owner = [100000,16384,2], caps = {}}, publish) {

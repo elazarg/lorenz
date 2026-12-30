@@ -19,15 +19,17 @@ def main():
         return
     env = dict(os.environ, LORENZ=str(ROOT / ".lake/build/bin/lorenz"))
     check = Path(__file__).with_name("check.mjs")
-    replay = json.loads(subprocess.check_output(
-        [node, check, "--replay"], env=env, cwd=ROOT, timeout=120))
-    expected = {"decode": image("VarintBytes", "decoderBytes"),
-                "allowance": image("AllowanceBytes"), "append": image("BatchAppendBytes")}
-    actual = {stage: b64decode(module["bytes"], validate=True)
-              for stage, module in replay["images"].items()}
-    assert actual == expected, "worker images differ from the kernel-checked deployment"
-    print("Matched all three batch images to the deployed-byte proofs")
-    for script in ("check.mjs", "retained.mjs", "funded.mjs"):
+    for proof, flags in (("AllowanceBytes", []), ("AllowanceFastBytes", ["--fast"])):
+        replay = json.loads(subprocess.check_output(
+            [node, check, "--replay", *flags], env=env, cwd=ROOT, timeout=120))
+        expected = {"decode": image("VarintBytes", "decoderBytes"),
+                    "allowance": image(proof), "append": image("BatchAppendBytes")}
+        actual = {stage: b64decode(module["bytes"], validate=True)
+                  for stage, module in replay["images"].items()}
+        assert actual == expected, f"worker images differ from the deployment with {proof}"
+        print("Matched all three batch images to the deployed-byte proofs with", proof)
+        subprocess.run([node, check, *flags], env=env, cwd=ROOT, check=True, timeout=120)
+    for script in ("retained.mjs", "funded.mjs", "providers.mjs"):
         subprocess.run([node, Path(__file__).with_name(script)], env=env, cwd=ROOT,
                        check=True, timeout=120)
 

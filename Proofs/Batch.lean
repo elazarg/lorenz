@@ -64,9 +64,11 @@ def append (r : Request) (mem : Memory.Words) (p : BatchPrefix.Receipt)
       (stageWords report mem) (accept r report)
   else none
 
-def run (r : Request) (m : MemoryState) : Receipt :=
-  let p := BatchPrefix.run r.input m.input
+def finish (r : Request) (m : MemoryState) (p : BatchPrefix.Receipt) : Receipt :=
   ⟨p,p.sent.bind (append r m.append p)⟩
+
+def run (r : Request) (m : MemoryState) : Receipt :=
+  finish r m (BatchPrefix.run r.input m.input)
 
 def bill (r : Request) (n : Nat) :=
   charge r.audit.length n r.owner.budget.cells
@@ -92,7 +94,7 @@ theorem run_eq (r : Request) (m : MemoryState) :
       let p := BatchPrefix.run r.input m.input
       ⟨p,p.sent.bind (fun xs =>
         if r.audit.length + xs.length ≤ 4096 then some (reply r p xs) else none)⟩ := by
-  unfold run
+  unfold run finish
   simp only [funext (append_eq r m.append (BatchPrefix.run r.input m.input))]
 
 theorem independent (r : Request) (m m' : MemoryState) : run r m = run r m' := by

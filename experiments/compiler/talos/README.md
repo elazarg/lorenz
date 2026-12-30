@@ -13,7 +13,7 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B "$experiment/run.p
 ```
 
 Only the last command is needed for another replay. Append `--batch-only`
-for the 42 batch requests, `--lookup-only` for 108 typed lookup calls,
+for the 42 batch requests with each policy provider, `--lookup-only` for 108 typed lookup calls,
 `--ports-only` for 84 named-port
 calls, `--packed-only` for the 42 single-port packed calls,
 `--byte-input-only` for the 84 calls with byte readers and word output,
@@ -44,14 +44,15 @@ LEAN_PATH="$scratch/runtime" LEAN_NUM_THREADS=1 python3 -u -B experiments/compil
 ```
 
 The runner starts [the Node comparison](../../review/batch/check.mjs)
-with `--replay`. Its ordinary JavaScript model predicts charges, queries,
+with `--replay` and repeats it with `--replay --fast`. Its ordinary
+JavaScript model predicts charges, queries,
 packets, external offers and the retained audit. The optional second
 argument to `openBatch`, a capture object initialized to `{}`,
 collects copies of the worker's compiled images and each raw guest offer.
 One JSON stream carries the synthetic inputs, checked receipts and those
 images to Python. The runner certifies the captured bytes again.
 
-The 42 requests reach the decoder 41 times, the allowance checker 32
+With each provider the 42 requests reach the decoder 41 times, the allowance checker 32
 times and the owner 18 times. One oversized request stops at the host.
 To share interpreter startup, the runner groups calls by stage. At each
 handoff it takes the payload and remaining credit count from the agreed
@@ -67,7 +68,8 @@ produce the report `[624485,256,4,31,3,17]`.
 | Captured guest | Input elements | Credits spent | Guest operations / request ceiling |
 | --- | ---: | ---: | ---: |
 | Byte decoder | 11 | 1 | 642 / 687 |
-| Allowance | 6 | 3 | 1,209 / 2,234 |
+| Original allowance | 6 | 3 | 1,209 / 2,234 |
+| Replacement allowance | 6 | 3 | 1,013 / 2,090 |
 | Fresh `appendAll` up to 4,096 words | 6 | 1 | 500 / 500 |
 
 One refusal writes a nine-word candidate ending in 99. The right arm
@@ -867,11 +869,11 @@ publication. The runner checks each in-range length's source price and
 guest ceiling. Certification must accept a request cap equal to the
 four-word ceiling and reject a cap one operation lower.
 
-## What the 2,467 calls check
+## What the 2,558 calls check
 
 The script runs 1,163 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops and
-91 replay the three selected worker modules.
+182 replay the worker with its two policy images.
 Each `trace --wasm` uses the actual file handed to the other engines.
 For every in-range request the Python meter enforces the guest ceiling
 certified for those reader lengths. The counted top-k, window, cascade,

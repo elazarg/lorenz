@@ -8,6 +8,7 @@ const max = 0xffffffff
 // The external interpreters take synchronous replies and have a step cap.
 // In replay mode emit one JSON stream with the fixed cases they can run.
 const replay = process.argv.includes('--replay') ? {sessions:[]} : null
+const provider = process.argv.includes('--fast') ? 'fast' : 'original'
 const defaultGrant = [100000,16384,2]
 function encode(words) {
   const bytes = []
@@ -43,7 +44,7 @@ function price(name, n) {
   const reads = Math.min(256, Math.floor(2*n / 3))
   if (name === 'decode') return {steps:42*n + 13, cells:2*n, frames:1, calls:1}
   if (name === 'allowance') return {
-    steps:21*n*n + 48*n + 41 + 4*reads, cells:5*n, frames:1, calls:reads + 1
+    steps:(provider === 'fast' ? 13 : 21)*n*n + 48*n + 41 + 4*reads, cells:5*n, frames:1, calls:reads + 1
   }
   return {steps:3*n + 170, cells:2*n + 8, frames:1, calls:1}
 }
@@ -162,7 +163,7 @@ function reference(audit, request, accept) {
 
 const outcomes = new Map()
 function trial(prefix) {
-  const app = openBatch(prefix, replay), rows = []
+  const app = openBatch(prefix, replay, provider), rows = []
   if (replay) replay.sessions.push({prefix, rows})
   let audit = prefix.slice()
   return (label, request, accept = true) => {
