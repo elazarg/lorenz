@@ -130,3 +130,7 @@ identical suggestions. With `--lower` the driver tries one less
 instruction at entry while holding all point balances fixed. The
 small regression tests also change a loop instruction, omit a point,
 weaken the depth allowance and enlarge the input range.
+
+For a separate [engine check](WABT.md), WABT interpreted the original
+binaries. Its traces agreed with the Node meter on 144 calls covering
+every loop back edge, including 20 calls interrupted by an import.

@@ -132,8 +132,9 @@ changes, and what work it takes to establish that guarantee.
 ## Next decisions
 
 1. **Turn the Wasm result into a reusable guarantee.** Check proposed
-   instruction balances against the exact deployment bytes and compare
-   the resulting proof with an independent interpreter. Recover a
+   instruction balances against the exact deployment bytes.
+   [The first engine check](../experiments/compiler/ceilings/WABT.md)
+   covered all 52 loop back edges in these submissions. Recover a
    price as a function of the public length so a small request can
    leave capacity for the next call. Measure proof time and slack on
    a new workload. Keep the original trial scores frozen.

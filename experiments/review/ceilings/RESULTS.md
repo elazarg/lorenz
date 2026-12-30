@@ -7,11 +7,11 @@ which were the same binary. Under the [decision rule](DESIGN.md#decision-before-
 we moved the next proof effort to ordinary Wasm. We stopped treating a new
 source language as a prerequisite for bounding guest instructions.
 
-These figures are **experimental**. A separate proof can check
-[balances at loop headers](../../../Lorenz/Wasm/Ceiling/Check.lean)
-after inspecting the programs. That would establish a ceiling for the
-given bytes. Neither frozen analysis nor its length tables have a
-soundness proof here. The Lorenz checker still has more to say about
+These figures are **experimental**. After inspecting the programs, we
+[proved separate deployment ceilings](../../compiler/ceilings/README.md)
+for all ten distinct binaries. Those proofs check a balance at each
+loop header. They leave the soundness of the two frozen methods and
+their length tables open. The Lorenz checker still has more to say about
 memory accesses, admission and when a plugin can offer a result.
 
 ## What we tested
