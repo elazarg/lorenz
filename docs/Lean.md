@@ -100,7 +100,32 @@ the proof. For multiple files, supply a [source graph](#compose-procedure-laws).
    Then `Stream.Fold.scanned` replaces the loop by a left fold, including
    when one visit reads another table. The [frame codecs](../Proofs/Frames.lean)
    and [indexed gather](../Proofs/Gather.lean) use the same lemma.
+   When a visit can break, use [`Stream.Fold.ImplementsUntil`](../Lorenz/Stream/Until.lean)
+   and `scannedUntil`. They handle the loop cursor and the lifetime of
+   each break. Use `open scoped Fold.Steps in` to simplify one transition.
+   The [payout policy proof](../Proofs/PayoutPolicy.lean) uses these
+   equations for a nested scan.
    `f.satisfies_of_eq` applies a certified law to a particular result.
+
+### Prove a plugin against its source and bytes
+
+1. Pick a functional model of the provider. For a large parsed block,
+   [`kernel_block`](../Lorenz/Proof/Block.lean) produces a candidate
+   constructor term so that each visit proof need only simplify its own
+   statements. Prove a separate closed equation with `kernel_rfl`.
+   [PayoutSource](../Proofs/PayoutSource.lean) does both.
+2. Use [`Plugin.replay`](../Lorenz/Plugin/Replay.lean) with a source
+   graph, a literal byte array and a target bill. The kernel checks
+   parsing, binary structure and costs. For large byte sequences, build the
+   array from a list as in [PayoutBytes](../Proofs/PayoutBytes.lean).
+   The kernel reads the list sequentially. The compiled checker uses
+   [equivalent direct indexing](../Lorenz/Wasm/Decode.lean).
+3. Prove the admission gate and the attempted payload independently.
+   `Entry.run_publication` handles the call credit and host response.
+   `Replay.staged_pair` packages the two initialized prefixes for a
+   two-reader client. `Replay.metered` connects the source outcome to
+   both ordinary and access-checked execution and bounds the charge.
+   See [Payout](../Proofs/Payout.lean) for both sides of a replacement.
 
 ### Read the public clauses
 

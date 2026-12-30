@@ -1,5 +1,4 @@
 import Proofs.GatherBytes
-import Lorenz.Plugin.MemoryMeter
 import Lorenz.Stream.Append
 import Lorenz.Stream.Fold
 
@@ -139,17 +138,6 @@ theorem cells (table keys : List Word) (b : Budget) (calls : Nat)
   have gate := (d.admitted _ _ _).mpr funded
   simpa [sizes, d.high] using r.entry.cells_eq [table,keys] [] b calls gate
 
-private theorem staged (table keys : List Word) (mem : Memory.Words)
-    (ht : Memory.Contains mem 0 table) (hk : Memory.Contains mem 4096 keys) :
-    Memory.Staged r.plan mem [table,keys] := by
-  intro i hi
-  have len : r.plan.limit = 4096 := r.certificate.limit.trans d.size
-  rw [show r.plan.readers = 2 from r.certificate.readers.trans d.readers] at hi
-  have : i = 0 ∨ i = 1 := by omega
-  rcases this with rfl | rfl
-  · simpa [Plan.base, readAt] using ht
-  · simpa [Plan.base, readAt, len] using hk
-
 /-- The checked module, with arbitrary host replies and i32 grants.
 Restricting loads to the two initialized prefixes and stores to the
 actual number of hits preserves both the outcome and the meter. -/
@@ -166,15 +154,15 @@ theorem gather (table keys : List Word) (steps cells frames calls : Word)
     go {} = expected ∧
       go (Memory.regions r.plan [table.length,keys.length] (values table keys).length) = expected ∧
       bill.Fits cap := by
-  obtain ⟨plain, watched, _⟩ := r.certificate.deployed_meter
+  obtain ⟨plain, watched, _, fits⟩ := r.metered
     [table,keys] [] steps cells frames calls mem host
     (by simp [sizes, span]; omega) (by simp [d.readers]) (by simp [d.params]) (by
       intro ok
       obtain ⟨ht,hk⟩ := loaded ((d.admitted table.length keys.length _).mp ok)
-      exact d.staged table keys mem ht hk)
+      exact r.staged_pair d.readers d.size ht hk)
   rw [d.outcome] at plain
   rw [d.outcome, d.high] at watched
-  exact ⟨plain, watched, r.bounded ..⟩
+  exact ⟨plain, watched, fits⟩
 
 /-- After admission, every hit remains in linear memory. This includes
 hits after a miss, even though validation prevents publication.
@@ -202,7 +190,7 @@ theorem scratch (table keys : List Word) (steps cells frames calls : Word) (mem 
     [table,keys] [] steps cells frames calls readers params
   obtain ⟨out, exec, ok, _⟩ := Memory.prepared_sound r.certificate.toPrepared
     [table,keys] [] steps cells frames calls mem len readers params fit
-    (d.staged _ _ _ ht hk) src width
+    (r.staged_pair d.readers d.size ht hk) src width
   refine ⟨(r.certificate.gates [table,keys] [] steps cells frames calls len readers).trans
     (congrArg some gate), out, exec, ?_, ?_⟩
   · simpa only [offset, output, d.pass] using ok.scratch

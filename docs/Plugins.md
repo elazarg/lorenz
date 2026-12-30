@@ -222,6 +222,27 @@ For four batch words and 128 policy words, the two prices reserve
 of the host's grant. The Wasm memory reservation still has to cover
 every input allowed by `upto`.
 
+For this client the [deployment proof](../Proofs/Payout.lean) covers
+both [submitted binaries](../Proofs/PayoutBytes.lean), every pair of
+input arrays with i32 lengths, all control words and grants, and both
+host replies. It requires initialized prefixes only on admission.
+The [specification](../Proofs/PayoutNatural.lean) sums natural numbers,
+so wrapping a word cannot turn an excessive amount into a valid one.
+Every attempted report contains each distinct payee once, in order
+of first appearance, and preserves the control total.
+
+| Provider | Bytes | Guest operation ceiling | Operand slots | Control depth |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 583 | 14,715,993 | 4 | 7 |
+| Replacement | 591 | 14,715,989 | 4 | 8 |
+
+Both use 23 locals and one page. The swap preserves status, attempted
+payload and credits spent. For batch `[3,1]`, policy `[3,0,3,1]` and
+control `1` the first cap is zero. Both reject, yet the original can
+write two words to scratch while the replacement writes none.
+Run `lake build Proofs.Payout` and `lake env lean --run tests/Plugin.lean`
+to check the proofs, compare fresh bytes and test that difference.
+
 For `run` and `trace`, supply arrays in signature order with `--reader CSV`
 for each additional input. Use `-` for an empty array. To supply files
 use `--bytes PATH` and then `--reader-bytes PATH` for each additional

@@ -101,9 +101,22 @@ path = "examples/plugins/receive.lor"
 name = "gatherSource"
 path = "examples/plugins/gather.lor"
 
+[[input_file]]
+name = "payoutClient"
+path = "examples/plugins/payout-lengths.lor"
+
+[[input_file]]
+name = "payoutSource"
+path = "examples/plugins/summarize.lorlib"
+
+[[input_file]]
+name = "payoutReplacement"
+path = "examples/plugins/summarize-once.lorlib"
+
 [[lean_lib]]
 name = "Proofs"
 needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoderSource",
   "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
   "pairClient", "stockSource", "receiptSource", "searchSource",
-  "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource"]
+  "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource",
+  "payoutClient", "payoutSource", "payoutReplacement"]

@@ -1,6 +1,6 @@
 import Lorenz.Proof.Client
 import Lorenz.Plugin.Source
-import Lorenz.Plugin.Deployment
+import Lorenz.Plugin.MemoryMeter
 
 /-!
 # Checking source texts and submitted bytes together
@@ -71,6 +71,40 @@ theorem run (rs : Stream.Readers) (args : List Word) (steps cells frames calls :
       steps cells frames calls args host a
     run {} = expected ∧ run (Memory.regions r.plan (sizes rs) used) = expected :=
   r.certificate.deployed rs args steps cells frames calls mem host len count arity loaded
+
+/-- A two-reader ABI leaves a full stride after the first input, even
+when only a short prefix of that region is initialized. -/
+theorem staged_pair {xs ys : List Word} {mem : Memory.Words} {stride : Nat}
+    (count : r.entry.provider.readers.length = 2) (limit : r.entry.limit = stride)
+    (left : Memory.Contains mem 0 xs) (right : Memory.Contains mem stride ys) :
+    Memory.Staged r.plan mem [xs,ys] := by
+  intro i hi
+  rw [show r.plan.readers = 2 from r.certificate.readers.trans count] at hi
+  have : i = 0 ∨ i = 1 := by omega
+  rcases this with rfl | rfl
+  · simpa [Plan.base, Stream.readAt] using left
+  · have len : r.plan.limit = stride := r.certificate.limit.trans limit
+    simpa [Plan.base, Stream.readAt, len] using right
+
+/-- A request has the same outcome and charge with a watch on every
+access. The path fits both the request's ceiling and the module caps. -/
+theorem metered (rs : Stream.Readers) (args : List Word) (steps cells frames calls : Word)
+    (mem : Memory.Words) (host : List Word → Bool)
+    (len : span (sizes rs) < 2^32) (count : rs.length = r.entry.provider.readers.length)
+    (arity : args.length = r.entry.provider.params.length)
+    (loaded : r.entry.admitted (sizes rs) (allowance steps cells frames) = true →
+      Memory.Staged r.plan mem rs) :
+    let used := (r.entry.provider.pass rs args).1.sink.high
+    let charge := r.bill rs args steps cells frames calls
+    let expected :=
+      (some (r.entry.run rs args (allowance steps cells frames) calls.toNat host),charge.toCost)
+    let go := fun a => Memory.invokeMeter r.plan bytes mem ((sizes rs).map (BitVec.ofNat 32))
+      steps cells frames calls args host a
+    go {} = expected ∧ go (Memory.regions r.plan (sizes rs) used) = expected ∧
+      charge.toCost.Le (r.plan.boundAt (sizes rs)) ∧ charge.Fits cap := by
+  obtain ⟨plain,watch,_⟩ := r.certificate.deployed_meter rs args steps cells frames calls
+    mem host len count arity loaded
+  exact ⟨plain,watch,r.plan.tally_le_boundAt rs args steps cells frames calls,r.bounded ..⟩
 
 end Replay
 end Lorenz.Plugin

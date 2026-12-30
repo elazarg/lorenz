@@ -1,6 +1,7 @@
 import Lorenz.Plugin
 import Proofs.Receive
 import Proofs.Gather
+import Proofs.Payout
 
 /-! Replay actual stream providers through the plugin machine. -/
 open Lorenz Lorenz.Library.Frames Lorenz.Plugin
@@ -189,7 +190,27 @@ private def reductions : IO Unit := do
   let short : Code := .seq .stop (.emit bad)
   check ((short.optimize.eval [] initial).isSome) "forced suffix after stop"
 
+private def payout : IO Unit := do
+  for fast in [false,true] do
+    let r := Library.Payout.deployed fast
+    checkDeployment r
+    -- The first policy record wins. Both providers reject the same
+    -- payment, but only the first one writes to scratch before rejecting.
+    let batch : List Scalar.Word := [3,1]
+    let policy : List Scalar.Word := [3,0,3,1]
+    let mem : Memory.Words := fun i =>
+      if i < 512 then batch[i]?.getD 0 else policy[i-512]?.getD 0
+    let invoke := fun steps access => r.invoke mem [2,4] steps 8 1 1 [1] (fun _ => true) access
+    check (decide (invoke 269 {} = some ⟨1,none⟩)) "payout used a later cap"
+    check (decide (invoke 268 ⟨fun _ => false,fun _ => false⟩ = some ⟨0,none⟩))
+      "payout denial accessed memory"
+    let noStores := invoke 269 (Memory.regions r.plan [2,4] 0)
+    check (noStores.isSome == fast) "payout scratch on invalid data"
+  check (decide (Library.Payout.Natural.expected [3,0xffffffff,3,2] [3,1] 1 = none))
+    "payout reference wrapped a natural sum"
+
 def main : IO Unit := do
+  payout
   reductions
   lookup
   multiple
