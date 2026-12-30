@@ -46,10 +46,11 @@ an algorithm changes, and what work it takes to establish that guarantee.
 
 ## Next decisions
 
-1. **Can someone else use the contract?** The [author pilot](../experiments/review/reproduction/README.md)
-   fixes tasks and scoring before independent submissions. Check a byte
-   feed and a dispatch client from one pinned download. Report first
-   predictions, failures, corrections and elapsed time.
+1. **Can someone else design the contract?** Four fresh AI sessions
+   [passed two guided tasks](../experiments/review/reproduction/RESULTS.md)
+   on the pinned download, including 22 predictions. Both pairs wrote
+   almost identical programs. Try a new application where authors must
+   choose the contract and handle a replacement on their own.
 2. **Can admission itself be cheap and predictable?** The worker now
    runs [compiled prices](../Proofs/BatchQuote.lean) and checks the
    [deployment](../experiments/review/batch/README.md#try-a-cheaper-incorrect-policy).

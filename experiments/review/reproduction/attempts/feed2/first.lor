@@ -1,0 +1,17 @@
+stream feed(mut array out, array packet {channel,flags,lo,hi}, word threshold) returns word steps infer {
+  let ok = 1;
+  for r in packet {
+    if (r.channel == 0) | (r.channel > 64) | (r.flags > 3) {
+      set ok = 0;
+      break;
+    }
+    if (r.flags & 1) == 1 {
+      let value = r.lo | (r.hi << 8);
+      if (r.flags & 2) == 2 { set value = value << 2; }
+      if value >= threshold { emit out (r.channel << 24) | value; }
+    }
+  }
+  return ok;
+}
+
+plugin feed upto 32768 publish with quota(Calls);

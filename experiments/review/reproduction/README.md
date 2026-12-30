@@ -5,6 +5,8 @@ This is a small diagnostic pilot. It complements the
 release, a fresh binary workload and a host-side decision under two
 budgets. The tasks and score below are fixed before the authors start.
 
+See the [recorded release](PIN.md) and [all four submissions and scores](RESULTS.md).
+
 ## Protocol
 
 Use the first verified Linux x86-64 download containing the baseline

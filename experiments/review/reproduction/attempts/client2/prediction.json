@@ -1,0 +1,8 @@
+{
+  "provider": "fast",
+  "audit": [99, 7, 100, 0, 1, 20, 1],
+  "spent": 5,
+  "missingSpent": 3,
+  "refusedAudit": [99],
+  "noneFits": true
+}

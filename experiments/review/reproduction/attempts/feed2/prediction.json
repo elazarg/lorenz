@@ -1,0 +1,7 @@
+{
+  "maxOutputWords": 8192,
+  "endByte": 65536,
+  "cellsAt12": 15,
+  "sent": [33554688, 33554688],
+  "spentAfterBadTail": 0
+}
