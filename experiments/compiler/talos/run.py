@@ -545,7 +545,7 @@ def check(file, source, extra, bill, meter, samples, *, pending=False):
         assert node == dict(status=s.status, sent=s.sent, spent=spent, remaining=remaining), key
         reads, writes = [], []
         lengths = tuple(map(len, s.readers))
-        if snapshot and max(lengths) <= meter.input_limit and lengths not in caps:
+        if max(lengths) <= meter.input_limit and lengths not in caps:
             caps[lengths] = multi.request_ops(source, file, lengths, extra)
         limit = caps.get(lengths, bill["ops"])
         if source in (TOPK_COUNT, WINDOW, CASCADE) and lengths in caps:
@@ -848,14 +848,22 @@ plugin recent upto 4096 publish with quota(Calls);
         out = xs[::-1][:count]
         reads = [4*(n-i-1) for i in range(len(out))]
         row = Case(f"reverse {n}/{count}", [xs], [steps, cells, 1, 1, count], 4,
-                   out, out, reads, writes=stores_at(built.meter.scratch, out))
+                   out, out, reads, writes=stores_at(built.meter.scratch, out),
+                   reaches_cap=not baseline and count >= n)
         rows.append(row)
         if count == 3:
             rows.extend(boundaries(row))
         elif n == 513:
             rows.append(shortfall(row, 0))
     rows.append(Case("over capacity", [[1]*(LIMIT+1)], [MASK]*5, 0))
-    check(*built, rows)
+    caps = check(*built, rows)
+    if not baseline:
+        # A successful full scan witnesses 32 instructions per word and 64 fixed.
+        caps[(10,)] = multi.request_ops(source, built.file, [10])
+        assert all(cap == 32*n + 64 for (n,), cap in caps.items())
+        assert built.bill["ops"] == 32*LIMIT + 64
+        check_request_cap(built, [10], caps[(10,)])
+        print("direct-count: " + ", ".join(f"n={n} ceiling {c}" for (n,), c in sorted(caps.items())))
 
 
 def scan_steps(n, cap, body):

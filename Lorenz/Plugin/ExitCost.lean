@@ -1,4 +1,4 @@
-import Lorenz.Plugin.Meter
+import Lorenz.Plugin.Ranges
 
 /-!
 # Charging a suffix only on paths that reach it
@@ -80,16 +80,48 @@ private theorem visits_succ (p : Paths) (t : Traversal) (len : Nat → Nat) (n :
     rw [lead_succ]
     cases h : p.fall <;> simp [visits, bill, h, Nat.succ_mul, lead_succ] <;> omega
 
-/-- Zip uses the shorter reader, merge the sum of both reader lengths,
-and a counted loop its static cap. A countdown can finish sooner. -/
-private def price (len : Nat → Nat) : Code → Paths
-  | .stop => ⟨1, none⟩
-  | .seq a b => (price len a).seq (price len b)
-  | .branch e a b => branch (e.cost.ops + 1) (price len a) (price len b)
-  | .probe _ _ e a b =>
-    branch ((probeTest e.cost).ops + 1) ((plain 5).seq (price len a)) (price len b)
-  | .loop t b => plain (t.setup.ops + (price len b).visits t len (t.trips len))
-  | p => plain (p.cost 0).ops
+/-- Compute both the path summary and the outgoing local bounds in one
+pass. Storing the inferred range at an assignment avoids reanalyzing its
+operands each time a later expression reads the same local. -/
+private def price (len : Nat → Nat) (ρ : Domain) : Code → Paths × Domain
+  | .stop => (⟨1, none⟩, ρ)
+  | .set i e => (plain e.cost.unary.ops, ρ.put i (.upper (Countdown.upper ρ e)))
+  | .seq a b =>
+    let first := price len ρ a
+    let last := price len first.2 b
+    (first.1.seq last.1, last.2)
+  | p@(.branch e a b) =>
+    (branch (e.cost.ops + 1) (price len ρ a).1 (price len ρ b).1, Ranges.stable ρ p)
+  | p@(.probe _ i e a b) =>
+    let hit := (plain 5).seq (price len (ρ.put i .any) a).1
+    (branch ((probeTest e.cost).ops + 1) hit (price len ρ b).1, Ranges.stable ρ p)
+  | p@(.loop t b) =>
+    let inv := Ranges.stable ρ p
+    let body := (price len inv b).1
+    (plain (t.setup.ops + body.visits t len (t.boundedTrips len ρ)), inv)
+  | p => (plain (p.cost 0).ops, Ranges.stable ρ p)
+
+/-- Only executions that fall through need to justify the facts at
+the entry to a subsequent statement. -/
+private theorem after_ok (len : Nat → Nat) {rs : Stream.Readers} {p : Code} {s t : State} {ρ : Domain}
+    (given : ρ.Models s.env) (run : p.eval rs s = some t) (live : t.stopped = false) :
+    (price len ρ p).2.Models t.env := by
+  induction p generalizing s t ρ with
+  | set i e =>
+    obtain ⟨v,ok,rfl⟩ := Option.map_eq_some_iff.mp run
+    rw [price,State.write_env]
+    exact given.put i (Range.upper_ok (Countdown.upper_ok given ok))
+  | seq a b ha hb =>
+    obtain ⟨u,left,right⟩ := Option.bind_eq_some_iff.mp run
+    split at right
+    · rename_i halt
+      cases right
+      rw [halt] at live
+      contradiction
+    · rename_i next
+      exact hb (ha given left (Bool.eq_false_iff.mpr next)) right live
+  | stop => cases run; exact given
+  | _ => exact Ranges.stable_eval given run
 
 /-- A trap or an already stopped state cannot run the suffix. -/
 private def suffix : Option State → Nat → Nat
@@ -109,9 +141,9 @@ private def Within (t : Traversal) (len : Nat → Nat) (visits : Nat) (rest : Ta
       rest.1.length + rest.2.length ≤ visits
   | _ => True
 
-private theorem within_inputs (t : Traversal) (rs : Stream.Readers) (len : Nat → Nat)
+private theorem within_inputs (ρ : Domain) (t : Traversal) (rs : Stream.Readers) (len : Nat → Nat)
     (le : ∀ i, (Stream.readAt rs i).length ≤ len i) :
-    Within t len (t.trips len) (t.inputs rs) := by
+    Within t len (t.boundedTrips len ρ) (t.inputs rs) := by
   cases t with
   | merge a b _ _ _ _ => exact ⟨le a, le b, Nat.add_le_add (le a) (le b)⟩
   | _ => trivial
@@ -154,11 +186,12 @@ private theorem lead_le {t : Traversal} {len : Nat → Nat} {n : Nat} {rest : Ta
     · exact h
   | _ => exact h
 
-private theorem visits_le (t : Traversal) (body : State → Option State × Cost) (p : Paths)
-    (h : ∀ s k, (body s).2.ops + suffix (body s).1 k ≤ p.bill k)
+private theorem visits_le (rs : Stream.Readers) (t : Traversal) (b : Code) (p : Paths)
+    (ρ : Domain) (h : ∀ s k, (Ranges.stable ρ (.loop t b)).Models s.env →
+      (b.meter rs s).2.ops + suffix (b.meter rs s).1 k ≤ p.bill k)
     (len : Nat → Nat) (fuel : Nat) (rest : Tails) (s : State) (c : Cost) (n : Nat)
-    (le : fuel ≤ n) (fit : Within t len n rest) :
-    (meterVisits t body fuel rest s c).2.ops ≤ c.ops + p.visits t len n := by
+    (le : fuel ≤ n) (fit : Within t len n rest) (given : (Ranges.stable ρ (.loop t b)).Models s.env) :
+    (meterVisits t (b.meter rs) fuel rest s c).2.ops ≤ c.ops + p.visits t len n := by
   induction fuel generalizing rest s c n with
   | zero => simp [meterVisits]
   | succ fuel ih =>
@@ -170,8 +203,9 @@ private theorem visits_le (t : Traversal) (body : State → Option State × Cost
       split
       · simp only [appendCost]; omega
       · rename_i tail u take
-        have step := h u (t.back + p.visits t len n)
-        cases state : (body u).1 with
+        have next := Ranges.advanced given take
+        have step := h u (t.back + p.visits t len n) next
+        cases state : (b.meter rs u).1 with
         | none =>
           simp only [state, suffix, appendCost] at step ⊢
           omega
@@ -182,21 +216,23 @@ private theorem visits_le (t : Traversal) (body : State → Option State × Cost
             omega
           | false =>
             simp [state, suffix, stopped] at step ⊢
-            apply Nat.le_trans (ih tail v _ n (Nat.le_of_succ_le_succ le) (fit.next take))
+            rw [Code.meter_eval] at state
+            apply Nat.le_trans (ih tail v _ n (Nat.le_of_succ_le_succ le) (fit.next take)
+              (Ranges.survives next state))
             simp only [appendCost]
             omega
 
 private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (len : Nat → Nat) (k : Nat)
-    (le : ∀ i, (Stream.readAt rs i).length ≤ len i) :
-    (p.meter rs s).2.ops + suffix (p.meter rs s).1 k ≤ (price len p).bill k := by
-  induction p generalizing s k with
+    (le : ∀ i, (Stream.readAt rs i).length ≤ len i) {ρ : Domain} (given : ρ.Models s.env) :
+    (p.meter rs s).2.ops + suffix (p.meter rs s).1 k ≤ (price len ρ p).1.bill k := by
+  induction p generalizing s k ρ with
   | skip | set | emit | finish | update =>
     simp [price, plain_bill]
     exact Nat.add_le_add (Code.spent_le rs _ s (Nat.le_refl _)).1 (suffix_le _ _)
   | stop => simp [Code.meter, Code.meterWith, suffix, price, bill]
   | seq a b ha hb =>
-    rw [price, seq_bill]
-    have first := ha s ((price len b).bill k)
+    simp only [price, seq_bill]
+    have first := ha s ((price len (price len ρ a).2 b).1.bill k) given
     rw [Code.meter, Code.meterWith, ← Code.meter]
     cases state : (a.meter rs s).1 with
     | none => simpa [state, suffix] using first
@@ -204,20 +240,21 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (len : Nat
       cases stopped : t.stopped with
       | true => simpa [state, suffix, stopped] using first
       | false =>
-        have second := hb t k
+        have next := after_ok len given ((Code.meter_eval rs a s).symm.trans state) stopped
+        have second := hb t k next
         simp [state, suffix, stopped, appendCost] at first second ⊢
         omega
   | branch e a b ha hb =>
-    rw [price, branch_bill]
+    simp only [price, branch_bill]
     have test := (e.spent_le s.env).1
     rw [Code.meter, Code.meterWith, ← Code.meter]
     split
     · simp only [suffix]; omega
-    · have left := ha s k
-      have right := hb s k
+    · have left := ha s k given
+      have right := hb s k given
       split <;> simp only [Cost.enter] <;> omega
   | probe reader i e a b ha hb =>
-    rw [price, branch_bill, seq_bill, plain_bill]
+    simp only [price, branch_bill, seq_bill, plain_bill]
     have test := (e.spent_le s.env).1
     rw [Code.meter, Code.meterWith, ← Code.meter]
     simp only [probeTest]
@@ -225,25 +262,41 @@ private theorem price_le (rs : Stream.Readers) (p : Code) (s : State) (len : Nat
     · simp only [suffix]; omega
     · split
       · rename_i v _
-        have hit := ha (s.write i v) k
+        have hit := ha (s.write i v) k (ρ := ρ.put i .any)
+          (by rw [State.write_env]; exact given.put i (Range.any_ok v))
         simp only [Cost.enter, probeHit, appendCost]
         omega
-      · have miss := hb s k
+      · have miss := hb s k given
         simp only [Cost.enter]
         omega
   | loop t b hb =>
-    rw [price, plain_bill, Code.meter, Code.meterWith, ← Code.meter]
-    have visits := visits_le t (b.meter rs) (price len b) hb len
-      (t.fuel rs s) (t.inputs rs) s t.setup (t.trips len)
-      (Nat.le_trans (t.fuel_le rs s) (t.visits_le rs len le)) (within_inputs t rs len le)
+    simp only [price, plain_bill]
+    rw [Code.meter, Code.meterWith, ← Code.meter]
+    have visits := visits_le rs t b _ ρ (fun s k h => hb s k h) len
+      (t.fuel rs s) (t.inputs rs) s t.setup (t.boundedTrips len ρ)
+      (t.fuel_bounded le given) (within_inputs ρ t rs len le) (Ranges.stable_models given _)
     exact Nat.add_le_add visits (suffix_le _ _)
 
 end Paths
 
 /-- Refine the instruction count using upper bounds for each reader.
 Keep the existing stack and label bounds. -/
+def Code.withRanges (p : Code) (len : Nat → Nat) (ρ : Domain) (c : Cost) : Cost :=
+  { c with ops := min c.ops ((Paths.price len ρ p).1.bill 0) }
+
+theorem Code.withRanges_le (p : Code) (len : Nat → Nat) (ρ : Domain) (c : Cost) :
+    (p.withRanges len ρ c).Le c :=
+  ⟨Nat.min_le_left .., Nat.le_refl _, Nat.le_refl _⟩
+
+theorem Code.spent_le_withRanges (rs : Stream.Readers) (p : Code) (s : State)
+    {len : Nat → Nat} {ρ : Domain} {c : Cost} (basic : (p.spent rs s).Le c)
+    (le : ∀ i, (Stream.readAt rs i).length ≤ len i) (given : ρ.Models s.env) :
+    (p.spent rs s).Le (p.withRanges len ρ c) := by
+  have path := Paths.price_le rs p s len 0 le given
+  exact ⟨Nat.le_min.mpr ⟨basic.1, Nat.le_trans (Nat.le_add_right ..) path⟩, basic.2⟩
+
 def Code.withPaths (p : Code) (len : Nat → Nat) (c : Cost) : Cost :=
-  { c with ops := min c.ops ((Paths.price len p).bill 0) }
+  p.withRanges len .full c
 
 theorem Code.withPaths_le (p : Code) (len : Nat → Nat) (c : Cost) :
     (p.withPaths len c).Le c :=
@@ -252,9 +305,8 @@ theorem Code.withPaths_le (p : Code) (len : Nat → Nat) (c : Cost) :
 theorem Code.spent_le_withPaths (rs : Stream.Readers) (p : Code) (s : State)
     {len : Nat → Nat} {c : Cost} (basic : (p.spent rs s).Le c)
     (le : ∀ i, (Stream.readAt rs i).length ≤ len i) :
-    (p.spent rs s).Le (p.withPaths len c) := by
-  have path := Paths.price_le rs p s len 0 le
-  exact ⟨Nat.le_min.mpr ⟨basic.1, Nat.le_trans (Nat.le_add_right ..) path⟩, basic.2⟩
+    (p.spent rs s).Le (p.withPaths len c) :=
+  p.spent_le_withRanges rs s basic le (Domain.full_models _)
 
 /-- The deployment ceiling assumes every reader may reach the limit. -/
 def Code.ceiling (n : Nat) (p : Code) : Cost :=

@@ -20,28 +20,28 @@ namespace Countdown
 
 /-- Range inference may fail, for instance on a possible trap. Every
 successful result still fits in a word. -/
-private def high (e : Expr) : Nat :=
-  ((e.analyze .full).map (·.range.hi)).getD (2^32 - 1)
+private def high (ρ : Domain) (e : Expr) : Nat :=
+  ((e.analyze ρ).map (·.range.hi)).getD (2^32 - 1)
 
-private theorem high_ok {e : Expr} {w : Env} {v : Word} (ok : e.eval w = some v) :
-    v.toNat ≤ high e := by
+private theorem high_ok {e : Expr} {w : Env} {v : Word} {ρ : Domain} (given : ρ.Models w)
+    (ok : e.eval w = some v) : v.toNat ≤ high ρ e := by
   unfold high
-  cases h : e.analyze .full with
+  cases h : e.analyze ρ with
   | none => exact Nat.le_sub_one_of_lt v.isLt
   | some q =>
-    obtain ⟨_,val,range,_⟩ := Expr.analyze_sound h (Domain.full_models w)
+    obtain ⟨_,val,range,_⟩ := Expr.analyze_sound h given
     cases val.symm.trans ok
     exact range.2
 
 /-- Scalar minimum lowers to a select. Its comparison ties the chosen
 word to both operands, a fact lost by joining their ranges. -/
-private def upper : Expr → Nat
+def upper (ρ : Domain) : Expr → Nat
   | .select x y test =>
-    if test = .bin .le x y then min (upper x) (upper y) else high (.select x y test)
-  | e => high e
+    if test = .bin .le x y then min (upper ρ x) (upper ρ y) else high ρ (.select x y test)
+  | e => high ρ e
 
-private theorem upper_ok {e : Expr} {w : Env} {v : Word} (ok : e.eval w = some v) :
-    v.toNat ≤ upper e := by
+theorem upper_ok {e : Expr} {w : Env} {v : Word} {ρ : Domain} (given : ρ.Models w)
+    (ok : e.eval w = some v) : v.toNat ≤ upper ρ e := by
   induction e generalizing v with
   | select x y test ix iy _ =>
     rw [upper]
@@ -59,17 +59,17 @@ private theorem upper_ok {e : Expr} {w : Env} {v : Word} (ok : e.eval w = some v
           by_cases le : a ≤ b <;>
             simp [Expr.eval, hx, hy, Wasm.Bin.apply, Wasm.truth, le] at ok <;>
             subst v <;> simp only [BitVec.le_def] at le <;> omega
-    · exact high_ok ok
-  | _ => exact high_ok ok
+    · exact high_ok given ok
+  | _ => exact high_ok given ok
 
 /-- Only the selected item of a merge is bound in the body. The two
 temporary heads used by its comparator do not write ordinary locals. -/
-private def unbound (i : Nat) : Traversal → Bool
+def unbound (i : Nat) : Traversal → Bool
   | .each _ j | .merge _ _ _ _ _ j | .down _ j => i != j
   | .zip _ _ j k => i != j && i != k
   | .times _ => true
 
-private theorem unbound_ok {t : Traversal} {i n : Nat} {s u : State} {rest next : Tails}
+theorem unbound_ok {t : Traversal} {i n : Nat} {s u : State} {rest next : Tails}
     (ok : unbound i t = true) (run : t.advance rest s n = some (next,u)) :
     u.env i = s.env i := by
   cases t <;> simp only [unbound, Bool.and_eq_true, bne_iff_ne] at ok
@@ -85,7 +85,7 @@ private theorem unbound_ok {t : Traversal} {i n : Nat} {s u : State} {rest next 
     obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp run
     split at h <;> cases h <;> simp [Wasm.store, ok]
 
-private def keeps (i : Nat) : Code → Bool
+def keeps (i : Nat) : Code → Bool
   | .skip | .stop | .emit _ | .finish _ => true
   | .set j _ => i != j
   | .update _ old _ hit => i != old && i != hit
@@ -93,7 +93,7 @@ private def keeps (i : Nat) : Code → Bool
   | .probe _ j _ a b => i != j && keeps i a && keeps i b
   | .loop t b => unbound i t && keeps i b
 
-private theorem keeps_ok {i : Nat} {b : Code} {rs : Stream.Readers} {s t : State}
+theorem keeps_ok {i : Nat} {b : Code} {rs : Stream.Readers} {s t : State}
     (ok : keeps i b = true) (run : b.eval rs s = some t) : t.env i = s.env i := by
   induction b generalizing s t with
   | skip | stop => cases run; rfl
@@ -200,7 +200,7 @@ private theorem visits_eq (rs : Stream.Readers) (i cap : Nat) (b : Code)
 private def pair (a b : Code) : Code :=
   match a, b with
   | .set i e, .loop (.times cap) (.seq test body) =>
-    if test = decrement i ∧ upper e ≤ cap ∧ keeps i body then
+    if test = decrement i ∧ upper .full e ≤ cap ∧ keeps i body then
       .seq a (.loop (.down cap i) body)
     else .seq a b
   | _, _ => .seq a b
@@ -221,7 +221,7 @@ private theorem pair_ok (a b : Code) (rs : Stream.Readers) (s : State) :
         split
         · rfl
         · rename_i active
-          have fit := Nat.le_trans (upper_ok val) bounded
+          have fit := Nat.le_trans (upper_ok (Domain.full_models s.env) val) bounded
           have same : ((s.write i v).env i).toNat = v.toNat := by simp [Wasm.store]
           have fuel : (Traversal.down cap i).fuel rs (s.write i v) = v.toNat := by
             simp only [Traversal.fuel, Traversal.clamp, Traversal.visits, Traversal.count,

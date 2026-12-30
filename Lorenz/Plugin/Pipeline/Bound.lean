@@ -105,10 +105,10 @@ private theorem ceiling_le (ns : List Nat) (priced : List Word) :
   induction d generalizing s b prior ns priced with
   | last a =>
     simp only [ceiling]
-    exact settle_mono _ (Code.withPaths_le ..) 1 1
+    exact settle_mono _ (Code.withInputs_le ..) 1 1
   | more a rest ih =>
     simp only [ceiling,Option.map_some,Option.map_none,List.drop_nil]
-    exact forward_mono _ (Code.withPaths_le ..) (ih _ _ _ _ _)
+    exact forward_mono _ (Code.withInputs_le ..) (ih _ _ _ _ _)
 
 end Lowered
 
@@ -141,21 +141,23 @@ private theorem lengths (h : Inputs limit stride prior xs rs n) (i : Nat) :
     simp only [Stream.readAt,sizes,List.getElem?_cons_succ,List.getElem?_map]
     cases rs[i]? <;> exact Nat.le_refl _
 
-private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code) (s : State) :
-    (p.spent (xs :: rs) s).Le
-      (bodyCeiling p limit stride prior (some (n :: sizes rs))) := by
+private theorem spent (h : Inputs limit stride prior xs rs n) (p : Code)
+    (args : List Word) (steps cells frames calls : Word) {count : Nat}
+    (known : (xs :: rs).length = count) :
+    (p.spent (xs :: rs) (initial (xs :: rs) args steps cells frames calls)).Le
+      (bodyCeiling p limit stride prior (some (n :: sizes rs)) count) := by
   have actual : span (sizes (xs :: rs)) ≤ limit :=
     Nat.max_le.mpr ⟨Nat.le_trans h.size (Nat.max_le.mp h.valid).1,(Nat.max_le.mp h.valid).2⟩
-  apply p.spent_le_withPaths
-  · cases prior with
-    | none => exact p.spent_le_ceiling _ _ actual
-    | some width =>
-      apply p.spent_le_withPaths _ _ (p.spent_le_ceiling _ _ actual)
-      intro i
-      cases i with
-      | zero => exact Nat.le_trans h.size h.head
-      | succ i => exact Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) h.tail
-  exact h.lengths
+  have base := p.spent_le_inputCeiling (xs :: rs) args steps cells frames calls (Nat.le_of_eq known.symm) actual
+  apply p.spent_le_withInputs _ _ _ _ _ _ _ (Nat.le_of_eq known.symm) h.lengths
+  cases prior with
+  | none => exact base
+  | some width =>
+    apply p.spent_le_withInputs _ _ _ _ _ _ base (Nat.le_of_eq known.symm)
+    intro i
+    cases i with
+    | zero => exact Nat.le_trans h.size h.head
+    | succ i => exact Nat.le_trans (Stream.length_readAt rs i _ (bounded rs)) h.tail
 
 /-- The retained prefix fits both scratch estimates, even when a
 checkpoint discarded earlier writes. The structural estimate uses
@@ -204,7 +206,7 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
   induction d generalizing s b prior xs rs args n priced with
   | last a =>
     simp only [route,Route.tally,ceiling]
-    exact settle_mono _ (fit.spent a.plan.body _) _ _
+    exact settle_mono _ (fit.spent a.plan.body _ _ _ _ _ count) _ _
   | @more e t a rest ih =>
     obtain ⟨k,cut⟩ := Nat.exists_eq_succ_of_ne_zero (Nat.ne_of_gt e.positive)
     have readers : (atCall a s b g.pages).plan.readers = k+1 := a.readers.trans cut
@@ -227,7 +229,7 @@ private theorem Lowered.tally_le {c : Pipeline} (d : Lowered c) (g : Plan) (s : 
       List.take_succ_cons,List.drop_succ_cons,
       show (sizes rs).take k = sizes (rs.take k) from List.map_take.symm,
       show (sizes rs).drop k = sizes (rs.drop k) from List.map_drop.symm]
-    refine forward_mono _ ((fit.take k).spent a.plan.body _) ?_
+    refine forward_mono _ ((fit.take k).spent a.plan.body _ _ _ _ _ (countIn.trans cut)) ?_
     split
     · exact rest.ret_le ..
     obtain ⟨r,ran,out,_⟩ := a.pass _ _ steps cells frames calls countIn arityIn

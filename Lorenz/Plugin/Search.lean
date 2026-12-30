@@ -15,8 +15,13 @@ structure Image (e : Entry) where
   bytes : ByteArray
   checked : Certificate e bytes
 
-def Image.bill {e} (a : Image e) := a.checked.bill
+def Image.bill {e} (a : Image e) := a.checked.deployment
 def Image.opsAt {e} (a : Image e) (ns : List Nat) := (a.checked.plan.boundAt ns).ops
+
+/-- The request price uses only the length slots available at this arity. -/
+theorem Image.opsAt_le {e} (a : Image e) (ns : List Nat)
+    (count : ns.length = e.provider.readers.length) : a.opsAt ns ≤ a.bill.ops :=
+  (a.checked.boundAt_le_deployment ns count).1
 
 structure Selection (e : Entry) (req : Wasm.Request) (ns : List Nat) (ops : Option Nat)
     extends Image e where

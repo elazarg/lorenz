@@ -972,8 +972,20 @@ branch simplifications, and a plan that combines matching writes using
 `select`. For a computed repeat, a [checked countdown](../Lorenz/Plugin/Countdown.lean)
 can replace the static cursor and the separate test of the remaining
 count. The compiler checks the initial word bound and rechecks that
-the body preserves the private counter. For two to eight literal
-visits, the compiler can [expand](../Lorenz/Plugin/Unroll.lean) a body
+the body preserves the private counter.
+
+The [instruction meter](../Lorenz/Plugin/InputCost.lean) also tracks
+which locals are bounded by reader lengths. If a countdown starts at
+`min(count, len(history))`, it can execute at most `len(history)`
+visits. The meter uses the limit at deployment and each reader's
+length for a request. A pipeline may use a proved upper bound on
+an intermediate length. A write on just one branch can invalidate
+the old bound. These proofs tighten the guest instruction ceiling
+without changing code or admission. For the ten-reading sensor,
+`--lengths 10 --words 10,10,10,2,10,4` certifies 10,692 guest
+instructions. The source reservation is still 6,070 steps.
+
+For two to eight literal visits, the compiler can [expand](../Lorenz/Plugin/Unroll.lean) a body
 without nested loops, up to 512 syntax nodes after copying. It keeps
 one exit around the copies so a `break` skips the remaining visits.
 Plans are ranked by the chosen cost (`--min ops` by default). The

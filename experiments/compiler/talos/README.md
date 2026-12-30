@@ -142,9 +142,9 @@ handoff the same region becomes a read-only prefix of the returned length.
 | Top three | 4,383 | 4,228 | 146 | 8 |
 
 Top k reserves two buffers of up to `min(n,512)` words when pricing the
-request. The selected four-word ceiling is 13,723 guest operations.
+request. The selected four-word ceiling is 4,579 guest operations.
 The [pinned control](../../topk/README.md#pricing-only-real-samples)
-reserves both buffers at 512 and allows 6,588,761 operations. Each build
+reserves both buffers at 512 and allows 6,579,617 operations. Each build
 gets 13 calls, covering duplicate maxima, a tied threshold, zero, empty
 input, a request for 512 and invalid requests of 513 and 2³²−1. Invalid
 requests return `(0,0)` without loading memory or calling the consumer.
@@ -161,8 +161,8 @@ against the same request. These measurements use the selected builds.
 
 | Input | Word arguments | Steps / cells | Publication | Guest ops | Ceiling with these words | Ceiling for any words |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| Top k `[8,3,9,4]` | `3` | 3,775 / 10 | `[9,8,4]` | 4,232 | 13,513 | 13,731 |
-| Window `[4,2,1,2,5]` | `1,3` | 234 / 11 | `[2,1]` | 400 | 16,847 | 17,281 |
+| Top k `[8,3,9,4]` | `3` | 3,775 / 10 | `[9,8,4]` | 4,232 | 4,369 | 4,587 |
+| Window `[4,2,1,2,5]` | `1,3` | 234 / 11 | `[2,1]` | 400 | 623 | 1,057 |
 
 Changing just the count to four on the same module denies both requests
 before any helper call or memory access. At 3,868 steps and 12 cells
@@ -196,10 +196,12 @@ selected guest takes 160 operations to send `[3,4294967295,43]`. The
 same grant covers counts of zero and 2³²−1. At 5,658 steps the maximal
 count reverses all 513 words of a longer input. At 5,657 steps the
 guest denies the request before the first load.
-Each build gets 12 calls. The selected guest ceiling remains
-137,438,953,504 operations because the [guest cost model](../../../Lorenz/Plugin/ExitCost.lean)
-uses the static countdown cap. The inferred length bound applies to
-source admission.
+
+Each build gets 12 calls. The selected guest reserves `32*n + 64`
+operations using the reader length. The full scans at 0, 5 and 513
+words attain their ceilings of 64, 224 and 16,480 operations. For ten
+words, certification accepts a limit of 384 and rejects 383. The
+module-wide limit is 131,136 operations at the 4,096-word capacity.
 
 ## Sharing prices across six passes
 
@@ -231,7 +233,7 @@ The two engines agree on all five returned pairs, the helper arguments,
 | Build | Module bytes | Guest operations | Ceiling with these words | Ceiling for any words |
 | --- | ---: | ---: | ---: | ---: |
 | Reference | 1,958 | 4,718 | 79,942 | 82,300 |
-| Selected | 1,905 | 4,329 | 67,866 | 70,224 |
+| Selected | 1,905 | 4,329 | 10,692 | 13,050 |
 
 Each build runs 15 requests. The [sensor cases](../../../tests/plugin_cascade.py)
 include a higher threshold, shorter scans, empty input and an invalid
@@ -407,6 +409,9 @@ four-word ceiling and reject a cap one operation lower.
 The script runs 482 calls on the reference builds and repeats them on
 the selected builds. Another 50 calls compare the counted loops.
 Each `trace --wasm` uses the actual file handed to the other engines.
+For every in-range request the Python meter enforces the guest ceiling
+certified for those reader lengths. The counted top-k, window and
+cascade requests also use the supplied word arguments for pricing.
 
 - Node executes the original binaries and reports status, attempted payload
   and credits. The [Python meter](../../../tests/plugin_meter.py) executes
