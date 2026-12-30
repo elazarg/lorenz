@@ -651,6 +651,21 @@ execute separate Lean programs.
 | `ingest`, `ingest-early` | [`Ingest.admitted_iff` and `profile_exact`](../Lorenz/Ingest.lean) characterize admission and the outcomes from seven cells for the chosen release order. |
 | `codec` | [`Codec.encode_exact` and `decode_exact`](../Lorenz/Codec.lean) give data and work for the actual input length and previous word. |
 
+## Keep embedded sources current
+
+Lean reads `include_str` files while elaborating a module. An incremental
+build can reuse that module after its external input changes unless Lake
+tracks the input. [The build configuration](../lakefile.toml) lists the
+embedded sources under `input_file` and assigns each group to the
+modules that read them. Later library roots take precedence. An edit
+to a report therefore leaves unrelated program proofs cached.
+
+When adding a literal `include_str` to a compiled module, include its
+input in the matching library's `needs`. Run `python3 -B tests/embedded.py`
+(Python 3.11 or later) to check the mappings. `lake test` runs this check
+too. It covers the built Lorenz and Proofs trees, including the examples
+compiled into the CLI. Files passed directly to `lean` are read afresh.
+
 ## Proof boundaries
 
 - **Source and CLI.** Filesystem resolution, lexing, name binding,

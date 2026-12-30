@@ -15,23 +15,64 @@ name = "lorenzTests"
 root = "Tests"
 needs = ["lorenz", "Proofs"]
 
-# Source changes invalidate the associated Lean proofs without adding
-# the proof elaborator to the command-line executable.
+[[lean_lib]]
+name = "Proofs"
+
+# Later library roots override the broad Lorenz and Proofs roots for
+# these modules. Track each group of embedded files at its use sites.
+# Editing a plugin should leave unrelated proofs and the compiler cached.
+
 [[input_file]]
-name = "insertSource"
-path = "lib/insert.lorlib"
+name = "directLog"
+path = "examples/sample-log-direct.lor"
+
+[[input_file]]
+name = "bufferedLog"
+path = "examples/sample-log-buffered.lor"
+
+[[input_file]]
+name = "ingestExample"
+path = "examples/ingest-structural.lor"
+
+[[lean_lib]]
+name = "LogExamples"
+roots = ["Lorenz.Examples"]
+needs = ["directLog", "bufferedLog", "ingestExample"]
 
 [[input_file]]
 name = "appendControl"
 path = "examples/lib/append-only.lorlib"
 
 [[input_file]]
+name = "insertSource"
+path = "lib/insert.lorlib"
+
+[[lean_lib]]
+name = "InsertSources"
+roots = ["Proofs.InsertControl", "Proofs.InsertProof"]
+needs = ["appendControl", "insertSource"]
+
+[[input_file]]
 name = "stackSource"
 path = "lib/stack.lorlib"
+
+[[lean_lib]]
+name = "StackSources"
+roots = ["Proofs.Stack"]
+needs = ["stackSource"]
 
 [[input_file]]
 name = "mergeSource"
 path = "lib/merge.lorlib"
+
+[[input_file]]
+name = "mergeClient"
+path = "examples/plugins/merge.lor"
+
+[[lean_lib]]
+name = "MergeSources"
+roots = ["Proofs.Merge", "Proofs.MergePlugin"]
+needs = ["mergeSource", "mergeClient"]
 
 [[input_file]]
 name = "encoderSource"
@@ -53,6 +94,12 @@ path = "examples/lib/duet.lorlib"
 name = "primedSource"
 path = "examples/lib/primed.lorlib"
 
+[[lean_lib]]
+name = "WriterSources"
+roots = ["Proofs.Encoder", "Proofs.EncoderControl", "Proofs.Drain", "Proofs.Duet",
+  "Proofs.Primed"]
+needs = ["encoderSource", "stalledControl", "drainSource", "duetSource", "primedSource"]
+
 [[input_file]]
 name = "workerSource"
 path = "examples/quotas/worker.lorlib"
@@ -69,6 +116,11 @@ path = "examples/quotas/pair.lorlib"
 name = "pairClient"
 path = "examples/quotas/pair.lor"
 
+[[lean_lib]]
+name = "QuotaSources"
+roots = ["Proofs.Worker", "Proofs.Failover", "Proofs.SendPair"]
+needs = ["workerSource", "failoverSource", "pairSource", "pairClient"]
+
 [[input_file]]
 name = "stockSource"
 path = "examples/stock/stock.lorlib"
@@ -77,21 +129,45 @@ path = "examples/stock/stock.lorlib"
 name = "receiptSource"
 path = "examples/stock/receipts.lor"
 
+[[lean_lib]]
+name = "StockSources"
+roots = ["Proofs.Stock", "Proofs.Receipts"]
+needs = ["stockSource", "receiptSource"]
+
 [[input_file]]
 name = "searchSource"
 path = "lib/search.lorlib"
 
-[[input_file]]
-name = "rangesClient"
-path = "examples/plugins/ranges.lor"
+[[lean_lib]]
+name = "SearchSources"
+roots = ["Proofs.Search"]
+needs = ["searchSource"]
 
 [[input_file]]
 name = "rangesSource"
 path = "examples/plugins/ranges.lorlib"
 
 [[input_file]]
+name = "rangesClient"
+path = "examples/plugins/ranges.lor"
+
+[[input_file]]
 name = "compactClient"
 path = "examples/plugins/ranges-compact.lor"
+
+[[lean_lib]]
+name = "RangeSources"
+roots = ["Proofs.RangeReplay"]
+needs = ["rangesSource", "rangesClient", "compactClient"]
+
+[[input_file]]
+name = "telemetryClient"
+path = "examples/plugins/telemetry.lor"
+
+[[lean_lib]]
+name = "TelemetrySource"
+roots = ["Proofs.Telemetry"]
+needs = ["telemetryClient"]
 
 [[input_file]]
 name = "frameEncoder"
@@ -109,37 +185,82 @@ path = "examples/plugins/decode-frame-fast.lorlib"
 name = "frameClient"
 path = "examples/plugins/receive.lor"
 
-[[input_file]]
-name = "gatherSource"
-path = "examples/plugins/gather.lor"
+[[lean_lib]]
+name = "FrameSources"
+roots = ["Proofs.Frames", "Proofs.ReceiveBytes"]
+needs = ["frameEncoder", "frameDecoder", "frameReplacement", "frameClient"]
 
 [[input_file]]
 name = "gatherValid"
 path = "examples/plugins/gather-valid.lorlib"
 
 [[input_file]]
+name = "gatherSource"
+path = "examples/plugins/gather.lor"
+
+[[input_file]]
 name = "gatherCount"
 path = "lib/gather.lorlib"
+
+[[input_file]]
+name = "gatherFrame"
+path = "examples/plugins/gather-frame.lor"
+
+[[lean_lib]]
+name = "GatherSources"
+roots = ["Proofs.GatherBytes", "Proofs.GatherCount", "Proofs.GatherFrameBytes"]
+needs = ["gatherValid", "gatherSource", "gatherCount", "gatherFrame"]
+
+[[input_file]]
+name = "histogramSource"
+path = "lib/histogram.lorlib"
 
 [[input_file]]
 name = "histogramClient"
 path = "examples/plugins/histogram.lor"
 
 [[input_file]]
+name = "framedHistogram"
+path = "examples/plugins/framed-histogram.lor"
+
+[[lean_lib]]
+name = "HistogramSources"
+roots = ["Proofs.Histogram", "Proofs.FramedHistogramBytes"]
+needs = ["histogramSource", "histogramClient", "framedHistogram"]
+
+[[input_file]]
+name = "codecSource"
+path = "lib/codec.lorlib"
+
+[[input_file]]
+name = "deltaRoundTrip"
+path = "examples/plugins/delta-roundtrip.lor"
+
+[[input_file]]
 name = "unpackClient"
 path = "examples/plugins/unpack-repeat.lor"
 
-[[input_file]]
-name = "mergeClient"
-path = "examples/plugins/merge.lor"
+[[lean_lib]]
+name = "CodecSources"
+roots = ["Proofs.Delta", "Proofs.DeltaBytes", "Proofs.Unpack"]
+needs = ["codecSource", "deltaRoundTrip", "unpackClient"]
 
 [[input_file]]
-name = "gatherFrame"
-path = "examples/plugins/gather-frame.lor"
+name = "topKSource"
+path = "lib/topk.lorlib"
 
 [[input_file]]
-name = "framedPayout"
-path = "examples/plugins/framed-payout.lor"
+name = "topKClient"
+path = "examples/plugins/topk.lor"
+
+[[input_file]]
+name = "topKCount"
+path = "examples/plugins/topk-count.lor"
+
+[[lean_lib]]
+name = "TopKSources"
+roots = ["Proofs.TopKSource", "Proofs.CountTopKBytes"]
+needs = ["topKSource", "topKClient", "topKCount"]
 
 [[input_file]]
 name = "payoutClient"
@@ -153,10 +274,15 @@ path = "examples/plugins/summarize.lorlib"
 name = "payoutReplacement"
 path = "examples/plugins/summarize-once.lorlib"
 
+[[input_file]]
+name = "framedPayout"
+path = "examples/plugins/framed-payout.lor"
+
+[[input_file]]
+name = "returnPayout"
+path = "examples/plugins/return-payout.lor"
+
 [[lean_lib]]
-name = "Proofs"
-needs = ["insertSource", "appendControl", "stackSource", "mergeSource", "encoderSource",
-  "stalledControl", "drainSource", "duetSource", "primedSource", "workerSource", "failoverSource", "pairSource",
-  "pairClient", "stockSource", "receiptSource", "searchSource", "rangesClient", "rangesSource", "compactClient",
-  "frameEncoder", "frameDecoder", "frameReplacement", "frameClient", "gatherSource", "gatherValid",
-  "histogramClient", "unpackClient", "mergeClient", "gatherCount", "gatherFrame", "payoutClient", "payoutSource", "payoutReplacement", "framedPayout"]
+name = "PayoutSources"
+roots = ["Proofs.PayoutBytes", "Proofs.PayoutSource", "Proofs.FramedBytes", "Proofs.ReturnBytes"]
+needs = ["payoutClient", "payoutSource", "payoutReplacement", "framedPayout", "returnPayout"]
